@@ -393,6 +393,7 @@ impl Request {
                                 | TextSetter::SpaceBefore
                                 | TextSetter::SpaceAfter
                                 | TextSetter::BodyDirection
+                                | TextSetter::Wrap
                                 | TextSetter::Baseline
                                 | TextSetter::Border(_)
                         )

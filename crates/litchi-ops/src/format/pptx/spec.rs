@@ -1921,6 +1921,7 @@ pub(super) enum TextSetter {
     /// One table cell inset.
     Margin(litchi_pptx::opened::CellMargin),
     Border(Option<litchi_pptx::table::CellEdge>),
+    Span(u8),
     /// Every table cell inset at once (`padding`).
     Padding,
 }
@@ -2184,7 +2185,7 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
 > = crate::registry::Table::new(paragraph_write_entries(), PARAGRAPH_WRITE_ALIASES);
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
 
-const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 10;
+const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 12;
 const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE_COUNT] {
     use litchi_pptx::opened::CellMargin;
     let mut entries = [text_entry(CELL_PROPS[0], TextSetter::Fill); CELL_WRITE_COUNT];
@@ -2211,6 +2212,8 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         entries[i] = crate::registry::Entry::read(CELL_PROPS[i]);
         i += 1;
     }
+    entries[CellKey::Wrap as usize] =
+        text_entry(CELL_PROPS[CellKey::Wrap as usize], TextSetter::Wrap);
     entries[CellKey::Direction as usize] = text_entry(
         CELL_PROPS[CellKey::Direction as usize],
         TextSetter::Direction,
@@ -2234,6 +2237,8 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         Some(CellEdge::Right),
         Some(CellEdge::Top),
         Some(CellEdge::Bottom),
+        Some(CellEdge::DownDiagonal),
+        Some(CellEdge::UpDiagonal),
     ];
     let mut edge = 0;
     while edge < borders.len() {
@@ -2267,6 +2272,28 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         TextSetter::Strike,
     );
     entries[base + 9] = text_entry(write_only("padding", EXTENT), TextSetter::Padding);
+    let mut i = 0;
+    while i < 4 {
+        let (index, spec) = if i < 2 {
+            let index = CellKey::Colspan as usize + i;
+            (index, CELL_PROPS[index])
+        } else {
+            (
+                base + 8 + i,
+                write_only(["merge.right", "merge.down"][i - 2], ValueType::Int),
+            )
+        };
+        entries[index] = crate::registry::Entry {
+            spec,
+            access: crate::registry::Access::Set(TextSetter::Span(i as u8)),
+            constraint: crate::registry::Constraint::Int {
+                min: 1,
+                max: if i == 2 { 65534 } else { 65535 },
+            },
+            clear: false,
+        };
+        i += 1;
+    }
     entries
 }
 /// OfficeCLI's table-cell aliases of writable properties
@@ -2298,7 +2325,7 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
         alias("margin", BASE + 9),
     ]
 };
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
+pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
@@ -3463,13 +3490,12 @@ pub(super) enum TableSetter {
     Width,
     Height,
     Data,
-    /// An `a:tblPr` style switch, by its position in [`TABLE_SWITCHES`]
-    /// (set only).
+    /// An `a:tblPr` style switch, by its position in [`TABLE_SWITCHES`].
     Switch(u8),
+    Fill(u8),
 }
 
-/// The table style switches a table-level `set` writes, in
-/// [`TableSetter::Switch`] order.
+/// Table style switches in [`TableSetter::Switch`] order.
 pub(super) const TABLE_SWITCHES: [TableKey; 6] = [
     TableKey::FirstRow,
     TableKey::LastRow,
@@ -3478,7 +3504,7 @@ pub(super) const TABLE_SWITCHES: [TableKey; 6] = [
     TableKey::BandedRows,
     TableKey::BandedCols,
 ];
-const TABLE_WRITE_COUNT: usize = TABLE_PROPS.len() + 1;
+const TABLE_WRITE_COUNT: usize = TABLE_PROPS.len() + 3;
 const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
     let mut entries = [Entry::read(TABLE_PROPS[0]); TABLE_WRITE_COUNT];
@@ -3523,15 +3549,14 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
         entries[index] = match setter {
             Some(setter) => Entry {
                 spec,
-                // `name` is set too, and the style switches
-                // are set only.
                 access: match setter {
-                    TableSetter::Name | TableSetter::Style => Access::SetAndAdd(setter),
-                    TableSetter::HorizontalBorder
+                    TableSetter::Name
+                    | TableSetter::Style
+                    | TableSetter::HorizontalBorder
                     | TableSetter::VerticalBorder
                     | TableSetter::Switch(_)
                     | TableSetter::RowHeight
-                    | TableSetter::ColWidths => Access::Set(setter),
+                    | TableSetter::ColWidths => Access::SetAndAdd(setter),
                     _ => Access::Add(setter),
                 },
                 constraint: match setter {
@@ -3555,9 +3580,19 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
         constraint: Constraint::None,
         clear: false,
     };
+    let mut row = 0;
+    while row < 2 {
+        entries[TABLE_PROPS.len() + 1 + row] = Entry {
+            spec: write_only(["headerFill", "bodyFill"][row], DRAWING_COLOR),
+            access: Access::Add(TableSetter::Fill(row as u8)),
+            constraint: Constraint::None,
+            clear: false,
+        };
+        row += 1;
+    }
     entries
 }
-pub(super) const TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 2> =
+pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 2> =
     crate::registry::Table::new(
         table_write_entries(),
         [

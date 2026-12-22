@@ -90,6 +90,7 @@ pub(in crate::format::pptx) struct TextValues {
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
+    span: [Option<u16>; 2],
     borders: Vec<(
         litchi_pptx::table::CellEdge,
         Option<litchi_pptx::table::CellBorder>,
@@ -215,6 +216,7 @@ impl TextValues {
 
     fn has_extended_format(&self) -> bool {
         self.adjustments.is_some()
+            || self.span != [None; 2]
             || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
@@ -244,7 +246,10 @@ impl TextValues {
     /// [`Self::coalescible`]'s and the cell's fill, anchor and
     /// insets, whose change the leaf reports.
     pub(in crate::format::pptx) fn cell_coalescible(&self) -> bool {
-        !self.is_empty() && self.shape_fill.is_none() && self.geometry.is_none()
+        !self.is_empty()
+            && self.span == [None; 2]
+            && self.shape_fill.is_none()
+            && self.geometry.is_none()
     }
 
     /// Whether the assignments change a run, compared with the local
@@ -382,6 +387,10 @@ impl TextValues {
         if let Some(value) = self.fill {
             properties = properties.with_fill(value);
         }
+        if self.span != [None; 2] {
+            properties =
+                properties.with_cell_span(self.span[0].unwrap_or(1), self.span[1].unwrap_or(1));
+        }
         properties = properties.with_cell_borders(&self.borders);
         if let Some(value) = self.valign {
             properties = properties.with_cell_anchor(value);
@@ -443,6 +452,7 @@ impl TextValues {
             TextSetter::Underline => self.underline.is_some(),
             TextSetter::Strike => self.strike.is_some(),
             TextSetter::Valign => self.valign.is_some(),
+            TextSetter::Span(i) => self.span[usize::from(i % 2)].is_some(),
             TextSetter::Border(edge) => self
                 .borders
                 .iter()
@@ -566,6 +576,18 @@ impl TextValues {
                     None => None,
                     _ => unreachable!("anchor coercion"),
                 });
+            },
+            TextSetter::Span(i) => {
+                let Some(Scalar::Int(v)) = value else {
+                    unreachable!("cell span coercion")
+                };
+                // merge.right counts neighbours. All other spans include the anchor.
+                if self.span[usize::from(i % 2)]
+                    .replace(v as u16 + u16::from(i == 2))
+                    .is_some()
+                {
+                    return Err(error(Code::InvalidValue, "a cell span was assigned twice"));
+                }
             },
             TextSetter::Border(edge) => {
                 if self.has(setter) {
@@ -1059,7 +1081,7 @@ fn rgb(color: &crate::value::Color) -> Result<Rgb> {
 
 /// A table cell fill colour: opaque RGB, or a theme colour without
 /// transforms.
-fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
+pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
     if let Base::Scheme(scheme) = color.base()
         && color.transforms().is_empty()
     {
@@ -1218,7 +1240,14 @@ impl Pptx {
                     .with_property_wire("text"),
             );
         }
-        let per_target = values.charge();
+        let area = values
+            .span
+            .iter()
+            .map(|n| usize::from(n.unwrap_or(1)))
+            .product::<usize>();
+        let per_target = values
+            .charge()
+            .saturating_add((area - 1).saturating_mul(FORMAT_BYTES));
         // `(notes page, slide, target)`: a notes body's text is edited in
         // its notes part.
         let mut targets: Vec<(bool, usize, TextTarget)> = Vec::new();
@@ -1300,7 +1329,7 @@ impl Pptx {
             let count = targets.len().saturating_add(1);
             bound(
                 LimitKind::ExpandedTargets,
-                count,
+                count.saturating_mul(area),
                 limits.max_expanded_targets(),
             )?;
             bound(

@@ -377,3 +377,83 @@ fn oversized_table_sums_identify_the_requested_dimension() {
         assert_eq!(failure.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn table_add_applies_grid_style_and_cell_paint_together() {
+    use litchi_ops::Key;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("table")
+                    .prop(Key::wire("data"), "a,b;c,d")
+                    .prop(Key::wire("colWidths"), "1in;2in")
+                    .prop(Key::wire("rowHeight"), "1in")
+                    .prop(Key::wire("style"), "medium2-accent1")
+                    .prop(Key::wire("firstRow"), false)
+                    .prop(Key::wire("bandedCols"), true)
+                    .prop(Key::wire("headerFill"), "00FF00")
+                    .prop(Key::wire("bodyFill"), "FF0000")
+                    .prop(Key::wire("border.vertical"), "1pt solid 0000FF"),
+            )
+            .unwrap();
+        let changed = reopen(&added.file, eager);
+        let table = "/slide[1]/table[2]";
+        for (key, expected) in [
+            ("colWidths", "2.54cm,5.08cm"),
+            ("height", "5.08cm"),
+            ("bandedCols", "true"),
+            ("border.vertical", "1pt solid #0000FF"),
+        ] {
+            assert_eq!(
+                prop(&changed, table, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_ne!(prop(&changed, table, "firstRow").as_deref(), Some("true"));
+        for (row, color) in [(1, "#00FF00"), (2, "#FF0000")] {
+            let cell = format!("{table}/tr[{row}]/tc[2]");
+            assert_eq!(prop(&changed, &cell, "fill").as_deref(), Some(color));
+        }
+        assert!(file.get(table).is_err());
+    }
+}
+
+#[test]
+fn cell_spans_cover_a_rectangle_without_dropping_cell_text() {
+    use litchi_ops::Key;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let path = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let span = || props! {Key::wire("colspan") => 2, Key::wire("rowspan") => 2};
+        let merged = reopen(&file.set(path, span()).unwrap(), eager);
+        for key in ["colspan", "rowspan"] {
+            assert_eq!(prop(&merged, path, key).as_deref(), Some("2"));
+        }
+        let corner = "/slide[1]/table[1]/tr[2]/tc[2]";
+        for key in ["hmerge", "vmerge"] {
+            assert_eq!(prop(&merged, corner, key).as_deref(), Some("true"));
+        }
+        assert_eq!(text(&merged, corner), "b2");
+        assert!(
+            merged
+                .set(corner, props! {Key::wire("text") => "hidden"})
+                .is_err()
+        );
+        let original = merged.to_bytes().unwrap();
+        assert_eq!(
+            merged.set(path, span()).unwrap().to_bytes().unwrap(),
+            original
+        );
+        let again = file
+            .set(
+                path,
+                props! {Key::wire("merge.right") => 1, Key::wire("merge.down") => 2},
+            )
+            .unwrap();
+        assert_eq!(prop(&again, path, "colspan").as_deref(), Some("2"));
+        assert!(file.set(path, props! {Key::wire("colspan") => 3}).is_err());
+    }
+}
