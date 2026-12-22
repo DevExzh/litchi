@@ -400,7 +400,7 @@ fn refusals_are_typed() {
         .unwrap_err(),
         file.add(
             "/body/p[1]",
-            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "x"),
+            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), ""),
         )
         .unwrap_err(),
     ];
@@ -416,7 +416,7 @@ fn refusals_are_typed() {
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
-            Code::UnsupportedElement,
+            Code::InvalidValue,
         ]
     );
     assert_eq!(
@@ -1206,6 +1206,104 @@ fn effects_on_ansi_unicode_and_complex_pieces_leave_text_intact() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(source.to_bytes().unwrap(), legacy);
+}
+
+#[test]
+fn add_formatted_run_preserves_neighbours_and_undo() {
+    use litchi_ops::Key;
+    let base = open_bytes(rich_doc()).unwrap();
+    let run = NewNode::wire("run")
+        .at(Placement::after("/body/p[2]/r[2]").unwrap())
+        .prop(Key::wire("text"), "🌲new")
+        .prop(Key::wire("font"), "Arial")
+        .prop(Key::wire("size"), "18pt")
+        .prop(Key::wire("bold"), false)
+        .prop(Key::wire("italic"), true)
+        .prop(Key::wire("underline"), "double")
+        .prop(Key::wire("strike"), true)
+        .prop(Key::wire("highlight"), "yellow")
+        .prop(Key::wire("charSpacing"), "-0.5pt")
+        .prop(Key::wire("color"), "123456")
+        .prop(Key::wire("vertAlign"), "super");
+    let path = "/body/p[2]/r[3]";
+    let edit = base
+        .edit(|tx| {
+            assert_eq!(tx.add("/body/p[2]", run)?.to_string(), path);
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let saved = reopen(edit.file());
+    assert_eq!(text(&saved, "/body/p[2]"), "plain bold🌲new tail");
+    assert_eq!(text(&saved, path), "🌲new");
+    for (key, value) in [
+        ("font", "Arial"),
+        ("size", "18pt"),
+        ("bold", "false"),
+        ("italic", "true"),
+        ("underline", "double"),
+        ("strike", "true"),
+        ("highlight", "yellow"),
+        ("charSpacing", "-0.5pt"),
+        ("color", "#123456"),
+        ("superscript", "true"),
+    ] {
+        assert_eq!(prop(&saved, path, key).as_deref(), Some(value), "{key}");
+    }
+    assert_eq!(
+        prop(&saved, "/body/p[2]/r[2]", "bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(text(&saved, "/body/p[2]/r[4]"), " tail");
+    assert_eq!(
+        prop(&saved, "/body/p[2]/r[4]", "italic").as_deref(),
+        Some("true")
+    );
+    assert_eq!(text(&saved, "/body/tbl[1]/tr[1]/tc[1]/p[1]"), "a1");
+    let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), base.to_bytes().unwrap());
+}
+
+#[test]
+fn add_run_reports_the_saved_range_and_rejects_invalid_placements() {
+    use litchi_ops::{EditOptions, Key, path::Position, transaction::SemanticLimits};
+    let base = open_bytes(rich_doc()).unwrap();
+    let run = || NewNode::wire("r").prop(Key::wire("text"), "!");
+    for (placement, expected) in [
+        (Placement::Start, "!first"),
+        (Placement::Position(Position::new(1)), "first!"),
+        (Placement::End, "first!"),
+    ] {
+        let added = base.add("/body/p[1]", run().at(placement)).unwrap();
+        assert_eq!(added.path.to_string(), "/body/p[1]/r[1]");
+        assert_eq!(text(&reopen(&added), "/body/p[1]/r[1]"), expected);
+    }
+    let blank = base.add("/body/p[5]", run()).unwrap();
+    assert_eq!(text(&reopen(&blank), "/body/p[5]/r[1]"), "!");
+    for bad in [
+        run().at(Placement::before("/body/p[2]/r[1]").unwrap()),
+        run().at(Placement::Position(Position::new(2))),
+        run().prop(Key::wire("style"), "Normal"),
+        run().prop(Key::wire("rStyle"), "Normal"),
+        run()
+            .prop(Key::wire("caps"), true)
+            .prop(Key::wire("smallcaps"), true),
+        NewNode::wire("r").prop(Key::wire("text"), "a\rb"),
+    ] {
+        assert!(base.add("/body/p[1]", bad).is_err());
+    }
+    for limits in [
+        SemanticLimits::builder().max_operations(1).unwrap(),
+        SemanticLimits::builder().max_staged_bytes(2).unwrap(),
+    ] {
+        let options = EditOptions::new().semantic_limits(limits.build().unwrap());
+        let error = base
+            .edit_with_options(options, |tx| {
+                tx.add("/body/p[1]", run().prop(Key::wire("font"), "Arial"))
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+    }
+    assert_eq!(text(&base, "/body/p[1]"), "first");
 }
 
 #[test]
