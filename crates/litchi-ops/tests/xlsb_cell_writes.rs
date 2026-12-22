@@ -184,6 +184,120 @@ fn sheet_property(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 #[test]
+fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
+    use litchi_ops::{Key, NewNode};
+    let bytes = fixture();
+    let value = || NewNode::wire("cell").prop(Key::wire("value"), "added");
+    for eager in [false, true] {
+        let original = open_owner(&bytes, eager);
+        let first = original.add("/Data", value()).unwrap();
+        assert_eq!(first.path.to_string(), "/sheet[1]/D1");
+        let second = first.file.add("/Data/row[2]", value()).unwrap();
+        assert_eq!(second.path.to_string(), "/sheet[1]/C2");
+        let formula = second
+            .file
+            .add(
+                "/Archive/C3",
+                NewNode::wire("cell").prop(Key::wire("formula"), "B1+1"),
+            )
+            .unwrap();
+        assert_eq!(formula.path.to_string(), "/sheet[2]/C3");
+        let styled = formula
+            .file
+            .add(
+                "/Archive",
+                value()
+                    .prop(Key::wire("address"), " b4 ")
+                    .prop(Key::wire("link"), "https://example.org/")
+                    .prop(Key::wire("tooltip"), "Open")
+                    .prop(Key::wire("font.bold"), true),
+            )
+            .unwrap();
+        assert_eq!(styled.path.to_string(), "/sheet[2]/B4");
+        let reopened = open_owner(&styled.file.to_bytes().unwrap(), eager);
+        assert_eq!(cell_text(&reopened, "/Data/D1").as_deref(), Some("added"));
+        assert_eq!(cell_text(&reopened, "/Data/C2").as_deref(), Some("added"));
+        assert_eq!(
+            cell_property(&reopened, "/Archive/C3", "formula").as_deref(),
+            Some("B1+1")
+        );
+        assert_eq!(
+            cell_property(&reopened, "/Archive/B4", "font.bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            cell_property(&reopened, "/Archive/B4", "tooltip").as_deref(),
+            Some("Open")
+        );
+        for (parent, node, code) in [
+            (
+                "/Data",
+                value().prop(Key::wire("ref"), "A1"),
+                Code::InvalidArgument,
+            ),
+            ("/Archive/C3", value(), Code::InvalidArgument),
+            (
+                "/Data/D4",
+                value().prop(Key::wire("ref"), "E4"),
+                Code::InvalidArgument,
+            ),
+            (
+                "/Data/row[3]",
+                value().prop(Key::wire("ref"), "E4"),
+                Code::InvalidArgument,
+            ),
+            (
+                "/Data",
+                value().prop(Key::wire("ref"), "XFE1"),
+                Code::InvalidValue,
+            ),
+            (
+                "/Data",
+                NewNode::wire("cell").prop(Key::wire("ref"), "A5"),
+                Code::MissingProperty,
+            ),
+        ] {
+            assert_eq!(
+                reopened.add(parent, node).unwrap_err().code(),
+                code,
+                "{parent}"
+            );
+        }
+        assert_eq!(original.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn cell_add_uses_the_complete_tab_catalog_and_existing_styles() {
+    use litchi_ops::{Key, NewNode};
+    let original = open_owner(&chart_first_fixture(), false);
+    let at = "/sheet[2]/B1";
+    let blank = original
+        .add(at, NewNode::wire("cell").prop(Key::wire("font.bold"), true))
+        .unwrap();
+    let next = blank
+        .file
+        .add("/Data", NewNode::wire("cell").prop(Key::wire("value"), 2))
+        .unwrap();
+    assert_eq!(next.path.to_string(), "/sheet[2]/C1");
+    let added = next
+        .file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B1")
+                .prop(Key::wire("value"), "filled"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), at);
+    assert_eq!(
+        cell_property(&added.file, at, "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(cell_text(&added.file, at).as_deref(), Some("filled"));
+}
+
+#[test]
 fn direct_targets_honor_named_case_quoted_and_alias_paths() {
     let bytes = named_fixture();
 
@@ -356,7 +470,7 @@ fn xlsb_cell_capabilities_advertise_scalar_and_clear_writes() {
         .property(litchi_ops::Key::wire("value"))
         .expect("value capability");
     assert!(!value.get());
-    assert!(value.set());
+    assert!(value.set() && value.add());
     let clear = cell
         .property(litchi_ops::Key::wire("clear"))
         .expect("clear capability");

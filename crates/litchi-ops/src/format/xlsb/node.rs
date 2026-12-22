@@ -881,7 +881,7 @@ pub(super) enum CellState<'a> {
 }
 
 impl CellItem {
-    fn grid(&self) -> Result<&Grid> {
+    pub(super) fn grid(&self) -> Result<&Grid> {
         match &self.source {
             CellSource::Grid(grid) => Ok(grid),
             CellSource::Deferred(deferred) => {

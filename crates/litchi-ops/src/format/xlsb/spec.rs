@@ -137,7 +137,7 @@ const fn set(
 ) -> Entry<CellSetter> {
     Entry {
         spec: PropSpec::new(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint: Constraint::None,
         clear,
     }
@@ -151,7 +151,7 @@ const fn constrained(
 ) -> Entry<CellSetter> {
     Entry {
         spec: PropSpec::new(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint,
         clear: false,
     }
@@ -165,7 +165,7 @@ const fn write_only_entry(
 ) -> Entry<CellSetter> {
     Entry {
         spec: write_only(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint: Constraint::None,
         clear,
     }
@@ -446,14 +446,15 @@ const WRITE_ONLY_COUNT: usize = write_only_count();
 /// Capability projection for cell writes.  The read projection remains the
 /// local `CELL_PROPS` slice with matching registry properties upgraded to
 /// writable; the write-only entries are appended so the capability report
-/// exposes their registry types and set flags.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COUNT] {
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + WRITE_ONLY_COUNT];
+/// exposes their registry types and set flags. Only add accepts `ref`.
+const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COUNT + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + WRITE_ONLY_COUNT + 1];
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
         if same_name(prop.name, "link") || same_name(prop.name, "tooltip") {
             prop.access.set = true;
+            prop.access.add = true;
             prop.admission.clear = true;
         }
         let mut write_index = 0;
@@ -487,6 +488,9 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
         }
         write_index += 1;
     }
+    let mut reference = write_only("ref", ValueType::Text);
+    reference.access.add = true;
+    props[next] = reference;
     props
 }
 
@@ -506,6 +510,7 @@ const fn range_props() -> [PropSpec; CELL_WRITE_PROPS.len() + 1] {
         // A range reads no per-cell property; its setters are write-only.
         let mut prop = CELL_WRITE_PROPS[index];
         prop.access.get = false;
+        prop.access.add = false;
         props[index] = prop;
         index += 1;
     }

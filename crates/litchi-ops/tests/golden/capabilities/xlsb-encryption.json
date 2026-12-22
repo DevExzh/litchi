@@ -493,7 +493,7 @@
         "range"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -529,7 +529,7 @@
         },
         "formula": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -565,19 +565,19 @@
         },
         "font.bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -587,31 +587,31 @@
             "single",
             "none"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "fill": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -632,13 +632,13 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.left.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -659,13 +659,13 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.right.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -686,13 +686,13 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.top.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -713,19 +713,19 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.bottom.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.wrapText": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -741,7 +741,7 @@
             "centerContinuous",
             "distributed"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -754,25 +754,25 @@
             "justify",
             "distributed"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.textRotation": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.indent": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.shrinkToFit": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -783,13 +783,13 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "numberformat": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -968,13 +968,13 @@
         },
         "link": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -986,13 +986,13 @@
         },
         "value": {
           "type": "scalar",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -1014,14 +1014,20 @@
             "slantDashDot",
             "none"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.all.color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "ref": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -3806,7 +3812,7 @@
       "context": "non-sheet-elements",
       "code": "unsupported_element",
       "followUp": "XLSB structural add handlers for non-sheet elements",
-      "reason": "XLSB structural addition creates complete workbook tabs; cells, ranges, rows, columns, tables and other nodes require their own native lifecycle owners"
+      "reason": "XLSB adds sheets and defined names at the workbook root. Cells belong under a worksheet, row or cell"
     },
     {
       "subject": "operation",
