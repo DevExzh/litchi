@@ -819,7 +819,7 @@ fn make_plan(
         Target::Run { paragraph, run } => {
             let meta = source.get()?.run(paragraph, run)?;
             let text = run_text(props)?;
-            let format = run_format_patch(file, props)?;
+            let format = run_format_patch(file, props, super::Resources::of(file, meta.format))?;
             let current_text = source_text(file, &meta.text);
             let text_changed = text.is_some_and(|value| value != current_text);
             let format_changed = format.changes(meta.format);

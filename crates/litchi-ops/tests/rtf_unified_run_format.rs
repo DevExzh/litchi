@@ -687,10 +687,68 @@ fn inserted_and_replaced_text_can_select_existing_resources() {
     let replaced = source.set(path, props! {Key::wire("text")=>"new", Key::wire("font")=>"Georgia", Key::wire("color")=>"#FFFF00"}).unwrap();
     assert_eq!(property(&replaced, path, "color"), "#FFFF00");
     assert_eq!(property(&replaced, path, "font"), "Georgia");
-    let duplicate = open_bytes(br"{\rtf1{\fonttbl{\f1 Arial;}{\f3 Arial;}}\f1 X}").unwrap();
+}
+
+#[test]
+fn equal_resource_values_keep_even_ambiguous_table_slots() {
+    use litchi_ops::Key;
+    let bytes=br"{\rtf1{\fonttbl{\f1 Arial;}{\f3 Arial;}{\f7 Other;}}{\colortbl;\red255;\red255;}\f3\cf2\highlight2 X\f7 Y}";
+    let file = open_bytes(bytes).unwrap();
+    let props = props! {Key::wire("font")=>"Arial",Key::wire("color")=>"#FF0000",Key::wire("highlight")=>"#FF0000"};
+    let path = "/body/p[1]/r[1]";
+    assert_eq!(
+        file.set(path, props.clone()).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(
+        file.set(query("r[text=X]"), props.clone())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        file.edit(|e| e.set(path, props))
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
     assert!(
-        duplicate
-            .set("/body/p[1]/r[1]", props! {Key::wire("font")=>"Arial"})
+        file.set("/body/p[1]/r[2]", props! {Key::wire("font")=>"Arial"})
             .is_err()
+    );
+    let auto = br"{\rtf1 Plain}";
+    assert_eq!(
+        open_bytes(auto)
+            .unwrap()
+            .set(path, props! {Key::wire("color")=>"auto"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        auto
+    );
+}
+
+#[test]
+fn equal_values_preserve_each_slot_across_a_selection_and_in_styles() {
+    use litchi_ops::Key;
+    let bytes=br"{\rtf1{\fonttbl{\f1 Arial;}{\f3 Arial;}}{\colortbl;\red255;\red255;}{\stylesheet{\s0\f3\cf2 Normal;}}\f3\cf2 X\f1\cf1 Y}";
+    let file = open_bytes(bytes).unwrap();
+    let props = props! {Key::wire("font")=>"Arial",Key::wire("color")=>"#FF0000"};
+    assert_eq!(
+        file.set(query("r"), props.clone())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        file.set("/styles/Normal", props)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
     );
 }

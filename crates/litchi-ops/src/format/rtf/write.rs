@@ -362,7 +362,7 @@ fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, 
         .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })?;
-    Ok((text, run_format_patch(file, props)?))
+    Ok((text, run_format_patch(file, props, Resources::default())?))
 }
 
 fn run_add_position(
@@ -498,6 +498,34 @@ pub(crate) fn set_with_limits<'p, 'v>(
             size_of::<RunFormatPatch>(),
             limits.max_staged_bytes(),
         )?;
+        let mut matches = file
+            .0
+            .package
+            .styles()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.name.eq_ignore_ascii_case(&style.name));
+        let Some((index, _)) = matches.next().filter(|_| matches.next().is_none()) else {
+            return Err(
+                Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
+                    .with_format(FileFormat::Rtf),
+            );
+        };
+        // An inherited match still needs an explicit local declaration.
+        let package = &file.0.package;
+        let local = |property| {
+            package
+                .style_property_source(Position::new(index), property)
+                .filter(|s| std::ptr::eq(*s, style))
+                .map(|s| package.body().style_format(s))
+        };
+        let current = Resources {
+            font: local(litchi_rtf::style::Property::Font)
+                .and_then(|f| f.font())
+                .map(|f| f.name()),
+            color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
+            highlight: None,
+        };
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -512,21 +540,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, name, value)?;
+            patch = run_property(file, patch, current, name, value)?;
         }
-        let mut matches = file
-            .0
-            .package
-            .styles()
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.name.eq_ignore_ascii_case(&style.name));
-        let Some((index, _)) = matches.next().filter(|_| matches.next().is_none()) else {
-            return Err(
-                Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
-                    .with_format(FileFormat::Rtf),
-            );
-        };
         let native = file
             .0
             .package
@@ -540,6 +555,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
             })?;
         return publish_format(file, native, limits);
     }
+    let compare_resources = props.iter().any(|(key, _)| {
+        ["font", "color", "highlight"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    });
+    let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;
     let resolved = resolve_mutation_targets(
         file,
@@ -547,8 +568,13 @@ pub(crate) fn set_with_limits<'p, 'v>(
         limits.max_expanded_targets(),
         Code::UnsupportedType,
         |node| {
-            before_text_bytes = before_text_bytes
-                .saturating_add(node.native_run().map_or(0, |run| run.text().len()));
+            if let Some(run) = node.native_run() {
+                before_text_bytes = before_text_bytes.saturating_add(run.text().len());
+                if compare_resources {
+                    let next = Resources::of(file, RunFormatPatch::from_run(run));
+                    current = Some(current.map_or(next, |previous| previous.common(next)));
+                }
+            }
         },
     )?;
     let positions = match resolved {
@@ -556,7 +582,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
             return publish_run_updates(
                 file,
                 targets.as_slice(),
-                run_format_patch(file, &props)?,
+                run_format_patch(file, &props, current.unwrap_or_default())?,
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
@@ -1072,7 +1098,38 @@ fn run_text<'a>(props: &'a Props<'_>) -> Result<Option<&'a str>> {
     Ok(text)
 }
 
-fn run_format_patch(file: &Rtf, props: &Props<'_>) -> Result<RunFormatPatch> {
+// A selection can already use a value through several different table slots.
+#[derive(Clone, Copy, Default)]
+struct Resources<'a> {
+    font: Option<&'a str>,
+    color: Option<litchi_rtf::color::Value>,
+    highlight: Option<litchi_rtf::color::Value>,
+}
+
+impl<'a> Resources<'a> {
+    fn of(file: &'a Rtf, current: RunFormatPatch) -> Self {
+        let source = &file.0.package;
+        Self {
+            font: current.font_name(source),
+            color: current.foreground(source),
+            highlight: current.highlight(source),
+        }
+    }
+
+    fn common(self, other: Self) -> Self {
+        Self {
+            font: self.font.filter(|_| self.font == other.font),
+            color: self.color.filter(|_| self.color == other.color),
+            highlight: self.highlight.filter(|_| self.highlight == other.highlight),
+        }
+    }
+}
+
+fn run_format_patch(
+    file: &Rtf,
+    props: &Props<'_>,
+    current: Resources<'_>,
+) -> Result<RunFormatPatch> {
     if props.is_empty() {
         return Ok(RunFormatPatch::new());
     }
@@ -1082,7 +1139,7 @@ fn run_format_patch(file: &Rtf, props: &Props<'_>) -> Result<RunFormatPatch> {
         if name.eq_ignore_ascii_case("text") {
             continue;
         }
-        patch = run_property(file, patch, name, value)?;
+        patch = run_property(file, patch, current, name, value)?;
     }
     Ok(patch)
 }
@@ -1090,6 +1147,7 @@ fn run_format_patch(file: &Rtf, props: &Props<'_>) -> Result<RunFormatPatch> {
 fn run_property(
     file: &Rtf,
     patch: RunFormatPatch,
+    current: Resources<'_>,
     name: &str,
     value: &PropValue<'_>,
 ) -> Result<RunFormatPatch> {
@@ -1115,6 +1173,10 @@ fn run_property(
                     .with_property_wire(spec.name)
                     .with_format(FileFormat::Rtf)
             })?;
+            // The existing slot disambiguates equal names without retargeting the run.
+            if current.font == Some(name) && patch.font_name(source).is_none() {
+                return Ok(patch);
+            }
             patch.with_font(source, name).ok_or_else(|| {
                 Error::new(
                     Code::UnsupportedCapability,
@@ -1144,8 +1206,14 @@ fn run_property(
                     },
                 };
                 if spec.name == "color" {
+                    if current.color == Some(paint) && patch.foreground(source).is_none() {
+                        return Ok(patch);
+                    }
                     patch.with_foreground(source, paint)
                 } else {
+                    if current.highlight == Some(paint) && patch.highlight(source).is_none() {
+                        return Ok(patch);
+                    }
                     patch.with_highlight(source, paint)
                 }
                 .ok_or_else(|| {
@@ -1742,7 +1810,7 @@ fn paragraph_fields<'a>(
         if let Some((file, run)) = initial.as_mut()
             && spec.is_some_and(|p| p.access.add)
         {
-            **run = run_property(file, **run, key.as_str(), value)?;
+            **run = run_property(file, **run, Resources::default(), key.as_str(), value)?;
             continue;
         }
         return Err(Error::new(

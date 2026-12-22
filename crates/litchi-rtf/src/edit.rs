@@ -337,6 +337,31 @@ pub struct RunFormatPatch {
 const _: () = assert!(size_of::<RunFormatPatch>() <= 16);
 
 impl RunFormatPatch {
+    /// Resolve this patch's primary font name against its source package.
+    #[must_use]
+    pub fn font_name(self, source: &Package) -> Option<&str> {
+        Some(source.fonts().resolve(self.font?.get() - 1)?.name())
+    }
+
+    /// Resolve this patch's foreground, including implicit automatic color
+    /// when the source has no palette.
+    #[must_use]
+    pub fn foreground(self, source: &Package) -> Option<crate::color::Value> {
+        let index = self.color?.get() - 1;
+        let palette = source.colors();
+        if index == 0 && palette.is_empty() {
+            Some(crate::color::Value::Automatic)
+        } else {
+            palette.resolve(index)
+        }
+    }
+
+    /// Resolve this patch's explicit highlight against its source package.
+    #[must_use]
+    pub fn highlight(self, source: &Package) -> Option<crate::color::Value> {
+        source.colors().resolve(self.highlight?.get() - 1)
+    }
+
     /// Select an existing, unambiguous primary font name in the package being edited.
     /// Returns `None` for a missing or ambiguous name or a slot above 65534.
     #[must_use]
