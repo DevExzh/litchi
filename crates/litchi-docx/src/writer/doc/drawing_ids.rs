@@ -1,3 +1,5 @@
+//! Resolve drawing ID collisions among authored and preserved body elements.
+
 use super::BodyElement;
 use crate::error::{Error, Result};
 

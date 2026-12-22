@@ -137,7 +137,8 @@ impl SmartArt {
         self
     }
 
-    /// Set the drawing element ID (`wp:docPr@id`).
+    /// Request a drawing element ID (`wp:docPr@id`). The document writer
+    /// may replace it if another drawing in the body uses the same ID.
     pub fn set_id(&mut self, id: u32) -> &mut Self {
         self.doc_pr_id = id;
         self

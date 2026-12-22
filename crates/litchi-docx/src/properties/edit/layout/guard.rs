@@ -23,8 +23,9 @@ const ADDRESS: Unsupported =
 const SCOPE: Unsupported =
     Unsupported("the namespace bindings at the target could not be established");
 const MARKUP: Unsupported = Unsupported("the document markup could not be scanned safely");
-const FIELD: Unsupported =
-    Unsupported("a preceding field marker prevents establishing table ownership");
+const FIELD: Unsupported = Unsupported(
+    "a preceding field is still open, has unbalanced markers, or contains a marker in a tracked change or compatibility branch",
+);
 const SCALAR_CONTENT: Unsupported = Unsupported("a layout property contains text or nested markup");
 
 pub(super) struct Target {
