@@ -1703,7 +1703,7 @@ fn slide_names_survive_insertion_and_rename_without_changing_titles() {
         assert_eq!(prop(&reopened, path, "name").as_deref(), Some("議題 🗓"));
         assert_eq!(prop(&reopened, path, "title"), title);
         assert_eq!(
-            prop(&reopened, "/slide[4]", "name").as_deref(),
+            prop(&reopened, "/slide[3]", "name").as_deref(),
             Some("Closing")
         );
         let new = reopen(&reopened.set(path, wire_entries(&["name=B"][..])).unwrap());

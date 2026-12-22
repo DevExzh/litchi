@@ -166,6 +166,10 @@ impl ElementKind for Kind {
         self.name()
     }
 
+    fn public_identity(self, key: &str) -> bool {
+        matches!(self, Self::Connector | Self::Picture) && key.eq_ignore_ascii_case("id")
+    }
+
     fn ordinal(self) -> u8 {
         self as u8
     }
