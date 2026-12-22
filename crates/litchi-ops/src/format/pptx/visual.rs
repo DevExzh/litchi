@@ -27,6 +27,45 @@ use litchi_pptx::shape::appearance::{Appearance, Attribute};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
+// Both direct property lookup and complete format iteration read these
+// keys from the same local DrawingML properties.
+macro_rules! drawing_keys {
+    () => {
+        (ShapeKey::LineDash
+            | ShapeKey::LineCap
+            | ShapeKey::LineJoin
+            | ShapeKey::MiterLimit
+            | ShapeKey::Compound
+            | ShapeKey::LineAlign
+            | ShapeKey::HeadEnd
+            | ShapeKey::TailEnd
+            | ShapeKey::Opacity
+            | ShapeKey::LineOpacity
+            | ShapeKey::Gradient
+            | ShapeKey::LineGradient
+            | ShapeKey::Pattern
+            | ShapeKey::Shadow
+            | ShapeKey::InnerShadow
+            | ShapeKey::Glow
+            | ShapeKey::SoftEdge
+            | ShapeKey::Reflection
+            | ShapeKey::Fill
+            | ShapeKey::Line
+            | ShapeKey::LineWidth
+            | ShapeKey::Geometry
+            | ShapeKey::Adjustments
+            | ShapeKey::BodyAnchor
+            | ShapeKey::BodyDirection
+            | ShapeKey::Wrap
+            | ShapeKey::Columns
+            | ShapeKey::Insets
+            | ShapeKey::AutoFit
+            | ShapeKey::FontScale
+            | ShapeKey::LineReduction)
+    };
+}
+pub(super) use drawing_keys;
+
 #[derive(Default)]
 pub(super) struct Visual {
     pub(super) fill: Option<String>,

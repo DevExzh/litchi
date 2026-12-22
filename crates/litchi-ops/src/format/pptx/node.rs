@@ -1343,39 +1343,9 @@ impl<'f> Node<'f> {
                         .map(|item| &*item.link),
                     key == ShapeKey::Tooltip,
                 ),
-                Some(
-                    key @ (ShapeKey::LineDash
-                    | ShapeKey::LineCap
-                    | ShapeKey::LineJoin
-                    | ShapeKey::MiterLimit
-                    | ShapeKey::Compound
-                    | ShapeKey::LineAlign
-                    | ShapeKey::HeadEnd
-                    | ShapeKey::TailEnd
-                    | ShapeKey::Opacity
-                    | ShapeKey::LineOpacity
-                    | ShapeKey::Gradient
-                    | ShapeKey::LineGradient
-                    | ShapeKey::Pattern
-                    | ShapeKey::Shadow
-                    | ShapeKey::InnerShadow
-                    | ShapeKey::Glow
-                    | ShapeKey::SoftEdge
-                    | ShapeKey::Reflection
-                    | ShapeKey::Fill
-                    | ShapeKey::Line
-                    | ShapeKey::LineWidth
-                    | ShapeKey::Geometry
-                    | ShapeKey::Adjustments
-                    | ShapeKey::BodyAnchor
-                    | ShapeKey::BodyDirection
-                    | ShapeKey::Wrap
-                    | ShapeKey::Columns
-                    | ShapeKey::Insets
-                    | ShapeKey::AutoFit
-                    | ShapeKey::FontScale
-                    | ShapeKey::LineReduction),
-                ) => visual::Visual::of_shape(tree.handle.view())?.shape_value(key),
+                Some(key @ visual::drawing_keys!()) => {
+                    visual::Visual::of_shape(tree.handle.view())?.shape_value(key)
+                },
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
@@ -1924,37 +1894,7 @@ impl Needs {
 
     fn shape(tree: &TreeItem, key: ShapeKey) -> Self {
         match key {
-            ShapeKey::LineDash
-            | ShapeKey::LineCap
-            | ShapeKey::LineJoin
-            | ShapeKey::MiterLimit
-            | ShapeKey::Compound
-            | ShapeKey::LineAlign
-            | ShapeKey::HeadEnd
-            | ShapeKey::TailEnd
-            | ShapeKey::Opacity
-            | ShapeKey::LineOpacity
-            | ShapeKey::Gradient
-            | ShapeKey::LineGradient
-            | ShapeKey::Pattern
-            | ShapeKey::Shadow
-            | ShapeKey::InnerShadow
-            | ShapeKey::Glow
-            | ShapeKey::SoftEdge
-            | ShapeKey::Reflection
-            | ShapeKey::Fill
-            | ShapeKey::Line
-            | ShapeKey::LineWidth
-            | ShapeKey::Geometry
-            | ShapeKey::Adjustments
-            | ShapeKey::BodyAnchor
-            | ShapeKey::BodyDirection
-            | ShapeKey::Wrap
-            | ShapeKey::Columns
-            | ShapeKey::Insets
-            | ShapeKey::AutoFit
-            | ShapeKey::FontScale
-            | ShapeKey::LineReduction => Self::NONE,
+            visual::drawing_keys!() => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
             | ShapeKey::PhIndex
@@ -2158,37 +2098,7 @@ impl<'a> TreeProps<'a> {
     fn shape(&self, key: ShapeKey) -> Option<Value<'a>> {
         let tree = self.tree;
         match key {
-            ShapeKey::LineDash
-            | ShapeKey::LineCap
-            | ShapeKey::LineJoin
-            | ShapeKey::MiterLimit
-            | ShapeKey::Compound
-            | ShapeKey::LineAlign
-            | ShapeKey::HeadEnd
-            | ShapeKey::TailEnd
-            | ShapeKey::Opacity
-            | ShapeKey::LineOpacity
-            | ShapeKey::Gradient
-            | ShapeKey::LineGradient
-            | ShapeKey::Pattern
-            | ShapeKey::Shadow
-            | ShapeKey::InnerShadow
-            | ShapeKey::Glow
-            | ShapeKey::SoftEdge
-            | ShapeKey::Reflection
-            | ShapeKey::Fill
-            | ShapeKey::Line
-            | ShapeKey::LineWidth
-            | ShapeKey::Geometry
-            | ShapeKey::Adjustments
-            | ShapeKey::BodyAnchor
-            | ShapeKey::BodyDirection
-            | ShapeKey::Wrap
-            | ShapeKey::Columns
-            | ShapeKey::Insets
-            | ShapeKey::AutoFit
-            | ShapeKey::FontScale
-            | ShapeKey::LineReduction => self.visual.shape_value(key),
+            visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
             ShapeKey::PhIndex | ShapeKey::Id => None,
