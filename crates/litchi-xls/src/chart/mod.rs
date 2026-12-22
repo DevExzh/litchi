@@ -31,7 +31,7 @@ pub use model::{
     ChartDetails, DataKind, DataLink, Format, Formula, Group, GroupKind, Kind, Label, Legend,
     Limits, LineFormat, Location, Raw, Role, Scale, Selector, Series, Source, Tick, Value,
 };
-pub use package::ValueAxisChange;
 pub use package::build_workbook;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};
-pub(crate) use package::{scale_replacement, title_replacement};
+pub use package::{Property, ValueAxisChange};
+pub(crate) use package::{replacement, scale_replacement};

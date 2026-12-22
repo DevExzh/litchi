@@ -62,7 +62,14 @@ pub(super) fn render(package: &Package, catalog: &Catalog, book: &mut Book<'_>) 
         for drawing in drawings.iter() {
             match drawing.kind() {
                 Kind::Chart => book.placeholder("Chart")?,
-                Kind::Image => book.placeholder("Image")?,
+                Kind::Image => {
+                    let bytes = book.images.and_then(|_| {
+                        package
+                            .sheet_drawable_media(sheet_index, drawing.selector())
+                            .ok()
+                    });
+                    book.picture("", bytes.unwrap_or_default(), "")?;
+                },
                 Kind::Movie => book.placeholder("Movie")?,
                 Kind::Audio => book.placeholder("Audio")?,
                 Kind::TextBox | Kind::Shape => {
