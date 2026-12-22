@@ -628,18 +628,21 @@ pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'s
 }
 
 impl super::Node<'_> {
+    /// Send each item with a flag for layout outside populated rows. These
+    /// items can be omitted when the complete batch would exceed its budget.
+    /// Report omitted empty heights and column layout separately.
     pub(crate) fn dump_layout(
         &self,
         index: usize,
-        set: &mut dyn FnMut(&str, crate::Props<'static>),
-    ) -> Result<()> {
+        set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
+    ) -> Result<(bool, bool)> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok(());
+            return Ok((false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok(());
+            return Ok((false, false));
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -656,15 +659,34 @@ impl super::Node<'_> {
         };
         self.file().finish(|| {
             let worksheet = sheet.handle.eager_worksheet()?;
+            let default_height = worksheet.layout().default_row_height_twips();
+            // If the heights alone cannot fit, avoid rendering thousands
+            // of paths and lengths only to discard them at the end.
+            let limit = SemanticLimits::default().max_operations();
+            let skip_heights = worksheet.row_layouts().len() >= limit
+                && worksheet
+                    .row_layouts()
+                    .filter(|row| {
+                        row.first_cell_column() == row.last_cell_column_exclusive()
+                            && row.height_twips() != default_height
+                            && (1..=8180).contains(&row.height_twips())
+                            && row.outline_level() == 0
+                            && !row.is_collapsed()
+                            && !row.is_hidden()
+                    })
+                    .take(limit)
+                    .count()
+                    == limit;
             for row in worksheet.row_layouts() {
                 let mut props = flags(row.is_hidden(), row.outline_level(), row.is_collapsed());
                 let height = row.height_twips();
                 // Populated rows carry their heights in the dump. An empty
                 // summary row needs only its outline unless it was resized.
                 let populated = row.first_cell_column() < row.last_cell_column_exclusive();
-                if (populated || row.has_custom_height() || height != 255)
-                    && (1..=8180).contains(&height)
-                {
+                if !populated && skip_heights && props.is_empty() {
+                    continue;
+                }
+                if (populated || height != default_height) && (1..=8180).contains(&height) {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
                 }
@@ -672,8 +694,38 @@ impl super::Node<'_> {
                     set(
                         &format!("/sheet[{index}]/row[{}]", u32::from(row.row()) + 1),
                         props,
+                        !populated,
                     );
                 }
+            }
+            // Inspect the existing ColInfo spans once. Most sheets have
+            // no outlines or column formats and need no per-column lookup.
+            let default_width = worksheet
+                .layout()
+                .default_column_width_chars()
+                .saturating_mul(256);
+            let mut omitted = false;
+            let mut has_column_edits = false;
+            for span in worksheet.column_layouts() {
+                if span.first_column() > u16::from(u8::MAX) {
+                    continue;
+                }
+                if span.outline_level() > 0
+                    || span.is_collapsed()
+                    || worksheet
+                        .formatting()
+                        .extended_format(span.format_index())
+                        .is_some_and(|xf| xf.number_format_id() != 0)
+                {
+                    has_column_edits = true;
+                } else {
+                    omitted |= span.is_hidden()
+                        || span.is_user_set()
+                        || span.width_256ths() != default_width;
+                }
+            }
+            if !has_column_edits {
+                return Ok((skip_heights, omitted));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
@@ -693,13 +745,15 @@ impl super::Node<'_> {
                 if let Some(code) = format {
                     props.push(Key::wire("numberformat"), code);
                 }
-                if layout.is_user_set() && layout.width_256ths() <= 255 * 256 {
+                if (layout.is_user_set() || layout.width_256ths() != default_width)
+                    && layout.width_256ths() <= 255 * 256
+                {
                     props.push(Key::wire("width"), f64::from(layout.width_256ths()) / 256.0);
                 }
                 let step = crate::node::PathStep::column("col", u32::from(column));
-                set(&format!("/sheet[{index}]/{step}"), props);
+                set(&format!("/sheet[{index}]/{step}"), props, true);
             }
-            Ok(())
+            Ok((skip_heights, omitted))
         })
     }
 }

@@ -100,6 +100,11 @@ as `outlineLevel`. Set `collapsed` on the summary row or column and
 `hidden` on the detail rows or columns separately. Use `null` to clear
 either the level or the collapsed marker.
 
+An XLS dump keeps row and column outline markers ahead of cell values.
+If the batch would exceed the replay item limit, the dump warns when it
+omits heights on empty rows. It also warns about omitted column widths
+and hidden columns.
+
 Set `autofit` to `true` on a column to estimate its width from the longest
 line of a stored value or cached formula result. The estimate counts wide
 characters twice and adds two characters of padding, up to 255. Set

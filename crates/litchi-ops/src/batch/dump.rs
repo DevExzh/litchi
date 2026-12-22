@@ -1489,6 +1489,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut blank_sheet = None;
     #[cfg(feature = "xls")]
     let mut sheet_settings = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut layout = sheet::XlsLayout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1513,6 +1515,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
+        }
+        #[cfg(feature = "xls")]
+        if let Some(node) = child.as_xls() {
+            layout.emit(out, node, sheets)?;
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xls")]
@@ -1604,6 +1610,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         for (path, settings) in sheet_settings {
             out.set(&path, settings);
         }
+        layout.finish(out);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
