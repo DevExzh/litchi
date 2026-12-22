@@ -5,8 +5,8 @@ use super::super::{
 };
 use super::{
     Code, Coerced, Commit, Kind, LimitKind, Node, Odt, Path, Props, Result, SemanticLimits, Step,
-    add_text, bound, coerce, finish, length_of, refusal, required, spec, staging_error, text_of,
-    translate,
+    add_text, bound, coerce, finish, formatting, length_of, refusal, required, spec, staging_error,
+    text_of,
 };
 use litchi_odt::body::{Body, NamedStyleEdit, NamedStyleUpdate, Style};
 
@@ -126,7 +126,6 @@ fn update(
     limits: &SemanticLimits,
 ) -> Result<NamedStyleUpdate> {
     let mut change = NamedStyleUpdate::default();
-    let mut formatting = Props::new();
     let mut seen = 0u64;
     let mut bytes = size_of::<NamedStyleUpdate>();
     for (name, value) in props.iter() {
@@ -224,14 +223,14 @@ fn update(
                     change.paragraph.line_height = Some(parsed);
                 }
             },
-            18 => formatting.push(crate::Key::wire("underline"), label()? == "single"),
-            26 => formatting.push(crate::Key::wire("font"), value.clone()),
+            18 => change.text.underline = Some(label()? == "single"),
+            26 => change.text.font = Some(label()?),
             27 | 28 => change.fonts[index - 27] = Some(label()?),
             29 => change.letter_spacing = Some(length_of(coerce(value, property.ty, key)?, key)?),
             30 => {
                 let position = label()?;
-                formatting.push(crate::Key::wire("superscript"), position == "superscript");
-                formatting.push(crate::Key::wire("subscript"), position == "subscript");
+                change.text.superscript = Some(position == "superscript");
+                change.text.subscript = Some(position == "subscript");
             },
             31 => match coerce(value, property.ty, key)? {
                 Some(Coerced::Int(9)) => change.outline = Some(0),
@@ -244,12 +243,22 @@ fn update(
                 },
             },
             32 => change.right_to_left = Some(label()? == "rtl"),
-            _ => formatting.push(name.clone(), value.clone()),
+            _ => {
+                let slot = match index {
+                    9..=15 => [2, 3, 4, 8, 9, 11, 24][index - 9],
+                    16..=23 => index - 4,
+                    24..=25 => index - 2,
+                    _ => return Err(super::wrong(key)),
+                };
+                formatting::set(
+                    slot,
+                    coerce(value, property.ty, key)?,
+                    &mut change.text,
+                    &mut change.paragraph,
+                )?;
+            },
         }
     }
-    let staged = translate(Kind::Paragraph, &formatting, body)?;
-    change.text = staged.text_properties;
-    change.paragraph.merge(&staged.paragraph_properties);
     if change.display_name.is_some() || held.is_none() {
         let name = change.display_name.as_deref().unwrap_or(id);
         let (other, count) = body.common_matches(name, Some(family), true);

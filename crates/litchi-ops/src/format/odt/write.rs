@@ -47,6 +47,7 @@ use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
 pub(crate) mod find;
+mod formatting;
 pub(crate) mod refresh;
 mod styles;
 mod table;
@@ -62,6 +63,8 @@ pub(crate) struct Commit {
     pub(crate) snapshot_bytes: usize,
 }
 
+#[cold]
+#[inline(never)]
 fn refusal(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Odt)
 }
@@ -343,8 +346,15 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 .push(kind, index, key, coerced)?;
             continue;
         }
-        let paragraph = &mut staged.paragraph_properties;
-        let character = &mut staged.text_properties;
+        if let Some(slot) = formatting::slot(kind, index) {
+            formatting::set(
+                slot,
+                coerced,
+                &mut staged.text_properties,
+                &mut staged.paragraph_properties,
+            )?;
+            continue;
+        }
         match key {
             "text" => staged.text = Some(required(text_of(coerced, key)?, key)?),
             "style" => {
@@ -364,34 +374,6 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 }
                 staged.attributes.push((Attribute::StyleName, value));
             },
-            "align" => {
-                paragraph.align = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
-            },
-            "spaceBefore" => paragraph.space_before = Some(length_of(coerced, key)?),
-            "spaceAfter" => paragraph.space_after = Some(length_of(coerced, key)?),
-            "indent" => paragraph.indent = Some(length_of(coerced, key)?),
-            "rightIndent" => paragraph.right_indent = Some(length_of(coerced, key)?),
-            "firstLineIndent" => paragraph.first_line_indent = Some(length_of(coerced, key)?),
-            "lineSpacing" => {
-                paragraph.line_height = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
-            },
-            "keepNext" => paragraph.keep_next = Some(bool_of(coerced, key)?),
-            "keepLines" => paragraph.keep_lines = Some(bool_of(coerced, key)?),
-            "widowControl" => paragraph.widow_control = Some(bool_of(coerced, key)?),
-            "pageBreakBefore" => paragraph.page_break_before = Some(bool_of(coerced, key)?),
-            "shading" => paragraph.shading = Some(color_of(coerced, key)?.into()),
-            "bold" => character.bold = Some(bool_of(coerced, key)?),
-            "italic" => character.italic = Some(bool_of(coerced, key)?),
-            "underline" => character.underline = Some(bool_of(coerced, key)?),
-            "strike" => character.strike = Some(bool_of(coerced, key)?),
-            "superscript" => character.superscript = Some(bool_of(coerced, key)?),
-            "subscript" => character.subscript = Some(bool_of(coerced, key)?),
-            "caps" => character.caps = Some(bool_of(coerced, key)?),
-            "smallcaps" => character.small_caps = Some(bool_of(coerced, key)?),
-            "size" => character.size = Some(length_of(coerced, key)?),
-            "color" => character.color = Some(color_of(coerced, key)?),
-            "highlight" => character.highlight = Some(color_of(coerced, key)?.into()),
-            "font" => character.font = Some(required(text_of(coerced, key)?, key)?),
             "level" => {
                 let level = match required(coerced, key)? {
                     Coerced::Int(level) if (1..=10).contains(&level) => level,
