@@ -666,27 +666,73 @@ pub(crate) static NUMBER_FORMAT: Tokens = Tokens::new(
     &[],
 );
 
+const SET_ONLY: Access = Access {
+    get: false,
+    set: true,
+    add: false,
+};
+static TABLE_ALIGN: Tokens = Tokens::new("align", &["left", "center", "right"], &[]);
+pub(super) static CELL_FLOW: Tokens = Tokens::new(
+    "textDirection",
+    &["lrTb", "tbRl", "btLr", "lrTbV", "tbRlV"],
+    &[],
+);
+
 /// Table properties, in node property-table order.
-pub(crate) const TABLE_PROPS: &[PropSpec] = &[
+pub(crate) static TABLE_PROPS: &[PropSpec] = &[
     prop("rows", ValueType::Int, Access::READ),
     prop("cols", ValueType::Int, Access::READ),
+    prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET),
+    prop("indent", ValueType::Int, READ_SET),
+    prop("width", ValueType::Length(SPACING), READ_SET),
+    prop("colWidths", ValueType::Text, SET_ONLY),
+    prop("cellSpacing", ValueType::Int, READ_SET),
+    prop("padding", ValueType::Int, SET_ONLY),
+    prop("border.all", ValueType::Text, SET_ONLY),
+    prop("border.top", ValueType::Text, SET_ONLY),
+    prop("border.bottom", ValueType::Text, SET_ONLY),
+    prop("border.left", ValueType::Text, SET_ONLY),
+    prop("border.right", ValueType::Text, SET_ONLY),
+    prop("border.horizontal", ValueType::Text, SET_ONLY),
+    prop("border.vertical", ValueType::Text, SET_ONLY),
 ];
+
+static HEIGHT_RULE: Tokens = Tokens::new("height rule", &["auto", "exact", "atLeast"], &[]);
 
 /// Row properties, in node property-table order.
-pub(crate) const ROW_PROPS: &[PropSpec] = &[
-    prop("header", ValueType::Bool, Access::READ),
-    prop("cantSplit", ValueType::Bool, Access::READ),
-    prop("height", ValueType::Length(SPACING), Access::READ),
+pub(crate) static ROW_PROPS: &[PropSpec] = &[
+    prop("header", ValueType::Bool, READ_SET),
+    prop("cantSplit", ValueType::Bool, READ_SET),
+    prop("height", ValueType::Length(SPACING), READ_SET),
+    prop("height.exact", ValueType::Length(SPACING), SET_ONLY),
+    prop("cellSpacing", ValueType::Int, READ_SET),
+    prop("height.rule", ValueType::Token(&HEIGHT_RULE), Access::READ),
 ];
 
-/// Cell properties, in node property-table order. Only the text is writable:
-/// the native destination editor replaces the cell's text story exactly.
-pub(crate) const CELL_PROPS: &[PropSpec] = &[
+/// Cell properties, in node property-table order.
+pub(crate) static CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET),
-    prop("width", ValueType::Length(SIGNED_POINTS), Access::READ),
-    prop("valign", ValueType::Token(&VALIGN), Access::READ),
+    prop("width", ValueType::Length(SIGNED_POINTS), READ_SET),
+    prop("valign", ValueType::Token(&VALIGN), READ_SET),
     prop("vmerge", ValueType::Token(&MERGE), Access::READ),
     prop("hmerge", ValueType::Token(&MERGE), Access::READ),
+    prop("fill", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("nowrap", ValueType::Bool, READ_SET),
+    prop("fitText", ValueType::Bool, READ_SET),
+    prop("tcFitText", ValueType::Bool, READ_SET),
+    prop("hideMark", ValueType::Bool, READ_SET),
+    prop("textDirection", ValueType::Token(&CELL_FLOW), READ_SET),
+    prop("padding.top", ValueType::Int, READ_SET),
+    prop("padding.bottom", ValueType::Int, READ_SET),
+    prop("padding.left", ValueType::Int, READ_SET),
+    prop("padding.right", ValueType::Int, READ_SET),
+    prop("border.all", ValueType::Text, SET_ONLY),
+    prop("border.top", ValueType::Text, SET_ONLY),
+    prop("border.bottom", ValueType::Text, SET_ONLY),
+    prop("border.left", ValueType::Text, SET_ONLY),
+    prop("border.right", ValueType::Text, SET_ONLY),
+    prop("border.tl2br", ValueType::Text, SET_ONLY),
+    prop("border.tr2bl", ValueType::Text, SET_ONLY),
 ];
 
 /// Header and footer story properties.
@@ -1355,8 +1401,8 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p", "r", "tc", "header", "footer", "footnote", "endnote", "comment", "section", "bookmark",
-    "field", "toc", "tab", "style",
+    "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
+    "bookmark", "field", "toc", "tab", "style",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1492,7 +1538,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only",
+        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions",
     ),
     operation_gap(
         "add",
@@ -1513,7 +1559,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table and row properties are read-only",
+        "table formatting requires explicit row definitions without merges or nested tables",
     ),
     operation_gap(
         "add",

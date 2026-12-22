@@ -1872,3 +1872,451 @@ fn binary_chart_can_add_text_to_a_formatted_title() {
         Some("12:112233:Arial")
     );
 }
+
+#[test]
+fn single_column_edits_split_spans_and_undo_exactly() {
+    use litchi_ops::Key;
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_column_span(0, 4, Some(12.5), true);
+    sheet.set_cell(4, 2, "wide text in column C");
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+
+    for eager in [false, true] {
+        let original = reopen(&litchi_ops::open_bytes(bytes.clone()).unwrap(), eager);
+        let column = "/Data/col[C]";
+        let assignments = || {
+            props! { Key::wire("width") => 18.25, Key::wire("hidden") => false, Key::wire("group") => 2,
+            Key::wire("collapsed") => true, Key::wire("numfmt") => "0.0000%" }
+        };
+        let commit = original
+            .edit(|edit| edit.set(column, assignments()))
+            .unwrap();
+        let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
+        let file = reopen(commit.file(), eager);
+        for neighbour in ["/Data/col[B]", "/Data/col[D]"] {
+            assert_eq!(prop(&file, neighbour, "width").as_deref(), Some("12.5"));
+            assert_eq!(prop(&file, neighbour, "hidden").as_deref(), Some("true"));
+            assert_eq!(prop(&file, neighbour, "numberformat"), None);
+        }
+        assert_eq!(prop(&file, column, "width").as_deref(), Some("18.25"));
+        assert_eq!(prop(&file, column, "hidden"), None);
+        assert_eq!(prop(&file, column, "outlineLevel").as_deref(), Some("2"));
+        assert_eq!(prop(&file, column, "collapsed").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&file, column, "numberformat").as_deref(),
+            Some("0.0000%")
+        );
+        let again = file.set(column, assignments()).unwrap();
+        assert_eq!(again.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let fit = file
+            .set(column, props! {Key::wire("autofit")=>true})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&fit, eager), column, "width").as_deref(),
+            Some("23")
+        );
+    }
+}
+
+#[test]
+fn sparse_row_and_column_layout_reopens_but_is_omitted_from_dump() {
+    use litchi_ops::{BatchMode, Key, PropValue};
+    let row = "/Sheet1/row[3]";
+    let col = "/Sheet1/col[XFD]";
+    let file = workbook()
+        .set("/Sheet1/A5", props! {Key::wire("value")=>"untouched"})
+        .unwrap()
+        .set(
+            col,
+            props! {Key::wire("hidden")=>true,Key::wire("width")=>14},
+        )
+        .unwrap()
+        .set(
+            row,
+            props! {
+                Key::wire("height") => "23.5pt",
+                Key::wire("outline") => 7,
+                Key::wire("hidden") => true,
+                Key::wire("collapsed") => true
+            },
+        )
+        .unwrap();
+    let file = reopen(&file, false);
+    assert_eq!(prop(&file, col, "width").as_deref(), Some("14"));
+    assert_eq!(prop(&file, row, "outlineLevel").as_deref(), Some("7"));
+    let height = file
+        .get(row)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|prop| prop.key() == "height")
+        .unwrap()
+        .to_string();
+    assert_eq!(height, "23.5pt");
+    assert_eq!(prop(&file, row, "collapsed").as_deref(), Some("true"));
+    assert!(file.text().unwrap().contains("untouched"));
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].message().contains("/sheet[1]"));
+    let replayed = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(prop(replayed.file(), row, "outlineLevel"), None);
+    assert_eq!(prop(replayed.file(), col, "width"), None);
+    assert_eq!(replayed.file().text().unwrap(), file.text().unwrap());
+    let cleared = file
+        .set(
+            row,
+            props! {Key::wire("height")=>PropValue::Null, Key::wire("outlineLevel")=>0},
+        )
+        .unwrap();
+    assert_eq!(prop(&cleared, row, "height"), None);
+    assert_eq!(prop(&cleared, row, "outlineLevel"), None);
+    assert_eq!(prop(&cleared, row, "hidden").as_deref(), Some("true"));
+    assert!(
+        file.set(row, props! {Key::wire("group")=>3, Key::wire("outline")=>2})
+            .is_err()
+    );
+    assert!(file.set(col, props! {Key::wire("outline")=>8}).is_err());
+    assert!(file.set(col, props! {Key::wire("width")=>256}).is_err());
+}
+
+#[test]
+fn row_layout_does_not_break_up_a_large_cell_replay() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let build = |formatted| {
+        let mut sheet = Worksheet::new("Data");
+        for row in 0..3000 {
+            sheet.set_cell(row, 0, "value");
+            if formatted {
+                sheet.set_row_height(row, 20.0);
+            }
+        }
+        let mut book = Builder::new();
+        book.add_worksheet(sheet);
+        litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap()
+    };
+    let source = build(true);
+    let dump = source.dump().unwrap();
+    let plain = build(false).dump().unwrap();
+    assert!(plain.warnings().is_empty());
+    assert_eq!(dump.warnings().len(), 1);
+    assert_eq!(dump.items(), plain.items());
+    assert_eq!(dump.items().len(), 3002);
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), source.text().unwrap());
+}
+
+#[test]
+fn workbook_dump_restores_dates_and_calculation_in_one_item() {
+    use litchi_ops::Key;
+    let source = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsb"
+    ))
+    .unwrap()
+    .set(
+        "/",
+        props! {
+            Key::wire("calc.mode") => "manual",
+            Key::wire("calc.iterate") => true,
+            Key::wire("calc.iterateCount") => 175,
+            Key::wire("calc.iterateDelta") => 0.025,
+            Key::wire("calc.fullPrecision") => false
+        },
+    )
+    .unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item.path.as_deref() == Some("/"))
+            .count(),
+        1
+    );
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    let reopened = reopen(replay.file(), false);
+    for key in [
+        "workbook.date1904",
+        "calc.mode",
+        "calc.iterate",
+        "calc.iterateCount",
+        "calc.iterateDelta",
+        "calc.fullPrecision",
+    ] {
+        assert_eq!(prop(&reopened, "/", key), prop(&source, "/", key), "{key}");
+    }
+    for (cell, date) in [("B3", "1904-01-01 00:00:00"), ("B4", "1904-01-02 00:00:00")] {
+        assert_eq!(
+            prop(&reopened, &format!("/sheet[1]/{cell}"), "display").as_deref(),
+            Some(date)
+        );
+    }
+}
+
+#[test]
+fn workbook_dump_warns_on_unwritable_calculation_values_and_column_only_layout() {
+    use litchi_xlsb::{
+        builder::{Builder, Worksheet},
+        calc::{Delta, Mode},
+    };
+    let mut book = Builder::new();
+    book.calc_mut()
+        .set_mode(Mode::Manual)
+        .set_iters(0)
+        .set_delta(Delta::new(-1.0).unwrap());
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_column_width(3, 20.0);
+    book.add_worksheet(sheet);
+    book.add_worksheet(Worksheet::new("Plain"));
+    let source = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 3);
+    for key in ["calc.iterateCount", "calc.iterateDelta"] {
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|warning| warning.property_wire() == Some(key))
+        );
+    }
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.message().contains("/sheet[1]"))
+    );
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        prop(replay.file(), "/", "calc.mode").as_deref(),
+        Some("manual")
+    );
+}
+
+#[test]
+fn workbook_date_and_calculation_edits_keep_other_settings() {
+    use litchi_ops::Key;
+    let original = workbook();
+    let edit = original
+        .edit(|tx| {
+            tx.set(
+                "/",
+                props! {
+                    Key::wire("workbook.date1904") => true,
+                    Key::wire("calc.mode") => "manual",
+                    Key::wire("calc.iterate") => true,
+                    Key::wire("calc.iterateCount") => 200,
+                    Key::wire("calc.iterateDelta") => 0.025,
+                    Key::wire("calc.fullPrecision") => false
+                },
+            )
+        })
+        .unwrap();
+    let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
+    for eager in [false, true] {
+        let file = reopen(edit.file(), eager);
+        for (key, value) in [
+            ("workbook.date1904", "true"),
+            ("calc.mode", "manual"),
+            ("calc.iterate", "true"),
+            ("calc.iterateCount", "200"),
+            ("calc.iterateDelta", "0.025"),
+            ("calc.fullPrecision", "false"),
+        ] {
+            assert_eq!(prop(&file, "/", key).as_deref(), Some(value), "{key}");
+        }
+        let later = file
+            .set("/", props! {Key::wire("calcmode")=>"autoExceptTables"})
+            .unwrap();
+        assert_eq!(
+            prop(&later, "/", "calc.mode").as_deref(),
+            Some("autoExceptTables")
+        );
+        assert_eq!(
+            prop(&later, "/", "calc.iterateCount").as_deref(),
+            Some("200")
+        );
+        assert!(
+            file.set("/", props! {Key::wire("calc.iterateCount")=>0})
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn first_custom_column_format_in_an_excel_workbook() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-metadata.xlsb"
+    ))
+    .unwrap();
+    let column = "/sheet[1]/col[C]";
+    let edited = file
+        .set(
+            column,
+            props! { litchi_ops::keys::column::NUMBERFORMAT => "0.0000%" },
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&edited, false), column, "numberformat").as_deref(),
+        Some("0.0000%")
+    );
+}
+
+#[test]
+fn layout_refuses_locked_and_cached_only_sheets() {
+    use litchi_ops::Key;
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+
+    let locked = workbook()
+        .set("/Sheet1", props! {Key::wire("protect") => true})
+        .unwrap();
+    let mut package = litchi_opc::OpcPackage::from_vec(
+        locked.to_bytes().unwrap(),
+        litchi_opc::SourceLimits::default(),
+    )
+    .unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let sheet = package.get_part(&uri).unwrap().blob();
+    let base = Records::new(sheet, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::SHEET_PROTECTION)
+        .unwrap();
+    let mut iso = 100_000u32.to_le_bytes().to_vec();
+    iso.extend_from_slice(&base.payload()[2..]);
+    iso.extend_from_slice(&[1, 0, 0, 0, 42, 1, 0, 0, 0, 43]);
+    Encoder::new(&mut iso, Limits::DEFAULT)
+        .write_wide_string("SHA-512")
+        .unwrap();
+    let mut bytes = sheet[..base.offset()].to_vec();
+    Encoder::new(&mut bytes, Limits::DEFAULT)
+        .write_record(kind::SHEET_PROTECTION_ISO, &iso)
+        .unwrap();
+    bytes.extend_from_slice(&sheet[base.offset()..]);
+    package.get_part_mut(&uri).unwrap().set_blob(bytes);
+    let strong =
+        litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    for file in [locked, strong] {
+        for (path, key, what) in [
+            ("/Sheet1/col[C]", "width", "column index 2"),
+            ("/Sheet1/row[2]", "height", "row index 1"),
+        ] {
+            let error = file.set(path, props! {Key::wire(key) => 20}).unwrap_err();
+            assert_eq!(error.code(), Code::DocumentProtected);
+            assert_eq!(
+                error.message(),
+                format!("cannot edit {what} on sheet 'Sheet1': the worksheet is protected")
+            );
+        }
+    }
+    let cached = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ooxml/xlsb/pivot-cache-ac-prefixed.xlsb"
+    ))
+    .unwrap();
+    for path in ["/sheet[1]/row[1]", "/sheet[1]/col[A]"] {
+        let error = cached
+            .set(path, props! {Key::wire("hidden")=>true})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("cached"), "{error:?}");
+    }
+}
+
+#[test]
+fn layout_errors_identify_the_property_or_selector() {
+    use litchi_ops::Key;
+    let file = workbook()
+        .set("/Sheet1/row[2]", props! {Key::wire("height")=>"20pt"})
+        .unwrap();
+    for path in ["/Sheet1/row[2]", "/Sheet1/col[A]"] {
+        let error = file
+            .set(path, props! {Key::wire("hidde")=>true})
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("hidde"));
+    }
+    let error = file
+        .set("/Sheet1/row[height>1]", props! {Key::wire("hidden")=>true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("single row or column path"));
+}
+
+#[test]
+fn unchanged_width_keeps_the_best_fit_span() {
+    use litchi_ops::Key;
+    use litchi_xlsb::builder::{Builder, ColumnSpan, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_column_span_with(
+        0,
+        3,
+        ColumnSpan {
+            width: Some(17.5),
+            best_fit: true,
+            ..Default::default()
+        },
+    );
+    let mut writer = Builder::new();
+    writer.add_worksheet(sheet);
+    let file = litchi_ops::open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let commit = file
+        .edit(|edit| edit.set("/Sheet1/col[B]", props! {Key::wire("width")=>17.5}))
+        .unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn autofit_counts_wide_characters_and_limits_the_longest_line() {
+    use litchi_ops::Key;
+    let col = "/Sheet1/col[C]";
+    for (text, expected) in [
+        ("short\n日本語の長いテキストです", "26"),
+        ("界Aﾊ☕", "8"),
+        ("漢".repeat(150).as_str(), "255"),
+    ] {
+        let file = workbook()
+            .set("/Sheet1/C1", props! {Key::wire("value") => text})
+            .unwrap()
+            .set(col, props! {Key::wire("autofit") => true})
+            .unwrap();
+        assert_eq!(prop(&file, col, "width").as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn malformed_number_formats_are_rejected_only_for_columns() {
+    use litchi_ops::Key;
+    let col = "/Sheet1/col[C]";
+    let file = workbook();
+    for code in [
+        "[Bad",
+        "0]",
+        "[[Red]]0",
+        "0;0;0;0;0",
+        "0\"text",
+        "0*",
+        "0_",
+        "0\\",
+    ] {
+        let error = file
+            .set(col, props! {Key::wire("numberformat") => code})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{code}: {error:?}");
+    }
+    let code = r#"[Red]0.00;0";[";0;@"#;
+    let changed = file
+        .set(col, props! {Key::wire("numberformat") => code})
+        .unwrap();
+    assert_eq!(prop(&changed, col, "numberformat").as_deref(), Some(code));
+    file.set("/Sheet1/C1", props! {Key::wire("numberformat") => "[Bad"})
+        .unwrap();
+}
