@@ -170,7 +170,7 @@ fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Resu
     Ok(encoded.rgce)
 }
 
-fn companion(kind: u16) -> bool {
+pub(super) fn companion(kind: u16) -> bool {
     matches!(
         kind,
         stream::CONTINUE

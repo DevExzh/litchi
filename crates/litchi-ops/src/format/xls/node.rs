@@ -468,14 +468,16 @@ impl<'f> Node<'f> {
                 let view = sheet
                     .handle
                     .is_grid()
-                    .then(|| self.file.owner().sheet_settings(sheet.position))
-                    .transpose()?;
+                    .then(|| self.file.owner().sheet_settings_with_print(sheet.position))
+                    .transpose()?
+                    .unwrap_or_default();
                 (
                     SHEET_PROPS,
                     Props::Sheet {
                         name: sheet.handle.name().to_owned(),
                         visibility: sheet.handle.visibility(),
-                        settings: view.unwrap_or_default(),
+                        settings: view.0,
+                        print: view.1,
                     },
                 )
             },
@@ -577,6 +579,7 @@ pub(crate) enum Props<'a> {
         name: String,
         visibility: litchi_xls::SheetVisibility,
         settings: litchi_xls::sheet_features::SheetSettings,
+        print: litchi_xls::sheet_features::edit::PrintSettings,
     },
     Cell(CellProps<'a>),
     Row(Option<RowLayout>),
@@ -630,7 +633,9 @@ impl<'a> Props<'a> {
                 metadata,
                 date_1904,
             } => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
-            Self::Sheet { settings, .. } if index >= 3 => match index {
+            Self::Sheet {
+                settings, print, ..
+            } if index >= 3 => match index {
                 3 => settings.frozen_panes.map(|(x, y)| {
                     Value::Text(Cow::Owned(Label::cell(x.into(), y.into()).as_str().into()))
                 }),
@@ -642,6 +647,31 @@ impl<'a> Props<'a> {
                 6 => settings.right_to_left.then_some(Value::Token("rtl")),
                 7 => settings.gridlines_hidden.then_some(Value::Bool(false)),
                 8 => settings.headings_hidden.then_some(Value::Bool(false)),
+                9 => {
+                    let (first, rest) = print.areas.split_first()?;
+                    let mut value = super::features::area_label(*first);
+                    for area in rest {
+                        value.push(',');
+                        value.push_str(&super::features::area_label(*area));
+                    }
+                    Some(Value::Text(value.into()))
+                },
+                10 => print.rows.map(|(a, b)| {
+                    Value::Text(format!("{}:{}", u32::from(a) + 1, u32::from(b) + 1).into())
+                }),
+                11 => print.columns.map(|(a, b)| {
+                    Value::Text(
+                        format!(
+                            "{}:{}",
+                            Label::column(a.into()).as_str(),
+                            Label::column(b.into()).as_str()
+                        )
+                        .into(),
+                    )
+                }),
+                12 if !print.header.is_empty() => Some(Value::Text(print.header.clone().into())),
+                13 if !print.footer.is_empty() => Some(Value::Text(print.footer.clone().into())),
+                super::spec::TAB_COLOR => print.tab_color.map(super::style::color),
                 _ => None,
             },
             Self::Sheet {
