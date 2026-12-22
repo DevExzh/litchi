@@ -30,7 +30,7 @@ fn script_slots_and_offsets_are_local_reversible_and_validated() {
         settings
             .into_iter()
             .map(|(key, value)| (Key::wire(key), value))
-            .collect::<litchi_ops::Props<'_>>()
+            .collect::<Props<'_>>()
     };
     let commit = file
         .edit(|tx| {
@@ -340,4 +340,42 @@ fn agreeing_direction_keys_share_one_paragraph_setting() {
             edited.to_bytes().unwrap()
         );
     }
+}
+
+#[test]
+fn rtl_replay_keeps_explicit_leading_alignment() {
+    use litchi_doc::body_text::ParagraphValue;
+    use litchi_doc::parts::pap::Justification;
+
+    let path = "/body/p[2]";
+    let file = physical_layout(false, false);
+    let source = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                path,
+                props! { Key::wire("align") => "left", Key::wire("rtl") => true },
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+    let copy = replay(commit.file());
+    let bytes = copy.to_bytes().unwrap();
+    let doc = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+    let p = doc
+        .paragraph_at(litchi_core::Position::new(1))
+        .unwrap()
+        .unwrap();
+    assert!(ParagraphValue::Alignment(Justification::Left).matches(p.properties()));
+    assert_eq!(prop(&copy, path, "indent").as_deref(), Some("14.4pt"));
 }

@@ -869,6 +869,9 @@ impl ParagraphProperties {
     #[must_use]
     pub fn alignment_in_text_direction(&self) -> Justification {
         match (self.bi_directional, self.physical_justification) {
+            // Without a justification modifier Word 97 positions the text
+            // at the physical left, even when the paragraph runs RTL.
+            (true, None) if !self.logical_justification => Justification::Right,
             (true, Some(PhysicalJustification::Left)) => Justification::Right,
             (true, Some(PhysicalJustification::Right)) => Justification::Left,
             _ => self.justification,

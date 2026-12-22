@@ -1146,10 +1146,18 @@ fn paragraph(
         if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
             return props;
         }
+        // In RTL, an explicit logical left aligns at the right edge.
+        // Omitting it would leave the blank template's physical left.
+        let rtl = props
+            .get(crate::Key::wire("direction"))
+            .and_then(PropValue::as_text)
+            == Some("rtl");
         props
             .into_iter()
             .filter(|(key, value)| {
-                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+                (rtl && key == "align")
+                    || !doc_layout(key.as_str())
+                    || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect()
     };

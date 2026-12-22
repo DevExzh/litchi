@@ -326,10 +326,7 @@ impl Edit {
         let mut expanded;
         let values = if switching || editing_rtl_indents {
             expanded = values.to_vec();
-            if switching
-                && properties.physical_justification.is_some()
-                && !remove.contains(&SPRM_P_JC)
-            {
+            if switching && !properties.logical_justification && !remove.contains(&SPRM_P_JC) {
                 expanded.push(ParagraphValue::Alignment(
                     properties.alignment_in_text_direction(),
                 ));
