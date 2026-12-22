@@ -184,3 +184,148 @@ fn alternate_drawing_rewrites_each_story_or_neither() {
     );
     assert_eq!(blocked.to_bytes().unwrap(), old);
 }
+
+const BOX_PATH: &str = "/body/textbox[1]";
+
+#[test]
+fn moving_a_line_cannot_leave_absolute_endpoints_behind() {
+    for name in ["line", "curve", "polyline"] {
+        let body = alternate_box()
+            .replace("v:shape", &format!("v:{name}"))
+            .replace(
+                "id=\"Box\"",
+                r#"id="Box" from="1pt,2pt" to="10pt,20pt" points="1pt,2pt 10pt,20pt""#,
+            );
+        let changed = put(&open(&body, false), BOX_PATH, "anchor.x", "200pt");
+        let xml = doc_xml(&changed);
+        assert!(xml.contains(">2540000</wp:posOffset>"));
+        assert!(!xml.contains(&format!("<v:{name} ")), "{name}");
+        assert!(xml.contains("<m:Fallback><w:pict"));
+    }
+}
+
+#[test]
+fn unchanged_paint_preserves_both_opacities() {
+    let body=alternate_box()
+        .replace(r#"<a:srgbClr val="ef2929"/>"#, r#"<a:srgbClr val="ef2929"><a:alpha val="50000"/></a:srgbClr>"#)
+        .replace("</wps:spPr>",r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"><a:alpha val="50000"/></a:srgbClr></a:solidFill></a:ln></wps:spPr>"#)
+        .replace("<v:stroke ",r#"<v:fill opacity="32896f"/><v:stroke opacity="32896f" "#);
+    let file = open(&body, false);
+    for (key, color) in [("fill", "EF2929"), ("line.color", "0000FF")] {
+        let xml=doc_xml(&file.set(BOX_PATH,props!{Key::wire(key)=>color,Key::wire("line.width")=>"2pt", Key::wire("alt")=>"Q"}).unwrap());
+        assert_eq!(xml.matches("<a:alpha ").count(), 2);
+        assert_eq!(xml.matches("opacity=").count(), 2, "{key}");
+        let changed = doc_xml(&put(&file, BOX_PATH, key, "AA1122"));
+        assert_eq!(changed.matches("opacity=").count(), 1);
+    }
+}
+
+#[test]
+fn unchanged_properties_do_not_discard_legacy_shape() {
+    let file = open(&alternate_box(), false);
+    for (key, value) in [("geometry", "Rect"), ("wrap", "square"), ("rotation", "0")] {
+        let edited = file
+            .set(
+                BOX_PATH,
+                props! {Key::wire(key)=>value,Key::wire("width")=>"100pt"},
+            )
+            .unwrap();
+        assert!(doc_xml(&edited).contains("width:100pt"), "{key}");
+    }
+}
+
+#[test]
+fn spelling_marks_survive_in_both_stories() {
+    let body = alternate_box()
+        .replace(
+            "<w:p><w:r><w:rPr>",
+            r#"<w:p><w:proofErr w:type="spellStart"/><w:r><w:rPr>"#,
+        )
+        .replace(
+            "</w:r></w:p></w:txbxContent>",
+            r#"</w:r><w:proofErr w:type="spellEnd"/></w:p></w:txbxContent>"#,
+        );
+    let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "text", "Corrected"));
+    assert_eq!(xml.matches("proofErr").count(), 4);
+    assert_eq!(xml.matches(">Corrected<").count(), 2);
+}
+
+#[test]
+fn soft_breaks_keep_their_paragraph_when_another_line_changes() {
+    let body = alternate_box()
+        .replace("<w:t>Old</w:t>", "<w:t>a</w:t><w:br/><w:t>b</w:t>")
+        .replace(
+            "</w:txbxContent>",
+            "<w:p><w:r><w:t>c</w:t></w:r></w:p></w:txbxContent>",
+        );
+    for text in ["a\nb\nD", "longer\nb\nD"] {
+        let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "text", text));
+        assert_eq!(xml.matches("<w:br/>").count(), 2);
+        assert_eq!(xml.matches("<w:p>").count(), 5);
+    }
+}
+
+#[test]
+fn extra_paragraphs_inherit_local_formatting_without_copying_identity() {
+    let body = alternate_box().replace(
+        "<w:p><w:r><w:rPr>",
+        r#"<w:p w:rsidR="01020304"><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>"#,
+    );
+    let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "text", "Old\nNew"));
+    assert_eq!(xml.matches("center").count(), 4);
+    assert_eq!(xml.matches("<w:b/>").count(), 4);
+    assert_eq!(xml.matches("rsidR").count(), 2);
+}
+
+#[test]
+fn changing_origins_removes_conflicting_wrap_anchors() {
+    let body=alternate_box().replace("</v:shape>",r#"<word:wrap xmlns:word="urn:schemas-microsoft-com:office:word" type="square" anchorx="page" anchory="margin"/></v:shape>"#);
+    let file = put(&open(&body, false), BOX_PATH, "hRelative", "column");
+    let xml = doc_xml(&file);
+    assert!(!xml.contains("anchorx="));
+    assert!(xml.contains(r#"anchory="margin""#));
+    assert!(!doc_xml(&put(&file, BOX_PATH, "vRelative", "page")).contains("anchory="));
+}
+
+#[test]
+fn a_solid_fill_clears_the_office_gradient_override() {
+    let body = alternate_box().replace(
+        "<v:stroke",
+        r#"<v:fill type="gradient"><o:fill type="gradientUnscaled"/></v:fill><v:stroke"#,
+    );
+    let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "fill", "00CCAA"));
+    assert!(!xml.contains("gradient"));
+    assert!(xml.contains(r#"<v:fill type="solid">"#));
+}
+
+#[test]
+fn changing_alt_text_preserves_a_picture_fallback() {
+    let image = r#"<v:imagedata r:id="rId9"/>"#;
+    let mut body = alternate_box();
+    body.replace_range(
+        body.find("<v:stroke").unwrap()..body.find("</v:shape>").unwrap(),
+        image,
+    );
+    let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "alt", "Caption"));
+    assert!(xml.contains(image) && xml.contains(r#"alt="Caption""#));
+}
+
+#[test]
+fn percentage_offsets_explain_the_refusal() {
+    let body=alternate_box().replace("<wp:posOffset>-63500</wp:posOffset>",r#"<wp14:pctPosHOffset xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing">10000</wp14:pctPosHOffset>"#);
+    let file = open(&body, false);
+    let error = file
+        .set(BOX_PATH, props! {Key::wire("anchor.x")=>"2pt"})
+        .unwrap_err();
+    assert!(error.to_string().contains("percentage"), "{error}");
+}
+
+#[test]
+fn changing_box_text_only_lists_boxes_for_selection() {
+    use super::super::super::shape::BOX_READS;
+    let file = open(&alternate_box(), false);
+    BOX_READS.set(0);
+    let result = put(&file, BOX_PATH, "text", "changed");
+    assert_eq!(BOX_READS.get(), 1);
+    assert_eq!(doc_xml(&result).matches(">changed<").count(), 2);
+}

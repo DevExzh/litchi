@@ -25,6 +25,11 @@ use litchi_docx::{
 };
 use litchi_drawingml::{chart::edit::formatting::Fill, geom::Preset, line::PresetDash};
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static BOX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Copy)]
 enum Field {
     Read,
