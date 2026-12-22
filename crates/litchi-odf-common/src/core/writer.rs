@@ -1160,7 +1160,9 @@ impl<W: Write> PackageWriter<W> {
                 resource: "ODF manifest entry metadata",
                 source,
             })?;
-        Self::write_manifest_entry(&mut xml, entry, version);
+        // Reserve the version attribute even if an older document omits it.
+        // Copying the source can still supply an explicit manifest version.
+        Self::write_manifest_entry(&mut xml, entry, Some(version));
         u64::try_from(xml.len())
             .map_err(|_| Error::InvalidFormat("ODF manifest metadata is too large".to_string()))
     }
@@ -1958,14 +1960,23 @@ impl<W: Write> PackageWriter<W> {
                 source,
             })?;
         manifest.push_str(
-            r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version=""#,
+            r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0""#,
         );
-        manifest.push_str(&escape_xml(&self.manifest_version));
-        manifest.push_str("\">");
+        // Both version attributes were introduced in ODF 1.2.
+        let version = match self.manifest_version.as_str() {
+            "1.0" | "1.1" => None,
+            version => Some(version),
+        };
+        if let Some(version) = version {
+            manifest.push_str(" manifest:version=\"");
+            manifest.push_str(&escape_xml(version));
+            manifest.push('"');
+        }
+        manifest.push('>');
 
         // Add manifest entries
         for entry in &self.manifest_entries {
-            Self::write_manifest_entry(&mut manifest, entry, &self.manifest_version);
+            Self::write_manifest_entry(&mut manifest, entry, version);
         }
 
         manifest.push_str("</manifest:manifest>");
@@ -2259,12 +2270,18 @@ impl PackageWriter<BoundedBytes> {
 }
 
 impl<W: Write> PackageWriter<W> {
-    fn write_manifest_entry(xml: &mut String, entry: &ManifestEntry, manifest_version: &str) {
+    fn write_manifest_entry(
+        xml: &mut String,
+        entry: &ManifestEntry,
+        manifest_version: Option<&str>,
+    ) {
         xml.push_str("<manifest:file-entry manifest:full-path=\"");
         xml.push_str(&escape_xml(&entry.full_path));
-        if entry.full_path == "/" {
+        if entry.full_path == "/"
+            && let Some(version) = manifest_version
+        {
             xml.push_str("\" manifest:version=\"");
-            xml.push_str(&escape_xml(manifest_version));
+            xml.push_str(&escape_xml(version));
         }
         xml.push_str("\" manifest:media-type=\"");
         xml.push_str(&escape_xml(&entry.media_type));
@@ -2881,6 +2898,30 @@ mod tests {
         assert!(manifest.contains("manifest:full-path=\"/\" manifest:version=\"1.3\""));
         assert!(!manifest.contains("manifest:full-path=\"META-INF/\""));
         assert!(!manifest.contains("manifest:full-path=\"META-INF/manifest.xml\""));
+    }
+
+    #[test]
+    fn generated_manifest_omits_versions_before_odf_1_2() {
+        for version in ["1.0", "1.1", "1.2", "1.3", "1.4"] {
+            let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+            writer.use_content_version(version);
+            writer
+                .set_mimetype("application/vnd.oasis.opendocument.presentation")
+                .unwrap();
+            let manifest = writer.generate_manifest().unwrap();
+            let expected = if version < "1.2" { 0 } else { 2 };
+            assert_eq!(
+                manifest.matches("manifest:version=").count(),
+                expected,
+                "{manifest}"
+            );
+            assert_eq!(
+                source_manifest_version(manifest.as_bytes())
+                    .unwrap()
+                    .as_deref(),
+                (expected == 2).then_some(version)
+            );
+        }
     }
 
     #[test]
