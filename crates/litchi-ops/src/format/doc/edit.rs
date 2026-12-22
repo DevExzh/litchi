@@ -398,7 +398,8 @@ impl Assignment {
     fn resolve_styles(&mut self, doc: &Doc) -> Result<Option<u16>> {
         if let Some(name) = self.run_style.take() {
             let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)?;
-            self.formats.push(Format::Style(istd));
+            // sprmCIstd resets character formatting. Direct overrides must follow it.
+            self.formats.insert(0, Format::Style(istd));
         }
         let Some((last, others)) = self.styles.split_last() else {
             return Ok(None);
@@ -1503,6 +1504,11 @@ impl Doc {
                 .iter()
                 .find(|f| matches!(f, Format::Underline(_)))
                 .map(std::slice::from_ref);
+            let run_style = assignment.formats.first().filter(|f| {
+                matches!(f, Format::Style(_))
+                    && assignment.formats.len() > 1
+                    && matches!(targets.first(), Some(Target::Run { .. }))
+            });
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
@@ -1585,6 +1591,8 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                // A matching value might be inherited from the outgoing style.
+                let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
                 let leaf = if effects {
                     target.effect_target(self)?
                 } else {
@@ -1610,12 +1618,14 @@ impl Doc {
                         .with_property_wire("fill")
                         .with_format(FileFormat::Doc));
                     }
-                    if let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
+                    if !switching_style
+                        && let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
                         && format.matches_saved(self.reader()?, run)?
                     {
                         continue;
                     }
-                    if target.holds(format, replay)
+                    if !switching_style
+                        && target.holds(format, replay)
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
@@ -1648,7 +1658,7 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects || mixed_style.is_some() || underline.is_some() {
+            if effects || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
                 let mut shift = 0;
                 let replacement = assignment
                     .text
@@ -1665,7 +1675,7 @@ impl Doc {
                             mixed_style,
                         )?,
                         Target::Run { .. } => {
-                            let formats = if effects {
+                            let formats = if effects || run_style.is_some() {
                                 &assignment.formats
                             } else {
                                 underline.unwrap_or_default()

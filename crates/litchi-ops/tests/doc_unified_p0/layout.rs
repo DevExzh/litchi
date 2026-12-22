@@ -1787,3 +1787,37 @@ fn rtl_layout_promotes_inherited_physical_settings() {
         bytes
     );
 }
+
+fn switch_style(key: &'static str) {
+    let path = "/body/p[3]/r[1]";
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-text-structure.doc")
+            .to_vec(),
+    )
+    .unwrap()
+    .set(path, props! {Key::wire("rStyle")=>"IntenseReference"})
+    .unwrap();
+    assert_eq!(prop(&file, path, key).as_deref(), Some("true"));
+    for props in [
+        props! {Key::wire("rStyle")=>"Hyperlink", Key::wire(key)=>true},
+        props! {Key::wire(key)=>true, Key::wire("rStyle")=>"Hyperlink"},
+    ] {
+        let edited = reopen(&file.set(path, props.clone()).unwrap());
+        assert_eq!(prop(&edited, path, "rStyle").as_deref(), Some("Hyperlink"));
+        assert_eq!(prop(&edited, path, key).as_deref(), Some("true"));
+        assert_eq!(
+            edited.set(path, props).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn run_style_switch_preserves_requested_complex_bold() {
+    switch_style("bold.cs");
+}
+
+#[test]
+fn run_style_switch_preserves_requested_bold() {
+    switch_style("bold");
+}
