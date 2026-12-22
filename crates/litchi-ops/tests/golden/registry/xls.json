@@ -1128,6 +1128,84 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "catTitle": {
+          "type": "string",
+          "aliases": [
+            "htitle"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "aliases": [
+            "vtitle"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapWidth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "overlap": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "varyColors": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1225,6 +1303,48 @@
         },
         "minorUnit": {
           "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": true
