@@ -1,0 +1,134 @@
+//! Append one direct shape to the slide's patriarch group. The new
+//! ClientTextbox owns its text inline, leaving every outline index intact.
+use super::{
+    Error, Position, Refusal, Result, Transaction, blank, order, read_payload_u32 as word, records,
+};
+use crate::{
+    Anchor, RecordType, record_wire as wire,
+    text_edit::Target,
+    writer::{ShapeKind, escher},
+};
+use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
+
+fn unsupported() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "drawing",
+        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before adding a shape",
+    })
+}
+
+impl Transaction {
+    pub(crate) fn append_shape(
+        &mut self,
+        slide: Position,
+        kind: ShapeKind,
+        anchor: Anchor,
+        text: String,
+    ) -> Result<Target> {
+        self.require_position(slide)?;
+        if kind.is_line()
+            || kind == ShapeKind::PictureFrame
+            || text.contains(['\0', '\n'])
+            || anchor.width() == 0
+            || anchor.height() == 0
+            || [anchor.left(), anchor.top(), anchor.right(), anchor.bottom()]
+                .into_iter()
+                .any(|n| i16::try_from(n).is_err())
+        {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "shape",
+                reason: "use a text shape with a positive compact anchor, no NUL and CR instead of LF between paragraphs",
+            }));
+        }
+        let shape = escher::UserShapeData {
+            shape_type: kind.to_escher_type(),
+            x: emu(i64::from(anchor.left())),
+            y: emu(i64::from(anchor.top())),
+            width: emu(anchor.width()),
+            height: emu(anchor.height()),
+            line_color: (kind != ShapeKind::TextBox).then_some(0),
+            text: Some(text),
+            ..Default::default()
+        };
+        let persist = self.document.slides()?[slide.get()].persist_id();
+        let mut drawing = 0;
+        let mut id = 0;
+        self.stage_records(Some(slide), true, |view| {
+            let source = view.slide.ok_or_else(unsupported)?.bytes;
+            let doc = view.document.ok_or_else(unsupported)?;
+            let pp = blank::find_nested(source, &[RecordType::PPDrawing as u16])?
+                .ok_or_else(unsupported)?;
+            let mut ids = std::collections::BTreeSet::new();
+            records::inspect_shape_atoms(wire::payload(pp)?, view.snapshot.limits, |sp| {
+                ids.insert(word(sp, 8)?);
+                Ok(())
+            })?;
+            order::drawing_root(pp).map_err(|error| match error {
+                Error::Refused(_) => unsupported(),
+                other => other,
+            })?;
+            let dg = wire::payload(pp)?;
+            let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
+            drawing = u32::from(wire::record_instance(fdg)?);
+            blank::validate_shape(view.snapshot, persist, drawing)?;
+            let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
+            // Producers differ on whether the separate background counts.
+            let count = word(fdg, 8)?;
+            if count as usize != ids.len()
+                && (count.checked_add(1) != Some(ids.len() as u32)
+                    || word(
+                        blank::find_nested(dg, &[0xf004, 0xf00a])?.ok_or_else(unsupported)?,
+                        12,
+                    )? & 0x400
+                        == 0)
+            {
+                return Err(unsupported());
+            }
+            let (document, next) = blank::resize_drawing(doc, drawing, &ids, 1, "drawing")
+                .map_err(|error| match error {
+                    Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
+                        element: "drawing",
+                        reason: "the selected slide has multiple or full shape ID clusters. Convert to PPTX before adding a shape",
+                    }),
+                    other => other,
+                })?;
+            id = next;
+            let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
+            let end = offset(group) + group.len();
+            let mut bytes = source[..end].to_vec();
+            escher::append_user_shape_container(&mut bytes, next, &shape)
+                .map_err(|_| unsupported())?;
+            let added = bytes.len() - end;
+            bytes.extend_from_slice(&source[end..]);
+            for owner in [source, pp, dg, group] {
+                let at = offset(owner) + 4;
+                let len = u32::try_from(owner.len() - wire::HEADER_LEN + added)
+                    .map_err(|_| unsupported())?;
+                bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
+            }
+            let at = offset(fdg) + wire::HEADER_LEN;
+            bytes[at..at + 4].copy_from_slice(&(count + 1).to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&next.to_le_bytes());
+            Ok(records::Replacement {
+                slide: Some(bytes),
+                document: Some(document),
+            })
+        })?;
+        self.set_slide_non_outline_data(slide, true)?;
+        blank::validate_shape(&self.working, persist, drawing)?;
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == persist)
+            .ok_or_else(unsupported)?;
+        let presentation = self.working_presentation()?;
+        let page = presentation.slide_at(index)?.ok_or_else(unsupported)?;
+        let shapes = page.shapes()?;
+        if shapes.last().is_none_or(|s| s.id() != id) {
+            return Err(unsupported());
+        }
+        Ok(Target::new(slide, Position::new(shapes.len() - 1)))
+    }
+}

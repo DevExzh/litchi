@@ -4258,12 +4258,13 @@ fn changed(steps: &[Step]) -> Result<bool> {
             let before = first_patch.before();
             let after = last_patch.after();
             Ok((!std::ptr::eq(before, after) && before != after)
-                || steps.iter().any(|step| match &step.leaf {
-                    Leaf::Docx(patch) => patch.changed_graph(),
-                    #[allow(unreachable_patterns)]
-                    _ => false,
-                })
-                // A metadata step changes only the core-properties part.
+                || litchi_docx::document::Patch::graph_changed(steps.iter().filter_map(|step| {
+                    match &step.leaf {
+                        Leaf::Docx(patch) => patch.native(),
+                        #[allow(unreachable_patterns)]
+                        _ => None,
+                    }
+                }))
                 || docx_metadata_changed(&first.before, &last.after)?)
         },
         #[cfg(feature = "xlsx")]

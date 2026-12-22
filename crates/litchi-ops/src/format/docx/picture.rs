@@ -1,10 +1,10 @@
-//! Inline picture insertion.
+//! Inline and floating pictures, including placement and crop.
 //!
 //! `add(<paragraph>, picture, {src, width, height, alt, name})` reads the
 //! image from a base64 `data:` URI or a local file path, bounded by the
 //! default staged-byte limit, and stages it through the leaf
 //! `insert_picture_at`: a media part, its relationship and a run holding
-//! the inline drawing, in one commit.
+//! the drawing, in one commit.
 //!
 //! `set` writes `width`, `height` (the drawing's and the
 //! shape's extent; one side keeps the other), `alt`, `name` and `src` (a
@@ -14,6 +14,7 @@
 
 use litchi_core::{FileFormat, Position};
 use litchi_docx::document::{ElementPath, NewPicture, PictureChange};
+use litchi_docx::drawing::{AxisPosition, FloatingPosition};
 
 use super::element::{element_path, refusal};
 use super::node::{Node, Value};
@@ -23,7 +24,7 @@ use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxEditor};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
-use crate::registry::Operation;
+use crate::registry::{Access, Operation};
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
@@ -70,43 +71,103 @@ fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     crate::format::picture_bytes(src, maximum, |size| bound(size, maximum))
 }
 
-/// A new picture from its add properties: `src` is required.
-pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
-    let mut src = None::<String>;
-    let mut width = None;
-    let mut height = None;
-    let mut alt = None::<String>;
-    let mut name = None::<String>;
+#[derive(Default)]
+struct PictureProps {
+    src: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    alt: Option<String>,
+    name: Option<String>,
+    crop: [Option<i32>; 4],
+    floating: Option<FloatingPosition>,
+}
+
+fn crop_percent(raw: &str) -> Result<i32> {
+    let value = raw.trim();
+    let percent;
+    let value = if value.ends_with('%') {
+        value
+    } else {
+        percent = format!("{value}%");
+        &percent
+    };
+    litchi_drawingml::lexical::percentage_in(value, 0, 100_000).map_err(|_| {
+        Error::new(
+            Code::InvalidValue,
+            "a crop percentage must be between 0 and 100",
+        )
+    })
+}
+
+fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
+    let mut p = PictureProps::default();
+    let mut anchor = false;
+    let mut aggregate = false;
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::PICTURE_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        if value.is_null() && matches!(entry.access, Access::SetAndAdd(Setter::PictureAlt)) {
+            continue;
+        }
         entry
-            .prepare(Operation::Add, value, |setter, value| {
-                let text = |value: Option<Scalar<'_>>| match value {
-                    Some(Scalar::Text(text) | Scalar::Token(text)) => text.to_owned(),
-                    Some(scalar) => scalar.to_string(),
-                    None => String::new(),
-                };
-                let emu = |value: Option<Scalar<'_>>| match value {
-                    Some(Scalar::Length(length)) => Ok(length.emu()),
-                    _ => Err(Error::new(
-                        Code::InvalidValue,
-                        "a picture extent is a length",
-                    )),
-                };
-                match setter {
-                    Setter::PictureSrc => src = Some(text(value)),
-                    Setter::PictureWidth => width = Some(emu(value)?),
-                    Setter::PictureHeight => height = Some(emu(value)?),
-                    Setter::PictureAlt => alt = Some(text(value)),
-                    Setter::PictureName => name = Some(text(value)),
-                    _ => {
-                        return Err(Error::new(
-                            Code::UnsupportedProperty,
-                            "the property does not seed a DOCX picture",
-                        ));
+            .prepare(operation, value, |setter, value| {
+                let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");
+                match (setter, value.ok_or_else(invalid)?) {
+                    (Setter::PictureSrc, Scalar::Text(s)) => p.src = Some(s.to_owned()),
+                    (Setter::PictureWidth, Scalar::Length(n)) => p.width = Some(n.emu()),
+                    (Setter::PictureHeight, Scalar::Length(n)) => p.height = Some(n.emu()),
+                    (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
+                    (Setter::PictureName, Scalar::Text(s)) => p.name = Some(s.to_owned()),
+                    (Setter::PictureAnchor, Scalar::Bool(v)) => anchor = v,
+                    (Setter::PictureBehind, Scalar::Bool(v)) => {
+                        p.floating.get_or_insert_default().behind_text = Some(v)
                     },
+                    (Setter::PictureStack, Scalar::Int(v)) => {
+                        p.floating.get_or_insert_default().relative_height =
+                            Some(u32::try_from(v).map_err(|_| invalid())?)
+                    },
+                    (Setter::PictureWrap, Scalar::Text(s)) => {
+                        let mode = ["none", "square", "topAndBottom", "tight", "through"]
+                            .into_iter()
+                            .find(|v| v.eq_ignore_ascii_case(s))
+                            .ok_or_else(invalid)?;
+                        p.floating.get_or_insert_default().wrap = Some(mode);
+                    },
+                    (Setter::PictureOffset(horizontal), Scalar::Length(n)) => {
+                        p.axis(horizontal).offset = Some(n.emu())
+                    },
+                    (Setter::PictureRelative(horizontal), Scalar::Text(s)) => {
+                        p.axis(horizontal).relative = Some(s.to_owned())
+                    },
+                    (Setter::PictureAlign(horizontal), Scalar::Text(s)) => {
+                        p.axis(horizontal).alignment = Some(s.to_owned())
+                    },
+                    (Setter::PictureCrop(side), Scalar::Text(s)) => {
+                        if aggregate || (side.is_none() && p.crop.iter().any(Option::is_some)) {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "use crop or individual crop edges separately",
+                            ));
+                        }
+                        if let Some(i) = side {
+                            p.crop[usize::from(i)] = Some(crop_percent(s)?);
+                        } else {
+                            aggregate = true;
+                            if s.contains(',') {
+                                let mut parts = s.split(',');
+                                for edge in &mut p.crop {
+                                    *edge = Some(crop_percent(parts.next().ok_or_else(invalid)?)?);
+                                }
+                                if parts.next().is_some() {
+                                    return Err(invalid());
+                                }
+                            } else {
+                                p.crop = [Some(crop_percent(s)?); 4];
+                            }
+                        }
+                    },
+                    _ => return Err(invalid()),
                 }
                 Ok(())
             })
@@ -116,90 +177,67 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
                     .with_format(FileFormat::Docx)
             })?;
     }
-    let Some(src) = src else {
-        return Err(Error::new(
-            Code::MissingProperty,
-            "a new DOCX picture needs its image source",
-        )
-        .with_property_wire("src")
-        .with_format(FileFormat::Docx));
-    };
-    let data = read_source(&src, SemanticLimits::default().max_staged_bytes())?;
+    if anchor {
+        p.floating.get_or_insert_default();
+    } else if matches!(operation, Operation::Add) && p.floating.is_some() {
+        return Err(anchor_required());
+    }
+    Ok(p)
+}
+
+fn anchor_required() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "picture placement requires a floating picture (anchor=true)",
+    )
+    .with_property_wire("anchor")
+    .with_format(FileFormat::Docx)
+}
+
+impl PictureProps {
+    fn axis(&mut self, horizontal: bool) -> &mut AxisPosition {
+        let pos = self.floating.get_or_insert_default();
+        if horizontal {
+            &mut pos.horizontal
+        } else {
+            &mut pos.vertical
+        }
+    }
+}
+
+fn image(src: &str) -> Result<Vec<u8>> {
+    let data = read_source(src, SemanticLimits::default().max_staged_bytes())?;
     if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
         return Err(error(
             Code::InvalidValue,
             "the picture source is not a recognized image",
         ));
     }
-    let mut picture = NewPicture::new(data).with_size(width, height);
-    if let Some(alt) = alt {
-        picture = picture.with_description(alt);
-    }
-    if let Some(name) = name {
-        picture = picture.with_name(name);
-    }
-    Ok(picture)
+    Ok(data)
 }
 
-/// The admitted values of a picture `set`.
-fn picture_change(props: &Props<'_>) -> Result<(PictureChange, (Option<i64>, Option<i64>))> {
-    let mut change = PictureChange::new();
-    let mut size = (None, None);
-    for (key, value) in props.iter() {
-        let (_, entry) = super::spec::PICTURE_REGISTRY
-            .resolve(key.as_str())
-            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
-        let mut source = None;
-        entry
-            .prepare(Operation::Set, value, |setter, value| {
-                let text = |value: Option<Scalar<'_>>| match value {
-                    Some(Scalar::Text(text) | Scalar::Token(text)) => text.to_owned(),
-                    Some(scalar) => scalar.to_string(),
-                    None => String::new(),
-                };
-                let emu = |value: Option<Scalar<'_>>| match value {
-                    Some(Scalar::Length(length)) => Ok(length.emu()),
-                    _ => Err(Error::new(
-                        Code::InvalidValue,
-                        "a picture extent is a length",
-                    )),
-                };
-                match setter {
-                    Setter::PictureSrc => source = Some(text(value)),
-                    Setter::PictureWidth => size.0 = Some(emu(value)?),
-                    Setter::PictureHeight => size.1 = Some(emu(value)?),
-                    Setter::PictureAlt => {
-                        change = std::mem::take(&mut change).with_description(text(value));
-                    },
-                    Setter::PictureName => {
-                        change = std::mem::take(&mut change).with_name(text(value));
-                    },
-                    _ => {
-                        return Err(Error::new(
-                            Code::UnsupportedProperty,
-                            "the property does not set a DOCX picture",
-                        ));
-                    },
-                }
-                Ok(())
-            })
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
-        if let Some(source) = source {
-            let data = read_source(&source, SemanticLimits::default().max_staged_bytes())?;
-            if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
-                return Err(error(
-                    Code::InvalidValue,
-                    "the picture source is not a recognized image",
-                ));
-            }
-            change = change.with_image(data);
-        }
+/// A new picture from its add properties.
+pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
+    let p = prepare(props, Operation::Add)?;
+    let src = p.src.ok_or_else(|| {
+        error(
+            Code::MissingProperty,
+            "a new DOCX picture needs its image source",
+        )
+    })?;
+    let mut picture = NewPicture::new(image(&src)?)
+        .with_size(p.width, p.height)
+        .with_crop(p.crop);
+    if let Some(alt) = p.alt {
+        picture = picture.with_description(alt);
     }
-    Ok((change, size))
+    if let Some(name) = p.name {
+        picture = picture.with_name(name);
+    }
+    if let Some(pos) = p.floating {
+        picture = picture.with_floating_position(pos);
+    }
+    Ok(picture)
 }
 
 /// The paragraph path and picture position of a picture node.
@@ -226,7 +264,23 @@ impl Docx {
         if nodes.is_empty() || nodes.iter().any(|node| node.kind != Kind::Picture) {
             return Ok(Err(editor));
         }
-        let (change, size) = picture_change(props)?;
+        let p = prepare(props, Operation::Set)?;
+        let mut change = PictureChange::new().with_crop(p.crop);
+        if let Some(alt) = p.alt {
+            change = change.with_description(alt);
+        }
+        if let Some(name) = p.name {
+            change = change.with_name(name);
+        }
+        if let Some(pos) = p.floating {
+            if nodes.iter().any(|node| matches!(&node.value,Value::Picture(pic) if pic.floating_position().is_none())) {
+                return Err(anchor_required());
+            }
+            change = change.with_floating_position(pos);
+        }
+        if let Some(src) = p.src {
+            change = change.with_image(image(&src)?);
+        }
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
             let Value::Picture(picture) = &node.value else {
@@ -237,10 +291,10 @@ impl Docx {
             };
             let (paragraph, ordinal) = picture_target(self, node)?;
             let mut change = change.clone();
-            if size.0.is_some() || size.1.is_some() {
+            if p.width.is_some() || p.height.is_some() {
                 change = change.with_size(
-                    size.0.unwrap_or(picture.width_emu()),
-                    size.1.unwrap_or(picture.height_emu()),
+                    p.width.unwrap_or(picture.width_emu()),
+                    p.height.unwrap_or(picture.height_emu()),
                 );
             }
             targets.push((paragraph, ordinal, change));

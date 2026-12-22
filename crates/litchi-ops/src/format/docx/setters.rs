@@ -230,6 +230,8 @@ pub(crate) fn replayable_property(
 /// variants are applied inside `Edit::format_paragraph` or `Edit::format_run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Setter {
+    /// A writable root theme property, staged by the theme group.
+    Theme,
     ParagraphText,
     ParagraphBorder(ParagraphEdge),
     ParagraphShadingFill,
@@ -325,6 +327,16 @@ pub(crate) enum Setter {
     PictureAlt,
     /// A new picture's name.
     PictureName,
+    PictureAnchor,
+    PictureWrap,
+    PictureBehind,
+    PictureStack,
+    /// The axis flag selects horizontal (true) or vertical (false).
+    PictureOffset(bool),
+    PictureRelative(bool),
+    PictureAlign(bool),
+    /// All edges, or one index in left, top, right, bottom order.
+    PictureCrop(Option<u8>),
     /// A new comment's author.
     CommentAuthor,
     /// A new comment's author initials.

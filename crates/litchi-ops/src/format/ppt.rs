@@ -87,6 +87,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
     "slide",
+    "shape",
     "comment",
     "hyperlink",
     "equation",

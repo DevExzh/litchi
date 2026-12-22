@@ -426,6 +426,11 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Keep the shared picture anchor key textual for spreadsheet drawings.
+    // DOCX has its own boolean anchor flag.
+    if (element, name) == ("picture", "anchor") && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // The DOC form field type remains a free-text key.
     if (element, name) == ("formfield", "type") && property.types.contains("string") {
         return KeyType::Plain("Text");
@@ -630,6 +635,28 @@ impl Namespace {
     }
 }
 
+fn scoped_ident(element: &str, name: &str) -> String {
+    let last = name.rsplit('.').next().unwrap();
+    // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
+    if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
+        name.split('.').map(screaming).collect::<Vec<_>>().join("_")
+    } else if element == "chart"
+        && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
+    {
+        // COLOR and OVERLAY already mean series1.color and legend.overlay.
+        format!("{}_{}", screaming(group), screaming(last))
+    } else if element == "shape" && name.starts_with("effective.") {
+        // Keep EA and LATIN bound to the writable font properties.
+        format!("EFFECTIVE_{}", screaming(last))
+    } else if element == "section" && name.contains('.') && !name.starts_with("columns.") {
+        // Keep the section's type, note types, page sides and story
+        // references distinct when several paths end in the same key.
+        name.split('.').map(screaming).collect::<Vec<_>>().join("_")
+    } else {
+        screaming(last)
+    }
+}
+
 // The shared cell constants already name font.bold, font.italic, font.size
 // and border.all.color. Keep the bare Word spellings format-qualified.
 fn cell_shortcut(element: &str, name: &str) -> bool {
@@ -678,17 +705,37 @@ fn render_keys(registry: &Registry) -> String {
         {
             writeln!(item, "/// Its enumerated values are [`tokens::{tokens}`].").unwrap();
         }
+        // A dotted property may share a module with an element, e.g.
+        // theme.name and the theme element's name. Reserve the element's
+        // identifiers before assigning any flat keys to this module.
+        let mut ident = screaming(last);
+        if let [element] = segments.as_slice()
+            && let Some(properties) = registry.element_properties.get(*element)
+        {
+            let reserved = |id: &str| {
+                properties
+                    .keys()
+                    .any(|key| key != name && scoped_ident(element, key) == id)
+            };
+            if reserved(&ident) {
+                ident = format!("{}_{ident}", screaming(element));
+                assert!(!reserved(&ident), "ambiguous key identifier for {name}");
+            }
+        }
         writeln!(
             item,
-            "pub const {}: PropKey<{ty}> = PropKey::new(\"{name}\");",
-            screaming(last)
+            "pub const {ident}: PropKey<{ty}> = PropKey::new(\"{name}\");",
         )
         .unwrap();
         let mut namespace = &mut root;
         for segment in segments {
             namespace = namespace.children.entry(segment.to_owned()).or_default();
         }
-        namespace.push_item(screaming(last), item);
+        assert!(
+            !namespace.item_names.contains(&ident),
+            "duplicate flat key identifier for {name}"
+        );
+        namespace.push_item(ident, item);
     }
 
     // Element-scoped keys retain the local schema type when a property has
@@ -713,25 +760,7 @@ fn render_keys(registry: &Registry) -> String {
                 element,
                 scoped_key_type(element, name, property, property_enum.get(name)),
             );
-            let last = name.rsplit('.').next().unwrap();
-            // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
-            let ident = if element == "tc" && name.starts_with("border.") {
-                format!("BORDER_{}", screaming(last))
-            } else if element == "chart"
-                && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
-            {
-                // COLOR and OVERLAY already mean series1.color and legend.overlay.
-                format!("{}_{}", screaming(group), screaming(last))
-            } else if element == "shape" && name.starts_with("effective.") {
-                // Keep EA and LATIN bound to the writable font properties.
-                format!("EFFECTIVE_{}", screaming(last))
-            } else if element == "section" && name.contains('.') && !name.starts_with("columns.") {
-                // Keep the section's type, note types, page sides and story
-                // references distinct when several paths end in the same key.
-                name.split('.').map(screaming).collect::<Vec<_>>().join("_")
-            } else {
-                screaming(last)
-            };
+            let ident = scoped_ident(element, name);
             let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
             let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
             let mut item = String::new();
@@ -986,4 +1015,29 @@ fn presentation_keys_keep_their_existing_types() {
     assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
     assert_eq!(keys::shape::EA.name(), "font.ea");
     assert_eq!(keys::shape::LATIN.name(), "font.latin");
+}
+
+#[test]
+fn theme_element_name_keeps_its_wire_spelling() {
+    use litchi_ops::keys;
+    assert_eq!(keys::theme::NAME.name(), "name");
+    assert_eq!(keys::document::NAME.name(), "theme.name");
+}
+
+#[test]
+fn document_defaults_and_theme_typefaces_have_distinct_wire_keys() {
+    use litchi_ops::keys::{doc_defaults, document, theme};
+    assert_eq!(document::EAST_ASIA.name(), "docDefaults.font.eastAsia");
+    assert_eq!(
+        doc_defaults::font::EAST_ASIA.name(),
+        document::EAST_ASIA.name()
+    );
+    assert_eq!(
+        theme::font::major::EAST_ASIA.name(),
+        "theme.font.major.eastAsia"
+    );
+    assert_eq!(
+        theme::font::minor::EAST_ASIA.name(),
+        "theme.font.minor.eastAsia"
+    );
 }
