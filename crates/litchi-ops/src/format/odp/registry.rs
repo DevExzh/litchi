@@ -7,7 +7,7 @@ use super::spec::{
 };
 use crate::Code;
 use crate::node::spec::{GapSpec, PropSpec, Subject};
-use crate::registry::{Access, Alias, Entry};
+use crate::registry::{Access, Alias, Constraint, Entry};
 use crate::value::ValueType;
 
 /// The setters of the ODP write registry.
@@ -68,14 +68,12 @@ const fn same_name(left: &str, right: &str) -> bool {
 const fn write_entries<const N: usize>(
     readable: &[PropSpec],
     names: &[&str],
-) -> [crate::registry::Entry<Setter>; N] {
-    use crate::registry::{Access as WriteAccess, Constraint, Entry};
-
+) -> [Entry<Setter>; N] {
     let mut text_spec = PropSpec::new("text", ValueType::Text);
     text_spec.access.get = false;
     let text_entry = Entry {
         spec: text_spec,
-        access: WriteAccess::Set(Setter::Text),
+        access: Access::Set(Setter::Text),
         constraint: Constraint::None,
         clear: true,
     };
@@ -118,7 +116,7 @@ const fn write_entries<const N: usize>(
             } else {
                 Setter::Font
             };
-            entries[index].access = WriteAccess::Set(setter);
+            entries[index].access = Access::Set(setter);
             if same_name(name, "text") {
                 entries[index].clear = true;
             }
@@ -162,7 +160,7 @@ const fn table_props<const N: usize>(
             entry.access = Access::Set(setter);
         } else if same_name(entry.spec.name, "zorder") {
             entry.access = Access::Set(Setter::ZIndex);
-            entry.constraint = crate::registry::Constraint::Int {
+            entry.constraint = Constraint::Int {
                 min: 0,
                 max: u32::MAX as i64,
             };
@@ -284,7 +282,6 @@ const NOTES_WRITE_COUNT: usize = NOTES_PROPS.len();
 pub(crate) const SLIDE_WRITE_TABLE: crate::registry::Table<Setter, SLIDE_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(SLIDE_PROPS, &["name"]), []);
 pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_COUNT, 0> = {
-    use crate::registry::{Access, Constraint};
     let mut entries = write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, SHAPE_WRITABLE);
     let mut i = 0;
     while i < entries.len() {
