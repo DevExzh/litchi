@@ -469,7 +469,11 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "document" {
                 let name = property.name();
                 let (get, set) = match name {
-                    "protection"
+                    "theme.name"
+                    | "theme.colorScheme"
+                    | "theme.fontScheme"
+                    | "theme.formatScheme"
+                    | "protection"
                     | "protectionEnforced"
                     | "bookFoldPrintingSheets"
                     | "bookFoldReversePrinting"
