@@ -817,6 +817,55 @@ fn repeated_style_edits_preserve_identity_and_compact_percentages() {
 }
 
 #[test]
+fn rotated_zero_coordinates_allow_translation_on_either_axis() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    for (coords, x, y) in [
+        (r#"svg:x="0cm" svg:y="0cm""#, "0cm", "0cm"),
+        (r#"svg:x="0in""#, "0in", "0cm"),
+        (r#"svg:y="-0.0mm""#, "0cm", "-0.0mm"),
+        (r#"svg:x="0" svg:y="0pt""#, "0", "0pt"),
+    ] {
+        let shape = format!(r#"<draw:rect {coords} draw:transform="rotate (0.3)"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        let moved = file.set(path, props! { Key::wire("x") => "4cm" }).unwrap();
+        assert!(content(&moved).contains(&format!("rotate (0.3) translate (4cm {y})")));
+        let moved = file.set(path, props! { Key::wire("y") => "5cm" }).unwrap();
+        assert!(content(&moved).contains(&format!("rotate (0.3) translate ({x} 5cm)")));
+        let both = reopen(
+            &file
+                .set(
+                    path,
+                    props! { Key::wire("x") => "4cm", Key::wire("y") => "5cm" },
+                )
+                .unwrap(),
+        );
+        assert!(content(&both).contains("rotate (0.3) translate (4cm 5cm)"));
+        assert_eq!(prop(&both, path, "x").as_deref(), Some("4cm"));
+        assert_eq!(prop(&both, path, "y").as_deref(), Some("5cm"));
+    }
+}
+
+#[test]
+fn rotated_invalid_or_nonzero_offsets_are_not_ignored() {
+    for coords in [
+        r#"svg:x="0bad""#,
+        r#"svg:y="unknown""#,
+        r#"svg:x="0cm" svg:y="1mm""#,
+    ] {
+        let shape = format!(r#"<draw:rect {coords} draw:transform="rotate (0.3)"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        let error = file
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("x") => "4cm" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{coords}");
+    }
+}
+
+#[test]
 fn rotating_an_svg_position_precludes_appending_a_translation() {
     let file = drawing_with_styles(
         "",
