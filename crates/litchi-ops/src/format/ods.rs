@@ -33,6 +33,7 @@ mod children;
 mod feature_write;
 mod features;
 pub(crate) mod index;
+mod layout;
 #[cfg(feature = "markdown")]
 mod markdown;
 pub(crate) mod metadata;

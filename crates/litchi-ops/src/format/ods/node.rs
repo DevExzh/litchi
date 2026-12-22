@@ -17,8 +17,9 @@ use super::Ods;
 use super::children::Children;
 use super::index::{SheetIndex, Span};
 use super::spec::{
-    CELL_PROPS, COMMENT_PROPS, CellKey, CommentKey, Kind, MERGE_PROPS, NAMED_RANGE_PROPS,
-    NamedRangeKey, RANGE_PROPS, SHEET_PROPS, WORKBOOK_PROPS, WorkbookKey,
+    CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, CommentKey, Kind, MERGE_PROPS,
+    NAMED_RANGE_PROPS, NamedRangeKey, RANGE_PROPS, ROW_PROPS, SHEET_PROPS, WORKBOOK_PROPS,
+    WorkbookKey,
 };
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::Label;
@@ -26,6 +27,7 @@ use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, Source, Value,
     ViewOptions,
 };
+use litchi_ods::advanced::sheet_features::layout::Target as LayoutTarget;
 
 /// Inclusive zero-based `(first_row, first_column, last_row, last_column)`.
 pub(super) type Rect = (u32, u32, u32, u32);
@@ -362,7 +364,10 @@ impl<'f> Node<'f> {
                 WORKBOOK_PROPS,
                 Props::Workbook(self.file.metadata_ref()?, self.file),
             ),
-            Item::Sheet(sheet) => (SHEET_PROPS, Props::Sheet(&sheet.name, self.file)),
+            Item::Sheet(_) => (
+                SHEET_PROPS,
+                Props::Layout(LayoutTarget::Sheet, self.sheet, self.file),
+            ),
             Item::Cell(cell) => (
                 CELL_PROPS,
                 Props::Cell {
@@ -373,7 +378,14 @@ impl<'f> Node<'f> {
                 },
             ),
             Item::Range(range) => (RANGE_PROPS, Props::Range(self.is_merged(range.rect)?)),
-            Item::Row(_) | Item::Column(_) => return Ok(Format::empty()),
+            Item::Row(row) => (
+                ROW_PROPS,
+                Props::Layout(LayoutTarget::Row(row.index), self.sheet, self.file),
+            ),
+            Item::Column(col) => (
+                COLUMN_PROPS,
+                Props::Layout(LayoutTarget::Column(col.index), self.sheet, self.file),
+            ),
             Item::NamedRange(index) => {
                 let Some(definition) = self.file.definitions()?.get(*index) else {
                     return Ok(Format::empty());
@@ -511,7 +523,7 @@ impl fmt::Debug for Node<'_> {
 /// The property source of one node.
 pub(crate) enum Props<'a> {
     Workbook(&'a litchi_core::Metadata, &'a Ods),
-    Sheet(&'a str, &'a Ods),
+    Layout(LayoutTarget, u32, &'a Ods),
     Cell {
         file: &'a Ods,
         address: (u32, u32, u32),
@@ -534,7 +546,7 @@ impl fmt::Debug for Props<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
             Self::Workbook(..) => "Workbook",
-            Self::Sheet(..) => "Sheet",
+            Self::Layout(..) => "Layout",
             Self::Cell { .. } => "Cell",
             Self::Range(_) => "Range",
             Self::Name(_) => "Name",
@@ -562,10 +574,7 @@ impl<'a> Props<'a> {
                 },
                 Some(i) => super::settings::value(file.calculation().ok()??, i),
             },
-            Self::Sheet(name, file) => match index {
-                0 => Some(Value::Text(Cow::Borrowed(*name))),
-                _ => super::settings::sheet_value(file.calc_view()?, name, index),
-            },
+            Self::Layout(target, sheet, file) => file.layout_value(*sheet, *target, index),
             Self::Cell {
                 file,
                 cell,
