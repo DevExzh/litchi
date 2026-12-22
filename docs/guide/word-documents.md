@@ -167,10 +167,17 @@ paint has a black outline. Entering an absolute width or height replaces
 relative sizing on that axis. Choose either an offset or an alignment per
 axis, and either `fill` or `fill.gradient`.
 
-Only DrawingML shapes and text boxes stored directly in runs of body
-paragraphs are editable. Word often saves drawings in alternate content
-with a VML fallback. You cannot yet edit those drawings, VML shapes,
-groups, or drawings in tables, headers, hyperlinks or tracked insertions.
+You can edit a DrawingML shape in a body paragraph run, including the
+single shape choice Word stores in `mc:AlternateContent`. Set `text` on
+`/body/textbox[N]` to replace its text. Edits to text, size, position,
+solid RGB fill and outline colors, outline width and alternative text
+also update the corresponding VML shape when present. Other edits can
+remove the legacy shape, so older readers that rely on VML may show
+nothing in its place.
+
+Standalone VML shapes, groups, nested alternatives, multiple choices,
+and drawings in tables, headers, hyperlinks or tracked insertions remain
+read-only.
 
 Markdown export includes text from direct text boxes and skips shapes
 without text. The CLI reports a warning for each skipped shape.
