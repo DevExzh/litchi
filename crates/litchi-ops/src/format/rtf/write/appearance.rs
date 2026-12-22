@@ -8,7 +8,7 @@ use litchi_rtf::edit::ParagraphAppearance;
 pub(super) fn requested(props: &Props<'_>) -> bool {
     props.iter().any(|(k, _)| {
         k.eq_ignore_ascii_case("style")
-            || spec::PARAGRAPH_PROPS[19..=26]
+            || spec::PARAGRAPH_PROPS[19..=30]
                 .iter()
                 .any(|p| k.eq_ignore_ascii_case(p.name))
     })
@@ -35,6 +35,12 @@ pub(super) fn parse(
     if !requested(props) {
         return Ok(patch);
     }
+    if let Some(line) = props.get(crate::Key::wire("lineSpacing"))
+        && let Some(rule) = props.get(crate::Key::wire("lineRule"))
+        && line.is_null() != rule.is_null()
+    {
+        return Err(invalid());
+    }
     let mut seen = 0u64;
     for (key, value) in props.iter() {
         let Some(index) = spec::PARAGRAPH_PROPS
@@ -48,7 +54,7 @@ pub(super) fn parse(
             return Err(invalid().with_property_wire(spec::PARAGRAPH_PROPS[index].name));
         }
         seen |= bit;
-        if (19..=26).contains(&index) {
+        if (19..=30).contains(&index) {
             let field = &spec::PARAGRAPH_PROPS[index];
             value
                 .with_coerced(field.ty, |v| {

@@ -1214,6 +1214,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
             },
+            // RTF tab children are stops already carried by the paragraph's tabs.
+            ElementKind::Tab if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Break | ElementKind::Tab) => {
                 rebuilt.push_str(&text(&child)?);
                 let props = out.props(&child, kind, Command::Add, &[])?;

@@ -10,6 +10,17 @@ use crate::write::Writer;
 use litchi_core::Position;
 use std::ops::Range;
 
+/// Interpretation of the RTF line spacing magnitude.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineRule {
+    /// Exact height in twips.
+    Exact,
+    /// Minimum height in twips.
+    AtLeast,
+    /// Multiples of a line, in 240ths.
+    Multiple,
+}
+
 /// Paragraph properties applied after resolving a stylesheet entry.
 #[derive(Default)]
 pub struct ParagraphAppearance {
@@ -25,6 +36,14 @@ pub struct ParagraphAppearance {
     pub fill: Option<Option<u16>>,
     /// Border overrides in top, left, bottom, right, between and bar order.
     pub borders: [Option<crate::Border>; 6],
+    /// Custom tab stops, in declaration order.
+    pub tabs: Option<Box<crate::TabStops>>,
+    /// Set or clear paragraph direction.
+    pub direction: Option<Option<crate::TextDirection>>,
+    /// Line magnitude and whether it is in 240ths of a line. Zero clears it.
+    pub line: Option<(i32, bool)>,
+    /// Interpretation of the magnitude, preserving it when supplied alone.
+    pub rule: Option<LineRule>,
 }
 
 // RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
@@ -82,6 +101,10 @@ impl ParagraphAppearance {
         self.style.is_some()
             || self.shading.is_some()
             || self.fill.is_some()
+            || self.line.is_some()
+            || self.rule.is_some()
+            || self.tabs.is_some()
+            || self.direction.is_some()
             || self.borders.iter().any(Option::is_some)
     }
 
@@ -141,6 +164,48 @@ impl ParagraphAppearance {
             && !same_color(p.shading.background_color, fill)
         {
             p.shading.background_color = fill;
+        }
+        if self.line.is_some() || self.rule.is_some() {
+            let old = p.spacing;
+            let (magnitude, multiple) = self.line.unwrap_or_else(|| {
+                (
+                    if old.line == 0 {
+                        240
+                    } else {
+                        old.line.saturating_abs()
+                    },
+                    old.line_multiple,
+                )
+            });
+            if !(0..=31680).contains(&magnitude)
+                || self.line.is_some()
+                    && self.rule.is_some_and(|rule| {
+                        magnitude == 0 || (rule == LineRule::Multiple) != multiple
+                    })
+            {
+                return Err(Error::unsupported_operation(
+                    "inconsistent RTF line spacing and rule",
+                ));
+            }
+            let rule = self.rule.unwrap_or(if multiple {
+                LineRule::Multiple
+            } else if old.line > 0 && !old.line_multiple {
+                LineRule::AtLeast
+            } else {
+                LineRule::Exact
+            });
+            p.spacing.line = if rule == LineRule::Exact {
+                -magnitude
+            } else {
+                magnitude
+            };
+            p.spacing.line_multiple = rule == LineRule::Multiple;
+        }
+        if let Some(tabs) = self.tabs.as_deref() {
+            p.tab_stops = *tabs;
+        }
+        if let Some(direction) = self.direction {
+            p.direction = direction;
         }
         let b = &mut p.borders;
         for (current, update) in [

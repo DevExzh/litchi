@@ -205,3 +205,77 @@ fn borders_round_trip_at_paragraph_scope() {
     assert_eq!(value(&clear, P, "border.left"), "single;4;;0");
     assert!(clear.set(P, props! {Key::wire(key)=>"double;100"}).is_err());
 }
+
+#[test]
+fn tab_stops_are_replayed_once_and_direction_stays_local() {
+    let file = open_bytes(INPUT).unwrap();
+    let changed=file.set(P,props!{Key::wire("tabs")=>"180,720:center:dot,1080:decimal:hyphen,1440:bar",Key::wire("direction")=>"rtl"}).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        text.contains(r"\tx180\tqc\tldot\tx720\tqdec\tlhyph\tx1080\tb1440"),
+        "{text}"
+    );
+    assert_eq!(value(&changed, P, "direction"), "rtl");
+    assert_eq!(get(&changed, "/body/p[2]", "direction"), None);
+    assert_eq!(value(&changed, "/body/p[1]/tab[2]", "leader"), "dot");
+    replay(&changed);
+    let clear = changed
+        .set(
+            P,
+            props! {Key::wire("tabs")=>PropValue::Null,Key::wire("direction")=>"ltr"},
+        )
+        .unwrap();
+    assert_eq!(get(&clear, P, "tabs"), None);
+    assert!(clear.get("/body/p[1]/tab[1]").is_err());
+    for s in [
+        "720,720:right",
+        "-1",
+        "31700",
+        "720:bad",
+        "720:right:dot:bad",
+    ] {
+        assert!(file.set(P, props! {Key::wire("tabs")=>s}).is_err());
+    }
+}
+
+#[test]
+fn line_rule_uses_the_original_magnitude_and_explicit_units() {
+    let file = open_bytes(br"{\rtf1\pard\sl-300 Line\par\pard Other\par}".to_vec()).unwrap();
+    assert_eq!(value(&file, P, "lineRule"), "exact");
+    assert_eq!(value(&file, P, "lineSpacing"), "15pt");
+    let changed = file
+        .set(P, props! {Key::wire("lineRule")=>"multiple"})
+        .unwrap();
+    assert_eq!(value(&changed, P, "lineSpacing"), "1.25x");
+    assert!(
+        String::from_utf8(changed.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"\sl300\slmult1")
+    );
+    replay(&changed);
+    for props in [
+        props! {Key::wire("lineRule")=>"atLeast",Key::wire("lineSpacing")=>"14pt"},
+        props! {Key::wire("lineSpacing")=>"14pt",Key::wire("lineRule")=>"atLeast"},
+    ] {
+        let next = changed.set(P, props).unwrap();
+        assert_eq!(value(&next, P, "lineRule"), "atLeast");
+        assert_eq!(value(&next, P, "lineSpacing"), "14pt");
+        let original = next.to_bytes().unwrap();
+        assert_eq!(
+            next.set(P, props! {Key::wire("lineSpacing")=>"14pt"})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+        replay(&next);
+    }
+    assert!(
+        file.set(
+            P,
+            props! {Key::wire("lineRule")=>"exact",Key::wire("lineSpacing")=>"2x"}
+        )
+        .is_err()
+    );
+}

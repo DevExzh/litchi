@@ -1,11 +1,13 @@
 //! Direct RTF paragraph properties in the word-processing property vocabulary.
 
+mod tabs;
 use super::{Rtf, node, write::table};
 use crate::node::Value;
 use crate::value::{Base, Color, ColorContext, Scalar};
 use crate::{Code, Error, Result};
 use litchi_rtf::color::{Color as Rgb, Value as Paint};
-use litchi_rtf::edit::{ParagraphAppearance, RunTables};
+use litchi_rtf::edit::{LineRule, ParagraphAppearance, RunTables};
+use litchi_rtf::text::Direction;
 use litchi_rtf::text::{ParagraphFormat, Shading};
 use std::borrow::Cow;
 
@@ -139,6 +141,34 @@ pub(super) fn get(file: &Rtf, p: ParagraphFormat<'_>, i: usize) -> Option<Value<
                 side.space / 20
             ))))
         },
+        27 => tabs::get(p.tab_stops()),
+        28 => Some(Value::Token(match p.direction()? {
+            Direction::RightToLeft => "rtl",
+            Direction::LeftToRight => "ltr",
+        })),
+        29 | 30 => {
+            let spacing = p.spacing();
+            let n = spacing.line.unsigned_abs();
+            if !(1..=31680).contains(&n) || spacing.line_multiple && spacing.line < 0 {
+                return None;
+            }
+            if i == 30 {
+                return Some(Value::Token(if spacing.line_multiple {
+                    "auto"
+                } else if spacing.line < 0 {
+                    "exact"
+                } else {
+                    "atLeast"
+                }));
+            }
+            let text = if spacing.line_multiple {
+                let value = format!("{:.4}", f64::from(n) / 240.0);
+                format!("{}x", value.trim_end_matches('0').trim_end_matches('.'))
+            } else {
+                format!("{}pt", f64::from(n) / 20.0)
+            };
+            Some(Value::Text(Cow::Owned(text)))
+        },
         _ => None,
     }
 }
@@ -168,6 +198,51 @@ pub(super) fn assign(
             } else {
                 b
             });
+        },
+        (27, value) => patch.tabs = Some(tabs::parse(value)?),
+        (28, Some(Scalar::Token(d))) => {
+            patch.direction = Some(Some(if d == "rtl" {
+                Direction::RightToLeft
+            } else {
+                Direction::LeftToRight
+            }))
+        },
+        (28, None) => patch.direction = Some(None),
+        (29 | 30, None) => patch.line = Some((0, false)),
+        (29, Some(Scalar::Text(s))) => {
+            use crate::value::{Length, LengthContext};
+            let s = s.trim();
+            patch.line = Some(
+                if let Ok(length) = Length::parse_in(s, LengthContext::WordSpacing)
+                    && s.ends_with(|c: char| c.is_ascii_alphabetic())
+                {
+                    (
+                        length
+                            .checked_twips()
+                            .filter(|n| *n > 0)
+                            .ok_or_else(invalid)?,
+                        false,
+                    )
+                } else {
+                    let n = s
+                        .strip_suffix(['x', 'X', '%'])
+                        .unwrap_or(s)
+                        .parse::<f64>()
+                        .map_err(|_| invalid())?;
+                    let value = (n * if s.ends_with('%') { 2.4 } else { 240.0 }).round();
+                    if !(1.0..=31680.0).contains(&value) {
+                        return Err(invalid());
+                    }
+                    (value as i32, true)
+                },
+            );
+        },
+        (30, Some(Scalar::Token(rule))) => {
+            patch.rule = Some(match rule {
+                "exact" => LineRule::Exact,
+                "atLeast" => LineRule::AtLeast,
+                _ => LineRule::Multiple,
+            })
         },
         _ => return Err(invalid()),
     }
