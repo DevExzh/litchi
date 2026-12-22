@@ -1,4 +1,8 @@
 //! Reports are generated from the same tables as production reads.
+#[cfg(feature = "docx")]
+#[path = "capabilities/docx.rs"]
+mod docx;
+
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
 use litchi_ops::Code;
@@ -400,23 +404,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
             } else if matches!(element.name(), "shape" | "textbox") {
-                let name = property.name();
-                let write = !matches!(
-                    name,
-                    "name"
-                        | "floating"
-                        | "hPosition"
-                        | "vPosition"
-                        | "behindText"
-                        | "behindDoc"
-                        | "relativeHeight"
-                );
-                assert_eq!(
-                    (property.add(), property.set()),
-                    (write, write && !matches!(name, "text" | "shadow")),
-                    "{} {name}",
-                    element.name()
-                );
+                docx::drawing_property(element, property);
             } else if element.name() == "picture" {
                 let name = property.name();
                 let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
