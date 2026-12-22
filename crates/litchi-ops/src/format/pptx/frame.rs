@@ -301,14 +301,14 @@ impl Connections {
 
 impl Endpoints {
     fn position(
-        &self,
+        &mut self,
         indices: [Option<u32>; 2],
         drawing: &mut DrawingFormat,
     ) -> Result<(i64, i64, i64, i64)> {
         let [Some(start), Some(end)] = &self.targets else {
             return Err(error(
                 Code::InvalidValue,
-                "a connector with only one attached end needs explicit bounds or a second target",
+                "a connector with only one attached end needs explicit bounds (x, y, width and height) or a second target",
             )
             .with_property_wire(if self.targets[0].is_some() {
                 "from"
@@ -318,8 +318,10 @@ impl Endpoints {
         };
         let a = target_bounds(start, "from")?;
         let b = target_bounds(end, "to")?;
-        let (x1, y1) = connection_point(start, a, b, indices[0]);
-        let (x2, y2) = connection_point(end, b, a, indices[1]);
+        let (x1, y1, from) = connection_point(start, a, b, indices[0]);
+        let (x2, y2, to) = connection_point(end, b, a, indices[1]);
+        self.sites[0] = self.sites[0].map(|(id, _)| (id, from));
+        self.sites[1] = self.sites[1].map(|(id, _)| (id, to));
         if x2 < x1 {
             drawing.flip_h.get_or_insert(true);
         }
@@ -364,7 +366,12 @@ fn target_bounds(handle: &Handle, key: &'static str) -> Result<Bounds> {
 
 /// DrawingML preset sites start at the top and run towards the left for
 /// rectangles and ellipses. The ellipse also has four diagonal sites.
-fn preset_site(handle: &Handle, b: Bounds, index: u32) -> Option<(i64, i64)> {
+fn preset_site(
+    handle: &Handle,
+    b: Bounds,
+    index: Option<u32>,
+    facing: (i64, i64),
+) -> Option<(i64, i64, u32)> {
     use std::f64::consts::FRAC_1_SQRT_2 as D;
     static DIRECTIONS: [(f64, f64); 8] = [
         (0., -1.),
@@ -378,54 +385,77 @@ fn preset_site(handle: &Handle, b: Bounds, index: u32) -> Option<(i64, i64)> {
     ];
     let shape = handle.view();
     let geometry = Appearance::of_shape(shape).ok()?.geometry?;
-    let slot = match geometry.as_str() {
+    let stride = match geometry.as_str() {
         "rect"
         | "roundRect"
         | "round1Rect"
         | "diamond"
         | "flowChartProcess"
         | "flowChartDecision"
-        | "flowChartTerminator"
-            if index < 4 =>
-        {
-            index * 2
-        },
-        "ellipse" | "donut" | "flowChartConnector" if index < 8 => index,
+        | "flowChartTerminator" => 2,
+        "ellipse" | "donut" | "flowChartConnector" => 1,
         _ => return None,
     };
     let transform = shape.transform().ok()??;
-    let (mut dx, mut dy) = DIRECTIONS[slot as usize];
-    if transform.flip_horizontal() {
-        dx = -dx;
-    }
-    if transform.flip_vertical() {
-        dy = -dy;
-    }
-    let (w, h) = (b.width() as f64 / 2., b.height() as f64 / 2.);
     let (sin, cos) = (f64::from(transform.rotation().value()) / 60_000.)
         .to_radians()
         .sin_cos();
+    let flip_x = if transform.flip_horizontal() { -1. } else { 1. };
+    let flip_y = if transform.flip_vertical() { -1. } else { 1. };
+    // Map the facing direction back into the preset's local coordinates.
+    // The same site determines both the stored index and the drawn endpoint.
+    let index = match index {
+        Some(i) => i,
+        None => {
+            let (x, y) = (facing.0 as f64, facing.1 as f64);
+            let u = (x * cos + y * sin) * flip_x;
+            let v = (y * cos - x * sin) * flip_y;
+            let score = |i: usize| {
+                let (dx, dy) = DIRECTIONS[i * stride];
+                dx * u + dy * v
+            };
+            (0..DIRECTIONS.len() / stride).max_by(|&a, &b| score(a).total_cmp(&score(b)))? as u32
+        },
+    };
+    let &(dx, dy) = DIRECTIONS.get((index as usize).checked_mul(stride)?)?;
+    let (w, h) = (b.width() as f64 / 2., b.height() as f64 / 2.);
+    let (dx, dy) = (dx * w * flip_x, dy * h * flip_y);
     Some((
-        b.x() + (w + dx * w * cos - dy * h * sin).round() as i64,
-        b.y() + (h + dx * w * sin + dy * h * cos).round() as i64,
+        b.x() + (w + dx * cos - dy * sin).round() as i64,
+        b.y() + (h + dx * sin + dy * cos).round() as i64,
+        index,
     ))
 }
 
-fn connection_point(handle: &Handle, b: Bounds, other: Bounds, index: Option<u32>) -> (i64, i64) {
-    if let Some(point) = index.and_then(|idx| preset_site(handle, b, idx)) {
-        return point;
-    }
-    // Without a known site, use the edge facing the other frame.
+fn connection_point(
+    handle: &Handle,
+    b: Bounds,
+    other: Bounds,
+    index: Option<u32>,
+) -> (i64, i64, u32) {
     let x = b.x() + b.width() / 2;
     let y = b.y() + b.height() / 2;
     let dx = other.x() + other.width() / 2 - x;
     let dy = other.y() + other.height() / 2 - y;
-    if dx == 0 && dy == 0 {
-        (x, y)
-    } else if dx.abs() >= dy.abs() {
-        (if dx > 0 { b.x() + b.width() } else { b.x() }, y)
+    if dx == 0 && dy == 0 && index.is_none() {
+        return (x, y, 0);
+    }
+    let facing = if dx.abs() >= dy.abs() {
+        (dx.signum(), 0)
     } else {
-        (x, if dy > 0 { b.y() + b.height() } else { b.y() })
+        (0, dy.signum())
+    };
+    if let Some(point) = preset_site(handle, b, index, facing) {
+        return point;
+    }
+    // Unknown presets and unrecognised indices use the facing edge.
+    let idx = index.unwrap_or(0);
+    match facing {
+        (1, _) => (b.x() + b.width(), y, idx),
+        (-1, _) => (b.x(), y, idx),
+        (_, 1) => (x, b.y() + b.height(), idx),
+        (_, -1) => (x, b.y(), idx),
+        _ => (x, y, idx),
     }
 }
 
@@ -520,18 +550,19 @@ impl Pptx {
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
-        let endpoints = connections.resolve(self, slide, None)?;
-        let bounds = if axes == [None; 4] && endpoints.sites != [None; 2] {
+        let mut endpoints = connections.resolve(self, slide, None)?;
+        let defaults = if axes.contains(&None) && endpoints.sites != [None; 2] {
             endpoints.position(connections.indices, &mut drawing)?
         } else {
-            let [x, y, width, height] = axes;
-            (
-                x.unwrap_or(0),
-                y.unwrap_or(0),
-                width.unwrap_or(914_400),
-                height.unwrap_or(0),
-            )
+            (0, 0, 914_400, 0)
         };
+        let [x, y, width, height] = axes;
+        let bounds = (
+            x.unwrap_or(defaults.0),
+            y.unwrap_or(defaults.1),
+            width.unwrap_or(defaults.2),
+            height.unwrap_or(defaults.3),
+        );
         let source = self.editable_owner()?;
         let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
         let mut native =

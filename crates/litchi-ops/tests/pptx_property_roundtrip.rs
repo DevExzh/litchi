@@ -2552,6 +2552,58 @@ fn connector_add_draws_between_sites_or_facing_edges() {
         assert!(
             slide_xml(&forward).contains(r#"<a:off x="300" y="150"/><a:ext cx="600" cy="200"/>"#)
         );
+        assert_eq!(value(&forward, path, "startIdx").as_deref(), Some("3"));
+        assert_eq!(value(&forward, path, "endIdx").as_deref(), Some("99"));
+        let partial = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 9)
+                .prop(Key::wire("to"), 8)
+                .prop(Key::wire("x"), "7emu"),
+        );
+        assert!(
+            slide_xml(&partial).contains(r#"<a:off x="7" y="150"/><a:ext cx="600" cy="200"/>"#)
+        );
+        for (key, expected) in [
+            ("startIdx", "1"),
+            ("endIdx", "3"),
+            ("flipH", "true"),
+            ("flipV", "true"),
+        ] {
+            assert_eq!(
+                value(&partial, path, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        // Rotating the first rectangle makes its top site face right.
+        // The flipped second rectangle presents its right site on the left.
+        let transformed = file
+            .set(SHAPE, props! {Key::wire("rotation") => 90})
+            .unwrap()
+            .set("/slide[1]/shape[2]", props! {Key::wire("flipH") => true})
+            .unwrap();
+        let automatic = add(
+            &transformed,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("to"), 9),
+        );
+        assert!(
+            slide_xml(&automatic).contains(r#"<a:off x="250" y="150"/><a:ext cx="650" cy="200"/>"#)
+        );
+        assert_eq!(value(&automatic, path, "startIdx").as_deref(), Some("0"));
+        assert_eq!(value(&automatic, path, "endIdx").as_deref(), Some("3"));
+        let err = file
+            .add(
+                "/slide[1]",
+                connector()
+                    .prop(Key::wire("to"), 8)
+                    .prop(Key::wire("x"), "7emu"),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("to"));
+        assert!(err.message().contains("explicit bounds"));
         for key in ["from", "to"] {
             let err = file
                 .add("/slide[1]", connector().prop(Key::wire(key), 8))
