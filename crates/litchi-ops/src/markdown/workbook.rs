@@ -32,7 +32,7 @@ impl ToMarkdown for WorkbookView<'_> {
     /// Returns the format's read error, or [`Code::LimitExceeded`] if a
     /// sheet's table or the complete output exceeds its budget.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        self.render_markdown(options, false)
+        self.render_markdown(options, None)
     }
 }
 
@@ -41,10 +41,10 @@ impl WorkbookView<'_> {
     pub(super) fn render_markdown(
         &self,
         options: &MarkdownOptions,
-        omit_empty: bool,
+        images: Option<&super::inline::ImageBudget>,
     ) -> Result<String> {
         let mut book = Book::new(options);
-        book.omit_empty = omit_empty;
+        book.images = images;
         let result = (|| {
             if options.include_metadata {
                 #[cfg(not(feature = "yaml"))]
@@ -141,16 +141,45 @@ fn cell_limit() -> Error {
 pub(crate) struct Book<'a> {
     options: &'a MarkdownOptions,
     out: Limited,
-    #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
-    pub(super) omit_empty: bool,
+    pub(super) images: Option<&'a super::inline::ImageBudget>,
+}
+
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
+pub(crate) enum Parts<'a> {
+    Eager(&'a litchi_opc::OpcPackage),
+    Source(&'a litchi_opc::SourceBackedPackage),
+}
+
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
+impl Book<'_> {
+    pub(crate) fn opc_picture(
+        &mut self,
+        part: Option<(Parts<'_>, litchi_opc::PackURI)>,
+        alt: &str,
+    ) -> Result<()> {
+        let Some((package, uri)) = part else {
+            return self.picture("", &[], alt);
+        };
+        let data;
+        let bytes = match package {
+            Parts::Eager(package) => package.get_part(&uri).ok().and_then(|p| {
+                p.ensure_payload().ok()?;
+                Some(p.blob())
+            }),
+            Parts::Source(package) => {
+                data = package.part(&uri).ok().and_then(|p| p.data().ok());
+                data.as_ref().map(|p| p.as_bytes())
+            },
+        };
+        self.picture(uri.as_str(), bytes.unwrap_or_default(), alt)
+    }
 }
 
 impl<'a> Book<'a> {
     pub(super) fn new(options: &'a MarkdownOptions) -> Self {
         Self {
             options,
-            #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
-            omit_empty: false,
+            images: None,
             out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
         }
     }
@@ -187,12 +216,25 @@ impl<'a> Book<'a> {
         }
     }
 
-    #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
-        if self.omit_empty && kind == "Image" {
-            return Ok(());
-        }
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
+    }
+
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx", feature = "ods"))]
+    pub(crate) fn exporting_images(&self) -> bool {
+        self.images.is_some()
+    }
+
+    pub(crate) fn picture(&mut self, hint: &str, data: &[u8], alt: &str) -> Result<()> {
+        let Some(images) = self.images else {
+            return self.placeholder("Image");
+        };
+        if let Some(image) = images.picture(hint, data, alt) {
+            let mut text = String::new();
+            image.write(&mut text);
+            writeln!(self.out, "{text}\n").map_err(byte_limit)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn table(&mut self, mut grid: Grid) -> Result<()> {
@@ -513,6 +555,7 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
         }
         Ok(())
     })();
+    let drawings = std::cell::OnceCell::new();
     for (pos, tab) in reader.sheets().iter().enumerate() {
         book.heading(tab.name(), !tab.is_visible())?;
         let Some(index) = tab.parsed_worksheet_index() else {
@@ -562,10 +605,45 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
         }
         match package.sheet_features(pos, FeatureSet::DRAWINGS) {
             Ok(features) => {
-                for drawing in features.drawings {
-                    if drawing.kind == DrawingKind::Picture {
-                        book.placeholder("Image")?;
+                if !features
+                    .drawings
+                    .iter()
+                    .any(|d| d.kind == DrawingKind::Picture)
+                {
+                    continue;
+                }
+                let lookup = book.images.and_then(|images| {
+                    let (reader, pictures) = drawings
+                        .get_or_init(|| {
+                            let reader = package.sheet_feature_reader().ok()?;
+                            let pictures = reader.pictures().ok()??;
+                            Some((reader, pictures))
+                        })
+                        .as_ref()?;
+                    let objects = reader.worksheet(pos).ok()?.drawing_content().drawings;
+                    Some((images, pictures, objects))
+                });
+                for (order, drawing) in features.drawings.into_iter().enumerate() {
+                    if drawing.kind != DrawingKind::Picture {
+                        continue;
                     }
+                    // Both projections use the same OfficeArt stacking order.
+                    let file = lookup.as_ref().and_then(|(images, pictures, objects)| {
+                        let object = objects.get(order)?;
+                        if object.drawing.shape_id != drawing.shape_id {
+                            return None;
+                        }
+                        let file = pictures.get(object.picture_id?).ok()??;
+                        Some((file, images.remaining()))
+                    });
+                    let data = file
+                        .as_ref()
+                        .and_then(|(f, limit)| f.file_data_within(*limit).ok().flatten());
+                    book.picture(
+                        file.as_ref().map_or("", |(f, _)| f.extension()),
+                        data.as_deref().unwrap_or_default(),
+                        drawing.description.as_deref().unwrap_or_default(),
+                    )?;
                 }
             },
             Err(error) => book.optional_inventory(error.into(), "Drawing inventory unavailable")?,
@@ -602,7 +680,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(11),
         };
         let mut grid = book.grid();
@@ -628,7 +706,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -650,7 +728,7 @@ mod tests {
         for limit in [expected.len(), expected.len() - 1] {
             let mut book = Book {
                 options: &options,
-                omit_empty: false,
+                images: None,
                 out: Limited::new(limit),
             };
             let mut grid = book.grid();
@@ -701,7 +779,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
         };
         let mut grid = book.grid();
@@ -724,7 +802,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(7),
         };
         let mut grid = book.grid();
@@ -810,7 +888,7 @@ mod tests {
             let options = MarkdownOptions::default().with_table_style(style);
             let mut book = Book {
                 options: &options,
-                omit_empty: false,
+                images: None,
                 out: Limited::new(1024),
             };
             let mut grid = book.grid();
@@ -827,7 +905,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -855,7 +933,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -874,7 +952,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -894,7 +972,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(512),
         };
         let mut grid = book.grid();
@@ -926,7 +1004,7 @@ mod tests {
             .with_html_table_indent(usize::MAX);
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(128),
         };
         let mut grid = book.grid();
@@ -940,7 +1018,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
-            omit_empty: false,
+            images: None,
             out: Limited::new(8),
         };
         let mut grid = book.grid();

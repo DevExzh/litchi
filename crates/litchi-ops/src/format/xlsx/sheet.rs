@@ -423,6 +423,7 @@ impl super::Xlsx {
         self.0.owner.finish(|| {
             let date_1904 = self.is_1904_date_system();
             let mut codes = HashMap::<Option<xlsx::StyleKey>, String>::new();
+            let eager = std::cell::OnceCell::new();
             for pos in 0..self.0.owner.len() {
                 let Some(handle) = SheetHandle::at(self, pos)? else {
                     continue;
@@ -487,7 +488,23 @@ impl super::Xlsx {
                 }
                 for drawing in handle.drawing_elements()? {
                     if drawing.kind == xlsx::drawing::edit::ElementKind::Picture {
-                        book.placeholder("Image")?;
+                        use crate::markdown::workbook::Parts;
+                        let part = (|| {
+                            if !book.exporting_images() {
+                                return None;
+                            }
+                            let uri = litchi_opc::PackURI::new(drawing.image?.part).ok()?;
+                            let parts = match &self.0.owner {
+                                super::XlsxOwner::Eager(package) => Parts::Eager(
+                                    eager.get_or_init(|| package.clone().into_plain_opc()),
+                                ),
+                                super::XlsxOwner::Source(workbook) => {
+                                    Parts::Source(workbook.source_backed_package().ok()?)
+                                },
+                            };
+                            Some((parts, uri))
+                        })();
+                        book.opc_picture(part, drawing.description.as_deref().unwrap_or_default())?;
                     }
                 }
             }

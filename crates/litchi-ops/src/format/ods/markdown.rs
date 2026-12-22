@@ -18,7 +18,7 @@ struct Sheet {
 }
 
 enum Object {
-    Image,
+    Image(usize),
     Chart,
     Embedded(Option<String>),
 }
@@ -75,6 +75,7 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
     let mut sheet: Option<(usize, String)> = None;
     let mut style: Option<(usize, String)> = None;
     let mut frame = None;
+    let mut image_index = 0;
     loop {
         let (uri, event) = reader.read_resolved_event().map_err(|_| invalid_xml())?;
         match event {
@@ -85,6 +86,9 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                     .into_iter()
                     .find(|name| uri == ResolveResult::Bound(Namespace(name.as_bytes())));
                 let Some(uri) = uri else { continue };
+                if uri == DRAWNS && name.as_ref() == b"image" {
+                    image_index += 1;
+                }
                 if uri == OFFICENS && name.as_ref() == b"spreadsheet" && spreadsheet.is_none() {
                     spreadsheet = Some(depth);
                 } else if uri == TABLENS
@@ -142,7 +146,7 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                             if let Some((d, kind)) = &mut frame
                                 && *d == depth - 1
                             {
-                                kind.get_or_insert(Object::Image);
+                                kind.get_or_insert(Object::Image(image_index - 1));
                             }
                         },
                         _ => {},
@@ -219,6 +223,7 @@ impl Ods {
                 }
             }
         }
+        let inventory = std::cell::OnceCell::new();
         let sheets = self.worksheets()?;
         for (pos, sheet) in sheets.iter().enumerate() {
             let tab = tabs.remove(&sheet.name).unwrap_or_default();
@@ -239,7 +244,24 @@ impl Ods {
             book.table(grid)?;
             for object in tab.objects {
                 book.placeholder(match object {
-                    Object::Image => "Image",
+                    Object::Image(index) if book.exporting_images() => {
+                        let image = (|| {
+                            let (workbook, images) = inventory
+                                .get_or_init(|| {
+                                    let workbook = self.materialized().ok()?.workbook().ok()?;
+                                    let images = workbook.images().ok()?;
+                                    Some((workbook, images))
+                                })
+                                .as_ref()?;
+                            let image = images.get(index)?;
+                            let data = workbook.image_bytes(image).ok()??;
+                            Some((image.package_path().unwrap_or_default(), data))
+                        })();
+                        let (name, data) = image.unwrap_or_default();
+                        book.picture(name, &data, "")?;
+                        continue;
+                    },
+                    Object::Image(_) => "Image",
                     Object::Chart => "Chart",
                     Object::Embedded(Some(href)) if chart_links.contains(&href) => "Chart",
                     Object::Embedded(_) => "Embedded object",
@@ -266,7 +288,7 @@ mod tests {
         scan(xml.as_bytes(), &mut Styles::default(), &mut tabs)?;
         assert!(matches!(
             tabs["Plots"].objects.as_slice(),
-            [Object::Chart, Object::Image]
+            [Object::Chart, Object::Image(1)]
         ));
         Ok(())
     }

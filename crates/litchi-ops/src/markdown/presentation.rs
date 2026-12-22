@@ -13,11 +13,19 @@ use crate::view::presentation::Slide;
 use crate::{PresentationView, Result};
 
 /// Convert a presentation view, naming its format on every error.
-pub(super) fn convert(view: &PresentationView<'_>, options: &MarkdownOptions) -> Result<String> {
-    convert_in_format(view, options).map_err(|error| super::in_format(error, view.format()))
+pub(super) fn convert(
+    view: &PresentationView<'_>,
+    options: &MarkdownOptions,
+    images: Option<&super::inline::ImageBudget>,
+) -> Result<String> {
+    convert_in_format(view, options, images).map_err(|error| super::in_format(error, view.format()))
 }
 
-fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> Result<String> {
+fn convert_in_format(
+    view: &PresentationView<'_>,
+    options: &MarkdownOptions,
+    images: Option<&super::inline::ImageBudget>,
+) -> Result<String> {
     // Write metadata as YAML front matter if available and enabled
     let metadata_md = if options.include_metadata {
         #[cfg(feature = "yaml")]
@@ -91,6 +99,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     )]
     if let Inner::Pptx(pptx) = view.inner() {
         let mut book = super::workbook::Book::new(options);
+        book.images = images;
         book.push(metadata_md)?;
         let mut number = 0;
         pptx.visit_markdown_slides(|slide, tables| {
@@ -98,7 +107,11 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
             if number > 1 {
                 book.push("\n\n---\n\n")?;
             }
-            write_pptx_slide(&mut book, options, number, &slide, &tables)
+            write_pptx_slide(&mut book, options, number, &slide, &tables)?;
+            if book.exporting_images() {
+                pptx.markdown_images(number - 1, &mut book)?;
+            }
+            Ok(())
         })?;
         return Ok(book.finish());
     }
@@ -138,6 +151,75 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         if !body.is_empty() {
             write_slide_text(&mut content_md, body, options);
             content_md.push_str("\n\n");
+        }
+
+        #[cfg(feature = "ppt")]
+        if let Some(images) = images
+            && let Inner::Ppt(ppt) = view.inner()
+        {
+            let deck = ppt.reader()?;
+            if let Ok(Some(slide)) = deck.slide_at(i)
+                && let Ok(shapes) = slide.shapes()
+            {
+                let mut pending: Vec<_> = shapes.iter().rev().collect();
+                while let Some(shape) = pending.pop() {
+                    if let Some(group) = shape.as_group() {
+                        pending.extend(group.children().iter().rev());
+                    } else if let Some(picture) = shape.as_picture() {
+                        let file = picture.extract_image(deck).ok().flatten();
+                        let data = file
+                            .as_ref()
+                            .and_then(|f| f.file_data_within(images.remaining()).ok().flatten());
+                        if let Some(image) = images.picture(
+                            file.as_ref().map_or("", |f| f.extension()),
+                            data.as_deref().unwrap_or_default(),
+                            "",
+                        ) {
+                            image.write(&mut content_md);
+                            content_md.push_str("\n\n");
+                        }
+                    }
+                }
+            }
+            ppt.check_source()?;
+        }
+        #[cfg(feature = "odp")]
+        if let Some(images) = images
+            && let Inner::Odp(odp) = view.inner()
+        {
+            use crate::format::odp::OdpOwner;
+            if let Ok(Some(slide)) = odp.slide(i)
+                && let Ok(shapes) = slide.shapes()
+            {
+                let mut pending: Vec<_> = shapes.iter().rev().collect();
+                while let Some(shape) = pending.pop() {
+                    pending.extend(shape.children().iter().rev());
+                    let Some(href) = shape.image_href() else {
+                        continue;
+                    };
+                    let data = (|| {
+                        let media = litchi_odp::model::Reference::new(href).ok()?;
+                        let path = media.package_path()?;
+                        match odp.owner() {
+                            OdpOwner::Eager { presentation, .. } => {
+                                presentation.member_data(path).ok()?
+                            },
+                            #[cfg(any(unix, windows))]
+                            OdpOwner::Source { presentation, .. } => {
+                                presentation.member_data(path).ok()?
+                            },
+                            OdpOwner::Flat(_) => None,
+                        }
+                    })();
+                    if let Some(image) =
+                        images.picture(href, data.as_deref().unwrap_or_default(), "")
+                    {
+                        image.write(&mut content_md);
+                        content_md.push_str("\n\n");
+                    }
+                }
+            }
+            odp.check_source()?;
         }
     }
 

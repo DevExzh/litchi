@@ -17,10 +17,10 @@ use crate::format::iwork::{Iwork, LeafError, Owner};
 pub(super) fn convert(
     handle: &Iwork,
     options: &MarkdownOptions,
-    omit_empty: bool,
+    images: Option<&super::inline::ImageBudget>,
 ) -> Result<String> {
     let mut book = Book::new(options);
-    book.omit_empty = omit_empty;
+    book.images = images;
     if options.include_metadata {
         #[cfg(not(feature = "yaml"))]
         return Err(super::yaml_required());
@@ -120,6 +120,7 @@ fn pages_body(
 
     use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
 
+    let mut image_index = 0;
     let mut anchors = Anchors::new(package)?;
     let mut notes = None;
     let mut remaining = package.header_footer_regions().map_err(LeafError::Pages)?;
@@ -151,7 +152,13 @@ fn pages_body(
                     let title = selected.title().map_err(LeafError::PagesTableTitle)?;
                     table(book, &cells, &merges, title.is_visible(), options)?;
                 },
-                BodyItem::Object(Object::Image) => book.placeholder("Image")?,
+                BodyItem::Object(Object::Image) => {
+                    let bytes = book
+                        .images
+                        .and_then(|_| package.body_image_data(image_index).ok());
+                    image_index += 1;
+                    book.picture("", bytes.unwrap_or_default(), "")?;
+                },
                 BodyItem::Object(Object::Chart) => book.placeholder("Chart")?,
                 BodyItem::Object(Object::Media) => book.placeholder("Media")?,
                 BodyItem::Object(Object::Shape) => book.placeholder("Shape")?,
@@ -314,6 +321,7 @@ fn keynote(
             book.push(format_args!(" {title}"))?;
         }
         book.push("\n\n")?;
+        let mut image_index = 0;
         for item in slide.body_items() {
             match item {
                 BodyItem::Text(text) if !text.trim().is_empty() => {
@@ -340,7 +348,13 @@ fn keynote(
                     )?;
                 },
                 BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
-                BodyItem::Drawable(Kind::Image) => book.placeholder("Image")?,
+                BodyItem::Drawable(Kind::Image) => {
+                    let data = book
+                        .images
+                        .and_then(|_| package.slide_image_data(index, image_index).ok());
+                    image_index += 1;
+                    book.picture("", data.unwrap_or_default(), "")?;
+                },
                 BodyItem::Drawable(Kind::Movie) => book.placeholder("Movie")?,
                 BodyItem::Drawable(Kind::Audio) => book.placeholder("Audio")?,
                 _ => {},
