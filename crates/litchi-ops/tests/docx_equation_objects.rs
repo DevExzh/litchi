@@ -507,6 +507,17 @@ fn markdown_uses_only_the_equation_objects_own_preview() {
     assert!(fallback.text.contains("assets/image1.wmf"));
     assert!(!fallback.text.contains('$'));
 
+    // MTEF 3 with just an end record decodes to an empty equation.
+    let empty = litchi_equation::equation_object(
+        &litchi_equation::MtefTarget::EquationEditor3,
+        &[3, 1, 1, 3, 0, 0],
+    )
+    .unwrap();
+    let file = open(&with_embedding(&empty), true);
+    let output = file.export_markdown(&options, &export).unwrap();
+    assert_eq!(output.text, fallback.text);
+    assert_eq!(output.assets, fallback.assets);
+
     let picture = r#"<w:pict><v:shape alt="logo"><v:imagedata r:id="rId5"/></v:shape></w:pict>"#;
     let mixed =
         edit_object_document(|xml| xml.replace("</w:object>", &format!("</w:object>{picture}")));

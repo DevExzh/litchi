@@ -987,15 +987,21 @@ fn project_run<'p>(
     // among them.
     let mut shown_items = 0usize;
     let mut objects = Vec::new();
+    // A mixed text or note run can discard missing-image placeholders.
+    // Only replace a preview where the writer can place an object.
     #[cfg(feature = "markdown-equations")]
     let export = package.images.export.filter(|_| {
-        contents.iter().all(|item| {
-            matches!(
-                item,
-                litchi_docx::RunContent::Image(_)
-                    | litchi_docx::RunContent::EmbeddedObject(_)
-                    | litchi_docx::RunContent::Unknown(_)
-            )
+        use litchi_docx::RunContent;
+        contents.iter().all(|item| match item {
+            RunContent::Image(_)
+            | RunContent::EmbeddedObject(_)
+            | RunContent::FootnoteMark
+            | RunContent::EndnoteMark => true,
+            RunContent::Text(text) => text.is_empty(),
+            RunContent::Unknown(child) => {
+                !matches!(run_child(child.xml_bytes()), RunChild::Shown(_))
+            },
+            _ => false,
         })
     });
     let mut note = None;
