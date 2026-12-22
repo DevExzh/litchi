@@ -312,7 +312,7 @@ fn parse_bookmark(raw: &[u8]) -> Option<Bookmark> {
                 for attr in first_wins(&e).flatten() {
                     match attr.key.local_name().as_ref() {
                         b"id" => {
-                            id = atoi_simd::parse::<u32, false, false>(&attr.value).ok();
+                            id = litchi_opc::xml_attributes::parse_decimal_u32(&attr.value);
                         },
                         b"name" => {
                             name = String::from_utf8_lossy(&attr.value).into_owned();

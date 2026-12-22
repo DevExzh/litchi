@@ -87,7 +87,9 @@ impl Bookmark {
                         match attr.key.local_name().as_ref() {
                             b"id" => {
                                 let id_str = String::from_utf8_lossy(&attr.value);
-                                id = atoi_simd::parse::<u32, false, false>(id_str.as_bytes()).ok();
+                                id = litchi_opc::xml_attributes::parse_decimal_u32(
+                                    id_str.as_bytes(),
+                                );
                             },
                             b"name" => {
                                 name = String::from_utf8_lossy(&attr.value).into_owned();

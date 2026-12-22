@@ -10,7 +10,6 @@
 //! # Performance Optimizations
 //!
 //! - **Zero-copy parsing**: Attributes are parsed directly from byte slices
-//! - **SIMD acceleration**: Uses `atoi_simd` and `fast_float2` for numeric parsing
 //! - **Compile-time validation**: Uses `phf` for O(1) attribute lookup
 
 #![allow(dead_code)] // Public API - complete attribute parsing utilities
@@ -21,7 +20,6 @@
 //! - ODF 1.2 Specification: Attribute types and valid values
 //! - odfpy: `odf/attrconverters.py`
 //! - odfdo: `src/odfdo/element.py`
-use atoi_simd::parse;
 use fast_float2::parse_partial;
 use litchi_core::{Error, Result};
 use phf::{Map, Set, phf_map, phf_set};
@@ -231,7 +229,25 @@ pub fn parse_bool(value: &[u8]) -> Result<bool> {
     }
 }
 
-/// Parse an integer attribute value using SIMD acceleration
+// Most counts are short, unsigned decimals. Nine digits always fit in u32.
+// Leave signs, longer values and overflow checks to the standard parser.
+#[inline]
+fn small_count(value: &[u8]) -> Option<u32> {
+    let (&first, rest) = value.split_first()?;
+    if value.len() > 9 || !first.is_ascii_digit() {
+        return None;
+    }
+    let mut count = u32::from(first - b'0');
+    for &byte in rest {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        count = count * 10 + u32::from(byte - b'0');
+    }
+    Some(count)
+}
+
+/// Parse an integer attribute value
 ///
 /// # Arguments
 ///
@@ -250,15 +266,18 @@ pub fn parse_bool(value: &[u8]) -> Result<bool> {
 /// ```
 #[inline]
 pub fn parse_int(value: &[u8]) -> Result<i64> {
-    parse::<i64, true, true>(value).ok().ok_or_else(|| {
-        Error::InvalidFormat(format!(
-            "Invalid integer value: {}",
-            String::from_utf8_lossy(value)
-        ))
-    })
+    small_count(value)
+        .map(i64::from)
+        .or_else(|| std::str::from_utf8(value).ok()?.parse().ok())
+        .ok_or_else(|| {
+            Error::InvalidFormat(format!(
+                "Invalid integer value: {}",
+                String::from_utf8_lossy(value)
+            ))
+        })
 }
 
-/// Parse a positive integer attribute value using SIMD acceleration
+/// Parse a positive integer attribute value
 ///
 /// This is optimized for common attributes like repetition counts.
 ///
@@ -271,12 +290,15 @@ pub fn parse_int(value: &[u8]) -> Result<i64> {
 /// The parsed unsigned integer value, or error if invalid
 #[inline]
 pub fn parse_uint(value: &[u8]) -> Result<u64> {
-    parse::<u64, true, true>(value).ok().ok_or_else(|| {
-        Error::InvalidFormat(format!(
-            "Invalid unsigned integer value: {}",
-            String::from_utf8_lossy(value)
-        ))
-    })
+    small_count(value)
+        .map(u64::from)
+        .or_else(|| std::str::from_utf8(value).ok()?.parse().ok())
+        .ok_or_else(|| {
+            Error::InvalidFormat(format!(
+                "Invalid unsigned integer value: {}",
+                String::from_utf8_lossy(value)
+            ))
+        })
 }
 
 /// Parse a floating-point attribute value using `fast_float2`
@@ -780,5 +802,23 @@ mod tests {
         assert_eq!(parse_uint(b"0").unwrap(), 0);
         // Negative numbers should fail
         assert!(parse_uint(b"-1").is_err());
+    }
+
+    #[test]
+    fn decimal_integer_boundaries() {
+        for invalid in [b"".as_slice(), b"+", b"-", b"+-1", b" 1", b"1 ", b"\xff"] {
+            assert!(parse_int(invalid).is_err(), "{invalid:?}");
+            assert!(parse_uint(invalid).is_err(), "{invalid:?}");
+        }
+        assert_eq!(parse_int(b"-9223372036854775808").unwrap(), i64::MIN);
+        assert_eq!(parse_int(b"+9223372036854775807").unwrap(), i64::MAX);
+        assert!(parse_int(b"-9223372036854775809").is_err());
+        assert!(parse_int(b"9223372036854775808").is_err());
+        assert_eq!(parse_uint(b"+18446744073709551615").unwrap(), u64::MAX);
+        assert!(parse_uint(b"18446744073709551616").is_err());
+        assert!(parse_uint(b"-0").is_err());
+        let padded = format!("+{}42", "0".repeat(64));
+        assert_eq!(parse_int(padded.as_bytes()).unwrap(), 42);
+        assert_eq!(parse_uint(padded.as_bytes()).unwrap(), 42);
     }
 }
