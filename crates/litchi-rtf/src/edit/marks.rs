@@ -1438,6 +1438,7 @@ impl Package {
                 self.model()
                     .font_table()
                     .get(slot.get() - 1)
+                    .map(|font| (slot.get() - 1, font))
                     .ok_or(Error::unsupported_source(
                         "the selected style font is missing from the RTF font table",
                     ))
@@ -1471,7 +1472,7 @@ fn style_name_offset(
     package: &Package,
     input: &str,
     style: &crate::style::Style<'_>,
-    font: Option<&crate::types::Font<'_>>,
+    font: Option<(u16, &crate::types::Font<'_>)>,
 ) -> Result<usize, Error> {
     use crate::lexer::ControlWord as C;
     use crate::style::Kind;
@@ -1511,8 +1512,8 @@ fn style_name_offset(
     if entries.next().is_some() {
         return Err(invalid());
     }
-    if let Some(font) = font {
-        check_style_name_encoding(&source, sheet, entry, font)?;
+    if let Some((id, font)) = font {
+        check_style_name_encoding(&source, sheet, entry, id, font)?;
     }
     // Insert after the last declaration but before the name. A nested
     // extension group may contain text of its own.
@@ -1546,6 +1547,36 @@ impl<'s> Source<'s> {
     }
 }
 
+// The parser retains only supported byte encodings, so \cpg42 is absent
+// from Font::code_page. Check the selected entry's own controls.
+fn has_symbol_code_page(source: &Source<'_>, id: u16) -> bool {
+    use crate::lexer::ControlWord as C;
+
+    let mut in_table = false;
+    for group in &source.groups {
+        if group.depth == 1 {
+            in_table = group.word == b"fonttbl";
+        } else if in_table && group.depth == 2 {
+            let mut selected = false;
+            let mut symbol = false;
+            for (token, _) in source.direct_tokens(group.open + 1..group.close) {
+                match token {
+                    Token::Control(C::IgnorableDestination) => break,
+                    Token::Control(C::FontNumber(n)) => selected = *n == i32::from(id),
+                    // The last encoding control wins.
+                    Token::Control(C::FontCodePage(n)) => symbol = *n == 42,
+                    Token::Control(C::FontCharset(_)) => symbol = false,
+                    _ => {},
+                }
+            }
+            if selected && symbol {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // Writer decodes style names in the selected font's code page. The RTF
 // parser uses the document encoding, so its usual readback cannot detect
 // this change. Compare only the byte text, excluding Unicode fallbacks.
@@ -1553,6 +1584,7 @@ fn check_style_name_encoding(
     source: &Source<'_>,
     sheet: &Group,
     entry: &Group,
+    id: u16,
     font: &crate::types::Font<'_>,
 ) -> Result<(), Error> {
     use crate::codec::parser::{SourceTextEncoding, control_symbol_text};
@@ -1567,7 +1599,7 @@ fn check_style_name_encoding(
     };
     // LibreOffice drops the entire style for a symbol charset, even
     // when its name contains only ASCII or Unicode controls.
-    if font.charset == Some(crate::FontCharset::Symbol) {
+    if font.charset == Some(crate::FontCharset::Symbol) || has_symbol_code_page(source, id) {
         return Err(refuse(
             "a symbol font can cause LibreOffice to drop the RTF style",
         ));

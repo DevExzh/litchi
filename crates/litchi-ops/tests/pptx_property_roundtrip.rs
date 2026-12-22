@@ -2427,6 +2427,29 @@ fn existing_grouped_and_dangling_connector_ids_round_trip_verbatim() {
             assert_eq!(from, start.to_string());
             assert_eq!(to, "50");
             let before = file.to_bytes().unwrap();
+            if start == 2 {
+                for err in [
+                    file.set(path, props! {Key::wire("to") => 2}).unwrap_err(),
+                    file.set(path, props! {Key::wire("from") => 8, Key::wire("to") => 2})
+                        .unwrap_err(),
+                ] {
+                    assert_eq!(err.code(), Code::InvalidValue);
+                    assert_eq!(err.property_wire(), Some("to"));
+                }
+                for err in [
+                    file.set(path, props! {Key::wire("fromIdx") => 2})
+                        .unwrap_err(),
+                    file.set(
+                        path,
+                        props! {Key::wire("from") => 2, Key::wire("fromIdx") => 2},
+                    )
+                    .unwrap_err(),
+                ] {
+                    assert_eq!(err.code(), Code::InvalidValue);
+                    assert_eq!(err.property_wire(), Some("fromIdx"));
+                    assert!(err.message().contains("missing"), "{err}");
+                }
+            }
             let same = file
                 .set(
                     path,

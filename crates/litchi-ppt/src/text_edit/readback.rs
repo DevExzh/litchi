@@ -37,12 +37,10 @@
 //! - the source slide's shapes parsed with an empty tolerance report (so no
 //!   shape was dropped, and every position equals its `OfficeArt` index);
 //! - the new slide's outline bodies equal the source slide's;
-//! - a lock-step walk of the source and published drawing payloads finds
-//!   identical record trees: the same record count and header kind, version
-//!   and instance at every position, byte-identical records everywhere except
-//!   along the container chain of changed top-level shape containers, and,
-//!   inside each changed shape container, byte-identical children except
-//!   exactly one `ClientTextbox` record (whose header kind is unchanged);
+//! - after accounting for the exact removal of a changed shape's
+//!   `metroBlob` property and any resulting empty property table, the
+//!   drawing trees have identical headers apart from container lengths.
+//!   Only one `ClientTextbox` payload per changed shape may differ;
 //! - every changed container is the top-level shape of exactly one target
 //!   (matched by `OfficeArt` index and shape identifier), and every target
 //!   changed exactly one container;
@@ -50,11 +48,11 @@
 //!   being dropped and without recording a repair, and reads back its
 //!   replacement.
 //!
-//! Then the published record tree has the same shape, the same budget and the
-//! same depth as the source tree, every unchanged shape converts to the value
+//! Then the published tree has no more records or nesting than the source
+//! tree. Every unchanged shape converts to the value
 //! the source parse produced, each changed shape converts to the value
 //! computed here (the `OfficeArt` role checks read only the shape's `Sp`
-//! atom and meta records, which are unchanged), and so a full parse returns
+//! atom, which is unchanged), and so a full parse returns
 //! the source shapes with the targets replaced, no repairs, and the expected
 //! texts at the target positions: the full verifier accepts.
 //!
@@ -451,8 +449,20 @@ impl<'b> Walk<'b> {
         if old.whole == new.whole {
             return Some(());
         }
+        // Dropping a cached DrawingML copy changes the property count
+        // or removes its table. Compare against that exact splice only
+        // when the ordinary record identities no longer pair up.
+        let mut without_blob;
+        let pairs = match paired(old.payload, new.payload) {
+            Some(pairs) => pairs,
+            None => {
+                without_blob = old.whole.to_vec();
+                crate::record_wire::drop_metro_blob(&mut without_blob, 0).ok()?;
+                paired(&without_blob[8..], new.payload)?
+            },
+        };
         let mut textboxes = 0usize;
-        for (old, new) in paired(old.payload, new.payload)? {
+        for (old, new) in pairs {
             if old.whole == new.whole {
                 continue;
             }

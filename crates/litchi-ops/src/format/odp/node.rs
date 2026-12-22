@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use litchi_core::{FileFormat, Position};
 use litchi_odp::scene::{
-    FrameContent, Object, ObjectKind, ObjectRef, Scene, Scope, Story, StoryRef,
+    FrameContent, Object, ObjectKind, ObjectRef, Scene, Scope, Story, StoryRef, TableAttribute,
 };
 
 use super::Odp;
@@ -542,7 +542,7 @@ pub(crate) struct Props<'a> {
     /// The character properties a story's runs share, resolved once on the
     /// first such read, in `CHARACTER_KEYS` order. Boxed: most nodes never
     /// read it, and the projection stays small.
-    shared: std::cell::OnceCell<Box<[Option<Value<'static>>; 6]>>,
+    shared: std::cell::OnceCell<Box<[Option<Value<'static>>; CHARACTER_KEYS.len()]>>,
 }
 
 enum PropValues<'a> {
@@ -574,7 +574,11 @@ enum PropValues<'a> {
         &'a litchi_odp::scene::Run,
         litchi_odp::scene::TextProperties,
     ),
-    Cell(&'a litchi_odp::scene::Cell, &'a Odp),
+    Cell(
+        &'a litchi_odp::scene::Cell,
+        &'a Odp,
+        Option<litchi_odp::scene::parts::CellProperties<'a>>,
+    ),
     Notes(Option<String>, Option<&'a Story>, &'a Odp),
     Comment(&'a litchi_odp::annotation::Info),
     Master(&'a litchi_odp::master::Summary),
@@ -598,7 +602,7 @@ enum PropValues<'a> {
 }
 
 impl<'a> Props<'a> {
-    fn new(node: &'a Node<'_>) -> Result<Self> {
+    pub(super) fn new(node: &'a Node<'_>) -> Result<Self> {
         let scene = node.scene;
         let values = match &node.item {
             Item::Presentation => PropValues::Root {
@@ -691,7 +695,9 @@ impl<'a> Props<'a> {
                 .and_then(Object::table)
                 .and_then(|table| table.rows().get(*row))
                 .and_then(|row| row.cells().get(*cell))
-                .map_or(PropValues::None, |cell| PropValues::Cell(cell, node.file)),
+                .map_or(PropValues::None, |cell| {
+                    PropValues::Cell(cell, node.file, super::table::style(node.file, cell))
+                }),
             Item::Notes(page) => PropValues::Notes(
                 scene
                     .page(*page)
@@ -722,6 +728,18 @@ impl<'a> Props<'a> {
             values,
             shared: std::cell::OnceCell::new(),
         })
+    }
+
+    pub(super) fn cell(
+        &self,
+    ) -> Option<(
+        &litchi_odp::scene::Cell,
+        Option<&litchi_odp::scene::parts::CellProperties<'_>>,
+    )> {
+        match &self.values {
+            PropValues::Cell(cell, _, style) => Some((cell, style.as_ref())),
+            _ => None,
+        }
     }
 
     /// Read one property by its static table index.
@@ -824,6 +842,38 @@ impl<'a> Props<'a> {
                 }
                 owned(value)
             },
+            PropValues::Object(object, _, file, _)
+                if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>
+            {
+                let Some(super::registry::Setter::Table(attr)) =
+                    super::registry::table_setters(false)[index]
+                else {
+                    return None;
+                };
+                if attr == TableAttribute::Title {
+                    return object_value(object, key);
+                }
+                let raw = file.scene().ok()?.table_property(
+                    file.content_xml().ok()?,
+                    file.automatic_styles().ok()?,
+                    object.table()?,
+                    attr,
+                )?;
+                match attr {
+                    TableAttribute::ColumnWidth => owned(super::table::widths(&raw)),
+                    TableAttribute::RowHeight => {
+                        Length::parse_in(&raw, crate::value::LengthContext::Extent)
+                            .ok()
+                            .filter(|l| l.emu() > 0)
+                            .map(Value::Length)
+                    },
+                    _ => match raw.trim() {
+                        "true" | "1" => Some(Value::Bool(true)),
+                        "false" | "0" => Some(Value::Bool(false)),
+                        _ => None,
+                    },
+                }
+            },
             PropValues::Object(object, story, file, _) => match object_value(object, key) {
                 Some(value) => Some(value),
                 None if CHARACTER_KEYS.contains(&key) => self.shared(file, (*story)?, key),
@@ -839,9 +889,20 @@ impl<'a> Props<'a> {
                 "link" => text(run.href()),
                 key => character(properties, key).map(Value::into_owned),
             },
-            PropValues::Cell(cell, file) => match key {
+            PropValues::Cell(cell, file, style) => match key {
                 "colSpan" => Some(Value::Int(i64::from(cell.column_span()))),
                 "rowSpan" => Some(Value::Int(i64::from(cell.row_span()))),
+                _ if index >= super::spec::CELL_BASE.len()
+                    && (cell.is_covered() || cell.is_repeated()) =>
+                {
+                    None
+                },
+                _ if index >= super::spec::CELL_BASE.len()
+                    && let Some(super::registry::Setter::Table(attr)) =
+                        super::registry::table_setters(true)[index] =>
+                {
+                    super::table::cell(style.as_ref()?, attr)
+                },
                 key => self.shared(file, cell.story(), key),
             },
             PropValues::Notes(notes, story, file) => match key {
@@ -1061,7 +1122,7 @@ impl fmt::Debug for Props<'_> {
 
 impl Props<'_> {
     /// The character property `key` every run of `story` shares.
-    fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
+    pub(super) fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
         let index = CHARACTER_KEYS
             .iter()
             .position(|candidate| *candidate == key)?;
@@ -1075,12 +1136,12 @@ impl Props<'_> {
 /// `CHARACTER_KEYS` order: each run's style chain over its paragraph's; a
 /// paragraph without runs counts by its own. A property is `None` when the
 /// runs differ or none sets it.
-fn shared_characters(file: &Odp, story: &Story) -> [Option<Value<'static>>; 6] {
+fn shared_characters(file: &Odp, story: &Story) -> [Option<Value<'static>>; CHARACTER_KEYS.len()] {
     let (Ok(styles), Ok(common)) = (file.automatic_styles(), file.common_styles()) else {
         return Default::default();
     };
-    let mut shared: [Option<Value<'static>>; 6] = Default::default();
-    let mut agreed = [true; 6];
+    let mut shared: [Option<Value<'static>>; CHARACTER_KEYS.len()] = Default::default();
+    let mut agreed = [true; CHARACTER_KEYS.len()];
     let mut seen = false;
     let mut each = |properties: &litchi_odp::scene::TextProperties| {
         for (index, key) in CHARACTER_KEYS.iter().enumerate() {
@@ -1118,6 +1179,8 @@ fn character<'a>(
     key: &str,
 ) -> Option<Value<'a>> {
     match key {
+        "align" => properties.align().map(|v| Value::Token(v.as_str())),
+        "strike" => properties.strike().map(|v| Value::Token(v.as_str())),
         "bold" => properties.bold().map(Value::Bool),
         "italic" => properties.italic().map(Value::Bool),
         "underline" => properties.underline().map(Value::Bool),
