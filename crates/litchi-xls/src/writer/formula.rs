@@ -241,11 +241,14 @@ pub enum Ptg {
 /// Operator precedence
 fn get_precedence(op: &str) -> u8 {
     match op {
-        ":" => 6,
-        "u+" | "u-" => 5,
-        "^" => 4,
-        "*" | "/" => 3,
-        "+" | "-" => 2,
+        ":" => 10,
+        " " => 9,
+        "," => 8,
+        "u+" | "u-" => 7,
+        "%" => 6,
+        "^" => 5,
+        "*" | "/" => 4,
+        "+" | "-" => 3,
         "&" => 2,
         "=" | "<>" | "<" | "<=" | ">" | ">=" => 1,
         _ => 0,
@@ -354,6 +357,40 @@ pub struct FormulaTokenizer {
     extended: bool,
 }
 
+/// The public Ptg vocabulary excludes union and intersection. On either
+/// operator, flush the preceding tokens and emit its BIFF opcode directly.
+#[derive(Default)]
+struct Rpn {
+    pending: Vec<Ptg>,
+    bytes: Vec<u8>,
+}
+
+impl Rpn {
+    fn push(&mut self, token: Ptg) {
+        self.pending.push(token);
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        append_tokens(&mut self.bytes, &self.pending)?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    fn ends_in_reference_operator(&self) -> bool {
+        !self.bytes.is_empty() && matches!(self.pending.as_slice(), [] | [Ptg::Paren])
+    }
+
+    fn require_reference(&self) -> Result<(), Error> {
+        if matches!(self.pending.last(), Some(Ptg::Ref(_) | Ptg::Range))
+            || self.ends_in_reference_operator()
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidFormula("Expected a reference operand".into()))
+        }
+    }
+}
+
 impl FormulaTokenizer {
     /// Create a new formula tokenizer
     ///
@@ -405,15 +442,39 @@ impl FormulaTokenizer {
     /// Vector of Ptg tokens in RPN order
     /// # Errors
     ///
-    /// Returns an error if validation, decoding, encoding, or the requested operation fails.
+    /// Returns an error for invalid syntax or operators outside [`Ptg`].
+    /// Cell writers also support intersection and parenthesized union.
     pub fn tokenize(&self, formula: &str) -> Result<Vec<Ptg>, Error> {
+        let output = self.parse(formula)?;
+        if !output.bytes.is_empty() {
+            return Err(Error::InvalidFormula(
+                "Intersection and union require a cell formula".into(),
+            ));
+        }
+        Ok(output.pending)
+    }
+
+    pub(crate) fn compile_cell(&self, formula: &str) -> Result<Vec<u8>, Error> {
+        let mut output = self.parse(formula)?;
+        if output.ends_in_reference_operator() {
+            // PtgMemFunc supplies the value class for a reference at the
+            // root of a cell formula ([MS-XLS] 2.5.198.3 and 2.5.198.72).
+            let length = u16::try_from(output.bytes.len())
+                .map_err(|_| Error::InvalidFormula("Reference expression exceeds u16".into()))?;
+            let [lo, hi] = length.to_le_bytes();
+            output.bytes.splice(..0, [0x49, lo, hi]);
+        }
+        output.flush()?;
+        Ok(output.bytes)
+    }
+
+    fn parse(&self, formula: &str) -> Result<Rpn, Error> {
         let formula = formula.trim();
+        let mut output = Rpn::default();
         if formula.is_empty() {
-            return Ok(Vec::new());
+            return Ok(output);
         }
 
-        // Simple tokenization using Shunting Yard algorithm
-        let mut output = Vec::new();
         let mut operators = Vec::new();
         let mut i = 0;
         let mut expect_operand = true;
@@ -422,10 +483,29 @@ impl FormulaTokenizer {
         while i < chars.len() {
             let c = chars[i];
 
-            // Skip whitespace
             if c.is_whitespace() {
-                i += 1;
+                let start = i;
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                // Only a space between operands is an intersection. Spaces
+                // around operators and argument separators are insignificant.
+                if !expect_operand
+                    && chars[start..i].contains(&' ')
+                    && chars
+                        .get(i)
+                        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '$' | '('))
+                {
+                    self.handle_operator(&mut output, &mut operators, " ")?;
+                    expect_operand = true;
+                }
                 continue;
+            }
+            if !expect_operand && (c.is_ascii_alphanumeric() || matches!(c, '.' | '"' | '$' | '('))
+            {
+                return Err(Error::InvalidFormula(
+                    "Missing operator between operands".into(),
+                ));
             }
 
             // Number literal
@@ -544,40 +624,34 @@ impl FormulaTokenizer {
                     expect_operand = true;
                 },
                 ")" => {
-                    let zero_arg_function = operators.last().is_some_and(|(op, _, _)| *op == "(")
-                        && operators
-                            .get(operators.len().saturating_sub(2))
-                            .is_some_and(|(op, _, argc)| *op == "FUNC" && *argc == 0);
-                    if expect_operand && !zero_arg_function {
-                        output.push(Ptg::MissArg);
-                    }
-                    while let Some((op, func_idx, argc)) = operators.pop() {
+                    while let Some(&(op, _, _)) = operators.last() {
                         if op == "(" {
                             break;
                         }
-                        if op == "FUNC" {
-                            output.push(Ptg::Func(func_idx, argc));
-                        } else {
-                            self.push_operator(&mut output, op)?;
+                        if expect_operand {
+                            return Err(Error::InvalidFormula("Missing operand before ')'".into()));
                         }
+                        operators.pop();
+                        self.push_operator(&mut output, op)?;
                     }
-                    if operators.last().is_some_and(|(op, _, _)| *op == "FUNC") {
-                        let (_, func_idx, argc) = operators.pop().ok_or_else(|| {
-                            Error::InvalidFormula(
-                                "function operator stack became inconsistent".to_string(),
-                            )
-                        })?;
+                    if operators.pop().is_none() {
+                        return Err(Error::InvalidFormula("Mismatched parentheses".into()));
+                    }
+                    if let Some(&("FUNC", func_idx, argc)) = operators.last() {
+                        operators.pop();
+                        if expect_operand && argc != 0 {
+                            output.push(Ptg::MissArg);
+                        }
                         output.push(Ptg::Func(func_idx, argc));
+                    } else if expect_operand {
+                        return Err(Error::InvalidFormula("Empty parentheses".into()));
                     }
                     expect_operand = false;
                 },
                 "+" | "-" | "*" | "/" | "^" | "&" | "=" | "<" | ">" | ":" => {
                     if expect_operand && (op_str == "+" || op_str == "-") {
-                        self.handle_operator(
-                            &mut output,
-                            &mut operators,
-                            if op_str == "+" { "u+" } else { "u-" },
-                        )?;
+                        // A prefix has no left operand and cannot finish a pending operator.
+                        operators.push((if c == '+' { "u+" } else { "u-" }, 0, 0));
                     } else if expect_operand {
                         return Err(Error::InvalidFormula(format!(
                             "Operator {op_str} is missing its left operand"
@@ -593,47 +667,34 @@ impl FormulaTokenizer {
                             "Percent operator is missing its operand".to_string(),
                         ));
                     }
-                    output.push(Ptg::Percent);
+                    self.handle_operator(&mut output, &mut operators, "%")?;
                 },
                 "," => {
-                    if expect_operand {
-                        output.push(Ptg::MissArg);
-                    }
-                    // Argument separator - pop operators until '('
-                    while let Some(&(top_op, _, _)) = operators.last() {
-                        if top_op == "(" {
-                            break;
-                        }
-                        let (op, func_idx, argc) = operators.pop().ok_or_else(|| {
-                            Error::InvalidFormula(
-                                "argument operator stack became inconsistent".to_string(),
-                            )
-                        })?;
-                        if op == "FUNC" {
-                            output.push(Ptg::Func(func_idx, argc));
-                        } else {
-                            self.push_operator(&mut output, op)?;
-                        }
-                    }
-                    let open_paren = operators
+                    let open = operators
                         .iter()
                         .rposition(|(op, _, _)| *op == "(")
-                        .ok_or_else(|| {
-                            Error::InvalidData("Argument separator outside function".to_string())
-                        })?;
-                    let function = open_paren.checked_sub(1).ok_or_else(|| {
-                        Error::InvalidData("Argument separator outside function".to_string())
-                    })?;
-                    let (op, _, argc) = operators.get_mut(function).ok_or_else(|| {
-                        Error::InvalidFormula(
-                            "argument operator stack became inconsistent".to_string(),
-                        )
-                    })?;
-                    if *op != "FUNC" {
-                        return Err(Error::InvalidData(
-                            "Argument separator outside function".to_string(),
-                        ));
+                        .ok_or_else(|| Error::InvalidFormula("Comma outside parentheses".into()))?;
+                    // A comma separates arguments only in the parentheses
+                    // belonging to the call. SUM((A1,B1)) has one argument.
+                    if open == 0 || operators[open - 1].0 != "FUNC" {
+                        if expect_operand {
+                            return Err(Error::InvalidFormula("Missing union operand".into()));
+                        }
+                        self.handle_operator(&mut output, &mut operators, ",")?;
+                        expect_operand = true;
+                        i += 1;
+                        continue;
                     }
+                    if expect_operand {
+                        if operators.len() != open + 1 {
+                            return Err(Error::InvalidFormula("Missing operand before ','".into()));
+                        }
+                        output.push(Ptg::MissArg);
+                    }
+                    for (op, _, _) in operators.drain(open + 1..).rev() {
+                        self.push_operator(&mut output, op)?;
+                    }
+                    let argc = &mut operators[open - 1].2;
                     *argc = argc.checked_add(1).ok_or_else(|| {
                         Error::InvalidData("Too many function arguments".to_string())
                     })?;
@@ -648,7 +709,7 @@ impl FormulaTokenizer {
             i += 1;
         }
 
-        if expect_operand && !output.is_empty() {
+        if expect_operand {
             return Err(Error::InvalidFormula(
                 "Formula ends with an operator".to_string(),
             ));
@@ -669,7 +730,10 @@ impl FormulaTokenizer {
         Ok(output)
     }
 
-    fn push_operator(&self, output: &mut Vec<Ptg>, op: &str) -> Result<(), Error> {
+    fn push_operator(&self, output: &mut Rpn, op: &str) -> Result<(), Error> {
+        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+            output.require_reference()?;
+        }
         let ptg = match op {
             "+" => Ptg::Add,
             "-" => Ptg::Sub,
@@ -683,6 +747,18 @@ impl FormulaTokenizer {
             "<=" => Ptg::Le,
             ">" => Ptg::Gt,
             ">=" => Ptg::Ge,
+            " " | "," => {
+                output.flush()?;
+                // PtgIsect and PtgUnion ([MS-XLS] 2.5.198.25).
+                if op == " " {
+                    output.bytes.push(0x0f);
+                } else {
+                    output.bytes.push(0x10);
+                    // Preserve the union as one argument in spreadsheet applications.
+                    output.push(Ptg::Paren);
+                }
+                return Ok(());
+            },
             ":" => Ptg::Range,
             "u+" => Ptg::UnaryPlus,
             "u-" => Ptg::UnaryMinus,
@@ -694,7 +770,7 @@ impl FormulaTokenizer {
 
     fn handle_operator(
         &self,
-        output: &mut Vec<Ptg>,
+        output: &mut Rpn,
         operators: &mut Vec<(&'static str, u16, u8)>,
         op: &str,
     ) -> Result<(), Error> {
@@ -713,32 +789,28 @@ impl FormulaTokenizer {
             ">" => ">",
             ">=" => ">=",
             ":" => ":",
-            "u+" => "u+",
-            "u-" => "u-",
+            " " => " ",
+            "," => ",",
+            "%" => "%",
             _ => return Err(Error::InvalidData(format!("Unknown operator: {op}"))),
         };
 
+        // All binary operators, including exponentiation, associate left.
         let prec = get_precedence(op);
-        while let Some(&(top_op, _, _)) = operators.last() {
-            if top_op == "(" {
-                break;
-            }
-            let left_associative = !matches!(op, "u+" | "u-" | "^");
-            if get_precedence(top_op) > prec || (left_associative && get_precedence(top_op) == prec)
-            {
-                let (op, func_idx, argc) = operators.pop().ok_or_else(|| {
-                    Error::InvalidFormula("operator stack became inconsistent".to_string())
-                })?;
-                if op == "FUNC" {
-                    output.push(Ptg::Func(func_idx, argc));
-                } else {
-                    self.push_operator(output, op)?;
-                }
-            } else {
-                break;
-            }
+        while let Some(&(top, _, _)) = operators.last()
+            && get_precedence(top) >= prec
+        {
+            operators.pop();
+            self.push_operator(output, top)?;
         }
-        operators.push((op_static, 0, 0));
+        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+            output.require_reference()?;
+        }
+        if op == "%" {
+            output.push(Ptg::Percent);
+        } else {
+            operators.push((op_static, 0, 0));
+        }
         Ok(())
     }
 }
@@ -1261,7 +1333,11 @@ pub(crate) fn encode_ptg_tokens_by_arity(
 /// UTF-16 code units a `PtgStr` can hold; a string is never truncated.
 pub fn encode_ptg_tokens(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
+    append_tokens(&mut bytes, tokens)?;
+    Ok(bytes)
+}
 
+fn append_tokens(bytes: &mut Vec<u8>, tokens: &[Ptg]) -> Result<(), Error> {
     for token in tokens {
         match token {
             Ptg::Int(val) => {
@@ -1350,12 +1426,87 @@ pub fn encode_ptg_tokens(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
         }
     }
 
-    Ok(bytes)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_round_trip(input: &str, encoded: &[u8]) {
+        let rendered = crate::formula::render_formula(encoded, None)
+            .unwrap_or_else(|| panic!("cannot decompile {input}"));
+        let reparsed = FormulaTokenizer::new()
+            .compile_cell(&rendered[1..])
+            .unwrap();
+        assert_eq!(reparsed, encoded, "{input} -> {rendered}");
+    }
+
+    #[test]
+    fn excel_operator_order_round_trips() {
+        let tokenizer = FormulaTokenizer::new();
+        for (formula, grouped) in [
+            ("2^3^2", "(2^3)^2"),
+            ("-2^2", "(-2)^2"),
+            ("2^-3^2", "(2^(-3))^2"),
+            ("-2%^2", "((-2)%)^2"),
+            ("2^3%*4", "(2^(3%))*4"),
+            ("8/4*2", "(8/4)*2"),
+            ("3-2+1", "(3-2)+1"),
+            ("A1&B1+2&C1", "(A1&(B1+2))&C1"),
+            ("A1<=B1<>C1&D1", "(A1<=B1)<>(C1&D1)"),
+            ("1=2<3>4>=5", "(((1=2)<3)>4)>=5"),
+            ("SUM(A1:B2 B1:C3)", "SUM((A1:B2) (B1:C3))"),
+            ("SUM((A1,B1 C1:D2),E1)", "SUM((A1,(B1 (C1:D2))),E1)"),
+        ] {
+            let tokens = tokenizer.compile_cell(formula).unwrap();
+            assert_eq!(
+                tokens,
+                tokenizer.compile_cell(grouped).unwrap(),
+                "{formula}"
+            );
+            assert_round_trip(formula, &tokens);
+        }
+        for (expr, suffix) in [
+            ("SUM(A1 B1)", &[0x0f, 0x42, 1, 4, 0][..]),
+            ("SUM((A1,B1))", &[0x10, 0x15, 0x42, 1, 4, 0]),
+        ] {
+            assert!(matches!(
+                tokenizer.tokenize(expr),
+                Err(Error::InvalidFormula(_))
+            ));
+            let bytes = tokenizer.compile_cell(expr).unwrap();
+            assert_eq!(&bytes[10..], suffix);
+        }
+        for invalid in [
+            "1 2",
+            "SUM(A1 B1:)",
+            "SUM((A1,))",
+            "SUM((A1,-B1))",
+            "SUM((1,A1))",
+        ] {
+            assert!(
+                matches!(
+                    tokenizer.compile_cell(invalid),
+                    Err(Error::InvalidFormula(_))
+                ),
+                "{invalid}"
+            );
+        }
+        for formula in [
+            "2^(3^2)",
+            "-(2%)",
+            "A1-(B1-C1)",
+            "IF(A1>0,(A1+1)*2,-(B1-1))",
+            "SUM((A1,B1))",
+            "(A1,B1)",
+            "A1:B2 B1:C3",
+            "SUM( A1 : B2   B1:C3 , D1 )",
+            r#""A1 B1"&"()""#,
+        ] {
+            assert_round_trip(formula, &tokenizer.compile_cell(formula).unwrap());
+        }
+    }
 
     #[test]
     fn test_parse_cell_ref() {

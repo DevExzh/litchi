@@ -783,6 +783,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX text streaming includes text boxes in their anchor paragraphs. XLSX and XLSB plain text shows saved formula errors in both eager and source-backed reads.
 - Converting XLS and XLSB files to XLSX preserves literal escape sequences in text cells and saved formula results.
 - Conversions between XLS, XLSB and XLSX preserve explicit page numbers and multiline headers and footers. Missing print images produce a loss warning. Literal ampersands in text and font names no longer trigger a picture warning.
+- XLS cell formulas follow Excel operator precedence and preserve intersections and unions. Formatting edits retain untouched theme colors, and worksheet view and palette errors are clearer.
 - XLS conversion preserves array formulas that return references and avoids orphaned cells when a formula exceeds the XLS grid. Converting a workbook with hidden sheets keeps its initial visible tab.
 - Excel conversions preserve manual calculation and the leftmost tab independently of the active sheet. Conflicting XLS worksheet modes produce a loss finding.
 - Direct exports from Excel 4.0 and 5.0/95 report omitted charts, defined names and formulas reduced to cached results. Strict conversion refuses these losses.

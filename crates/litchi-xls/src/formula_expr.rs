@@ -1621,6 +1621,72 @@ mod tests {
     }
 
     #[test]
+    fn supported_fixture_formulas_round_trip() {
+        let mut dirs =
+            vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")];
+        let mut total = 0;
+        let tokenizer = crate::writer::FormulaTokenizer::new();
+        let mut compiled = 0;
+        let mut typed = 0;
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    dirs.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
+                    && let Ok(reader) = crate::raw::Reader::new(std::fs::File::open(&path).unwrap())
+                {
+                    for index in 0..reader.sheets().len() {
+                        let Ok(sheet) = reader.xls_worksheet(index) else {
+                            continue;
+                        };
+                        for formula in sheet.stored_cells().filter_map(crate::Cell::formula) {
+                            total += 1;
+                            let text = formula.strip_prefix('=').unwrap_or(formula);
+                            if let Ok(bytes) = tokenizer.compile_cell(text) {
+                                let rendered =
+                                    crate::formula::render_formula(&bytes, None).unwrap();
+                                assert_eq!(
+                                    tokenizer.compile_cell(&rendered[1..]).unwrap(),
+                                    bytes,
+                                    "{formula}"
+                                );
+                                compiled += 1;
+                            }
+                            // The typed codec also covers names, functions and sheet scopes
+                            // outside the cell writer's subset.
+                            let mut book = Book::default();
+                            let expr = text::parse(text).unwrap();
+                            let encoded = match encode(&expr, Root::Cell, &mut book) {
+                                Ok(encoded) => encoded,
+                                Err(EncodeError::Limit {
+                                    limit: FormulaLimit::Nesting,
+                                    ..
+                                }) => continue,
+                                Err(e) => panic!("{formula}: {e}"),
+                            };
+                            let decoded =
+                                decode(&encoded.rgce, &encoded.extra, (0, 0), &book).unwrap();
+                            let reparsed = text::parse(&text::print(&decoded)).unwrap();
+                            assert_eq!(
+                                encode(&reparsed, Root::Cell, &mut book).unwrap(),
+                                encoded,
+                                "{formula}"
+                            );
+                            typed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("cell writer {compiled}, typed codec {typed}, total {total}");
+        assert!(compiled >= 3_750 && typed >= 15_102);
+    }
+
+    #[test]
     fn known_token_streams() {
         let mut book = Book::default();
         let encoded = encode(&text::parse("A1+1").unwrap(), Root::Cell, &mut book).unwrap();

@@ -757,33 +757,44 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
     }
 }
 
-/// Undoes the grouping parentheses the BIFF formula renderers of the leaf
-/// crates add around every operation: a doubled parenthesis is one written
-/// parenthesis, a single one around an operation or a unary operand is
-/// grouping only.
+/// Removes BIFF renderer grouping while retaining written parentheses
+/// and those needed by the surrounding operator. A doubled pair contains
+/// one written pair.
 #[must_use]
 pub fn clean_rendered(expr: Expr) -> Expr {
-    fn clean(expr: Expr) -> Expr {
+    fn clean(expr: Expr, minimum: u8) -> Expr {
         match expr {
             Expr::Paren(inner) => match *inner {
-                Expr::Paren(written) => Expr::Paren(Box::new(clean(*written))),
-                Expr::Binary(..) | Expr::Reference(_) | Expr::Name(_) | Expr::Number(_) => {
-                    clean(*inner)
+                Expr::Paren(written) => Expr::Paren(Box::new(clean(*written, 0))),
+                // A union must stay grouped so its comma cannot separate arguments.
+                Expr::Binary(op, ..) if op == BinaryOp::Union || op.precedence() < minimum => {
+                    Expr::Paren(Box::new(clean(*inner, 0)))
                 },
-                other => Expr::Paren(Box::new(clean(other))),
+                Expr::Binary(..) | Expr::Reference(_) | Expr::Name(_) | Expr::Number(_) => {
+                    clean(*inner, minimum)
+                },
+                other => Expr::Paren(Box::new(clean(other, 0))),
             },
             Expr::Binary(operator, left, right) => {
-                Expr::Binary(operator, Box::new(clean(*left)), Box::new(clean(*right)))
+                let precedence = operator.precedence();
+                Expr::Binary(
+                    operator,
+                    Box::new(clean(*left, precedence)),
+                    Box::new(clean(*right, precedence + 1)),
+                )
             },
-            Expr::Unary(operator, operand) => Expr::Unary(operator, Box::new(clean(*operand))),
-            Expr::Percent(operand) => Expr::Percent(Box::new(clean(*operand))),
-            Expr::Call(function, arguments) => {
-                Expr::Call(function, arguments.into_iter().map(clean).collect())
+            Expr::Unary(operator, operand) => {
+                Expr::Unary(operator, Box::new(clean(*operand, UNARY_PRECEDENCE)))
             },
+            Expr::Percent(operand) => Expr::Percent(Box::new(clean(*operand, PERCENT_PRECEDENCE))),
+            Expr::Call(function, arguments) => Expr::Call(
+                function,
+                arguments.into_iter().map(|arg| clean(arg, 0)).collect(),
+            ),
             other => other,
         }
     }
-    clean(expr)
+    clean(expr, 0)
 }
 
 /// Prints an expression as SpreadsheetML formula text, without `=`.
