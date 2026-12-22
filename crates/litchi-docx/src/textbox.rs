@@ -232,7 +232,7 @@ struct ShapeBuilder {
     name: Option<String>,
     preset: Option<Preset>,
     body: TextBoxBodyProperties,
-    saw_content: bool,
+    has_story: bool,
     warp: Option<TextPreset>,
     from_word_art: bool,
     legacy_word_art: bool,
@@ -276,7 +276,7 @@ impl ShapeBuilder {
             None
         };
         // A bodyPr is required even on a geometric shape without a text story.
-        if !self.saw_content && word_art.is_none() {
+        if !self.has_story && word_art.is_none() {
             return None;
         }
         Some(TextBox {
@@ -471,7 +471,7 @@ fn handle_element(
             b"txbxContent" if !empty => {
                 if let Some(builder) = stack.last_mut() {
                     builder.in_content = true;
-                    builder.saw_content = true;
+                    builder.has_story = true;
                 }
             },
             b"p" if !empty => {
@@ -568,6 +568,9 @@ fn handle_element(
         if let Some(builder) = stack.last_mut() {
             match local {
                 b"cNvSpPr" => {
+                    // An explicitly marked text box may have no story until the first keystroke.
+                    builder.has_story |= attribute(element, b"txBox", decoder)?
+                        .is_some_and(|v| matches!(parse_bool(&v), Ok(true)));
                     if builder.id.is_none() {
                         builder.id =
                             attribute(element, b"id", decoder)?.and_then(|v| v.parse().ok());
@@ -576,7 +579,7 @@ fn handle_element(
                         builder.name = attribute(element, b"name", decoder)?;
                     }
                 },
-                b"txbx" | b"linkedTxbx" => builder.saw_content = true,
+                b"txbx" | b"linkedTxbx" => builder.has_story = true,
                 b"bodyPr" => parse_body_pr(builder, element, decoder)?,
                 _ => {},
             }
@@ -1039,9 +1042,11 @@ mod tests {
         let empty = "<w:p><w:r><w:drawing><wp:anchor><wps:wsp><wps:bodyPr/></wps:wsp></wp:anchor></w:drawing></w:r></w:p>";
         let mut body = empty.repeat(300);
         body.push_str(&floating_text_box());
+        body.push_str(&empty.replace("<wps:bodyPr/>", r#"<wps:cNvSpPr txBox="1"/><wps:bodyPr/>"#));
         let boxes = load_text_boxes(document(false, &body).as_bytes()).unwrap();
-        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes.len(), 2);
         assert_eq!(boxes[0].text(), "Hello");
+        assert_eq!(boxes[1].text(), "");
         let excess = floating_text_box().repeat(MAX_TEXT_BOXES + 1);
         assert!(load_text_boxes(document(false, &excess).as_bytes()).is_err());
     }
