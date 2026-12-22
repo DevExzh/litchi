@@ -5,6 +5,8 @@ use crate::node::{Value, spec::PropSpec};
 use crate::value::{Color, ColorContext, Tokens, ValueType};
 use std::borrow::Cow;
 
+pub(crate) static DIRECTION: Tokens = Tokens::new("sheet direction", &["ltr", "rtl"], &[]);
+
 static CALC_MODE: Tokens = Tokens::new(
     "calculation mode",
     &["auto", "manual", "autoExceptTables"],

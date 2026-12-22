@@ -2381,7 +2381,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     name,
-                    "freeze"
+                    "direction"
+                        | "freeze"
                         | "zoom"
                         | "tabColor"
                         | "protect"
@@ -2391,6 +2392,23 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "orientation"
                         | "autoFilter"
                 );
+            let metadata = element.name() == "workbook"
+                && matches!(
+                    name,
+                    "title"
+                        | "author"
+                        | "subject"
+                        | "keywords"
+                        | "description"
+                        | "category"
+                        | "lastModifiedBy"
+                        | "revisionNumber"
+                        | "created"
+                        | "modified"
+                        | "extended.company"
+                        | "extended.manager"
+                        | "extended.template"
+                );
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
             let range_write_only = element.name() == "range" && name != "merge";
@@ -2398,13 +2416,19 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let payload = payload || dimension && matches!(name, "outline" | "autofit");
             assert_eq!(
                 property.get(),
-                !(payload || range_write_only),
+                !(payload
+                    || range_write_only
+                    || matches!(
+                        (element.name(), name),
+                        ("cell", "ref") | ("sheet", "direction")
+                    )),
                 "{}.{name}",
                 element.name()
             );
             assert_eq!(
                 property.set(),
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
+                    || metadata
                     || sheet_setting
                     || (element.name() == "workbook"
                         && (name == "workbook.date1904" || name.starts_with("calc.")))
@@ -2427,7 +2451,10 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     && matches!(property.name(), "name" | "ref" | "scope"));
             assert_eq!(
                 property.add(),
-                sheet_add,
+                sheet_add
+                    || (element.name() == "cell"
+                        && (CELL_WRITES.contains(&name)
+                            || matches!(name, "link" | "tooltip" | "ref"))),
                 "{}.{}",
                 element.name(),
                 property.name()

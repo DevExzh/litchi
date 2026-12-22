@@ -30,61 +30,61 @@
         "title": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "author": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "description": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "category": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "created": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "workbook.date1904": {
@@ -105,19 +105,19 @@
         "extended.template": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.manager": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.company": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.application": {
@@ -401,6 +401,16 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -419,7 +429,7 @@
         "range"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -458,7 +468,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -497,7 +507,7 @@
           "aliases": [
             "bold"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -506,7 +516,7 @@
           "aliases": [
             "italic"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -516,7 +526,7 @@
             "font.strike",
             "strikethrough"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -533,7 +543,7 @@
             "false": "none",
             "true": "single"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -544,7 +554,7 @@
           ],
           "colorContext": "spreadsheet",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -559,7 +569,7 @@
             "minEmu": 12700,
             "maxEmu": 5194300
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -572,7 +582,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -584,7 +594,7 @@
           ],
           "colorContext": "spreadsheet",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -606,14 +616,14 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.left.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -635,14 +645,14 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.right.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -664,14 +674,14 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.top.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -693,14 +703,14 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.bottom.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -710,7 +720,7 @@
             "wrap",
             "wraptext"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -733,7 +743,7 @@
           "valueAliases": {
             "centeracrossselection": "centerContinuous"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -749,7 +759,7 @@
             "justify",
             "distributed"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -762,7 +772,7 @@
             "min": 0,
             "max": 255
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -775,13 +785,13 @@
             "min": 0,
             "max": 250
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.shrinkToFit": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -803,7 +813,7 @@
             "lefttoright": "ltr",
             "righttoleft": "rtl"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -816,7 +826,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1003,14 +1013,14 @@
         "link": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1026,13 +1036,13 @@
             "text"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -1058,7 +1068,7 @@
             "none"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -1068,8 +1078,14 @@
             "border.color"
           ],
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "ref": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -4278,7 +4294,7 @@
       "context": "non-sheet-elements",
       "code": "unsupported_element",
       "followUp": "XLSB structural add handlers for non-sheet elements",
-      "reason": "XLSB structural addition creates complete workbook tabs; cells, ranges, rows, columns, tables and other nodes require their own native lifecycle owners"
+      "reason": "XLSB adds sheets and defined names at the workbook root. Cells belong under a worksheet, row or cell"
     },
     {
       "subject": "operation",

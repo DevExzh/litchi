@@ -2054,7 +2054,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
         },
         code: Code::UnsupportedElement,
         follow_up: "XLSB structural add handlers for non-sheet elements",
-        reason: "XLSB structural addition creates complete workbook tabs; cells, ranges, rows, columns, tables and other nodes require their own native lifecycle owners",
+        reason: "XLSB adds sheets and defined names at the workbook root. Cells belong under a worksheet, row or cell",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3353,10 +3353,10 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell"
-                        | "col"
+                    "workbook"
+                        | "cell"
                         | "row"
-                        | "workbook"
+                        | "col"
                         | "range"
                         | "sheet"
                         | "namedrange"
@@ -3508,7 +3508,7 @@ impl Element {
         let add = add
             || (self.adapter == Adapter::Xlsb
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "namedrange")
+                && (matches!(self.data().canonical, "sheet" | "namedrange" | "cell")
                     || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]

@@ -337,7 +337,7 @@ impl Xlsb {
         }
     }
 
-    /// Add one worksheet tab under the unified structural contract.
+    /// Add a worksheet, defined name, cell or worksheet feature.
     pub(crate) fn add<'p, 'n>(
         &self,
         parent: crate::path::PathArg<'p>,
@@ -346,7 +346,7 @@ impl Xlsb {
         self.add_with_limits(parent, node, &crate::transaction::SemanticLimits::default())
     }
 
-    /// Add one worksheet tab under a caller-selected semantic budget.
+    /// Add an element under a caller-selected semantic budget.
     pub(crate) fn add_with_limits<'p, 'n>(
         &self,
         parent: crate::path::PathArg<'p>,

@@ -8,12 +8,10 @@
 //! changing the XLSX report.
 
 use crate::error::Code;
-use crate::format::workbook::spec as workbook;
+use crate::format::workbook::{settings, spec as workbook};
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
-
-use crate::format::workbook::settings;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BookSetting {
@@ -83,12 +81,10 @@ pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
 );
 
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); settings::WORKBOOK_PROPS.len()];
-    let mut i = 0;
-    while i < MODE {
-        props[i] = settings::WORKBOOK_PROPS[i];
-        i += 1;
-    }
+    let mut props = crate::format::metadata::root_capability::<{ settings::WORKBOOK_PROPS.len() }>(
+        settings::WORKBOOK_PROPS,
+    );
+    let mut i = MODE;
     let setters = WORKBOOK_TABLE.readable();
     props[DATE] = setters[0];
     while i < props.len() {
@@ -265,7 +261,7 @@ const fn set(
 ) -> Entry<CellSetter> {
     Entry {
         spec: PropSpec::new(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint: Constraint::None,
         clear,
     }
@@ -279,7 +275,7 @@ const fn constrained(
 ) -> Entry<CellSetter> {
     Entry {
         spec: PropSpec::new(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint,
         clear: false,
     }
@@ -293,7 +289,7 @@ const fn write_only_entry(
 ) -> Entry<CellSetter> {
     Entry {
         spec: write_only(name, ty),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint: Constraint::None,
         clear,
     }
@@ -574,14 +570,15 @@ const WRITE_ONLY_COUNT: usize = write_only_count();
 /// Capability projection for cell writes.  The read projection remains the
 /// local `CELL_PROPS` slice with matching registry properties upgraded to
 /// writable; the write-only entries are appended so the capability report
-/// exposes their registry types and set flags.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COUNT] {
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + WRITE_ONLY_COUNT];
+/// exposes their registry types and set flags. Only add accepts `ref`.
+const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COUNT + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + WRITE_ONLY_COUNT + 1];
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
         if same_name(prop.name, "link") || same_name(prop.name, "tooltip") {
             prop.access.set = true;
+            prop.access.add = true;
             prop.admission.clear = true;
         }
         let mut write_index = 0;
@@ -615,6 +612,9 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
         }
         write_index += 1;
     }
+    let mut reference = write_only("ref", ValueType::Text);
+    reference.access.add = true;
+    props[next] = reference;
     props
 }
 
@@ -634,6 +634,7 @@ const fn range_props() -> [PropSpec; CELL_WRITE_PROPS.len() + 1] {
         // A range reads no per-cell property; its setters are write-only.
         let mut prop = CELL_WRITE_PROPS[index];
         prop.access.get = false;
+        prop.access.add = false;
         props[index] = prop;
         index += 1;
     }
@@ -687,8 +688,15 @@ const fn same_name(left: &str, right: &str) -> bool {
 #[path = "../xlsx_print.rs"]
 pub(crate) mod print;
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len()];
+pub(super) static DIRECTION: Entry<()> = Entry {
+    spec: write_only("direction", ValueType::Token(&settings::DIRECTION)),
+    access: Access::Set(()),
+    constraint: Constraint::None,
+    clear: false,
+};
+
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 1];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -711,6 +719,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
         props[3 + i] = settings[i];
         i += 1;
     }
+    props[index] = DIRECTION.readable();
     props
 }
 

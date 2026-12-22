@@ -506,7 +506,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     })
 }
 
-/// Add one worksheet tab through the native workbook structure editor.
+/// Add a cell or worksheet feature, or insert a tab through the native structure editor.
 ///
 /// The facade resolves the parent and placement against the complete tab
 /// catalog, admits the shared sheet property registry, and then delegates the
@@ -520,6 +520,9 @@ pub(crate) fn add_with_limits<'p, 'n>(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+    if node.kind_name().eq_ignore_ascii_case("cell") {
+        return add_cell(&parent, node.props(), limits);
+    }
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
         && let Some((kind, implied)) =
             super::feature_write::feature_kind(node.kind_name(), node.props())
@@ -539,7 +542,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     if !node.kind_name().eq_ignore_ascii_case("sheet") {
         return Err(Error::new(
             Code::UnsupportedElement,
-            "the XLSB structural verb supports worksheet sheets and defined names only",
+            "only sheets and defined names can be added at the XLSB workbook root",
         )
         .with_format(FileFormat::Xlsb));
     }
@@ -666,6 +669,74 @@ fn validate_new_sheet_state(file: &Xlsb, state: SheetState) -> Result<()> {
         "a workbook must retain a visible sheet",
     )
     .with_format(FileFormat::Xlsb))
+}
+
+fn add_cell(
+    parent: &Node<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(Commit, Path<'static>)> {
+    use crate::format::workbook::cell_add;
+    use crate::target::IntoTarget;
+    use litchi_core::sheet::Cell as _;
+    use litchi_sheet::Cell;
+
+    let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, props)?;
+    let (grid, cell, row) = match parent.item() {
+        Item::Sheet(sheet) => (sheet.grid()?, None, None),
+        Item::Row(row) => (&row.grid, None, Some(row.index)),
+        Item::Cell(cell) => (
+            cell.grid()?,
+            Some(Cell::at(cell.at.0, cell.at.1).map_err(super::children::coordinate)?),
+            None,
+        ),
+        _ => {
+            return Err(Error::new(
+                Code::UnsupportedType,
+                "an XLSB cell is added under a sheet, a row or a cell",
+            )
+            .with_format(FileFormat::Xlsb));
+        },
+    };
+    let at = match cell_add::resolve(FileFormat::Xlsb, reference, cell, row)? {
+        Some(at) => at,
+        None => {
+            let row = row.unwrap_or(0);
+            let mut col = 0;
+            while col < litchi_sheet::COLUMNS && grid.record((row, col))?.is_some() {
+                col += 1;
+            }
+            Cell::at(row, col).map_err(|_| {
+                Error::new(Code::OutOfRange, "the row has no empty cell")
+                    .with_format(FileFormat::Xlsb)
+            })?
+        },
+    };
+    if props.is_empty() {
+        return Err(Error::new(
+            Code::MissingProperty,
+            "a cell add needs a value, a formula or formatting",
+        )
+        .with_property_wire("value")
+        .with_format(FileFormat::Xlsb));
+    }
+    grid.check_cell_add(at)?;
+    if grid
+        .record((at.row().get(), at.column().get()))?
+        .is_some_and(|cell| !matches!(cell.value(), litchi_core::sheet::CellValue::Empty))
+    {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "the cell already holds a value or formula",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("set the cell's properties instead"));
+    }
+    let path = cell_add::cell_path(parent.sheet_position(), at);
+    let commit = parent
+        .file()
+        .set_with_limits(path.clone().into_target()?, props, limits)?;
+    Ok((commit, path))
 }
 
 fn sheet_path(position: usize) -> Path<'static> {
@@ -1074,6 +1145,23 @@ fn set_sheet_with_limits(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let positions = resolve_sheet_targets(file, &target, limits)?;
+    if props.len() == 1
+        && let Some((key, value)) = props.iter().next()
+        && key
+            .as_str()
+            .eq_ignore_ascii_case(super::spec::DIRECTION.spec.name)
+    {
+        use litchi_xlsb::sheet::settings::Direction;
+        let direction = super::spec::DIRECTION
+            .prepare(Operation::Set, value, |(), value| match value {
+                Some(Scalar::Token("rtl")) => Ok(Direction::RightToLeft),
+                Some(Scalar::Token("ltr")) => Ok(Direction::LeftToRight),
+                _ => Err(Error::new(Code::InvalidValue, "expected ltr or rtl")),
+            })
+            .map_err(|e| e.with_format(FileFormat::Xlsb))?;
+        check_limits(positions.len(), &SheetAssignments::default(), limits)?;
+        return file.set_direction(&positions, direction, limits.max_snapshot_bytes());
+    }
     let assignments = admit_sheet_properties(Operation::Set, props, limits)?;
     check_limits(positions.len(), &assignments, limits)?;
 

@@ -5,9 +5,9 @@
 
 use super::super::model::{ChartXmlReader, IGNORED_NAMESPACE_ELEMENT};
 use super::semantic::{
-    parse_chart_protection, parse_color_map_override, parse_external_data, parse_legend,
-    parse_pivot_formats, parse_pivot_source, parse_plot_area, parse_print_settings, parse_title,
-    parse_view_3d, parse_wall_floor, required_chart_relationship_id,
+    parse_chart_protection, parse_color_map_override, parse_color_mapping, parse_external_data,
+    parse_legend, parse_pivot_formats, parse_pivot_source, parse_plot_area, parse_print_settings,
+    parse_title, parse_view_3d, parse_wall_floor, required_chart_relationship_id,
 };
 use super::validation::{
     bounded_u32_attr, parse_bool_attr, parse_display_blanks, required_string_attr,
@@ -19,6 +19,7 @@ use crate::chart::model::{
     UserShapes, View3D, WallFloor,
 };
 use crate::chart::plot_area::PlotArea;
+use crate::chart::reader::Header;
 use crate::{Error, Result};
 use quick_xml::events::Event;
 use std::io::{BufRead, Read};
@@ -33,6 +34,20 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
     reader
         .take((limits.max_input_bytes as u64).saturating_add(1))
         .read_to_end(&mut input)?;
+    decode(&input, limits, None)
+}
+
+/// Read a chart and its source formatting from the same XML stream.
+///
+/// # Errors
+/// Returns the same errors as [`read`].
+pub fn read_with_header(input: &[u8], limits: &Limits) -> Result<(Chart, Header)> {
+    let mut header = Header::default();
+    let chart = decode(input, limits.validate()?, Some(&mut header))?;
+    Ok((chart, header))
+}
+
+fn decode(input: &[u8], limits: Limits, mut header: Option<&mut Header>) -> Result<Chart> {
     if input.len() > limits.max_input_bytes {
         return Err(Error::limit(
             crate::LimitKind::InputBytes,
@@ -41,7 +56,7 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
         ));
     }
     let xml = litchi_ooxml_common::mce::process_markup_compatibility(
-        &input,
+        input,
         &litchi_ooxml_common::mce::Capabilities::default(),
         &litchi_ooxml_common::mce::Limits {
             max_input_bytes: limits.max_input_bytes,
@@ -54,9 +69,8 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
         },
     )
     .map_err(map_mce_error)?
-    .xml
-    .into_owned();
-    let mut xml_reader = ChartXmlReader::from_reader(std::io::Cursor::new(xml), limits);
+    .xml;
+    let mut xml_reader = ChartXmlReader::from_reader(std::io::Cursor::new(xml.as_ref()), limits);
     xml_reader.config_mut().trim_text(false);
 
     let mut chart = Chart::new();
@@ -114,11 +128,16 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                         "chart contains duplicate color-map overrides".into(),
                     ));
                 }
-                chart.color_map_override = Some(parse_color_map_override(&mut xml_reader)?);
+                chart.color_map_override = Some(parse_color_map_override(&mut xml_reader, e)?);
             },
             Ok(Event::Empty(ref e)) if e.local_name().as_ref() == b"clrMapOvr" => {
-                return Err(Error::Invalid(
-                    "chart color-map override requires a mapping choice".into(),
+                if chart.color_map_override.is_some() {
+                    return Err(Error::Invalid(
+                        "chart contains duplicate color-map overrides".into(),
+                    ));
+                }
+                chart.color_map_override = Some(crate::chart::ColorMapOverride::Override(
+                    parse_color_mapping(e)?,
                 ));
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"protection" => {
@@ -365,7 +384,7 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                         if chart.title.is_some() {
                             return Err(Error::Invalid("chart contains duplicate titles".into()));
                         }
-                        let title = parse_title(&mut xml_reader)?;
+                        let title = parse_title(&mut xml_reader, header.as_deref_mut())?;
                         chart.title = Some(title.text);
                         chart.title_layout = title.layout;
                         chart.title_overlay = title.overlay;
@@ -396,6 +415,9 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                     },
                     b"roundedCorners" => {
                         chart.rounded_corners = parse_bool_attr(e)?;
+                        if !saw_chart && let Some(header) = header.as_deref_mut() {
+                            header.rounded_corners = Some(chart.rounded_corners);
+                        }
                     },
                     b"style" => {
                         chart.style = Some(bounded_u32_attr(e, "chart style", 1, 48)?);

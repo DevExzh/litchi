@@ -312,6 +312,33 @@ impl Grid {
         Ok(None)
     }
 
+    pub(super) fn check_cell_add(&self, at: litchi_sheet::Cell) -> Result<()> {
+        // Propagate the merge lookup failure on cached-only grids. An absent
+        // scalar there does not establish that a cell is visible or editable.
+        let merge = self.merge((at.row().get(), at.column().get()))?;
+        let (code, reason) = if self
+            .full()?
+            .worksheet()
+            .sheet_protection()
+            .is_some_and(|protection| protection.locked)
+        {
+            (Code::DocumentProtected, "the worksheet is protected")
+        } else if matches!(merge, Some((_, false))) {
+            (
+                Code::UnsupportedCapability,
+                "the cell is covered by a merged range",
+            )
+        } else {
+            return Ok(());
+        };
+        let sheet = self.handle.name();
+        Err(Error::new(
+            code,
+            format!("cannot edit {at} on sheet '{sheet}': {reason}"),
+        )
+        .with_format(FileFormat::Xlsb))
+    }
+
     fn format(&self, at: Address) -> Result<Option<StyleFormat>> {
         if self.cached_only {
             return Err(unsupported(
@@ -900,7 +927,7 @@ pub(super) enum CellState<'a> {
 }
 
 impl CellItem {
-    fn grid(&self) -> Result<&Grid> {
+    pub(super) fn grid(&self) -> Result<&Grid> {
         match &self.source {
             CellSource::Grid(grid) => Ok(grid),
             CellSource::Deferred(deferred) => {
