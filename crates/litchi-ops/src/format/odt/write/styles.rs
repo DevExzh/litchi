@@ -1,0 +1,308 @@
+//! Common styles. The style ID stays stable when the display name changes.
+use super::super::{
+    node::{Target, style_step},
+    props::style_value,
+};
+use super::{
+    Code, Coerced, Commit, Kind, LimitKind, Node, Odt, Path, Props, Result, SemanticLimits, Step,
+    add_text, bound, coerce, finish, length_of, refusal, required, spec, staging_error, text_of,
+    translate,
+};
+use litchi_odt::body::{Body, NamedStyleEdit, NamedStyleUpdate, Style};
+
+#[cold]
+fn resolve(body: Body<'_>, family: &str, key: &str) -> Option<String> {
+    body.common_style_in(family, key)
+        .or_else(|| {
+            body.common_styles().find(|s| {
+                s.family().as_deref() == Some(family) && s.display_name().as_deref() == Some(key)
+            })
+        })
+        .and_then(Style::name)
+        .map(|id| id.into_owned())
+}
+
+pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<String> {
+    let family = if kind == Kind::Run {
+        "text"
+    } else {
+        "paragraph"
+    };
+    if body.style_in_family(name, family).is_some() {
+        return Ok(name.to_owned());
+    }
+    if let Some(id) = resolve(body, family, name) {
+        return Ok(id);
+    }
+    super::check_style(body, name, kind)?;
+    Ok(name.to_owned())
+}
+
+#[cold]
+fn commit(
+    file: &Odt,
+    family: &str,
+    id: &str,
+    change: NamedStyleEdit<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    bound(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = file.package()?.edit();
+    edit.edit_named_style(family, id, change)
+        .map_err(staging_error)?;
+    finish(file, edit, 1, limits)
+}
+
+#[cold]
+pub(super) fn modify(
+    file: &Odt,
+    nodes: &[Node<'_>],
+    props: Option<&Props<'_>>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let [
+        Node {
+            target: Target::Style(style),
+            ..
+        },
+    ] = nodes
+    else {
+        return Err(refusal(
+            Code::InvalidSelector,
+            "select one common ODT style",
+        ));
+    };
+    let id = style
+        .name()
+        .ok_or_else(|| refusal(Code::InvalidValue, "missing style ID"))?;
+    let family = style
+        .family()
+        .ok_or_else(|| refusal(Code::InvalidValue, "missing style family"))?;
+    let changes;
+    let action = if let Some(props) = props {
+        changes = update(file.body()?, &family, &id, Some(*style), props, limits)?;
+        NamedStyleEdit::Set(&changes)
+    } else {
+        NamedStyleEdit::Remove
+    };
+    commit(file, &family, &id, action, limits)
+}
+
+#[cold]
+pub(super) fn add(
+    file: &Odt,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(Commit, Path<'static>)> {
+    let family = match add_text(props, "type")?.as_deref() {
+        None => "paragraph",
+        Some(t) if t.eq_ignore_ascii_case("paragraph") => "paragraph",
+        Some(t) if t.eq_ignore_ascii_case("character") => "text",
+        _ => {
+            return Err(
+                refusal(Code::InvalidValue, "expected paragraph or character")
+                    .with_property_wire("type"),
+            );
+        },
+    };
+    let id = match add_text(props, "id")? {
+        Some(id) => id,
+        None => add_text(props, "name")?
+            .ok_or_else(|| super::missing("name", "a style needs an ID or name"))?
+            .replace(' ', "_20_"),
+    };
+    let body = file.body()?;
+    if body.common_style_in(family, &id).is_some() {
+        return Err(refusal(
+            Code::DuplicateName,
+            "an ODT style with this ID and family already exists",
+        ));
+    }
+    let changes = update(body, family, &id, None, props, limits)?;
+    let prepared;
+    let source = if let Some(flat) = file.flat()
+        && let Some(expanded) = flat.with_style_container().map_err(super::core_error)?
+    {
+        prepared = Odt::from_flat_document(expanded, file.origin().cloned())?;
+        &prepared
+    } else {
+        file
+    };
+    let mut result = commit(source, family, &id, NamedStyleEdit::Add(&changes), limits)?;
+    result.before = file.clone();
+    let name = result
+        .after
+        .body()?
+        .common_style_in(family, &id)
+        .and_then(style_step)
+        .ok_or_else(|| refusal(Code::InternalError, "added ODT style was not found"))?
+        .into_owned();
+    Ok((
+        result,
+        Path::from_steps([Step::new("styles"), Step::new(name)]),
+    ))
+}
+
+#[cold]
+fn update(
+    body: Body<'_>,
+    family: &str,
+    id: &str,
+    held: Option<Style<'_>>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<NamedStyleUpdate> {
+    let mut change = NamedStyleUpdate::default();
+    let mut formatting = Props::new();
+    let mut seen = 0u64;
+    let mut bytes = size_of::<NamedStyleUpdate>();
+    for (name, value) in props.iter() {
+        let (index, property) = spec::STYLE_PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.name.eq_ignore_ascii_case(name.as_str()))
+            .ok_or_else(|| {
+                refusal(Code::UnsupportedProperty, "unsupported ODT style property")
+                    .with_property_wire(name.as_str().to_owned())
+            })?;
+        let key = property.name;
+        let writable = if held.is_some() {
+            property.access.set
+        } else {
+            property.access.add
+        };
+        if !writable {
+            return Err(
+                refusal(Code::UnsupportedCapability, "read-only ODT style property")
+                    .with_property_wire(key),
+            );
+        }
+        // font and font.latin address the same slot.
+        let bit = 1u64 << if index == 26 { 22 } else { index };
+        if seen & bit != 0 {
+            return Err(
+                refusal(Code::InvalidValue, "duplicate style property").with_property_wire(key)
+            );
+        }
+        seen |= bit;
+        bytes = bytes.saturating_add(value.as_text().map_or(0, str::len));
+        bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+        if let Some(current) = held.and_then(|s| style_value(s, index))
+            && value.with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))?
+        {
+            continue;
+        }
+        let label = || style_text(value, property.ty, key);
+        match index {
+            0 => change.display_name = Some(label()?),
+            4 | 5 => {
+                label()?;
+            },
+            6 | 7 => {
+                let label = label()?;
+                let target = if label == id {
+                    label
+                } else {
+                    resolve(body, family, &label).ok_or_else(|| {
+                        refusal(Code::InvalidValue, "missing style in this family")
+                            .with_property_wire(key)
+                    })?
+                };
+                // A display name can resolve to the ID already stored in the tag.
+                let existing = held.and_then(|style| {
+                    if index == 6 {
+                        style.parent_name()
+                    } else {
+                        style.next_name()
+                    }
+                });
+                if existing.as_deref() == Some(&target) {
+                    continue;
+                }
+                if index == 6 {
+                    change.parent = Some(target);
+                } else {
+                    change.next = Some(target);
+                }
+            },
+            12 => {
+                // Word accepts both "1.5x" and "1.5" for a proportional line height.
+                let value = label()?;
+                let raw = value.trim();
+                let height = if let Ok(factor) =
+                    raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>()
+                {
+                    let percent = factor * 100.0;
+                    let rounded = percent.round();
+                    let percent = if (percent - rounded).abs() <= f64::EPSILON * percent.abs() {
+                        rounded
+                    } else {
+                        percent
+                    };
+                    format!("{percent}%")
+                } else {
+                    value
+                };
+                let parsed = super::typed(&height, key)?;
+                if held.and_then(|style| style.paragraph_properties().line_height()) != Some(parsed)
+                {
+                    change.paragraph.line_height = Some(parsed);
+                }
+            },
+            18 => formatting.push(crate::Key::wire("underline"), label()? == "single"),
+            26 => formatting.push(crate::Key::wire("font"), value.clone()),
+            27 | 28 => change.fonts[index - 27] = Some(label()?),
+            29 => change.letter_spacing = Some(length_of(coerce(value, property.ty, key)?, key)?),
+            30 => {
+                let position = label()?;
+                formatting.push(crate::Key::wire("superscript"), position == "superscript");
+                formatting.push(crate::Key::wire("subscript"), position == "subscript");
+            },
+            31 => match coerce(value, property.ty, key)? {
+                Some(Coerced::Int(level @ 0..=9)) => change.outline = Some(level as u8 + 1),
+                _ => {
+                    return Err(
+                        refusal(Code::OutOfRange, "outlineLvl must be between 0 and 9")
+                            .with_property_wire(key),
+                    );
+                },
+            },
+            32 => change.right_to_left = Some(label()? == "rtl"),
+            _ => formatting.push(name.clone(), value.clone()),
+        }
+    }
+    let staged = translate(Kind::Paragraph, &formatting, body)?;
+    change.text = staged.text_properties;
+    change.paragraph.merge(&staged.paragraph_properties);
+    Ok(change)
+}
+
+#[inline(never)]
+fn style_text(
+    value: &super::PropValue<'_>,
+    ty: super::ValueType,
+    key: &'static str,
+) -> Result<String> {
+    required(text_of(coerce(value, ty, key)?, key)?, key)
+}
+
+/// Inherited ODF values may be outside the direct formatting writer's range.
+pub(crate) fn replayable(key: &str, value: &crate::node::Value<'_>) -> bool {
+    use crate::node::Value;
+    use litchi_odf_common::value::LineHeight;
+    match (key, value) {
+        ("font", Value::Text(s)) => !s.is_empty() && s.len() <= 256,
+        ("lineSpacing", Value::Text(raw)) => match raw.parse::<LineHeight>() {
+            Ok(LineHeight::Length(v)) => (0.0..1e6).contains(&v.value()),
+            Ok(LineHeight::Percent(v)) => v.value() > 0.0,
+            _ => false,
+        },
+        ("spaceBefore" | "spaceAfter" | "size", Value::Length(v)) => {
+            (0..12_700_000_000i64).contains(&v.emu())
+        },
+        ("indent" | "rightIndent" | "firstLineIndent", Value::Length(v)) => {
+            v.emu().unsigned_abs() < 12_700_000_000
+        },
+        _ => true,
+    }
+}

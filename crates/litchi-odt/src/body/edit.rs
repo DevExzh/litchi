@@ -12,6 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub(super) mod named;
 pub(super) mod ruby;
 pub(super) mod table;
 
@@ -288,6 +289,8 @@ pub(crate) struct BodyEdits {
     ruby_edits: Vec<Splice>,
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
+    named_splices: Vec<Splice>,
+    pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
 }
@@ -1974,6 +1977,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let body = document.body()?;
     let content = body.content();
     let prefixes = body.prefixes();
+    if edits.named_style {
+        return named::publish(document, body, edits.named_splices);
+    }
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();

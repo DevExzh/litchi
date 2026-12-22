@@ -84,10 +84,16 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     let mut styles_out = builder.styles;
     let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
     let mut common_names = Vec::new();
+    let mut common_insert = None;
     let mut shared_automatic = None;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
-        shared_automatic = common_styles(styles_xml, &style_prefixes, &mut styles_out)?;
+        shared_automatic = common_styles(
+            styles_xml,
+            &style_prefixes,
+            &mut styles_out,
+            &mut common_insert,
+        )?;
         for (index, style) in styles_out.iter().enumerate().skip(first) {
             let tag = &styles_xml[style.start as usize..style.open_end as usize];
             if let Some(name) = attribute(tag, &style_prefixes, Ns::Style, "name") {
@@ -103,6 +109,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         styles: styles_out,
         automatic_names,
         common_names,
+        common_insert,
         column_defaults: Default::default(),
         automatic_insert,
         shared_automatic,
@@ -471,8 +478,10 @@ fn common_styles(
     xml: &str,
     prefixes: &Prefixes,
     out: &mut Vec<StyleData>,
+    common_insert: &mut Option<AutomaticInsert>,
 ) -> Result<Option<std::ops::Range<u32>>> {
     let mut automatic = None;
+    let mut insert = None;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
@@ -492,9 +501,21 @@ fn common_styles(
                 let resolved = prefixes.resolve(name.as_ref());
                 match resolved {
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
-                        automatic = Some(start..end)
+                        automatic = Some(start..end);
+                        insert.get_or_insert(AutomaticInsert::Create(start));
                     },
-                    Some((Ns::Office, b"styles")) if depth == 1 && !empty => in_styles = true,
+                    Some((Ns::Office, b"styles")) if depth == 1 => {
+                        if empty {
+                            insert = Some(AutomaticInsert::Expand(start, end));
+                        } else {
+                            in_styles = true;
+                        }
+                    },
+                    Some((Ns::Office, b"automatic-styles" | b"master-styles"))
+                        if depth == 1 && insert.is_none() =>
+                    {
+                        insert = Some(AutomaticInsert::Create(start))
+                    },
                     Some((Ns::Style, b"style")) if in_styles && depth == 2 => {
                         out.push(StyleData {
                             part: StylePart::Common,
@@ -537,7 +558,11 @@ fn common_styles(
                         out[index].end = end;
                     }
                 }
-                if depth == 1 {
+                if depth == 0 && insert.is_none() {
+                    insert = Some(AutomaticInsert::Create(start));
+                }
+                if depth == 1 && in_styles {
+                    insert = Some(AutomaticInsert::Before(start));
                     in_styles = false;
                 }
             },
@@ -545,5 +570,6 @@ fn common_styles(
             _ => {},
         }
     }
+    *common_insert = insert;
     Ok(automatic)
 }

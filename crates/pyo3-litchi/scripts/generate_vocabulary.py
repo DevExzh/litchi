@@ -139,7 +139,7 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                             specific.setdefault(name, PropertyType()).add(spec)
                             if name == ("border.all" if kind == "cell" else "highlight"):
                                 continue
-                        if schema["format"] in ("odt", "odm", "oth") and kind in ("paragraph", "run"):
+                        if schema["format"] in ("odt", "odm", "oth") and kind in ("paragraph", "run", "style"):
                             odf = registry.odf_text.setdefault(kind, {})
                             odf.setdefault(name, PropertyType()).add(spec)
                             # Keep the published literals for named highlights and underline styles.

@@ -83,9 +83,33 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 let body = self.doc.body()?;
                 let found = match step.select {
                     Select::Name { name, case } => {
-                        body.common_styles().enumerate().find(|(_, style)| {
-                            style.name().is_some_and(|held| case.matches(&held, name))
-                        })
+                        let (family, name) = match name.split_once(':') {
+                            Some(("character", id)) => (Some("text"), id),
+                            Some((family, id)) => (Some(family), id),
+                            None => (None, name),
+                        };
+                        let candidates = || {
+                            body.common_styles().enumerate().filter(|(_, s)| {
+                                family.is_none_or(|f| s.family().as_deref() == Some(f))
+                            })
+                        };
+                        let mut exact = candidates()
+                            .filter(|(_, s)| s.name().is_some_and(|id| case.matches(&id, name)));
+                        let mut display = candidates().filter(|(_, s)| {
+                            s.display_name().is_some_and(|id| case.matches(&id, name))
+                        });
+                        if let Some(found) = exact.next() {
+                            if exact.next().is_some() {
+                                return Ok(Lookup::Ambiguous(2 + exact.count()));
+                            }
+                            Some(found)
+                        } else {
+                            let first = display.next();
+                            if display.next().is_some() {
+                                return Ok(Lookup::Ambiguous(2 + display.count()));
+                            }
+                            first
+                        }
                     },
                     Select::Ordinal(position) => {
                         body.common_styles().enumerate().nth(position.get())

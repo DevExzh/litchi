@@ -48,7 +48,10 @@ use crate::value::{Base, Color, Length, Scalar, ValueType};
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
+mod styles;
 mod table;
+
+pub(crate) use styles::replayable;
 
 /// The leaf proof and immutable endpoints of one ODT write.
 pub(crate) struct Commit {
@@ -345,6 +348,13 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             "text" => staged.text = Some(required(text_of(coerced, key)?, key)?),
             "style" => {
                 let value = text_of(coerced, key)?;
+                let value = if matches!(kind, Kind::Paragraph | Kind::Heading | Kind::Run) {
+                    value
+                        .map(|name| styles::application(body, &name, kind))
+                        .transpose()?
+                } else {
+                    value
+                };
                 if let Some(style) = &value {
                     if kind == Kind::Table && body.style_in_family(style, "table").is_none() {
                         return Err(wrong(key));
@@ -529,6 +539,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.check_source()?;
     let props = Props::from_props(props)?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, Some(&props), limits);
+    }
     if nodes
         .iter()
         .any(|node| node.element_kind() == Kind::Metadata)
@@ -1157,10 +1170,9 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .with_property_wire(name.to_owned()));
                 }
             }
-            let style = add_text(props, "style")?;
-            if let Some(style) = &style {
-                check_style(body, style, kind)?;
-            }
+            let style = add_text(props, "style")?
+                .map(|name| styles::application(body, &name, kind))
+                .transpose()?;
             if kind == Kind::Heading {
                 let level = add_int(props, "level")?.unwrap_or(1);
                 let level = u8::try_from(level)
@@ -1318,6 +1330,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if kind == Kind::Style {
+        let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+        if !matches!(parent.kind, Kind::Document | Kind::Styles)
+            || !matches!(node.placement(), None | Some(Placement::End))
+        {
+            return Err(refusal(
+                Code::UnsupportedType,
+                "append ODT styles under /styles",
+            ));
+        }
+        return styles::add(file, node.props(), limits);
+    }
     if kind == Kind::Tab {
         let parent = match node.placement() {
             Some(Placement::Into(path, _)) => body_node(file, path)?,
@@ -1434,6 +1458,9 @@ pub(crate) fn remove_with_limits<'p>(
 ) -> Result<Commit> {
     file.check_source()?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, None, limits);
+    }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);

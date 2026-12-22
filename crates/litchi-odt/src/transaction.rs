@@ -32,6 +32,7 @@ use std::{
 };
 
 mod document_verbs;
+mod named_style;
 
 pub use crate::package::paragraph_transfer::ParagraphTransferPlan;
 /// Shared zero-based semantic collection position.
@@ -1543,7 +1544,11 @@ impl Edit {
     ) -> FamilyResult<&mut Self> {
         let staged = match self.operations.as_slice() {
             [] => 0,
-            [Operation::Body { count }] => *count,
+            [Operation::Body { count }]
+                if !self.body.as_ref().is_some_and(|edits| edits.named_style) =>
+            {
+                *count
+            },
             _ => {
                 return Err(PackageError::refused(
                     litchi_core::edit::RefusalKind::UnsupportedOperation,

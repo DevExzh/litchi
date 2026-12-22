@@ -47,6 +47,7 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
+pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
@@ -200,6 +201,7 @@ pub struct Tree {
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
+    common_insert: Option<AutomaticInsert>,
     /// Matching insertion or expansion in the styles part of a flat projection.
     shared_automatic: Option<Range<u32>>,
 }
@@ -321,6 +323,12 @@ impl<'a> Body<'a> {
     #[must_use]
     pub fn common_style(self, name: &str) -> Option<Style<'a>> {
         lookup(&self.tree.common_names, name).map(|index| Style { body: self, index })
+    }
+
+    /// Look up a common style by its ODF family and internal name.
+    #[must_use]
+    pub fn common_style_in(self, family: &str, name: &str) -> Option<Style<'a>> {
+        self.family_style(&self.tree.common_names, name, family)
     }
 
     /// The automatic or common style matching both the name and the ODF family.
@@ -796,6 +804,7 @@ impl<'a> Style<'a> {
         &xml[data.start as usize..data.open_end as usize]
     }
 
+    #[inline(never)]
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (_, prefixes) = self.source();
         xml::attributes(self.start_tag()).find_map(|(name, value)| {
@@ -834,6 +843,69 @@ impl<'a> Style<'a> {
     #[must_use]
     pub fn parent_name(self) -> Option<Cow<'a, str>> {
         self.attribute(Ns::Style, "parent-style-name")
+    }
+
+    /// Whether this identifier needs a family to disambiguate it.
+    #[must_use]
+    pub fn shared_name(self) -> bool {
+        self.name().is_some_and(|name| {
+            named(&self.body.tree.common_names, &name)
+                .get(1)
+                .is_some_and(|(held, _)| held.as_ref() == name)
+        })
+    }
+
+    /// The style for the following paragraph.
+    #[must_use]
+    pub fn next_name(self) -> Option<Cow<'a, str>> {
+        self.attribute(Ns::Style, "next-style-name")
+    }
+
+    /// The default outline level, numbered from one.
+    #[must_use]
+    pub fn default_outline_level(self) -> Option<u8> {
+        self.attribute(Ns::Style, "default-outline-level")?
+            .parse()
+            .ok()
+    }
+
+    /// The declared parent in the same family.
+    #[must_use]
+    #[inline(never)]
+    pub fn parent_style(self) -> Option<Self> {
+        self.body
+            .common_style_in(&self.family()?, &self.parent_name()?)
+    }
+
+    fn parents(self) -> impl Iterator<Item = Self> {
+        std::iter::successors(self.parent_style(), |s| s.parent_style())
+            .take(self.body.tree.common_names.len())
+    }
+
+    /// Local character properties with missing values inherited from parents.
+    #[must_use]
+    #[inline(never)]
+    pub fn inherited_text_properties(self) -> TextProperties<'a> {
+        let mut result = self.text_properties();
+        for parent in self.parents() {
+            if let Some((tag, prefixes)) = parent.property_tag(parent.data().text.as_ref()) {
+                result.inherit(tag, prefixes);
+            }
+        }
+        result
+    }
+
+    /// Local paragraph properties with missing values inherited from parents.
+    #[must_use]
+    #[inline(never)]
+    pub fn inherited_paragraph_properties(self) -> ParagraphProperties<'a> {
+        let mut result = self.paragraph_properties();
+        for parent in self.parents() {
+            if let Some((tag, prefixes)) = parent.property_tag(parent.data().paragraph.as_ref()) {
+                result.inherit(tag, prefixes);
+            }
+        }
+        result
     }
 
     /// The source markup of the declaration.
