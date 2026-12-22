@@ -14,7 +14,10 @@ pub(super) struct Step {
 
 pub(super) enum Leaf {
     #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
-    Images { before: Box<[u8]>, after: Box<[u8]> },
+    /// The first and the latest patch of several commits. XLSB patches
+    /// serialize the whole workbook on demand, so only the comparison at the
+    /// end may ask for their bytes.
+    Ends(Box<(Leaf, Leaf)>),
 
     #[cfg(feature = "doc")]
     Doc(Box<crate::format::doc::StepPatch>),
@@ -53,7 +56,7 @@ impl Leaf {
             Self::Xls(patch) => (patch.before(), patch.after()),
             #[cfg(feature = "ppt")]
             Self::Ppt(patch) => (patch.before(), patch.after()),
-            Self::Images { before, after } => (before, after),
+            Self::Ends(ends) => (ends.0.images().0, ends.1.images().1),
             #[allow(unreachable_patterns)]
             _ => unreachable!("a byte-image edit has a native patch"),
         }
@@ -98,14 +101,18 @@ impl Steps {
         self.leaf_operations = self.leaf_operations.saturating_add(next.leaf_operations);
         if let Some(previous) = self.last.take() {
             last.before = previous.before;
-            match (previous.leaf, &mut last.leaf) {
+            last.leaf = match (previous.leaf, last.leaf) {
                 #[cfg(feature = "xlsx")]
-                (Leaf::Xlsx(first), Leaf::Xlsx(end)) => {
+                (Leaf::Xlsx(first), Leaf::Xlsx(mut end)) => {
                     end.source = first.source;
                     end.check_settings_ownership |= first.check_settings_ownership;
+                    Leaf::Xlsx(end)
                 },
                 #[cfg(feature = "pptx")]
-                (Leaf::Pptx(first), Leaf::Pptx(end)) => end.source = first.source,
+                (Leaf::Pptx(first), Leaf::Pptx(mut end)) => {
+                    end.source = first.source;
+                    Leaf::Pptx(end)
+                },
                 #[cfg(any(
                     feature = "rtf",
                     feature = "odt",
@@ -114,26 +121,29 @@ impl Steps {
                     odf_objects,
                     iwork_adapter
                 ))]
-                (Leaf::Direct { .. }, _) => {},
+                (Leaf::Direct { .. }, end) => end,
                 #[cfg(feature = "docx")]
                 (Leaf::Docx(mut first), Leaf::Docx(end)) => {
-                    std::mem::swap(&mut first, end);
-                    end.append(*first);
+                    first.append(*end);
+                    Leaf::Docx(first)
                 },
                 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
                 (first, end) => {
-                    let before = match first {
-                        Leaf::Images { before, .. } => before,
-                        _ => first.images().0.into(),
+                    let end = match end {
+                        Leaf::Ends(ends) => ends.1,
+                        leaf => leaf,
                     };
-                    *end = Leaf::Images {
-                        before,
-                        after: end.images().1.into(),
-                    };
+                    Leaf::Ends(match first {
+                        Leaf::Ends(mut ends) => {
+                            ends.1 = end;
+                            ends
+                        },
+                        leaf => Box::new((leaf, end)),
+                    })
                 },
                 #[allow(unreachable_patterns)]
                 _ => unreachable!("a transaction keeps its format"),
-            }
+            };
         }
         self.last = Some(last);
     }
@@ -220,5 +230,70 @@ fn docx_metadata_changed(before: &File, after: &File) -> Result<bool> {
         },
         #[allow(unreachable_patterns)]
         _ => Ok(false),
+    }
+}
+
+#[cfg(all(test, feature = "xlsb"))]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "fixture setup and assertion failures should panic in tests"
+    )]
+
+    use super::{Leaf, Steps};
+    use crate::{File, Key, NewNode, Props};
+
+    fn unbuilt(steps: &Steps) -> bool {
+        let Some(Leaf::Ends(ends)) = steps.last.as_ref().map(|step| &step.leaf) else {
+            panic!("several commits keep their first and latest patch")
+        };
+        [&ends.0, &ends.1]
+            .into_iter()
+            .all(|leaf| matches!(leaf, Leaf::Xlsb(patch) if !patch.has_images()))
+    }
+
+    fn workbook() -> File {
+        crate::create(litchi_core::FileFormat::Xlsb).unwrap()
+    }
+
+    #[test]
+    fn xlsb_feature_edits_do_not_serialize_the_workbook_per_step() {
+        let file = workbook();
+        let commit = file
+            .edit(|edit| {
+                for row in 1..=4 {
+                    edit.add(
+                        "/sheet[1]",
+                        NewNode::wire("hyperlink")
+                            .prop(Key::wire("ref"), format!("A{row}"))
+                            .prop(Key::wire("link"), "https://example.com/"),
+                    )?;
+                    edit.flush_pending()?;
+                    assert_eq!(edit.steps.count, row);
+                    assert!(row == 1 || unbuilt(&edit.steps));
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(commit.diagnostics().changed());
+        let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn xlsb_metadata_edits_do_not_serialize_the_workbook_per_step() {
+        let commit = workbook()
+            .edit(|edit| {
+                for title in ["one", "two", "three"] {
+                    edit.set("/", Props::from_wire([("title", title)]))?;
+                }
+                edit.flush_pending()?;
+                assert_eq!(edit.steps.count, 3);
+                assert!(unbuilt(&edit.steps));
+                Ok(())
+            })
+            .unwrap();
+        assert!(commit.diagnostics().changed());
     }
 }
