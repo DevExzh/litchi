@@ -127,7 +127,9 @@ pub(super) struct Allocation {
 }
 
 mod inventory;
-pub(super) use inventory::{allocate, allocate_blank, validate, validate_insertions};
+pub(super) use inventory::{
+    allocate, allocate_blank, validate, validate_insertions, validate_shape,
+};
 
 /// Encodes a blank `SlideContainer` following `master_id`, with the given
 /// color scheme record (or the builder's default scheme).

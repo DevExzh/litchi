@@ -12,8 +12,8 @@ use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
 
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
-        element: "shape",
-        reason: "adding a shape requires an unambiguous slide drawing with room in its cluster",
+        element: "drawing",
+        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before adding a shape",
     })
 }
 
@@ -50,7 +50,8 @@ impl Transaction {
             text: Some(text),
             ..Default::default()
         };
-        blank::validate(&self.working)?;
+        let persist = self.document.slides()?[slide.get()].persist_id();
+        let mut drawing = 0;
         let mut id = 0;
         self.stage_records(Some(slide), true, |view| {
             let source = view.slide.ok_or_else(unsupported)?.bytes;
@@ -62,9 +63,14 @@ impl Transaction {
                 ids.insert(word(sp, 8)?);
                 Ok(())
             })?;
-            order::copied_drawing(pp)?;
+            order::drawing_root(pp).map_err(|error| match error {
+                Error::Refused(_) => unsupported(),
+                other => other,
+            })?;
             let dg = wire::payload(pp)?;
             let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
+            drawing = u32::from(wire::record_instance(fdg)?);
+            blank::validate_shape(view.snapshot, persist, drawing)?;
             let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
             // Producers differ on whether the separate background counts.
             let count = word(fdg, 8)?;
@@ -78,13 +84,14 @@ impl Transaction {
             {
                 return Err(unsupported());
             }
-            let (document, next) = blank::resize_drawing(
-                doc,
-                u32::from(wire::record_instance(fdg)?),
-                &ids,
-                1,
-                "shape",
-            )?;
+            let (document, next) = blank::resize_drawing(doc, drawing, &ids, 1, "drawing")
+                .map_err(|error| match error {
+                    Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
+                        element: "drawing",
+                        reason: "the selected slide has multiple or full shape ID clusters. Convert to PPTX before adding a shape",
+                    }),
+                    other => other,
+                })?;
             id = next;
             let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
             let end = offset(group) + group.len();
@@ -108,8 +115,7 @@ impl Transaction {
             })
         })?;
         self.set_slide_non_outline_data(slide, true)?;
-        blank::validate(&self.working)?;
-        let persist = self.document.slides()?[slide.get()].persist_id();
+        blank::validate_shape(&self.working, persist, drawing)?;
         let index = self
             .working
             .document
