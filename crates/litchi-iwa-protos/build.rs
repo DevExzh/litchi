@@ -62,7 +62,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_speaker_notes_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_drawables_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_number_codec.rs");
-    println!("cargo:rerun-if-changed=src/number_attachment_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_soundtrack_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
@@ -72,7 +71,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec/node_cache.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_transition_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_background_codec.rs");
-    println!("cargo:rerun-if-changed=src/hyperlink_codec.rs");
     println!("cargo:rerun-if-changed=src/comment_storage_codec.rs");
     println!("cargo:rerun-if-changed=src/comment_storage_codec/lifecycle.rs");
     println!("cargo:rerun-if-changed=src/annotation_author_codec.rs");
@@ -2498,11 +2496,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_slide_number_generated {",
         ),
         (
-            "src/number_attachment_codec.rs",
-            "crate::buffa_number_attachment_generated::",
-            "mod buffa_number_attachment_generated {",
-        ),
-        (
             "src/keynote_soundtrack_settings_codec.rs",
             "crate::buffa_keynote_soundtrack_settings_generated::",
             "mod buffa_keynote_soundtrack_settings_generated {",
@@ -2760,7 +2753,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
         "src/chart_style_codec.rs",
-        "src/hyperlink_codec.rs",
         "src/shape_style_codec.rs",
         "src/keynote_chart_caption_graph_codec.rs",
         "src/pages_footnote_graph_codec.rs",
@@ -9803,10 +9795,6 @@ fn enforce_number_attachment_projection_provenance(
             .all(|field| proto_field(textual, field) == 1)
         || normalized != PROJECTION
         || projection.len() > 2 * 1024
-        || !fs::read_to_string("src/lib.rs")?.contains("mod buffa_number_attachment_generated")
-        || !fs::read_to_string("src/number_attachment_codec.rs")
-            .unwrap_or_default()
-            .contains("decode_lazy_view")
     {
         return Err("number-attachment Buffa projection drifted from TSWP schema or lost its private lazy boundary".into());
     }

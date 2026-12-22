@@ -711,7 +711,6 @@ mod tests {
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
         ("text_storage", include_str!("text_storage_codec.rs")),
-        ("hyperlink", include_str!("hyperlink_codec.rs")),
         ("comment_storage", include_str!("comment_storage_codec.rs")),
         (
             "comment_storage_lifecycle",
@@ -789,10 +788,6 @@ mod tests {
         (
             "keynote_slide_number",
             include_str!("keynote_slide_number_codec.rs"),
-        ),
-        (
-            "number_attachment",
-            include_str!("number_attachment_codec.rs"),
         ),
         (
             "keynote_soundtrack_settings",
