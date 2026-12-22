@@ -169,10 +169,15 @@ impl TextProperties {
             .map(|(_, v)| v.as_ref())
     }
 
-    pub(super) fn defines(&self, key: TextAttribute) -> bool {
-        self.attributes
-            .iter()
-            .any(|(other, _)| other.property() == key.property())
+    // The same single attribute is safe. A language, script, country or
+    // tag can mask another part of the inherited language even when equal.
+    pub(super) fn conflicts(&self, key: TextAttribute, value: &str) -> bool {
+        self.attributes.iter().any(|(other, inner)| {
+            other.property() == key.property()
+                && (key.property() == TextAttribute::Language
+                    || *other != key
+                    || inner.as_ref() != value)
+        })
     }
 
     /// Whether this style sets the attribute or a reference that takes precedence.

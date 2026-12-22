@@ -17,7 +17,7 @@ pub(super) use text::StyleChanges;
 pub use text::{Strike, TextAttribute, TextProperties, TextPropertyUpdate};
 
 use litchi_core::{Error, Result};
-use litchi_odf_common::value::{RGBColor, TextAlign, parse_color};
+use litchi_odf_common::value::{LengthOrPercent, RGBColor, TextAlign, parse_color};
 
 /// One `style:style` of `office:automatic-styles` in `content.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,12 +235,16 @@ impl AutomaticStyles {
         &'a self,
         common: &'a CommonStyles,
         run: &'a super::Run,
-    ) -> impl Iterator<Item = &'a TextProperties> {
-        run.nested_styles
-            .iter()
-            .flat_map(move |name| self.chain(common, "text", Some(name)))
-            .filter(|style| !style.name.is_empty())
-            .map(|style| &style.text)
+    ) -> impl Iterator<Item = TextProperties> {
+        run.nested_styles.iter().map(move |name| {
+            let mut inner = TextProperties::default();
+            for style in self.chain(common, "text", Some(name)) {
+                if !style.name.is_empty() {
+                    inner.inherit(&style.text);
+                }
+            }
+            inner
+        })
     }
 
     /// Resolve a run over its paragraph, omitting character properties that
@@ -255,29 +259,31 @@ impl AutomaticStyles {
         let mut resolved = self.resolve_run(common, run);
         resolved.inherit(paragraph);
         for inner in self.nested(common, run) {
-            if inner.strike.is_some() {
+            if inner.strike.is_some() && inner.strike() != resolved.strike() {
                 resolved.strike = None;
             }
-            if inner.font_weight.is_some() {
+            if inner.font_weight.is_some() && inner.bold() != resolved.bold() {
                 resolved.font_weight = None;
             }
-            if inner.font_style.is_some() {
+            if inner.font_style.is_some() && inner.italic() != resolved.italic() {
                 resolved.font_style = None;
             }
-            if inner.underline.is_some() {
+            if inner.underline.is_some() && inner.underline() != resolved.underline() {
                 resolved.underline = None;
             }
-            if inner.font_size.is_some() {
+            if inner.font_size.is_some() && inner.size() != resolved.size() {
                 resolved.font_size = None;
             }
-            if inner.color.is_some() {
+            if inner.color.is_some() && inner.color() != resolved.color() {
                 resolved.color = None;
             }
-            if inner.font().is_some() {
+            if inner.font().is_some() && inner.font() != resolved.font() {
                 resolved.font_name = None;
                 resolved.font_family = None;
             }
-            resolved.attributes.retain(|(key, _)| !inner.defines(*key));
+            resolved
+                .attributes
+                .retain(|(key, value)| !inner.conflicts(*key, value));
         }
         resolved
     }
@@ -291,14 +297,27 @@ impl AutomaticStyles {
         update: &TextPropertyUpdate,
     ) -> bool {
         self.nested(common, run).any(|inner| {
-            update.strike.is_some() && inner.strike.is_some()
-                || update.bold.is_some() && inner.font_weight.is_some()
-                || update.italic.is_some() && inner.font_style.is_some()
-                || update.underline.is_some() && inner.underline.is_some()
-                || update.size.is_some() && inner.font_size.is_some()
-                || update.color.is_some() && inner.color.is_some()
-                || update.font.is_some() && inner.font().is_some()
-                || update.attributes.iter().any(|(key, _)| inner.defines(*key))
+            update.strike.is_some() && inner.strike.is_some() && inner.strike != update.strike
+                || update.bold.is_some()
+                    && inner.font_weight.is_some()
+                    && inner.bold() != update.bold
+                || update.italic.is_some()
+                    && inner.font_style.is_some()
+                    && inner.italic() != update.italic
+                || update.underline.is_some()
+                    && inner.underline.is_some()
+                    && inner.underline() != update.underline
+                || update.size.is_some()
+                    && inner.font_size.is_some()
+                    && inner.size() != update.size.map(LengthOrPercent::Length)
+                || update.color.is_some() && inner.color.is_some() && inner.color() != update.color
+                || update.font.is_some()
+                    && inner.font().is_some()
+                    && inner.font() != update.font.as_deref()
+                || update
+                    .attributes
+                    .iter()
+                    .any(|(key, value)| inner.conflicts(*key, value))
         })
     }
 
