@@ -14,7 +14,7 @@
 //! changes it. A `ref` that disagrees with a cell or row parent is refused
 //! instead of warned about.
 
-use litchi_core::selector::{CellRef, Path, Predicate, Step};
+use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx::Address;
 
@@ -22,9 +22,9 @@ use super::node::{Grid, Item, Node, Sheet, SheetHandle};
 use super::write::Commit;
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::cell_add::{self, cell_path};
 use crate::new_node::NewNode;
 use crate::placement::Placement;
-use crate::props::{PropValue, Props};
 use crate::target::IntoTarget;
 use crate::transaction::SemanticLimits;
 
@@ -40,7 +40,7 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let sheet = parent.sheet_position();
-        let (reference, props) = split_ref(node.props())?;
+        let (reference, props) = cell_add::split_ref(FileFormat::Xlsx, node.props())?;
         let from_parent = match parent.item() {
             Item::Cell(_) => parent.write_cell_target().map(|(_, at)| at),
             Item::Sheet(_) | Item::Row(_) => None,
@@ -56,20 +56,9 @@ impl Xlsx {
             Item::Row(row) => Some(row.index),
             _ => None,
         };
-        let at = match (reference, from_parent) {
-            (Some(at), Some(parent_at)) if at != parent_at => {
-                return Err(disagree("`ref` names another cell than the parent path"));
-            },
-            (Some(at), _) => {
-                if row.is_some_and(|row| row != at.row().get()) {
-                    return Err(disagree(
-                        "`ref` names a cell in another row than the parent",
-                    ));
-                }
-                at
-            },
-            (None, Some(at)) => at,
-            (None, None) => first_empty(parent, row.unwrap_or(0))?,
+        let at = match cell_add::resolve(FileFormat::Xlsx, reference, from_parent, row)? {
+            Some(at) => at,
+            None => first_empty(parent, row.unwrap_or(0))?,
         };
         if props.is_empty() {
             return Err(Error::new(
@@ -138,45 +127,6 @@ impl Xlsx {
     }
 }
 
-fn disagree(message: &'static str) -> Error {
-    Error::new(Code::InvalidArgument, message)
-        .with_property_wire("ref")
-        .with_format(FileFormat::Xlsx)
-}
-
-/// `ref` (or `address`) and the other properties.
-fn split_ref<'a>(props: &Props<'a>) -> Result<(Option<Address>, Props<'a>)> {
-    let mut reference = None;
-    let mut rest = Props::new();
-    for (key, value) in props.iter() {
-        if key.as_str().eq_ignore_ascii_case("ref") || key.as_str().eq_ignore_ascii_case("address")
-        {
-            if reference.is_some() {
-                return Err(Error::new(
-                    Code::InvalidArgument,
-                    "the cell address was given more than once",
-                )
-                .with_property_wire("ref")
-                .with_format(FileFormat::Xlsx));
-            }
-            let PropValue::Text(text) = value else {
-                return Err(bad_ref());
-            };
-            let cell = CellRef::parse(text.trim()).ok_or_else(bad_ref)?;
-            reference = Some(Address::at(cell.row(), cell.column()).map_err(|_| bad_ref())?);
-            continue;
-        }
-        rest.push(key.clone(), value.clone());
-    }
-    Ok((reference, rest))
-}
-
-fn bad_ref() -> Error {
-    Error::new(Code::InvalidValue, "ref is one A1 cell reference, e.g. B2")
-        .with_property_wire("ref")
-        .with_format(FileFormat::Xlsx)
-}
-
 /// The first column of `row` without a stored record (OfficeCLI's
 /// auto-assign).
 fn first_empty(parent: &Node<'_>, row: u32) -> Result<Address> {
@@ -214,11 +164,4 @@ fn parent_grid(parent: &Node<'_>) -> Result<Grid> {
             Sheet::new(file, position, handle).grid()?.clone()
         },
     })
-}
-
-fn cell_path(sheet: usize, at: Address) -> Path<'static> {
-    Path::from_steps([
-        Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
-        Step::new(at.a1()),
-    ])
 }
