@@ -426,11 +426,6 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
-    // The style highlight key takes Word's named colors. ODF exposes RGB
-    // through its format-qualified keys.
-    if (element, name) == ("style", "highlight") && property.types.contains("enum") {
-        return KeyType::Tokens(enum_name.unwrap().clone());
-    }
     // Keep the shared picture anchor key textual for spreadsheet drawings.
     // DOCX has its own boolean anchor flag.
     if (element, name) == ("picture", "anchor") && property.types.contains("string") {
@@ -448,6 +443,11 @@ fn scoped_key_type(
     ) && property.types.contains("string")
     {
         return KeyType::Plain("Text");
+    }
+    // The style highlight key takes Word's named colors. ODF exposes RGB
+    // through its format-qualified keys.
+    if (element, name) == ("style", "highlight") && property.types.contains("enum") {
+        return KeyType::Tokens(enum_name.unwrap().clone());
     }
     let terminal = name.rsplit('.').next().unwrap_or(name);
     if (matches!(terminal, "x" | "y" | "width" | "height")
