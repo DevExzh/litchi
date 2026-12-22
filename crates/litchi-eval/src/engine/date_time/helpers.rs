@@ -43,21 +43,20 @@ impl Date {
             ..self
         }
     }
-    fn next(self, forward: bool) -> Option<Self> {
-        let civil = if forward {
-            self.civil.tomorrow()
-        } else {
-            self.civil.yesterday()
-        }
-        .ok()?;
-        if civil.year() == self.civil.year() {
-            return Some(Self { civil, ..self });
-        }
-        Self::new(
-            self.year + if forward { 1 } else { -1 },
-            civil.month(),
-            civil.day(),
-        )
+    fn plus_days(self, days: i64) -> Option<Self> {
+        let shifted = self
+            .civil
+            .checked_add(SignedDuration::from_secs(
+                days.rem_euclid(CYCLE_DAYS) * 86400,
+            ))
+            .ok()?;
+        let cycles = i32::try_from(days.div_euclid(CYCLE_DAYS)).ok()?;
+        let years = i32::from(shifted.year() - self.civil.year());
+        let year = cycles
+            .checked_mul(400)?
+            .checked_add(self.year)?
+            .checked_add(years)?;
+        Self::new(year, shifted.month(), shifted.day())
     }
     pub(super) fn days_since(self, other: Self) -> i64 {
         let cycles = self.year.div_euclid(400) - other.year.div_euclid(400);
@@ -93,19 +92,7 @@ pub(super) fn datetime_to_excel_serial(dt: DateTime, date1904: bool) -> f64 {
 }
 
 pub(super) fn serial_to_excel_date(serial: f64, date1904: bool) -> Option<Date> {
-    let base = date_epoch(date1904);
-    let days = serial.floor() as i64;
-    let cycles = i32::try_from(days.div_euclid(CYCLE_DAYS)).ok()?;
-    let shifted = base
-        .civil
-        .checked_add(SignedDuration::from_secs(
-            days.rem_euclid(CYCLE_DAYS) * 86400,
-        ))
-        .ok()?;
-    let year = cycles
-        .checked_mul(400)?
-        .checked_add(i32::from(shifted.year()))?;
-    Date::new(year, shifted.month(), shifted.day())
+    date_epoch(date1904).plus_days(serial.floor() as i64)
 }
 
 /// The 1900 workbook calendar inserts a fictitious leap day. Serial
@@ -377,13 +364,6 @@ pub(super) fn collect_holiday_dates(
     Ok(out)
 }
 
-pub(super) fn is_business_day(date: Date, holidays: &[Date], weekend: &WeekendConfig) -> bool {
-    if weekend.is_weekend(date.civil.weekday()) {
-        return false;
-    }
-    !holidays.contains(&date)
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum WeekendConfig {
     Code(i32),
@@ -427,6 +407,30 @@ impl WeekendConfig {
     }
 }
 
+/// Which of the seven days from `start` on, walking by `step` (1 or -1)
+/// days, fall on a weekend. The pattern repeats every week.
+fn weekend_days(start: Date, step: i64, weekend: &WeekendConfig) -> [bool; 7] {
+    let mut weekday = start.civil.weekday();
+    std::array::from_fn(|_| {
+        let is_weekend = weekend.is_weekend(weekday);
+        weekday = weekday.wrapping_add(step);
+        is_weekend
+    })
+}
+
+/// Distances from `start`, walking by `step`, of the holidays that take
+/// away a workday: sorted, without repeats, weekends or days behind `start`.
+fn holiday_distances(start: Date, step: i64, holidays: &[Date], weekend: &[bool; 7]) -> Vec<i64> {
+    let mut distances: Vec<i64> = holidays
+        .iter()
+        .map(|day| day.days_since(start) * step)
+        .filter(|&distance| distance >= 0 && !weekend[(distance % 7) as usize])
+        .collect();
+    distances.sort_unstable();
+    distances.dedup();
+    distances
+}
+
 pub(super) fn workday_core(
     start: Date,
     days: i64,
@@ -438,21 +442,45 @@ pub(super) fn workday_core(
     }
 
     // Even with no weekends an offset larger than the full workbook
-    // calendar can never yield a date. Reject it before walking the range.
-    let mut remaining = days.unsigned_abs();
-    if remaining > 2_958_465 {
+    // calendar can never yield a date.
+    if days.unsigned_abs() > 2_958_465 {
         return None;
     }
-    let mut date = start;
+    let step = days.signum();
+    let weekend = weekend_days(start, step, weekend);
 
-    while remaining > 0 {
-        date = date.next(days > 0)?;
-        if is_business_day(date, holidays, weekend) {
-            remaining -= 1;
+    // Distances of the workdays in the first week after `start`.
+    let mut week = [0i64; 7];
+    let mut per_week = 0;
+    for distance in 1..=7 {
+        if !weekend[distance % 7] {
+            week[per_week] = distance as i64;
+            per_week += 1;
         }
     }
+    if per_week == 0 {
+        return None;
+    }
 
-    Some(date)
+    // Place the workday by whole weeks, then move it one workday further
+    // for every holiday it reaches.
+    let nth_workday = |n: i64| {
+        let n = n - 1;
+        n / per_week as i64 * 7 + week[(n % per_week as i64) as usize]
+    };
+    let mut count = days.abs();
+    let mut distance = nth_workday(count);
+    for holiday in holiday_distances(start, step, holidays, &weekend) {
+        if holiday > distance {
+            break;
+        }
+        // The start itself is never counted.
+        if holiday > 0 {
+            count += 1;
+            distance = nth_workday(count);
+        }
+    }
+    start.plus_days(distance * step)
 }
 
 pub(super) fn networkdays_core(
@@ -461,54 +489,27 @@ pub(super) fn networkdays_core(
     holidays: &[Date],
     weekend: &WeekendConfig,
 ) -> i64 {
-    let (mut from, to, sign) = if start <= end {
+    let (from, to, sign) = if start <= end {
         (start, end, 1)
     } else {
         (end, start, -1)
     };
 
-    // Without holidays each weekday occurs once per complete week,
-    // including in calendars with nonstandard weekend patterns.
-    if holidays.is_empty() {
-        let days = to.days_since(from) + 1;
-        let first = from.civil.weekday();
-        let mut count = 0;
-        for offset in 0..7 {
-            if !weekend.is_weekend(first.wrapping_add(offset)) {
-                count += days / 7 + i64::from(offset < days % 7);
-            }
+    // Each weekday occurs once per complete week, whatever the weekend is.
+    let days = to.days_since(from) + 1;
+    let weekend = weekend_days(from, 1, weekend);
+    let mut count = 0;
+    for (offset, is_weekend) in (0..).zip(weekend) {
+        if !is_weekend {
+            count += days / 7 + i64::from(offset < days % 7);
         }
-        return count * sign;
     }
-
-    let mut count = 0i64;
-    while from <= to {
-        if is_business_day(from, holidays, weekend) {
-            count += 1;
+    for holiday in holiday_distances(from, 1, holidays, &weekend) {
+        if holiday >= days {
+            break;
         }
-        from = match from.next(true) {
-            Some(d) => d,
-            None => break,
-        };
+        count -= 1;
     }
 
     count * sign
-}
-
-#[test]
-fn complete_weeks_match_a_daily_walk_for_every_weekend() {
-    let start = Date::new(1999, 12, 27).unwrap();
-    let outside = [Date::new(1999, 12, 26).unwrap()];
-    for weekend in (1..=7)
-        .chain(11..=17)
-        .map(WeekendConfig::Code)
-        .chain([WeekendConfig::Pattern("1011000".into())])
-    {
-        let mut end = start;
-        for _ in 0..23 {
-            let expected = networkdays_core(start, end, &outside, &weekend);
-            assert_eq!(networkdays_core(start, end, &[], &weekend), expected);
-            end = end.next(true).unwrap();
-        }
-    }
 }
