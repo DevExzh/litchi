@@ -11,6 +11,9 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+mod charts;
+
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -70,8 +73,9 @@ impl Dump {
         self.items
     }
 
-    /// Elements and properties omitted from the batch, including one warning
-    /// per sheet for omitted XLSB or ODS row and column layout.
+    /// Elements and properties omitted from the batch. Each sheet gets one
+    /// warning for omitted XLSB or ODS row and column layout and one for
+    /// omitted XLSX or XLSB charts.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -1734,6 +1738,18 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    charts::warn_skipped(out, sheet, index);
+    #[cfg(feature = "xlsx")]
+    if sheet
+        .as_xlsx()
+        .is_some_and(|node| node.dump_omits_sparklines())
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped sparklines on /sheet[{index}]"),
+        ));
+    }
     // A source style name need not exist on a fresh workbook. A set per
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
