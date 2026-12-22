@@ -33,7 +33,7 @@ impl<'a> Style<'a> {
 
     #[inline(never)]
     fn resolve_chain(self) -> &'a Resolved {
-        let mut path = Vec::new();
+        let mut path = Vec::<Style<'_>>::new();
         let mut at = self;
         let mut base = Resolved::default();
         let mut seen = std::collections::HashSet::new();
@@ -42,7 +42,18 @@ impl<'a> Style<'a> {
                 base = (**cached).clone();
                 break;
             }
-            if !path.is_empty() && !seen.insert(at.index) {
+            // Short chains need no hash table.
+            if path.len() == 8 {
+                for entry in &path {
+                    seen.insert(entry.index);
+                }
+            }
+            let repeated = if path.len() < 8 {
+                path.iter().any(|entry| entry.index == at.index)
+            } else {
+                !seen.insert(at.index)
+            };
+            if repeated {
                 // Start the unwind with the cycle's own inherited declarations.
                 // Each member then overrides them in nearest-parent order.
                 for &style in path.iter().rev() {
@@ -53,24 +64,18 @@ impl<'a> Style<'a> {
                 }
                 break;
             }
+            path.push(at);
             let Some(parent) = at.parent_style() else {
-                path.push(at);
                 break;
             };
-            if path.is_empty() {
-                seen.insert(at.index);
-            }
-            path.push(at);
             at = parent;
         }
-        for style in path.into_iter().rev() {
+        for style in path.into_iter().skip(1).rev() {
             base.apply(style);
             let _ = style.data().effective.set(Box::new(base.clone()));
         }
-        self.data()
-            .effective
-            .get()
-            .expect("the starting style is cached")
+        base.apply(self);
+        self.data().effective.get_or_init(|| Box::new(base))
     }
 
     /// Local character properties with missing values inherited from parents.

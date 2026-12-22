@@ -1,5 +1,8 @@
 //! Family and display-name lookups for named styles.
-use super::{Body, Style, named};
+use super::{
+    Body, Kind, Node, Style, StyleData, named,
+    xml::{self, Ns, Prefixes},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Family {
@@ -8,13 +11,65 @@ pub(super) enum Family {
     Other,
 }
 
-impl Family {
-    pub(super) fn from_name(name: Option<&str>) -> Self {
-        match name {
-            Some("text") => Self::Text,
-            Some("paragraph") => Self::Paragraph,
-            _ => Self::Other,
+// The ordinal breaks ties in document order for duplicate names.
+#[inline(never)]
+fn sort_names(names: &mut [(Box<str>, u32)]) {
+    names.sort_unstable();
+}
+
+pub(super) fn index(
+    styles: &mut [StyleData],
+    first: usize,
+    source: &str,
+    prefixes: &Prefixes,
+) -> Vec<(Box<str>, u32)> {
+    let mut names = Vec::with_capacity(styles.len() - first);
+    for (index, style) in styles.iter_mut().enumerate().skip(first) {
+        let tag = &source[style.start as usize..style.open_end as usize];
+        let mut id = None;
+        let mut family = None;
+        for (name, value) in xml::attributes(tag) {
+            match prefixes.resolve(name.as_bytes()) {
+                Some((Ns::Style, b"name")) => id = Some(value),
+                Some((Ns::Style, b"family")) => family = Some(value),
+                _ => continue,
+            }
+            if id.is_some() && family.is_some() {
+                break;
+            }
         }
+        style.family = match family.map(xml::unescape).as_deref() {
+            Some("text") => Family::Text,
+            Some("paragraph") => Family::Paragraph,
+            _ => Family::Other,
+        };
+        if let Some(name) = id {
+            names.push((
+                xml::unescape(name).into_owned().into_boxed_str(),
+                index as u32,
+            ));
+        }
+    }
+    sort_names(&mut names);
+    names
+}
+
+impl<'a> Node<'a> {
+    /// Resolve a previously read style name for text or paragraph formatting.
+    /// Common styles with no formatting anywhere in the collection cannot
+    /// contribute an inherited value.
+    #[must_use]
+    pub fn formatting_style(self, name: &str) -> Option<Style<'a>> {
+        let tree = self.body.tree;
+        if tree.automatic_names.is_empty() && !tree.has_common_formatting {
+            return None;
+        }
+        let family = if matches!(self.kind(), Kind::Paragraph | Kind::Heading) {
+            "paragraph"
+        } else {
+            "text"
+        };
+        self.body.style_in_family(name, family)
     }
 }
 
@@ -50,7 +105,7 @@ impl<'a> Body<'a> {
                             entries.push((name.into_owned().into_boxed_str(), style.index));
                         }
                     }
-                    entries.sort_unstable();
+                    sort_names(&mut entries);
                     entries
                 })
             } else {

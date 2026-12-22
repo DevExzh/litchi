@@ -72,18 +72,8 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             Error::InvalidFormat("ODT content.xml has no office:body".to_string())
         })?),
     };
-    let mut automatic_names = Vec::new();
-    for (index, style) in builder.styles.iter_mut().enumerate() {
-        let tag = &content[style.start as usize..style.open_end as usize];
-        style.family = super::names::Family::from_name(
-            attribute(tag, &builder.prefixes, Ns::Style, "family").as_deref(),
-        );
-        if let Some(name) = attribute(tag, &builder.prefixes, Ns::Style, "name") {
-            automatic_names.push((name.into_owned().into_boxed_str(), index as u32));
-        }
-    }
-    automatic_names.sort_by(|left, right| left.0.cmp(&right.0));
-
+    let automatic_names = super::names::index(&mut builder.styles, 0, content, &builder.prefixes);
+    let mut has_common_formatting = false;
     let mut styles_out = builder.styles;
     let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
     let mut common_names = Vec::new();
@@ -97,16 +87,10 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             &mut styles_out,
             &mut common_insert,
         )?;
-        for (index, style) in styles_out.iter_mut().enumerate().skip(first) {
-            let tag = &styles_xml[style.start as usize..style.open_end as usize];
-            style.family = super::names::Family::from_name(
-                attribute(tag, &style_prefixes, Ns::Style, "family").as_deref(),
-            );
-            if let Some(name) = attribute(tag, &style_prefixes, Ns::Style, "name") {
-                common_names.push((name.into_owned().into_boxed_str(), index as u32));
-            }
-        }
-        common_names.sort_by(|left, right| left.0.cmp(&right.0));
+        has_common_formatting = styles_out[first..]
+            .iter()
+            .any(|s| s.text.is_some() || s.paragraph.is_some());
+        common_names = super::names::index(&mut styles_out, first, styles_xml, &style_prefixes);
     }
     Ok(Tree {
         prefixes: builder.prefixes,
@@ -115,6 +99,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         styles: styles_out,
         automatic_names,
         common_names,
+        has_common_formatting,
         common_insert,
         display_names: Default::default(),
         column_defaults: Default::default(),
