@@ -176,7 +176,7 @@ impl<'a> Node<'a> {
     /// Column widths are read from [`crate::body::PartsView::columns`].
     #[must_use]
     pub fn table_property(self, key: TableProperty) -> Option<Cow<'a, str>> {
-        let (kind, ns, name) = key.attribute();
+        let (kind, _, _) = key.attribute();
         let body = self.body();
         if key == TableProperty::Header && self.kind() == Kind::Row {
             return Some(Cow::Borrowed(if body.data(self.id()).header_row {
@@ -190,10 +190,16 @@ impl<'a> Node<'a> {
         {
             return None;
         }
-        let base = self.table_base()?;
+        self.style_value(key, self.table_base().as_deref())
+    }
+
+    fn style_value(self, key: TableProperty, base: Option<&str>) -> Option<Cow<'a, str>> {
+        let (kind, ns, name) = key.attribute();
+        let body = self.body();
+        let base = base?;
         let mut style = body
-            .automatic_style(&base)
-            .or_else(|| body.common_style(&base))?;
+            .automatic_style(base)
+            .or_else(|| body.common_style(base))?;
         let local = format!("{}-properties", family(kind));
         // Stop even for a cycle in the common styles.
         for _ in 0..=body.tree().common_names.len().min(64) {
@@ -347,7 +353,14 @@ pub(super) fn format(
             continue;
         }
         if *key == ColumnWidths {
-            columns(target, value, styles, out)?;
+            let total = columns(target, value, styles, out)?;
+            if !updates
+                .iter()
+                .any(|(k, _)| matches!(k, Width | RelativeWidth))
+            {
+                changes.push((Ns::Style, "rel-width", None));
+                changes.push((Ns::Style, "width", Some(format!("{total:.4}pt"))));
+            }
             continue;
         }
         let (_, ns, name) = key.attribute();
@@ -412,6 +425,16 @@ pub(super) fn format(
         .iter()
         .find(|(ns, k, _)| *ns == Ns::Table && *k == "style-name")
         .map_or(base.as_deref(), |(_, _, v)| v.as_deref());
+    // Writer stretches an unaligned table to the page margins even with an explicit width.
+    if target.kind() == Kind::Table
+        && !updates.iter().any(|(k, _)| *k == Align)
+        && matches!(
+            target.style_value(Align, base).as_deref(),
+            None | Some("margins")
+        )
+    {
+        changes.push((Ns::Table, "align", Some("left".to_owned())));
+    }
     let name = styles.table_style(target.body(), family(target.kind()), base, &changes)?;
     attributes.retain(|(ns, k, _)| *ns != Ns::Table || *k != "style-name");
     attributes.push((Ns::Table, "style-name", Some(name)));
@@ -491,8 +514,9 @@ fn columns(
     widths: &str,
     styles: &mut StyleAllocator,
     out: &mut Vec<Splice>,
-) -> Result<()> {
+) -> Result<f64> {
     let body = table.body();
+    let mut points = 0.0;
     let p = body.prefixes();
     let mut values = widths.split(',');
     let mismatch = || invalid("provide one width per declared ODT column");
@@ -531,6 +555,8 @@ fn columns(
         let mut bytes = String::new();
         for _ in 0..repeat {
             let width = values.next().ok_or_else(mismatch)?;
+            let length = parse_length(width).map_err(|_| mismatch())?;
+            points += length.to_inches()?.value() * 72.0;
             let style = styles.table_style(
                 body,
                 "table-column",
@@ -556,10 +582,10 @@ fn columns(
             start_tag: false,
         });
     }
-    if values.next().is_some() {
+    if values.next().is_some() || !points.is_finite() {
         return Err(mismatch());
     }
-    Ok(())
+    Ok(points)
 }
 
 // Move only the wrapper tags, leaving row contents and concurrent cell edits alone.

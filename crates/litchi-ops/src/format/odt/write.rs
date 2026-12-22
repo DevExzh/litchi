@@ -1669,7 +1669,11 @@ pub(crate) fn plan(
         return Ok(None);
     };
     let staged = translate(node.element_kind(), props, file.body()?)?;
-    if staged.cell_text || staged.table.as_ref().is_some_and(|t| t.has_grid()) {
+    // Cell shortcuts edit descendants. Table styles and widths can depend on the preceding edit.
+    if staged.cell_text
+        || (leaf.kind() == LeafKind::Table
+            && (staged.table.is_some() || find_prop(props, "style").is_some()))
+    {
         return Ok(None);
     }
     if leaf.kind() == LeafKind::Text && staged.text.as_deref() == Some("") {

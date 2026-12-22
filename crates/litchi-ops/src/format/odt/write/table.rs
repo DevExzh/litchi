@@ -9,7 +9,7 @@ use litchi_odt::body::TableProperty as P;
 
 fn dimension(text: &str, key: &'static str) -> Result<String> {
     Length::parse_in(
-        text.trim().trim_end_matches("dxa"),
+        text.trim().strip_suffix("dxa").unwrap_or(text.trim()),
         LengthContext::WordSpacing,
     )
     .map(odf_length)

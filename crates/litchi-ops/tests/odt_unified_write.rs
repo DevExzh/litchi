@@ -1190,8 +1190,6 @@ fn check_table_format(format: FileFormat) {
                 .prop(Key::wire("cols"), 2)
                 .prop(Key::wire("rows"), 2)
                 .prop(Key::wire("colWidths"), "1000,2000")
-                .prop(Key::wire("align"), "left")
-                .prop(Key::wire("width"), "150pt")
                 .prop(Key::wire("padding"), 40)
                 .prop(Key::wire("border.all"), "1pt solid #112233")
                 .prop(Key::wire("border.vertical"), "none"),
@@ -1200,13 +1198,16 @@ fn check_table_format(format: FileFormat) {
     let file = reopen(&added.file);
     assert_eq!(file.format(), Some(format));
     assert_eq!(prop(&file, TABLE, "align").as_deref(), Some("left"));
+    assert_eq!(prop(&file, TABLE, "width").as_deref(), Some("150.0000pt"));
     assert_eq!(
         prop(&file, TABLE, "colWidths").as_deref(),
         Some("1000,2000")
     );
     assert_eq!(prop(&file, CELL, "border.right").as_deref(), Some("none"));
     assert_eq!(prop(&file, CELL, "padding.bottom").as_deref(), Some("2pt"));
-    let file = file.set(ROW,props!{Key::wire("height.exact")=>500, Key::wire("header")=>true, Key::wire("cantSplit")=>true}).unwrap();
+    let file = file.set(ROW, props! {
+        Key::wire("height.exact") => 500, Key::wire("header") => true, Key::wire("cantSplit") => true
+    }).unwrap();
     let file = reopen(&file);
     assert_eq!(prop(&file, ROW, "height.exact").as_deref(), Some("25pt"));
     assert_eq!(prop(&file, ROW, "header").as_deref(), Some("true"));
