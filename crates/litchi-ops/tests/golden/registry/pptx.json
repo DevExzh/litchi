@@ -685,7 +685,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1143,6 +1143,16 @@
           "constraint": {
             "notEmpty": true
           },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "adj": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1894,6 +1904,16 @@
           "constraint": {
             "notEmpty": true
           },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "adj": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4692,7 +4712,7 @@
         "connection"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -4709,14 +4729,14 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4727,7 +4747,7 @@
             "minEmu": -27273042329600,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4738,7 +4758,7 @@
             "minEmu": -27273042329600,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4749,7 +4769,7 @@
             "minEmu": 0,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4760,7 +4780,7 @@
             "minEmu": 0,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4770,19 +4790,19 @@
             "min": -35791.394133333335,
             "max": 35791.39411666667
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4794,7 +4814,7 @@
         },
         "color": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4805,7 +4825,7 @@
             "minEmu": 0,
             "maxEmu": 20116800
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4828,13 +4848,13 @@
             "longdash": "lgDash",
             "longdashdot": "lgDashDot"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineJoin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4844,7 +4864,7 @@
             "min": 0,
             "max": 2147483647
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4858,7 +4878,7 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4872,8 +4892,55 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "shape": {
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3",
+            "bentConnector4",
+            "bentConnector5",
+            "curvedConnector4",
+            "curvedConnector5",
+            "line"
+          ],
+          "valueAliases": {
+            "bentconnector2": "bentConnector3",
+            "curve": "curvedConnector3",
+            "curvedconnector2": "curvedConnector3",
+            "elbow": "bentConnector3",
+            "straight": "straightConnector1"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "startShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "startIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

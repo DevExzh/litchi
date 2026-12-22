@@ -14,6 +14,38 @@ use super::{
     AdjustHandle, AdjustValue, CustomGeometry, Guide, Path, PathCommand, PathFillMode, Point,
 };
 
+/// Serialize a preset's adjustment list with the same guide syntax as custom geometry.
+/// The owner must bind the `a` prefix to DrawingML.
+///
+/// # Errors
+/// Rejects invalid guides and lists exceeding the default guide or output limits.
+pub fn preset_adjustments(guides: &[Guide]) -> crate::Result<String> {
+    if guides.is_empty() {
+        return Ok("<a:avLst/>".into());
+    }
+    let limits = Limits::DEFAULT;
+    if guides.len() > limits.max_guides {
+        return Err(crate::Error::limit(
+            crate::LimitKind::GeometryGuides,
+            guides.len(),
+            limits.max_guides,
+        ));
+    }
+    super::validation::validate_adjustments(guides)?;
+    let mut size = LengthWriter::default();
+    write_guide_list(&mut size, "avLst", guides).map_err(format_error)?;
+    if size.overflow || size.len > limits.max_output_bytes {
+        return Err(crate::Error::limit(
+            crate::LimitKind::OutputBytes,
+            size.len,
+            limits.max_output_bytes,
+        ));
+    }
+    let mut xml = String::with_capacity(size.len);
+    write_guide_list(&mut xml, "avLst", guides).map_err(format_error)?;
+    Ok(xml)
+}
+
 /// Serialize one custom geometry after checking the complete output budget.
 pub fn write_custom_geometry(
     xml: &mut String,

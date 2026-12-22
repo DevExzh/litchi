@@ -18,6 +18,7 @@ use std::ops::Range;
 
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
+use litchi_drawingml::geometry::{Guide, writer::preset_adjustments};
 use litchi_drawingml::text::{Alignment, Anchor, Strike, Underline};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
@@ -236,6 +237,7 @@ pub struct TextProperties<'a> {
     borders: &'a [(CellEdge, Option<CellBorder>)],
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
+    adjustments: Option<&'a [Guide]>,
 }
 
 impl<'a> TextProperties<'a> {
@@ -404,6 +406,12 @@ impl<'a> TextProperties<'a> {
         self.geometry = Some(value);
         self
     }
+    /// Replace the adjustment guides of the assigned or existing preset.
+    #[must_use]
+    pub const fn with_adjustments(mut self, guides: &'a [Guide]) -> Self {
+        self.adjustments = Some(guides);
+        self
+    }
     /// The replacement text, if any.
     #[must_use]
     pub const fn text(&self) -> Option<&'a str> {
@@ -423,6 +431,7 @@ impl<'a> TextProperties<'a> {
     fn has_shape_properties(&self) -> bool {
         self.shape_fill.is_some()
             || self.geometry.is_some()
+            || self.adjustments.is_some()
             || self.drawing != DrawingFormat::default()
     }
     fn validate_drawing_target(&self, shape: crate::shape::Shape<'_>) -> Result<()> {
@@ -439,12 +448,15 @@ impl<'a> TextProperties<'a> {
         }
         let supported = match shape {
             Shape::Auto(_) => !self.drawing.has_picture_properties(),
-            Shape::Picture(_) => self.shape_fill.is_none(),
+            Shape::Picture(_) => self.shape_fill.is_none() && self.adjustments.is_none(),
             Shape::Connector(_) | Shape::Group(_) => {
-                self.geometry.is_none()
-                    && self.shape_fill.is_none()
+                self.geometry.is_none_or(|preset| {
+                    matches!(shape, Shape::Connector(_))
+                        && super::transaction::connector_preset(preset)
+                }) && self.shape_fill.is_none()
                     && !self.drawing.has_picture_properties()
-                    && (!matches!(shape, Shape::Group(_)) || !self.drawing.has_line())
+                    && (!matches!(shape, Shape::Group(_))
+                        || (!self.drawing.has_line() && self.adjustments.is_none()))
             },
             _ => false,
         };
@@ -3221,13 +3233,43 @@ fn rewrite_sppr(
         &mut changes,
         &scope,
     )?;
-    if let Some(preset) = properties.geometry {
+    if properties.geometry.is_some() || properties.adjustments.is_some() {
         let current = child(shape, &sppr_kids, b"prstGeom")
             .map(|geometry| element_attribute(&shape[geometry.span.clone()], b"prst"))
             .transpose()?
             .flatten();
         let custom = child(shape, &sppr_kids, b"custGeom").is_some();
-        if custom || current.as_deref() != Some(preset.token()) {
+        if let Some(guides) = properties.adjustments {
+            // ECMA-376 Part 1 §20.1.9.18 (prstGeom). The adjustment list
+            // here belongs to the preset and replaces all its previous guides.
+            let preset = properties
+                .geometry
+                .or_else(|| current.as_deref()?.parse().ok())
+                .ok_or_else(|| {
+                    invalid_property_value("adjustment guides require a preset geometry")
+                })?;
+            if guides.iter().any(|g| !preset.accepts_adjustment(&g.name)) {
+                return Err(invalid_property_value(
+                    "unknown adjustment for the shape preset",
+                ));
+            }
+            let guides = preset_adjustments(guides)?;
+            let mut bytes = format!(
+                r#"<a:prstGeom prst="{}">{guides}</a:prstGeom>"#,
+                preset.token()
+            )
+            .into_bytes();
+            let (ns, _) = scope.resolve_element(quick_xml::name::QName(b"a:prstGeom"));
+            if !super::geometry::is_dml(&ns) {
+                bytes = DrawingSibling::new(shape, None, properties.strict).bind(bytes)?;
+            }
+            changes.push(ChildChange {
+                rank: 1,
+                bytes: Some(bytes),
+            });
+        } else if let Some(preset) = properties.geometry
+            && (custom || current.as_deref() != Some(preset.token()))
+        {
             let name = qualified(prefix, "prstGeom");
             let list = qualified(prefix, "avLst");
             let mut bytes = Vec::with_capacity(48 + preset.token().len());
@@ -3312,6 +3354,7 @@ fn rewrite_shape(
         )?;
     }
     if properties.geometry.is_some()
+        || properties.adjustments.is_some()
         || properties.shape_fill.is_some()
         || drawing.has_shape_properties()
     {
