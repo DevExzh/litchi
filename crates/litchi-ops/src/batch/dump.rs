@@ -15,8 +15,6 @@ mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
-#[cfg(feature = "pptx")]
-mod pptx;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -148,7 +146,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders, shapes and notes.
+    /// placeholders and shapes.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other

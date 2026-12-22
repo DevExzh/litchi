@@ -186,3 +186,89 @@ fn mixed_edits_apply_the_character_properties_to_an_empty_paragraph() {
         }
     }
 }
+
+const ALIGNMENT: &str = "libreoffice-core/oox/qa/unit/data/shape-text-alignment.pptx";
+
+fn paragraph_warnings(bytes: Vec<u8>) -> usize {
+    open_bytes(bytes)
+        .unwrap()
+        .dump()
+        .unwrap()
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("individual paragraph formatting"))
+        .count()
+}
+
+fn with_paragraphs(properties: &[&str]) -> Vec<u8> {
+    edit_part(&fixture(ALIGNMENT), SLIDE, |s| {
+        let start = s.find("<a:p>").unwrap();
+        let end = s[start..].find("</p:txBody>").unwrap() + start;
+        let mut xml = s[..start].to_owned();
+        for ppr in properties {
+            xml.push_str(&format!("<a:p>{ppr}<a:r><a:t>Text</a:t></a:r></a:p>"));
+        }
+        xml.push_str(&s[end..]);
+        xml
+    })
+}
+
+#[test]
+fn dump_preserves_uniform_shape_formatting_without_a_paragraph_warning() {
+    let bullet = r#"<a:pPr marL="342900" indent="-342900"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:buChar char="•"/></a:pPr>"#;
+    let spacing = r#"<a:pPr algn="ctr" rtl="1"><a:spcBef><a:spcPts val="500"/></a:spcBef><a:spcAft><a:spcPts val="600"/></a:spcAft></a:pPr>"#;
+    for ppr in [bullet, spacing] {
+        assert_eq!(paragraph_warnings(with_paragraphs(&[ppr, ppr])), 0);
+    }
+    for name in [
+        ALIGNMENT,
+        "ooxml/pptx/shape-soft-edges.pptx",
+        "poi/test-data/slideshow/prProps.pptx",
+    ] {
+        assert_eq!(paragraph_warnings(fixture(name)), 0, "{name}");
+    }
+}
+
+#[test]
+fn dump_warns_once_per_slide_for_unrepresented_paragraph_properties() {
+    for ppr in [
+        r#"<a:pPr lvl="0"/>"#,
+        r#"<a:pPr><a:tabLst><a:tab pos="914400"/></a:tabLst></a:pPr>"#,
+        r#"<a:pPr><a:defRPr lang="en-US"/></a:pPr>"#,
+        r#"<a:pPr><a:buAutoNum type="arabicPeriod" startAt="3"/></a:pPr>"#,
+        r#"<a:pPr><a:buBlip><a:blip r:embed="rId1"/></a:buBlip></a:pPr>"#,
+    ] {
+        assert_eq!(paragraph_warnings(with_paragraphs(&[ppr, ppr])), 1, "{ppr}");
+    }
+    for ppr in [
+        r#"<a:pPr marL="342900"/>"#,
+        r#"<a:pPr><a:buChar char="•"/></a:pPr>"#,
+        r#"<a:pPr algn="ctr"/>"#,
+        r#"<a:pPr rtl="1"/>"#,
+        r#"<a:pPr><a:spcBef><a:spcPts val="500"/></a:spcBef></a:pPr>"#,
+        r#"<a:pPr><a:spcAft><a:spcPts val="500"/></a:spcAft></a:pPr>"#,
+    ] {
+        for values in [[ppr, "", ppr], ["", ppr, ppr]] {
+            assert_eq!(
+                paragraph_warnings(with_paragraphs(&values)),
+                1,
+                "{values:?}"
+            );
+        }
+    }
+    // The placeholder replacement excludes even a uniform margin.
+    let placeholder = edit_part(&fixture("ooxml/pptx/sample.pptx"), SLIDE, |xml| {
+        replace(xml, r#"hangingPunct="1""#, r#"marR="342900""#)
+    });
+    assert!(
+        open_bytes(placeholder)
+            .unwrap()
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w
+                .message()
+                .contains("individual paragraph formatting on /slide[1]"))
+    );
+}
