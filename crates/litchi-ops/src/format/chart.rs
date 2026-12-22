@@ -561,6 +561,25 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
     format_start: usize,
 }
 
+/// Resolve an alias to the shared series, axis and formatting index used by [`extra`].
+pub(crate) fn extra_alias(key: &str) -> Option<usize> {
+    use formatting::Field;
+    static ALIASES: [(&str, Field); 8] = [
+        ("legend.font", Field::LegendFont),
+        ("gradientfill", Field::Gradient),
+        ("titleoverlay", Field::TitleOverlay),
+        ("area.fill", Field::AreaFill),
+        ("chartarea.border", Field::ChartBorder),
+        ("plotareafill", Field::PlotFill),
+        ("plotarea.border", Field::PlotBorder),
+        ("styleid", Field::Style),
+    ];
+    ALIASES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, field)| SERIES_AND_AXIS.len() + *field as usize)
+}
+
 fn format_index(key: &str) -> Option<usize> {
     const ORDER: [usize; FORMAT_PROPS.len()] = {
         let mut names = [""; FORMAT_PROPS.len()];
@@ -571,10 +590,11 @@ fn format_index(key: &str) -> Option<usize> {
         }
         crate::registry::sorted(names)
     };
-    let i = ORDER
+    ORDER
         .binary_search_by(|&i| crate::registry::compare(FORMAT_PROPS[i].1.name, key).cmp(&0))
-        .ok()?;
-    Some(ORDER[i])
+        .ok()
+        .map(|i| ORDER[i])
+        .or_else(|| extra_alias(key).map(|i| CORE_FORMATS.len() + i))
 }
 
 impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
@@ -1888,7 +1908,8 @@ impl Summary {
             if let Some(font) = self.rich_title.as_ref()
                 && let Some(value) = formatting::title(font, index)
             {
-                return Some(value);
+                // An explicit non-bold run also overrides a bold title default.
+                return (!matches!(value, Value::Bool(false))).then_some(value);
             }
             return Some(match index {
                 Field::Style => text_value(chart.style?.to_string()),

@@ -1806,9 +1806,18 @@ fn binary_chart_can_add_text_to_a_formatted_title() {
     .unwrap();
     let path = "/sheet[1]/chart[1]";
     let changed = file
-        .set(path, Props::new().with(Key::wire("title"), "Sales"))
+        .set(
+            path,
+            Props::new()
+                .with(Key::wire("title"), "Sales")
+                .with(Key::wire("legend.font"), "12:112233:Arial"),
+        )
         .unwrap();
     let reopened = reopen(&changed, false);
     assert_eq!(prop(&reopened, path, "title").as_deref(), Some("Sales"));
     assert_eq!(prop(&reopened, path, "title.size").as_deref(), Some("14pt"));
+    assert_eq!(
+        prop(&reopened, path, "legendFont").as_deref(),
+        Some("12:112233:Arial")
+    );
 }
