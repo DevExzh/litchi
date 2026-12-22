@@ -1127,6 +1127,657 @@ fn ruby_character_styles_are_resolved_by_family() {
     }
 }
 
+const TABLE: &str = "/body/tbl[1]";
+const ROW: &str = "/body/tbl[1]/tr[1]";
+const CELL: &str = "/body/tbl[1]/tr[1]/tc[1]";
+
+#[test]
+fn table_cell_styles_preserve_parents_and_other_cells() {
+    use litchi_ops::Key;
+    let common = r#"<s:style s:name="Parent" s:family="table-cell"><s:table-cell-properties f:padding="2pt"/></s:style>"#;
+    let shared = r#"<s:style s:name="A" s:family="table-cell" s:parent-style-name="Parent"><s:table-cell-properties f:border="1pt solid #123456"/><s:text-properties f:font-weight="bold"/></s:style>"#;
+    let cell = r#"<t:table-cell t:style-name="A"><text:p>untouched</text:p></t:table-cell>"#;
+    let file = open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+    xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+    <office:styles>{common}</office:styles><office:automatic-styles>{shared}</office:automatic-styles>
+    <office:body><office:text><t:table t:name="Report"><t:table-column t:number-columns-repeated="2"/><t:table-row>{cell}{cell}</t:table-row></t:table></office:text></office:body></office:document>"#).into_bytes()).unwrap();
+    let edited = reopen(&file.set(CELL, props! {
+        Key::wire("fill") => "#FFCCAA", Key::wire("valign") => "center",
+        Key::wire("padding.left") => 100, Key::wire("border.bottom") => "2pt dashed FF0000",
+        Key::wire("border.tl2br") => "1pt solid #224466", Key::wire("border.tr2bl") => "none"
+    }).unwrap());
+    assert_eq!(prop(&edited, CELL, "fill").as_deref(), Some("#FFCCAA"));
+    assert_eq!(prop(&edited, CELL, "valign").as_deref(), Some("middle"));
+    assert_eq!(prop(&edited, CELL, "padding.left").as_deref(), Some("5pt"));
+    assert_eq!(prop(&edited, CELL, "padding.top").as_deref(), Some("2pt"));
+    assert_eq!(
+        prop(&edited, CELL, "border.right").as_deref(),
+        Some("1pt solid #123456")
+    );
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    for keep in [
+        common,
+        shared,
+        cell,
+        r#"s:diagonal-tl-br="1pt solid #224466""#,
+        r#"s:diagonal-bl-tr="none""#,
+        r#"f:border-bottom="2pt dashed #FF0000""#,
+    ] {
+        assert!(xml.contains(keep), "{keep}");
+    }
+    assert_eq!(xml.matches("s:parent-style-name=\"Parent\"").count(), 2);
+    assert_eq!(xml.matches("f:font-weight=\"bold\"").count(), 2);
+    assert_eq!(xml.matches(cell).count(), 1);
+}
+
+#[test]
+fn table_formats_round_trip_through_shared_adapters() {
+    check_table_format(FileFormat::Odt);
+    #[cfg(feature = "odm")]
+    check_table_format(FileFormat::Odm);
+    #[cfg(feature = "oth")]
+    check_table_format(FileFormat::Oth);
+}
+fn check_table_format(format: FileFormat) {
+    use litchi_ops::Key;
+    let added = litchi_ops::create(format)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("tbl")
+                .prop(Key::wire("cols"), 2)
+                .prop(Key::wire("rows"), 2)
+                .prop(Key::wire("colWidths"), "1000,2000")
+                .prop(Key::wire("padding"), 40)
+                .prop(Key::wire("border.all"), "1pt solid #112233")
+                .prop(Key::wire("border.vertical"), "none"),
+        )
+        .unwrap();
+    let file = reopen(&added.file);
+    assert_eq!(file.format(), Some(format));
+    assert_eq!(prop(&file, TABLE, "align").as_deref(), Some("left"));
+    assert_eq!(prop(&file, TABLE, "width").as_deref(), Some("150.0000pt"));
+    assert_eq!(
+        prop(&file, TABLE, "colWidths").as_deref(),
+        Some("1000,2000")
+    );
+    assert_eq!(prop(&file, CELL, "border.right").as_deref(), Some("none"));
+    assert_eq!(prop(&file, CELL, "padding.bottom").as_deref(), Some("2pt"));
+    let file = file.set(ROW, props! {
+        Key::wire("height.exact") => 500, Key::wire("header") => true, Key::wire("cantSplit") => true
+    }).unwrap();
+    let file = reopen(&file);
+    assert_eq!(prop(&file, ROW, "height.exact").as_deref(), Some("25pt"));
+    assert_eq!(prop(&file, ROW, "header").as_deref(), Some("true"));
+    assert_eq!(prop(&file, ROW, "cantSplit").as_deref(), Some("true"));
+    let file = reopen(
+        &file
+            .set(
+                ROW,
+                props! {Key::wire("height")=>"12pt", Key::wire("header")=>false},
+            )
+            .unwrap(),
+    );
+    assert_eq!(prop(&file, ROW, "height").as_deref(), Some("12pt"));
+    assert_eq!(prop(&file, ROW, "height.exact"), None);
+    assert_eq!(prop(&file, ROW, "header").as_deref(), Some("false"));
+}
+
+#[test]
+fn table_format_errors_leave_the_grid_intact() {
+    use litchi_ops::Key;
+    let file = open("corpus/writer-table.odt");
+    for (target, key, value) in [
+        (CELL, "padding.left", "-5"),
+        (CELL, "valign", "sideways"),
+        (CELL, "border.all", "nonsense"),
+        (ROW, "height.exact", "0pt"),
+        (TABLE, "style", "P1"),
+        (TABLE, "colWidths", "1cm"),
+        ("/body/tbl[1]/tr[2]", "header", "true"),
+    ] {
+        assert!(
+            file.set(target, props! {Key::wire(key)=>value}).is_err(),
+            "{key}"
+        );
+    }
+    assert_eq!(file.to_bytes().unwrap(), fixture("corpus/writer-table.odt"));
+}
+
+#[test]
+fn table_batch_preserves_text_and_overlapping_side_settings() {
+    use litchi_ops::Key;
+    let file = open("corpus/writer-table.odt");
+    let source = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                TABLE,
+                props! {Key::wire("width")=>"85%", Key::wire("colWidths")=>"1000,2000"},
+            )?;
+            tx.set(ROW, props! {Key::wire("header")=>true})?;
+            tx.set(
+                CELL,
+                props! {Key::wire("border.all")=>"single;8;003399", Key::wire("padding")=>"4pt"},
+            )?;
+            tx.set(
+                CELL,
+                props! {Key::wire("border.left")=>"none",Key::wire("padding.bottom")=>"5pt"},
+            )?;
+            tx.set(
+                CELL,
+                props! {Key::wire("text")=>"edited",Key::wire("fill")=>"FFCC00"},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let edited = reopen(commit.file());
+    assert_eq!(text(&edited, CELL), "edited");
+    assert_eq!(prop(&edited, TABLE, "width").as_deref(), Some("85%"));
+    assert_eq!(
+        prop(&edited, TABLE, "colWidths").as_deref(),
+        Some("1000,2000")
+    );
+    assert_eq!(prop(&edited, CELL, "border.left").as_deref(), Some("none"));
+    assert_eq!(
+        prop(&edited, CELL, "border.top").as_deref(),
+        Some("1pt solid #003399")
+    );
+    assert_eq!(prop(&edited, CELL, "padding.top").as_deref(), Some("4pt"));
+    assert_eq!(
+        prop(&edited, CELL, "padding.bottom").as_deref(),
+        Some("5pt")
+    );
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn table_cell_text_shortcuts_reach_runs_and_replacement_paragraphs() {
+    use litchi_ops::Key;
+    let file = open("corpus/writer-table.odt");
+    let other = "/body/tbl[1]/tr[1]/tc[2]";
+    let prior = prop(&file, other, "bold");
+    let file = file
+        .add(CELL, NewNode::wire("p").prop(Key::wire("text"), "second"))
+        .unwrap()
+        .file;
+    let file = file
+        .add(
+            format!("{CELL}/p[2]").as_str(),
+            NewNode::wire("r")
+                .prop(Key::wire("text"), " span")
+                .prop(Key::wire("bold"), false),
+        )
+        .unwrap()
+        .file;
+    let file=reopen(&file.set(CELL,props!{
+        Key::wire("align")=>"right", Key::wire("bold")=>true, Key::wire("italic")=>true,
+        Key::wire("size")=>"13pt", Key::wire("font")=>"Liberation Serif",
+        Key::wire("underline")=>true,Key::wire("strike")=>true,Key::wire("color")=>"#FF0000",Key::wire("highlight")=>"#00FF00"
+    }).unwrap());
+    assert_eq!(prop(&file, other, "bold"), prior);
+    assert_eq!(prop(&file, CELL, "align").as_deref(), Some("right"));
+    for path in ["/p[2]/r[1]", "/p[2]/r[2]"] {
+        assert_eq!(
+            prop(&file, &format!("{CELL}{path}"), "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(&file, &format!("{CELL}{path}"), "highlight").as_deref(),
+            Some("#00FF00")
+        );
+    }
+    let file=reopen(&file.set(CELL,props!{Key::wire("text")=>"new",Key::wire("italic")=>false,Key::wire("align")=>"center"}).unwrap());
+    assert_eq!(text(&file, CELL), "new");
+    assert_eq!(prop(&file, CELL, "italic").as_deref(), Some("false"));
+    assert_eq!(prop(&file, CELL, "align").as_deref(), Some("center"));
+}
+
+fn flat_table(styles: &str, columns: &str, rows: &str) -> File {
+    open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+    xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+    <office:styles/><office:automatic-styles>{styles}</office:automatic-styles>
+    <office:body><office:text><text:p>intro</text:p><table:table table:name="T">{columns}{rows}</table:table><text:p>end</text:p></office:text></office:body></office:document>"#).into_bytes()).unwrap()
+}
+
+fn one_cell(styles: &str, content: &str) -> File {
+    flat_table(
+        styles,
+        "<table:table-column/>",
+        &format!(
+            "<table:table-row><table:table-cell>{content}</table:table-cell></table:table-row>"
+        ),
+    )
+}
+
+fn flat_xml(file: &File) -> String {
+    let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+    for name in xml.split(":style-name=\"").skip(1) {
+        let name = name.split('"').next().unwrap();
+        assert!(
+            xml.contains(&format!("style:name=\"{name}\"")),
+            "missing {name} in {xml}"
+        );
+    }
+    xml
+}
+
+#[test]
+fn flat_repeated_publication_keeps_every_style() {
+    use litchi_ops::Key;
+    let f = one_cell("", "<text:p>x</text:p>");
+    let combined = f
+        .set(
+            CELL,
+            props! {Key::wire("bold")=>true,Key::wire("italic")=>true,Key::wire("fill")=>"#FFCC00"},
+        )
+        .unwrap();
+    let batch = f
+        .edit(|tx| {
+            tx.set(CELL, props! {Key::wire("bold")=>true})?;
+            tx.set(CELL, props! {Key::wire("fill")=>"#FFCC00"})?;
+            tx.set(CELL, props! {Key::wire("italic")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(flat_xml(batch.file()), flat_xml(&combined));
+    let both = f
+        .set(
+            TABLE,
+            props! {Key::wire("padding")=>40,Key::wire("border.all")=>"1pt solid #001122"},
+        )
+        .unwrap();
+    let batch = f
+        .edit(|tx| {
+            tx.set(TABLE, props! {Key::wire("padding")=>40})?;
+            tx.set(TABLE, props! {Key::wire("border.all")=>"1pt solid #001122"})?;
+            Ok(())
+        })
+        .unwrap();
+    flat_xml(batch.file());
+    for key in ["border.all", "padding"] {
+        assert_eq!(
+            prop(&reopen(batch.file()), CELL, key),
+            prop(&both, CELL, key)
+        );
+    }
+    let batch = f
+        .edit(|tx| {
+            tx.set(TABLE, props! {Key::wire("width")=>"5cm"})?;
+            tx.set(CELL, props! {Key::wire("text")=>"q"})?;
+            tx.set(CELL, props! {Key::wire("bold")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    flat_xml(batch.file());
+    let reopened = reopen(batch.file());
+    assert_eq!(prop(&reopened, CELL, "bold").as_deref(), Some("true"));
+    assert!(prop(&reopened, TABLE, "width").is_some());
+    let added = f
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("align"), "right")
+                .prop(Key::wire("text"), "added"),
+        )
+        .unwrap();
+    let edited = added
+        .file
+        .set("/body/p[1]", props! {Key::wire("text")=>"changed"})
+        .unwrap()
+        .set("/body/p[2]", props! {Key::wire("align")=>"center"})
+        .unwrap();
+    flat_xml(&edited);
+    assert_eq!(
+        prop(&reopen(&edited), "/body/p[3]", "align").as_deref(),
+        Some("right")
+    );
+}
+
+#[test]
+fn cell_inherits_its_column_across_repeats_spans_and_style_families() {
+    use litchi_ops::Key;
+    let f = flat_table(
+        r##"<style:style style:family="table-column" style:name="Shared"><style:table-column-properties style:column-width="1in"/></style:style><style:style style:family="table-cell" style:name="Shared"><style:table-cell-properties fo:background-color="#00FF00" fo:border="1pt solid #FF0000"/></style:style><style:style style:family="table-cell" style:name="Row"><style:table-cell-properties fo:background-color="#FF0000"/></style:style>"##,
+        r#"<table:table-column table:number-columns-repeated="2"/><table:table-column table:style-name="Shared" table:default-cell-style-name="Shared" table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell/><table:table-cell/><table:table-cell/></table:table-row><table:table-row table:default-cell-style-name="Row"><table:table-cell table:number-columns-repeated="2"/><table:table-cell/></table:table-row>"#,
+    );
+    let third = "/body/tbl[1]/tr[1]/tc[3]";
+    assert_eq!(prop(&f, third, "fill").as_deref(), Some("#00FF00"));
+    assert_eq!(
+        prop(&f, "/body/tbl[1]/tr[2]/tc[2]", "fill").as_deref(),
+        Some("#FF0000")
+    );
+    let changed = reopen(&f.set(third, props! {Key::wire("padding")=>"4pt"}).unwrap());
+    assert_eq!(
+        prop(&changed, third, "border.all").as_deref(),
+        Some("1pt solid #FF0000")
+    );
+    assert_eq!(prop(&changed, third, "fill").as_deref(), Some("#00FF00"));
+    assert_eq!(prop(&changed, "/body/tbl[1]/tr[1]/tc[4]", "padding"), None);
+}
+
+#[test]
+fn cell_border_widths_and_shorthand_follow_the_edges() {
+    use litchi_ops::Key;
+    let f = flat_table(
+        r##"<style:style style:family="table-cell" style:name="S"><style:table-cell-properties fo:padding="2pt" fo:padding-top="3pt" fo:border="3pt double #FF0000" fo:border-top="1pt solid #000000" style:border-line-width="1pt 1pt 1pt" style:border-line-width-left="2pt 2pt 2pt"/></style:style>"##,
+        "<table:table-column/>",
+        r#"<table:table-row><table:table-cell table:style-name="S"/></table:table-row>"#,
+    );
+    assert_eq!(prop(&f, CELL, "padding"), None);
+    assert_eq!(prop(&f, CELL, "border.all"), None);
+    let changed = f
+        .set(
+            CELL,
+            props! {Key::wire("border.left")=>"none",Key::wire("padding.top")=>"2pt"},
+        )
+        .unwrap();
+    let xml = flat_xml(&changed);
+    let last = xml.rsplit("<style:table-cell-properties").next().unwrap();
+    assert!(
+        !last.contains("style:border-line-width=")
+            && !last.contains("style:border-line-width-left=")
+    );
+    assert!(last.contains("style:border-line-width-right="));
+    assert_eq!(prop(&changed, CELL, "padding").as_deref(), Some("2pt"));
+    let changed = changed
+        .set(
+            CELL,
+            props! {Key::wire("border.all")=>"0.5pt solid #112233"},
+        )
+        .unwrap();
+    let xml = flat_xml(&changed);
+    assert!(
+        !xml.rsplit("<style:table-cell-properties")
+            .next()
+            .unwrap()
+            .contains("border-line-width")
+    );
+}
+
+#[test]
+fn cell_text_agreement_nested_spans_and_spaces() {
+    use litchi_ops::Key;
+    let f = one_cell(
+        r#"<style:style style:name="N" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style>"#,
+        r#"<text:p><text:span>o<text:span text:style-name="N">in</text:span></text:span> <text:span>b</text:span></text:p><text:list><text:list-item><text:p>item</text:p></text:list-item></text:list><text:section text:name="s"><text:p>end</text:p></text:section>"#,
+    );
+    assert!(prop(&f, CELL, "bold").is_none());
+    let changed = f
+        .set(
+            CELL,
+            props! {Key::wire("bold")=>true, Key::wire("align")=>"center"},
+        )
+        .unwrap();
+    let xml = flat_xml(&changed);
+    assert!(!xml.contains(r#"text:style-name="N""#));
+    assert_eq!(prop(&changed, CELL, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&changed, CELL, "align").as_deref(), Some("center"));
+    assert!(xml.contains("<text:s/>"));
+    let space = f
+        .set(
+            "/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]",
+            props! {Key::wire("bold")=>true},
+        )
+        .unwrap();
+    assert!(flat_xml(&space).contains("<text:s/>"));
+    let only_nested = one_cell(
+        "",
+        r#"<table:table table:name="Inner"><table:table-column/><table:table-row><table:table-cell><text:p>inner</text:p></table:table-cell></table:table-row></table:table>"#,
+    );
+    assert_eq!(
+        only_nested
+            .set(CELL, props! {Key::wire("bold")=>true})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+}
+
+#[test]
+fn repeated_table_targets_are_typed_refusals() {
+    use litchi_ops::Key;
+    let f = flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="2"/>"#,
+        r#"<table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="2"><text:p>y</text:p></table:table-cell></table:table-row>"#,
+    );
+    for (target, key, value) in [
+        (ROW, "height", "2cm"),
+        (CELL, "bold", "true"),
+        ("/body/tbl[1]/tr[2]/tc[1]", "fill", "FF0000"),
+    ] {
+        let e = f.set(target, props! {Key::wire(key)=>value}).unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedCapability, "{e}");
+        assert!(e.message().contains("repeated"), "{e}");
+    }
+    assert!(f.set(CELL, props! {Key::wire("text")=>"new"}).is_ok());
+}
+
+#[test]
+fn table_readback_is_a_byte_identical_noop() {
+    use litchi_ops::Key;
+    let f = open("corpus/writer-table.odt");
+    let before = f.to_bytes().unwrap();
+    for (path, key) in [
+        (CELL, "padding"),
+        (CELL, "padding.top"),
+        (CELL, "border.top"),
+        (TABLE, "align"),
+        (TABLE, "style"),
+        (TABLE, "colWidths"),
+        (TABLE, "width"),
+        (ROW, "header"),
+    ] {
+        let value = prop(&f, path, key).unwrap_or_else(|| panic!("{path} {key}"));
+        let after = f
+            .set(path, props! {Key::wire(key)=>value.as_str()})
+            .unwrap();
+        assert!(before == after.to_bytes().unwrap(), "{path} {key} {value}");
+    }
+    let f = f
+        .set(
+            CELL,
+            props! {Key::wire("text")=>"x",Key::wire("italic")=>true,Key::wire("fill")=>"#FF2200"},
+        )
+        .unwrap();
+    let after = f
+        .set(
+            CELL,
+            props! {Key::wire("italic")=>true,Key::wire("fill")=>"#FF2200"},
+        )
+        .unwrap();
+    assert!(f.to_bytes().unwrap() == after.to_bytes().unwrap());
+    let f = f
+        .set(ROW, props! {Key::wire("height.exact")=>"1cm"})
+        .unwrap();
+    assert_eq!(prop(&f, ROW, "height"), None);
+    assert!(prop(&f, ROW, "height.exact").is_some());
+}
+
+#[test]
+fn table_layout_reports_invalid_requests() {
+    use litchi_ops::Key;
+    let f = open("corpus/writer-table.odt");
+    assert_eq!(
+        f.set(TABLE, props! {Key::wire("colWidths")=>"5cm"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    assert_eq!(
+        f.set("/body/tbl[1]/tr[2]", props! {Key::wire("header")=>true})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    let f = f.set(TABLE, props! {Key::wire("align")=>"center"}).unwrap();
+    assert_eq!(
+        f.set(TABLE, props! {Key::wire("indent")=>"2cm"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    let f = flat_table(
+        "",
+        "<table:table-column-group><table:table-column/></table:table-column-group>",
+        "<table:table-row><table:table-cell/></table:table-row>",
+    );
+    assert_eq!(
+        f.set(TABLE, props! {Key::wire("colWidths")=>"5cm"})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+}
+
+#[test]
+fn formatted_row_add_and_coalesced_cell_edits_round_trip() {
+    use litchi_ops::Key;
+    let file = one_cell("", "<text:p>first</text:p>");
+    let added = file
+        .add(
+            TABLE,
+            NewNode::wire("row")
+                .prop(Key::wire("height.exact"), "13pt")
+                .prop(Key::wire("cantSplit"), true),
+        )
+        .unwrap();
+    let row = "/body/tbl[1]/tr[2]";
+    assert_eq!(
+        prop(&added.file, row, "height.exact").as_deref(),
+        Some("13pt")
+    );
+    assert_eq!(prop(&added.file, row, "cantSplit").as_deref(), Some("true"));
+    let cells = added
+        .file
+        .edit(|tx| {
+            tx.set(CELL, props! {Key::wire("bold")=>true})?;
+            tx.set(CELL, props! {Key::wire("text")=>"replaced"})?;
+            tx.set(CELL, props! {Key::wire("italic")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    let file = reopen(cells.file());
+    assert_eq!(prop(&file, CELL, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&file, CELL, "italic").as_deref(), Some("true"));
+    assert_eq!(text(&file, CELL), "replaced");
+    flat_xml(&file);
+}
+
+#[test]
+fn row_add_is_a_change_even_when_placement_already_supplies_the_header_state() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, Props};
+
+    let row = "<table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>";
+    let flat = flat_table("", "<table:table-column/>", &row.repeat(2));
+    for file in [open("corpus/writer-table.odt"), flat] {
+        let start = file.set(ROW, props! {Key::wire("header") => true}).unwrap();
+        let add = |header, height| {
+            let mut item = BatchItem::new("add");
+            item.parent = Some(TABLE.into());
+            item.kind = Some("row".into());
+            item.index = if header { Some(0) } else { None };
+            let mut props = Props::from_wire([("header", if header { "true" } else { "false" })]);
+            if height {
+                props.push(Key::wire("height"), "12pt");
+            }
+            item.props = Some(props);
+            item
+        };
+        for (header, height) in [(false, false), (true, false), (true, true), (false, true)] {
+            let added = start.apply(add(header, height)).unwrap();
+            assert!(added.value().changed && added.diagnostics().changed());
+            let saved = reopen(added.file());
+            assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("3"));
+            let path = if header { ROW } else { "/body/tbl[1]/tr[3]" };
+            assert_eq!(prop(&saved, path, "header"), Some(header.to_string()));
+            if height {
+                assert_eq!(prop(&saved, path, "height").as_deref(), Some("12pt"));
+            }
+        }
+        let batch = start
+            .batch([add(false, false), add(true, true)], BatchMode::Atomic)
+            .unwrap();
+        assert!(batch.diagnostics().changed());
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|r| matches!(r,ItemResult::Applied(a) if a.changed))
+        );
+        let saved = reopen(batch.file());
+        assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("4"));
+        assert_eq!(prop(&saved, ROW, "height").as_deref(), Some("12pt"));
+        assert_eq!(
+            prop(&saved, "/body/tbl[1]/tr[2]", "header").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(&saved, "/body/tbl[1]/tr[4]", "header").as_deref(),
+            Some("false")
+        );
+        let restored = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), start.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn table_add_survives_an_empty_interior_border_edit() {
+    use litchi_ops::{BatchItem, Props};
+    let mut add = BatchItem::new("add");
+    add.kind = Some("table".into());
+    add.parent = Some("/body".into());
+    add.props = Some(Props::from_wire([
+        ("rows", "1"),
+        ("cols", "1"),
+        ("border.horizontal", "none"),
+    ]));
+    let result = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .apply(add)
+        .unwrap();
+    assert!(result.value().changed && result.diagnostics().changed());
+    assert_eq!(
+        prop(&reopen(result.file()), TABLE, "rows").as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn flat_header_and_content_edits_keep_style_references_through_undo() {
+    use litchi_ops::Key;
+    let source = one_cell("", "<text:p>cell</text:p>");
+    let before = source.to_bytes().unwrap();
+    let commit = source
+        .edit(|tx| {
+            tx.set(TABLE, props! {Key::wire("width") => "5cm"})?;
+            tx.set(CELL, props! {Key::wire("text") => "changed"})?;
+            tx.set(
+                ROW,
+                props! {Key::wire("header") => true, Key::wire("height") => "12pt"},
+            )?;
+            tx.set(TABLE, props! {Key::wire("align") => "left"})?;
+            tx.set(CELL, props! {Key::wire("fill") => "#FFCC00"})?;
+            Ok(())
+        })
+        .unwrap();
+    flat_xml(commit.file());
+    let saved = reopen(commit.file());
+    assert_eq!(prop(&saved, ROW, "header").as_deref(), Some("true"));
+    assert_eq!(prop(&saved, ROW, "height").as_deref(), Some("12pt"));
+    assert_eq!(prop(&saved, CELL, "fill").as_deref(), Some("#FFCC00"));
+    assert_eq!(text(&saved, CELL), "changed");
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), before);
+}
+
 #[test]
 fn common_style_edits_keep_automatic_overrides_and_family_identity() {
     use litchi_ops::Key;

@@ -28,13 +28,7 @@ pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<Stri
     } else {
         "paragraph"
     };
-    if body
-        .automatic_style(name)
-        .and_then(Style::family)
-        .as_deref()
-        == Some(family)
-        || body.common_style_in(family, name).is_some()
-    {
+    if body.style_in_family(name, family).is_some() {
         return Ok(name.to_owned());
     }
     if let Some(id) = resolve(body, family, name) {

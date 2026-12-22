@@ -18,6 +18,7 @@ mod node;
 mod parts;
 mod registry;
 mod spec;
+mod table;
 pub(crate) mod views;
 pub(crate) mod write;
 
@@ -53,7 +54,7 @@ struct OdpState {
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
     #[cfg(feature = "markdown")]
-    markdown_slides: OnceLock<Vec<(usize, String)>>,
+    markdown_slides: OnceLock<(Vec<(usize, String)>, bool)>,
     /// The automatic styles of `content.xml`, indexed on first use.
     styles: OnceLock<litchi_odp::scene::AutomaticStyles>,
     /// The common styles of `styles.xml` (or the flat document), indexed
@@ -267,7 +268,11 @@ impl Odp {
     /// Adopt the package one checked edit published, keeping the origin. A
     /// flat presentation republishes the edit of its projection into its
     /// flat bytes, element by element.
-    pub(crate) fn with_package(&self, package: litchi_odp::Package) -> Result<Self> {
+    pub(crate) fn with_package(
+        &self,
+        package: litchi_odp::Package,
+        reuse_projection: bool,
+    ) -> Result<Self> {
         if let OdpOwner::Flat(flat) = &self.0.owner {
             let flat_limits = litchi_odf_common::flat::Limits::from_options(flat.options());
             let parts = litchi_odf_common::flat::Parts::split(flat.as_bytes(), &flat_limits)
@@ -283,9 +288,12 @@ impl Odp {
                 self.0.origin.clone(),
                 self.0.odf_options,
             );
-            // The edited package holds exactly the parts the republished
-            // flat document splits into: it is the next projection.
-            let _ = next.0.materialized.set(package);
+            // A derived table style changed content.xml only. The flat
+            // projection also puts automatic styles in styles.xml, so the
+            // next write must split the published bytes again.
+            if reuse_projection {
+                let _ = next.0.materialized.set(package);
+            }
             return Ok(next);
         }
         Self::from_package(package, self.0.origin.clone(), self.0.odf_options)
@@ -718,27 +726,53 @@ impl Odp {
     #[cfg(feature = "markdown")]
     pub(crate) fn markdown_slide_texts(&self) -> Result<&[(usize, String)]> {
         self.check_source()?;
-        if let Some(slides) = self.0.markdown_slides.get() {
+        if let Some((slides, _)) = self.0.markdown_slides.get() {
             return Ok(slides);
         }
-        let texts = match &self.0.owner {
+        let (texts, pictures) = match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation
-                .slide_texts_with_line_breaks()
+                .slide_texts_with_pictures()
                 .map_err(odf_error)?,
             #[cfg(any(unix, windows))]
             OdpOwner::Source { presentation, .. } => presentation
-                .slide_texts_with_line_breaks()
+                .slide_texts_with_pictures()
                 .map_err(core_error)?,
-            OdpOwner::Flat(flat) => flat.slide_texts_with_line_breaks(),
+            OdpOwner::Flat(flat) => {
+                fn picture(shape: &litchi_odp::Shape) -> bool {
+                    shape.shape_type() == litchi_core::ShapeType::Picture
+                        || shape.children().iter().any(picture)
+                }
+                (
+                    flat.slide_texts_with_line_breaks(),
+                    flat.slides()
+                        .iter()
+                        .any(|s| s.shapes().is_ok_and(|shapes| shapes.iter().any(picture))),
+                )
+            },
         };
         self.check_source()?;
-        Ok(self.0.markdown_slides.get_or_init(|| {
-            texts
-                .into_iter()
-                .enumerate()
-                .map(|(i, text)| (i + 1, text))
-                .collect()
-        }))
+        Ok(&self
+            .0
+            .markdown_slides
+            .get_or_init(|| {
+                (
+                    texts
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, text)| (i + 1, text))
+                        .collect(),
+                    pictures,
+                )
+            })
+            .0)
+    }
+
+    #[cfg(feature = "markdown")]
+    pub(crate) fn markdown_has_pictures(&self) -> bool {
+        self.0
+            .markdown_slides
+            .get()
+            .is_some_and(|(_, found)| *found)
     }
 
     /// One parsed slide, for the presentation family view.

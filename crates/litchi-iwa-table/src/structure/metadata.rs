@@ -220,6 +220,39 @@ fn map_rewrite(error: &RewriteError) -> Fault {
     }
 }
 
+/// Borrow the stored member named by a drawable's data reference.
+/// A missing or unmaterialized member has no bytes.
+///
+/// # Errors
+///
+/// Returns a fault for invalid package metadata or an ambiguous data identifier.
+pub fn embedded_media(
+    catalog: &litchi_iwa_archive::SourceCatalog,
+    identifier: u64,
+) -> FaultResult<Option<&[u8]>> {
+    let component = catalog.components().get(ENTRY_NAME).ok_or(Fault::Invalid)?;
+    let mut messages = component
+        .archive()
+        .objects
+        .iter()
+        .flat_map(|o| &o.messages)
+        .filter(|m| m.type_ == MESSAGE_TYPE);
+    let metadata = messages.next().ok_or(Fault::Invalid)?;
+    if messages.next().is_some() {
+        return Err(Fault::Invalid);
+    }
+    let Some(path) = litchi_iwa_style::data_owner::data_member(&metadata.data, identifier)
+        .map_err(|_| Fault::Invalid)?
+    else {
+        return Ok(None);
+    };
+    Ok(catalog
+        .package()
+        .iter()
+        .find(|entry| entry.name() == path)
+        .map(|entry| entry.data()))
+}
+
 /// The metadata object and message in the working set, if the package has
 /// a registry.
 fn route(working: &Working<'_, impl TableLeaf>) -> FaultResult<Option<(u64, usize)>> {

@@ -121,7 +121,7 @@ impl BodyEdits {
                         return Err(invalid("the ODT style is still referenced"));
                     }
                 }
-                self.regions.push(Splice {
+                self.named_splices.push(Splice {
                     range: style.data().start as usize..style.data().end as usize,
                     bytes: String::new(),
                     start_tag: false,
@@ -339,7 +339,7 @@ impl BodyEdits {
                 start_tag: false,
             });
         }
-        self.regions.extend(edits);
+        self.named_splices.extend(edits);
         Ok(())
     }
 }
@@ -385,4 +385,31 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
             _ => {},
         }
     }
+}
+
+pub(super) fn publish(
+    document: &super::Document,
+    body: Body<'_>,
+    splices: Vec<Splice>,
+) -> Result<Option<Vec<u8>>> {
+    if splices.is_empty() {
+        return Ok(None);
+    }
+    let package = document.transaction_package();
+    let part = super::XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
+    let mut publication = super::XmlSplicePublication::new(part.clone());
+    for Splice {
+        range,
+        bytes,
+        start_tag,
+    } in splices
+    {
+        let proof = part.checked_range(range.clone(), &body.styles.as_bytes()[range])?;
+        publication.replace(proof, super::classify(bytes, start_tag)?)?;
+    }
+    let bytes = litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
+    if bytes.len() > super::MAX_PACKAGE_BYTES {
+        return Err(invalid("ODT style edit exceeds the package limit"));
+    }
+    Ok(Some(bytes))
 }

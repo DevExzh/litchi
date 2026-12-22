@@ -48,6 +48,7 @@ use litchi_core::Result;
 
 pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
+pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
@@ -143,6 +144,8 @@ impl NodeId {
 
 #[derive(Clone, Debug)]
 struct NodeData {
+    header_row: bool,
+    owns_text: bool,
     kind: Kind,
     parent: u32,
     first_child: u32,
@@ -192,9 +195,12 @@ pub struct Tree {
     automatic_names: Vec<(Box<str>, u32)>,
     /// Common style indexes sorted by name.
     common_names: Vec<(Box<str>, u32)>,
+    column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
     common_insert: Option<AutomaticInsert>,
+    /// Matching insertion or expansion in the styles part of a flat projection.
+    shared_automatic: Option<Range<u32>>,
 }
 
 /// How a new automatic style reaches `content.xml`.
@@ -313,24 +319,41 @@ impl<'a> Body<'a> {
     /// The common style `name` (from `styles.xml`).
     #[must_use]
     pub fn common_style(self, name: &str) -> Option<Style<'a>> {
-        self.named(name).next()
-    }
-
-    fn named(self, name: &str) -> impl Iterator<Item = Style<'a>> {
-        let names = &self.tree.common_names;
-        let first = names.partition_point(|(key, _)| key.as_ref() < name);
-        let end = names.partition_point(|(key, _)| key.as_ref() <= name);
-        names[first..end]
-            .iter()
-            .map(move |&(_, index)| Style { body: self, index })
+        lookup(&self.tree.common_names, name).map(|index| Style { body: self, index })
     }
 
     /// Look up a common style by its ODF family and internal name.
     #[must_use]
-    #[inline(never)]
     pub fn common_style_in(self, family: &str, name: &str) -> Option<Style<'a>> {
-        self.named(name)
-            .find(|s| s.family().as_deref() == Some(family))
+        self.family_style(&self.tree.common_names, name, family)
+    }
+
+    /// The automatic or common style matching both the name and the ODF family.
+    #[must_use]
+    pub fn style_in_family(self, name: &str, family: &str) -> Option<Style<'a>> {
+        self.family_style(&self.tree.automatic_names, name, family)
+            .or_else(|| self.family_style(&self.tree.common_names, name, family))
+    }
+
+    fn family_style(
+        self,
+        names: &[(Box<str>, u32)],
+        name: &str,
+        family: &str,
+    ) -> Option<Style<'a>> {
+        for (held, index) in named(names, name) {
+            if held.as_ref() != name {
+                break;
+            }
+            let style = Style {
+                body: self,
+                index: *index,
+            };
+            if style.family().as_deref() == Some(family) {
+                return Some(style);
+            }
+        }
+        None
     }
 
     /// The common styles of `styles.xml`, in declaration order.
@@ -359,11 +382,13 @@ impl<'a> Body<'a> {
     }
 }
 
+fn named<'a>(names: &'a [(Box<str>, u32)], name: &str) -> &'a [(Box<str>, u32)] {
+    &names[names.partition_point(|(held, _)| held.as_ref() < name)..]
+}
+
 fn lookup(names: &[(Box<str>, u32)], name: &str) -> Option<u32> {
-    names
-        .binary_search_by(|(held, _)| (**held).cmp(name))
-        .ok()
-        .map(|index| names[index].1)
+    let (held, index) = named(names, name).first()?;
+    (held.as_ref() == name).then_some(*index)
 }
 
 /// A typed attribute of a body element. Each resolves to the attribute
@@ -610,7 +635,20 @@ impl<'a> Node<'a> {
     /// The automatic style the node names, if its style is automatic.
     #[must_use]
     pub fn automatic_style(self) -> Option<Style<'a>> {
-        self.body.automatic_style(&self.style_name()?)
+        self.automatic_named(&self.style_name()?)
+    }
+
+    fn automatic_named(self, name: &str) -> Option<Style<'a>> {
+        let family = match self.kind() {
+            Kind::Table => "table",
+            Kind::Row => "table-row",
+            Kind::Cell | Kind::CoveredCell => "table-cell",
+            Kind::Paragraph | Kind::Heading => "paragraph",
+            Kind::Span | Kind::Hyperlink => "text",
+            _ => return self.body.automatic_style(name),
+        };
+        self.body
+            .family_style(&self.body.tree.automatic_names, name, family)
     }
 
     /// The common style the node is based on: the named style itself when it
@@ -618,7 +656,7 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn common_style_name(self) -> Option<Cow<'a, str>> {
         let name = self.style_name()?;
-        match self.body.automatic_style(&name) {
+        match self.automatic_named(&name) {
             Some(style) => style.parent_name(),
             None => Some(name),
         }
@@ -807,8 +845,11 @@ impl<'a> Style<'a> {
     /// Whether this identifier needs a family to disambiguate it.
     #[must_use]
     pub fn shared_name(self) -> bool {
-        self.name()
-            .is_some_and(|name| self.body.named(&name).nth(1).is_some())
+        self.name().is_some_and(|name| {
+            named(&self.body.tree.common_names, &name)
+                .get(1)
+                .is_some_and(|(held, _)| held.as_ref() == name)
+        })
     }
 
     /// The style for the following paragraph.

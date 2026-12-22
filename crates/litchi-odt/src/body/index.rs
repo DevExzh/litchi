@@ -17,6 +17,7 @@ const MAX_DEPTH: usize = 4_096;
 enum Open {
     /// Outside `office:text`, or an element without index meaning.
     Plain,
+    HeaderRows,
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -79,15 +80,20 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         }
     }
     automatic_names.sort_by(|left, right| left.0.cmp(&right.0));
-    automatic_names.dedup_by(|later, earlier| later.0 == earlier.0);
 
     let mut styles_out = builder.styles;
     let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
     let mut common_names = Vec::new();
     let mut common_insert = None;
+    let mut shared_automatic = None;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
-        common_insert = common_styles(styles_xml, &style_prefixes, &mut styles_out)?;
+        shared_automatic = common_styles(
+            styles_xml,
+            &style_prefixes,
+            &mut styles_out,
+            &mut common_insert,
+        )?;
         for (index, style) in styles_out.iter().enumerate().skip(first) {
             let tag = &styles_xml[style.start as usize..style.open_end as usize];
             if let Some(name) = attribute(tag, &style_prefixes, Ns::Style, "name") {
@@ -104,7 +110,9 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         automatic_names,
         common_names,
         common_insert,
+        column_defaults: Default::default(),
         automatic_insert,
+        shared_automatic,
     })
 }
 
@@ -174,7 +182,7 @@ impl Builder<'_> {
                 Open::Node(id) => return Some((*id, direct)),
                 Open::Excluded => return None,
                 Open::Body => return Some((0, direct)),
-                Open::Plain | Open::Space => direct = false,
+                Open::Plain | Open::HeaderRows | Open::Space => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
         }
@@ -193,7 +201,11 @@ impl Builder<'_> {
         let Some((container, direct)) = self.container() else {
             return;
         };
-        if !direct || !self.nodes[container as usize].kind.holds_runs() {
+        let owner = &mut self.nodes[container as usize];
+        if !formatting && (owner.kind == Kind::Span || !direct && owner.kind.holds_runs()) {
+            owner.owns_text = true;
+        }
+        if !direct || !owner.kind.holds_runs() {
             return;
         }
         match self.segment {
@@ -234,17 +246,18 @@ impl Builder<'_> {
         if excluded(ns, local) {
             return Ok(Open::Excluded);
         }
+        if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
+            return Ok(Open::HeaderRows);
+        }
         let Some(kind) = self.kind(ns, local, start, end) else {
             return Ok(Open::Plain);
         };
         let Some((mut parent, _)) = self.container() else {
             return Ok(Open::Plain);
         };
-        if self.nodes[parent as usize].kind == Kind::Span {
-            if kind == Kind::Span {
-                // Nested spans belong to the outer run.
-                return Ok(Open::Plain);
-            }
+        // Keep nested spans for effective formatting. Other nodes inside a
+        // run (e.g. notes) still belong to the enclosing paragraph.
+        while kind != Kind::Span && self.nodes[parent as usize].kind == Kind::Span {
             parent = self.nodes[parent as usize].parent;
         }
         let id = if empty {
@@ -284,6 +297,8 @@ impl Builder<'_> {
                 let close = if empty { end } else { NONE };
                 self.nodes.push(NodeData {
                     kind: Kind::Body,
+                    header_row: false,
+                    owns_text: false,
                     parent: NONE,
                     first_child: NONE,
                     last_child: NONE,
@@ -377,6 +392,8 @@ impl Builder<'_> {
         let id = self.nodes.len() as u32;
         self.nodes.push(NodeData {
             kind,
+            owns_text: kind == Kind::Text,
+            header_row: kind == Kind::Row && self.stack.last() == Some(&Open::HeaderRows),
             parent,
             first_child: NONE,
             last_child: NONE,
@@ -426,7 +443,7 @@ impl Builder<'_> {
             Open::Style(index) => {
                 self.styles[index as usize].end = end;
             },
-            Open::Plain => {
+            Open::Plain | Open::HeaderRows => {
                 if self.in_body() {
                     self.segment = None;
                 }
@@ -461,7 +478,9 @@ fn common_styles(
     xml: &str,
     prefixes: &Prefixes,
     out: &mut Vec<StyleData>,
-) -> Result<Option<AutomaticInsert>> {
+    common_insert: &mut Option<AutomaticInsert>,
+) -> Result<Option<std::ops::Range<u32>>> {
+    let mut automatic = None;
     let mut insert = None;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
@@ -481,6 +500,10 @@ fn common_styles(
                 let name = tag.name();
                 let resolved = prefixes.resolve(name.as_ref());
                 match resolved {
+                    Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
+                        automatic = Some(start..end);
+                        insert.get_or_insert(AutomaticInsert::Create(start));
+                    },
                     Some((Ns::Office, b"styles")) if depth == 1 => {
                         if empty {
                             insert = Some(AutomaticInsert::Expand(start, end));
@@ -525,8 +548,11 @@ fn common_styles(
                     depth += 1;
                 }
             },
-            Event::End(_) => {
+            Event::End(tag) => {
                 depth = depth.saturating_sub(1);
+                if depth == 1 && prefixes.is(tag.name().as_ref(), Ns::Office, "automatic-styles") {
+                    automatic = Some(start..start);
+                }
                 if depth == 2 {
                     if let Some(index) = current.take() {
                         out[index].end = end;
@@ -544,5 +570,6 @@ fn common_styles(
             _ => {},
         }
     }
-    Ok(insert)
+    *common_insert = insert;
+    Ok(automatic)
 }

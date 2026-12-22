@@ -505,6 +505,12 @@ fn cached_values_cannot_establish_that_a_cell_is_free_to_add() {
             .expect_err("cell insertion needs merge metadata");
         assert_code(&error, Code::UnsupportedCapability);
         assert!(error.message().contains("merged-cell metadata"));
+        assert!(
+            error
+                .suggestion()
+                .unwrap()
+                .contains("use `set` on an existing cell address")
+        );
     }
 }
 

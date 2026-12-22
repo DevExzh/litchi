@@ -375,24 +375,105 @@ pub(crate) const LIST_PROPS: &[PropSpec] = &[read("style", ValueType::Text)];
 
 pub(crate) const LIST_ITEM_PROPS: &[PropSpec] = &[create("text", ValueType::Text)];
 
-pub(crate) const TABLE_PROPS: &[PropSpec] = &[
+const TABLE_LENGTH: ValueType = ValueType::Length(LengthSpec::new(
+    LengthContext::WordSpacing,
+    LengthStyle::Points,
+));
+
+pub(crate) static TABLE_PROPS: &[PropSpec] = &[
     write("name", ValueType::Text),
     prop("rows", ValueType::Int, true, false, true),
     prop("cols", ValueType::Int, true, false, true),
-    read("style", ValueType::Text),
+    create("style", ValueType::Text),
+    create("width", ValueType::Text),
+    create("align", ValueType::Text),
+    create("indent", TABLE_LENGTH),
+    create("colWidths", ValueType::Text),
+    prop("padding", TABLE_LENGTH, false, true, true),
+    prop("border.all", ValueType::Text, false, true, true),
+    prop("border.top", ValueType::Text, false, true, true),
+    prop("border.bottom", ValueType::Text, false, true, true),
+    prop("border.left", ValueType::Text, false, true, true),
+    prop("border.right", ValueType::Text, false, true, true),
+    prop("border.horizontal", ValueType::Text, false, true, true),
+    prop("border.vertical", ValueType::Text, false, true, true),
 ];
 
-pub(crate) const ROW_PROPS: &[PropSpec] = &[read("cells", ValueType::Int)];
+pub(crate) static ROW_PROPS: &[PropSpec] = &[
+    read("cells", ValueType::Int),
+    create("height", TABLE_LENGTH),
+    create("height.exact", TABLE_LENGTH),
+    create("cantSplit", ValueType::Bool),
+    create("header", ValueType::Bool),
+];
 
-pub(crate) const CELL_PROPS: &[PropSpec] = &[
+pub(crate) static CELL_PROPS: &[PropSpec] = &[
     write("text", ValueType::Text),
     read("colspan", ValueType::Int),
     read("rowspan", ValueType::Int),
     read("covered", ValueType::Bool),
     read("valueType", ValueType::Text),
-    read("shading", COLOR),
-    read("valign", ValueType::Text),
+    write("shading", COLOR),
+    write("valign", ValueType::Text),
+    write("fill", COLOR),
+    write("padding", TABLE_LENGTH),
+    write("padding.top", TABLE_LENGTH),
+    write("padding.bottom", TABLE_LENGTH),
+    write("padding.left", TABLE_LENGTH),
+    write("padding.right", TABLE_LENGTH),
+    write("border.all", ValueType::Text),
+    write("border.top", ValueType::Text),
+    write("border.bottom", ValueType::Text),
+    write("border.left", ValueType::Text),
+    write("border.right", ValueType::Text),
+    write("border.tl2br", ValueType::Text),
+    write("border.tr2bl", ValueType::Text),
+    cell_text(PARAGRAPH_PROPS[2]),
+    cell_text(RUN_PROPS[2]),
+    cell_text(RUN_PROPS[3]),
+    cell_text(RUN_PROPS[4]),
+    cell_text(RUN_PROPS[5]),
+    cell_text(RUN_PROPS[6]),
+    cell_text(RUN_PROPS[7]),
+    cell_text(RUN_PROPS[8]),
+    cell_text(RUN_PROPS[9]),
 ];
+
+const fn cell_text(mut spec: PropSpec) -> PropSpec {
+    spec.access.add = false;
+    spec
+}
+
+/// The leaf property at a table, row or cell formatting index.
+pub(super) fn table_key(kind: Kind, index: usize) -> Option<litchi_odt::body::TableProperty> {
+    use litchi_odt::body::TableProperty::{self as P, *};
+    static TABLE: &[P] = &[Width, Align, Indent, ColumnWidths];
+    static ROW: &[P] = &[Height, ExactHeight, KeepTogether, Header];
+    static CELL: &[P] = &[
+        Fill,
+        VerticalAlign,
+        Fill,
+        Padding,
+        PaddingTop,
+        PaddingBottom,
+        PaddingLeft,
+        PaddingRight,
+        Border,
+        BorderTop,
+        BorderBottom,
+        BorderLeft,
+        BorderRight,
+        DiagonalDown,
+        DiagonalUp,
+    ];
+    let (keys, start) = match kind {
+        Kind::Table => (TABLE, 4),
+        Kind::Row => (ROW, 1),
+        Kind::Cell => (CELL, 5),
+        _ => return None,
+    };
+    keys.get(index.checked_sub(start)?).copied()
+}
 
 pub(crate) const SECTION_PROPS: &[PropSpec] = &[
     create("name", ValueType::Text),
@@ -1283,6 +1364,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "tbl",
     "tc",
     "textbox",
+    "tr",
 ];
 
 /// Canonical element names `add` creates.

@@ -11,8 +11,10 @@
 //! through audited source-provenance splices: every byte outside the
 //! changed ranges keeps its source spelling.
 
+mod cell;
 pub(super) mod named;
 pub(super) mod ruby;
+pub(super) mod table;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -123,6 +125,11 @@ pub enum NewNode {
     },
     /// An empty row with as many cells as the table's first row spans.
     Row,
+    /// An empty row with direct height and pagination properties.
+    StyledRow {
+        /// Row height and keep-together values in OpenDocument spelling.
+        properties: Vec<(table::TableProperty, String)>,
+    },
     /// A list of plain items.
     List {
         /// One paragraph per item.
@@ -168,7 +175,7 @@ impl NewNode {
             Self::Hyperlink { .. } => Kind::Hyperlink,
             Self::Bookmark { .. } => Kind::Bookmark,
             Self::Table { .. } => Kind::Table,
-            Self::Row => Kind::Row,
+            Self::Row | Self::StyledRow { .. } => Kind::Row,
             Self::List { .. } => Kind::List,
             Self::ListItem { .. } => Kind::ListItem,
             Self::Section { .. } => Kind::Section,
@@ -225,6 +232,9 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
+    table: Vec<(table::TableProperty, String)>,
+    cell_paragraph: Option<String>,
+    update_headers: bool,
     /// Raw replacement of the whole element (move source, swap).
     replacement: Option<Replacement>,
 }
@@ -258,6 +268,7 @@ enum Fragment {
 /// Body edits staged against one source tree.
 #[derive(Debug, Default)]
 pub(crate) struct BodyEdits {
+    cell_formats: Vec<NodeId>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
     /// Inserted fragments per offset, in final order.
@@ -276,8 +287,9 @@ pub(crate) struct BodyEdits {
     field_ranges: Option<Vec<Range<usize>>>,
     rubies: Option<Box<ruby::Rubies>>,
     ruby_edits: Vec<Splice>,
-    /// Named styles, header and footer replacements in `styles.xml`.
-    regions: Vec<Splice>,
+    /// Header and footer text and shared flat styles in `styles.xml`.
+    regions: Vec<(Range<usize>, String)>,
+    named_splices: Vec<Splice>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -364,6 +376,12 @@ fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
 }
 
 impl BodyEdits {
+    pub(crate) fn flat_projection() -> Self {
+        let mut edits = Self::default();
+        edits.styles.shared = true;
+        edits
+    }
+
     fn check_claim(&self, body: Body<'_>, id: NodeId, range: &Range<usize>) -> Result<()> {
         if self
             .nodes
@@ -523,8 +541,7 @@ impl BodyEdits {
             .ok_or_else(|| {
                 invalid("the ODT header or footer region does not exist in this document")
             })?;
-        if self.regions.iter().any(|splice| {
-            let held = &splice.range;
+        if self.regions.iter().any(|(held, _)| {
             overlaps(held, &range) || held.start == range.start || range.contains(&held.start)
         }) {
             return Err(invalid(
@@ -532,11 +549,7 @@ impl BodyEdits {
             ));
         }
         if let Some(splice) = region.text_replacement(text)? {
-            self.regions.push(Splice {
-                range: splice.0,
-                bytes: splice.1,
-                start_tag: false,
-            });
+            self.regions.push(splice);
         }
         Ok(())
     }
@@ -557,6 +570,12 @@ impl BodyEdits {
             ))
         })?;
         validate_attribute(body, attribute, value.as_deref())?;
+        if kind == Kind::Table
+            && attribute == Attribute::StyleName
+            && target.style_name().as_deref() == value.as_deref()
+        {
+            return Ok(());
+        }
         if kind == Kind::Text {
             // Plain character data needs a span to carry its style.
             if let Some(style) = &value {
@@ -970,20 +989,26 @@ impl BodyEdits {
                 }
                 out.push_str("/>");
                 for _ in 0..*rows {
-                    render_row(&mut out, prefixes, *columns);
+                    render_row(&mut out, prefixes, *columns, None);
                 }
                 out.push_str("</");
                 out.push_str(ta);
                 out.push_str(":table>");
             },
-            NewNode::Row => {
+            NewNode::Row | NewNode::StyledRow { .. } => {
                 let columns = table_columns(parent);
                 if columns == 0 || columns > MAX_GENERATED_CELLS {
                     return Err(invalid(
                         "a row can only be added to an ODT table whose first row has cells",
                     ));
                 }
-                render_row(&mut out, prefixes, columns);
+                let style = match new {
+                    NewNode::StyledRow { properties } => {
+                        Some(table::row_style(body, properties, &mut self.styles)?)
+                    },
+                    _ => None,
+                };
+                render_row(&mut out, prefixes, columns, style.as_deref());
             },
             NewNode::List { items } => {
                 if items.is_empty() || items.len() > MAX_GENERATED_CELLS {
@@ -1139,13 +1164,7 @@ fn require_bound(prefixes: &Prefixes, ns: Ns) -> Result<()> {
 }
 
 fn check_text_style(body: Body<'_>, name: &str) -> Result<()> {
-    if body
-        .automatic_style(name)
-        .and_then(Style::family)
-        .as_deref()
-        == Some("text")
-        || body.common_style_in("text", name).is_some()
-    {
+    if body.style_in_family(name, "text").is_some() {
         Ok(())
     } else {
         Err(invalid("an ODT run needs an existing character style"))
@@ -1450,9 +1469,12 @@ fn render_item(out: &mut String, prefixes: &Prefixes, text: &str) {
     out.push('>');
 }
 
-fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize) {
+fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Option<&str>) {
     out.push('<');
     prefixes.push_name(out, Ns::Table, "table-row");
+    if let Some(name) = style {
+        push_attribute(out, prefixes, Ns::Table, "style-name", name);
+    }
     out.push('>');
     for _ in 0..columns {
         out.push('<');
@@ -1598,13 +1620,56 @@ enum StyleFamily {
 /// Derived automatic styles, deduplicated by base and edit.
 #[derive(Debug, Default)]
 struct StyleAllocator {
-    keys: Vec<(String, String)>,
+    keys: std::collections::HashMap<String, String>,
+    table_bytes: usize,
+    shared: bool,
     definitions: Vec<String>,
-    names: HashSet<String>,
     counter: usize,
 }
 
 impl StyleAllocator {
+    // The declaration has an empty style:name until the name is reserved.
+    // On a flat projection, repeated commits can reuse a prior generated
+    // declaration only if every byte except the name matches.
+    fn register(
+        &mut self,
+        body: Body<'_>,
+        key: String,
+        prefix: &str,
+        mut definition: String,
+    ) -> Result<String> {
+        let attr = format!("{}:name", body.prefixes().prefix(Ns::Style));
+        let (_, slot) = xml::attribute_span(&definition, &attr)
+            .ok_or_else(|| invalid("missing ODT style name"))?;
+        let name = loop {
+            self.counter += 1;
+            let name = format!("litchi_{prefix}{}", self.counter);
+            if let Some(style) = body.automatic_style(&name) {
+                if self.shared
+                    && style
+                        .xml()
+                        .strip_prefix(&definition[..slot.start])
+                        .and_then(|tail| tail.strip_prefix(&name))
+                        == Some(&definition[slot.end..])
+                {
+                    break name;
+                }
+            } else if body.common_style(&name).is_none() {
+                definition.replace_range(slot, &name);
+                if prefix == table::STYLE_PREFIX {
+                    self.table_bytes = self.table_bytes.saturating_add(definition.len());
+                    if self.table_bytes > MAX_PACKAGE_BYTES {
+                        return Err(table::invalid("ODT table styles exceed package size"));
+                    }
+                }
+                self.definitions.push(definition);
+                break name;
+            }
+        };
+        self.keys.insert(key, name.clone());
+        Ok(name)
+    }
+
     fn derive(
         &mut self,
         body: Body<'_>,
@@ -1613,35 +1678,35 @@ impl StyleAllocator {
         text: Option<&TextPropertyUpdate>,
         paragraph: Option<&ParagraphPropertyUpdate>,
     ) -> Result<String> {
-        let key = format!("{family:?}|{base:?}|{text:?}|{paragraph:?}");
-        if let Some((_, name)) = self.keys.iter().find(|(held, _)| *held == key) {
-            return Ok(name.clone());
-        }
         let prefixes = body.prefixes();
-        let name = loop {
-            self.counter += 1;
-            let candidate = match family {
-                StyleFamily::Text => format!("litchi_T{}", self.counter),
-                StyleFamily::Paragraph => format!("litchi_P{}", self.counter),
-            };
-            if body.automatic_style(&candidate).is_none()
-                && body.common_style(&candidate).is_none()
-                && !self.names.contains(&candidate)
-            {
-                break candidate;
-            }
-        };
         let text_changes = text.map(TextPropertyUpdate::attributes).unwrap_or_default();
         let paragraph_changes = paragraph
             .map(ParagraphPropertyUpdate::attributes)
             .unwrap_or_default();
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
-        let automatic = base.and_then(|base| body.automatic_style(base));
+        let (family_name, prefix) = match family {
+            StyleFamily::Text => ("text", "T"),
+            StyleFamily::Paragraph => ("paragraph", "P"),
+        };
+        // Key the edit by the exact property markup, also used verbatim
+        // below when the base is a common style or absent.
+        let mut key = format!("{family_name}|{base:?}|");
+        let start = key.len();
+        if !paragraph_changes.is_empty() || tabs.is_some() {
+            push_paragraph_properties(&mut key, prefixes, &paragraph_changes, tabs.as_deref());
+        }
+        if !text_changes.is_empty() {
+            push_property(&mut key, prefixes, "text-properties", &text_changes);
+        }
+        if let Some(name) = self.keys.get(&key) {
+            return Ok(name.clone());
+        }
+        let automatic = base
+            .and_then(|name| body.family_style(&body.tree().automatic_names, name, family_name));
         let definition = match automatic {
             Some(style) => clone_style(
                 style,
                 prefixes,
-                &name,
                 &text_changes,
                 &paragraph_changes,
                 tabs.as_deref(),
@@ -1649,39 +1714,25 @@ impl StyleAllocator {
             None => {
                 let mut out = String::from("<");
                 prefixes.push_name(&mut out, Ns::Style, "style");
-                push_attribute(&mut out, prefixes, Ns::Style, "name", &name);
-                let family_name = match family {
-                    StyleFamily::Text => "text",
-                    StyleFamily::Paragraph => "paragraph",
-                };
+                push_attribute(&mut out, prefixes, Ns::Style, "name", "");
                 push_attribute(&mut out, prefixes, Ns::Style, "family", family_name);
                 if let Some(base) = base {
-                    if body.common_style(base).is_some() {
+                    if body
+                        .family_style(&body.tree().common_names, base, family_name)
+                        .is_some()
+                    {
                         push_attribute(&mut out, prefixes, Ns::Style, "parent-style-name", base);
                     }
                 }
                 out.push('>');
-                if !paragraph_changes.is_empty() || tabs.is_some() {
-                    push_paragraph_properties(
-                        &mut out,
-                        prefixes,
-                        &paragraph_changes,
-                        tabs.as_deref(),
-                    );
-                }
-                if !text_changes.is_empty() {
-                    push_property(&mut out, prefixes, "text-properties", &text_changes);
-                }
+                out.push_str(&key[start..]);
                 out.push_str("</");
                 prefixes.push_name(&mut out, Ns::Style, "style");
                 out.push('>');
                 out
             },
         };
-        self.names.insert(name.clone());
-        self.keys.push((key, name.clone()));
-        self.definitions.push(definition);
-        Ok(name)
+        self.register(body, key, prefix, definition)
     }
 }
 
@@ -1723,14 +1774,14 @@ fn push_paragraph_properties(
     out.push('>');
 }
 
-/// Copy an automatic style under a new name with changed properties. The
+/// Copy an automatic style with changed properties, leaving the name
+/// empty for [`StyleAllocator::register`]. The
 /// copy is rebuilt from its tags, so it is compact whatever the source
 /// formatting. `tabs`, when given, replaces the paragraph properties'
 /// `style:tab-stops`.
 fn clone_style(
     style: Style<'_>,
     prefixes: &Prefixes,
-    name: &str,
     text: &[(Ns, &'static str, String)],
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
@@ -1791,7 +1842,7 @@ fn clone_style(
                 }
                 let tag = if depth == 0 {
                     let renamed =
-                        rewrite_tag(raw, prefixes, &[(Ns::Style, "name", Some(name.to_owned()))]);
+                        rewrite_tag(raw, prefixes, &[(Ns::Style, "name", Some(String::new()))]);
                     if empty && (!text.is_empty() || paragraph_wanted) {
                         // Grow the empty declaration to hold properties.
                         out.push_str(&open_form(&renamed));
@@ -1884,12 +1935,19 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let body = document.body()?;
     let content = body.content();
     let prefixes = body.prefixes();
+    if edits.named_style {
+        return named::publish(document, body, edits.named_splices);
+    }
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    edits.expand_cells(body)?;
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
+        if edit.update_headers {
+            table::headers(target, &node_edits, &mut splices)?;
+        }
         let expansion = edits.expansions.remove(id);
         node_splices(
             body,
@@ -1966,6 +2024,16 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 start_tag: false,
             },
         };
+        // Both source tags came from the same flat element. Apply the same
+        // insertion (or expansion of an empty tag) before indexing the commit.
+        if edits.styles.shared
+            && let Some(range) = &body.tree().shared_automatic
+        {
+            edits.regions.push((
+                range.start as usize..range.end as usize,
+                splice.bytes.clone(),
+            ));
+        }
         splices.push(splice);
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
@@ -2009,25 +2077,12 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut regions = std::mem::take(&mut edits.regions);
-        regions.sort_by_key(|splice| (splice.range.start, splice.range.end));
+        regions.sort_by_key(|(range, _)| range.start);
         let mut publication = XmlSplicePublication::new(part.clone());
-        for Splice {
-            range,
-            bytes,
-            start_tag,
-        } in regions
-        {
+        for (range, bytes) in regions {
             let source = &body.styles.as_bytes()[range.clone()];
             let proof = part.checked_range(range, source)?;
-            publication.replace(proof, classify(bytes, start_tag)?)?;
-        }
-        if edits.named_style {
-            let bytes =
-                litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
-            if bytes.len() > MAX_PACKAGE_BYTES {
-                return Err(invalid("ODT style edit exceeds the package limit"));
-            }
-            return Ok(Some(bytes));
+            publication.replace(proof, classify(bytes, false)?)?;
         }
         publications.push(publication);
     }
@@ -2073,6 +2128,8 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
         Ok(AuthoredXmlFragment::deletion())
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
+    } else if bytes.starts_with("</") {
+        AuthoredXmlFragment::end_tag(bytes.into_bytes())
     } else if bytes.starts_with('<') {
         AuthoredXmlFragment::markup(bytes.into_bytes())
     } else {
@@ -2123,6 +2180,9 @@ fn node_splices(
         .iter()
         .map(|(ns, local, value)| (*ns, *local, value.clone()))
         .collect();
+    if !edit.table.is_empty() {
+        table::format(target, &edit.table, styles, &mut changes, out)?;
+    }
     let formatting = edit.text_properties.is_some() || edit.paragraph_properties.is_some();
     let new_style = if formatting {
         let base = target.style_name();
@@ -2159,7 +2219,16 @@ fn node_splices(
                 xml::encode_text(&mut encoded, prefixes, text);
                 encoded
             },
-            None => content[target.range()].to_owned(),
+            None => {
+                let raw = &content[target.range()];
+                if raw.bytes().all(|b| b.is_ascii_whitespace()) {
+                    let mut encoded = String::new();
+                    xml::encode_text(&mut encoded, prefixes, raw);
+                    encoded
+                } else {
+                    raw.to_owned()
+                }
+            },
         };
         let bytes = match &new_style {
             Some(style) => {
@@ -2233,7 +2302,11 @@ fn node_splices(
     // A whole replacement: start tag, new content, end tag.
     let mut bytes = open_form(&tag);
     if let Some(text) = &edit.text {
-        whole_content(target, text, &edit.kept, &mut bytes)?;
+        if let Some(style) = &edit.cell_paragraph {
+            render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
+        } else {
+            whole_content(target, text, &edit.kept, &mut bytes)?;
+        }
     } else if let Some(fragments) = expansion {
         for fragment in fragments {
             push_fragment(&mut bytes, content, fragment);

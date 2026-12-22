@@ -2,8 +2,8 @@
 //! anchors, grid dimensions and drawing counters need to change. The
 //! original cell containers remain the owners of their formatting and text.
 use super::{
-    Error, Position, Refusal, Result, Transaction, blank, read_payload_u32 as word,
-    records::Replacement,
+    DrawingChange, Error, Position, Refusal, Result, TableEdge, Transaction, blank,
+    read_payload_u32 as word, records::Replacement,
 };
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
@@ -134,8 +134,8 @@ impl Part<'_> {
 
 struct Grid<'a> {
     header: &'a [u8],
-    xs: Vec<i32>,
-    ys: Vec<i32>,
+    xs: &'a [i32],
+    ys: &'a [i32],
     widths: Vec<i32>,
     heights: Vec<i32>,
     left: i16,
@@ -143,7 +143,7 @@ struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    fn read(group: &'a [u8], table: &TableShape) -> Result<Self> {
+    fn read(group: &'a [u8], table: &'a TableShape) -> Result<Self> {
         table
             .rows()
             .checked_mul(table.columns())
@@ -195,42 +195,20 @@ impl<'a> Grid<'a> {
         {
             return Err(unsupported());
         }
-        // The slide anchor and the group can have different origins. The
-        // last cell ends at the group bound in child coordinates.
-        let sizes = |mut sizes: Vec<i32>, total: i32| -> Result<Vec<i32>> {
-            sizes.pop().ok_or_else(unsupported)?;
-            let last = sizes
-                .iter()
-                .try_fold(total, |a, &n| a.checked_sub(n))
-                .ok_or_else(unsupported)?;
-            sizes.push(last);
-            Ok(sizes)
-        };
-        let mut widths = sizes(table.column_widths(), width)?;
-        let mut heights = sizes(table.row_heights(), height)?;
-        let xs = edges(x, &widths)?;
-        let ys = edges(y, &heights)?;
-        // Normalize all child anchors and FSPGR to the slide coordinate
-        // system. Round cumulative edges so the final edge stays exact.
-        for (sizes, extent, frame) in [
-            (&mut widths, width, i32::from(short(12)) - i32::from(left)),
-            (&mut heights, height, i32::from(short(14)) - i32::from(top)),
-        ] {
-            let (mut edge, mut previous) = (0i64, 0);
-            for size in sizes {
-                edge += i64::from(*size);
-                let scaled =
-                    ((edge * i64::from(frame) + i64::from(extent / 2)) / i64::from(extent)) as i32;
-                *size = scaled - previous;
-                previous = scaled;
-            }
+        let (xs, ys) = table.grid_edges();
+        if xs.first() != Some(&x)
+            || xs.last() != Some(&right)
+            || ys.first() != Some(&y)
+            || ys.last() != Some(&bottom)
+        {
+            return Err(unsupported());
         }
         Ok(Self {
             header,
             xs,
             ys,
-            widths,
-            heights,
+            widths: table.column_widths(),
+            heights: table.row_heights(),
             left,
             top,
         })
@@ -242,6 +220,7 @@ impl<'a> Grid<'a> {
         child: &'a [u8],
         table: &TableShape,
         occupied: &mut [bool],
+        formatting: bool,
     ) -> Result<Part<'a>> {
         if wire::record_type(child)? != SHAPE || wire::record_version(child)? != 15 {
             return Err(unsupported());
@@ -271,18 +250,40 @@ impl<'a> Grid<'a> {
         if c > end || r > bottom || (c == end && r == bottom) {
             return Err(unsupported());
         }
-        if part.line() {
+        // Formatting keeps every child. PowerPoint sometimes puts extra
+        // fill or group flags between the primary properties and anchor.
+        let extra = formatting && blank::find_nested(child, &[0xf122])?.is_some();
+        if extra {
             let fields = wire::child_list(child)?;
-            if wire::record_instance(sp)? != 20
-                || fields.len() != 3
-                || wire::record_type(fields[0])? != FSP
+            if fields.len() != 4 + usize::from(!part.line())
                 || wire::record_type(fields[1])? != 0xf00b
-                || wire::record_type(fields[2])? != ANCHOR
+                || wire::record_type(fields[2])? != 0xf122
+                || wire::record_type(fields[3])? != ANCHOR
+                || (!part.line() && wire::record_type(fields[4])? != TEXT)
+                || options(fields[2])?
+                    .iter()
+                    .any(|p| !matches!(u16::from_le_bytes([p[0], p[1]]), 0x1bf | 0x3bf))
             {
                 return Err(unsupported());
             }
+        }
+        if part.line() {
+            if wire::record_instance(sp)? != 20 {
+                return Err(unsupported());
+            }
+            if !extra {
+                let fields = wire::child_list(child)?;
+                if fields.len() != 3
+                    || wire::record_type(fields[1])? != 0xf00b
+                    || wire::record_type(fields[2])? != ANCHOR
+                {
+                    return Err(unsupported());
+                }
+            }
         } else {
-            super::order::cell(child)?;
+            if !extra {
+                super::order::cell(child)?;
+            }
             if wire::record_instance(sp)? != 1
                 || table.cell_shape_id(r, c) != Some(word(sp, 8)?)
                 || table.cell_span(r, c) != Some((end - c, bottom - r))
@@ -477,7 +478,7 @@ impl Transaction {
             || !refs.other_shape_reference_ids.is_empty()
             || !refs.unsupported_dependencies.is_empty()
             || refs.shape_ids.len() != count
-            || refs.shape_ids.len() >= 1024
+            || (grows && refs.shape_ids.len() >= 1024)
         {
             return Err(unsupported());
         }
@@ -491,6 +492,275 @@ impl Transaction {
         }
         Ok(())
     }
+}
+
+fn selected_table<'a>(group: &'a [u8], table: &TableShape) -> Result<&'a [u8]> {
+    let mut selected = None;
+    for child in wire::children(group)? {
+        let child = child?;
+        if wire::record_type(child)? == GROUP {
+            let header = wire::children(child)?
+                .next()
+                .transpose()?
+                .ok_or_else(unsupported)?;
+            if wire::shape_id_of(header)? == Some(table.id()) && selected.replace(child).is_some() {
+                return Err(unsupported());
+            }
+        }
+    }
+    selected.ok_or_else(unsupported)
+}
+
+fn finish_group(payload: &mut Vec<u8>, owners: [&[u8]; 5]) -> Result<usize> {
+    let [slide, _, _, _, original] = owners;
+    let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
+    let start = offset(original);
+    let end = start + original.len();
+    let new_end = payload.len();
+    payload.extend_from_slice(&slide[end..]);
+    for owner in owners {
+        let at = offset(owner) + 4;
+        let len =
+            u32::try_from(owner.len() - original.len() + (new_end - start - wire::HEADER_LEN))
+                .map_err(|_| invalid())?;
+        payload[at..at + 4].copy_from_slice(&len.to_le_bytes());
+    }
+    Ok(new_end)
+}
+
+// Resize one axis only. Child and slide coordinates can have different
+// origins and scales. Leave the other axis and its minimum heights intact.
+fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>> {
+    if sizes.iter().any(|&n| n <= 0) {
+        return Err(invalid());
+    }
+    let offset = |kind| -> Result<usize> {
+        let data = wire::payload(unique(header, &[kind])?)?;
+        Ok(data.as_ptr() as usize - header.as_ptr() as usize)
+    };
+    let bounds = offset(0xf009)? + 8 + axis * 4;
+    let anchor = offset(0xf010)? + (1 - axis) * 2;
+    let end = offset(0xf010)? + 4 + axis * 2;
+    let row_array = offset(0xf122)? + 18;
+    let start = i16::from_le_bytes([header[anchor], header[anchor + 1]]);
+    let positions = edges(i32::from(start), sizes)?;
+    let last = *positions.last().ok_or_else(invalid)?;
+    let far = i16::try_from(last).map_err(|_| invalid())?;
+    header[bounds - 8..bounds - 4].copy_from_slice(&i32::from(start).to_le_bytes());
+    header[bounds..bounds + 4].copy_from_slice(&last.to_le_bytes());
+    header[end..end + 2].copy_from_slice(&far.to_le_bytes());
+    if axis == 1 {
+        for (dst, n) in header[row_array..].chunks_exact_mut(4).zip(sizes) {
+            dst.copy_from_slice(&n.to_le_bytes());
+        }
+    }
+    Ok(positions)
+}
+
+fn missing_border() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "table border",
+        reason: "no separate line covers exactly this edge. For a shared line, set border.horizontal or border.vertical on the table, or set the outer side on the table",
+    })
+}
+
+// The cell's own stroke is independent of the divider shapes. Without
+// an explicit fUsefLine override, the rectangle may inherit an outline.
+fn may_have_outline(cell: &[u8]) -> Result<bool> {
+    if let Some(opt) = blank::find_nested(cell, &[0xf00b])? {
+        for field in options(opt)? {
+            if u16::from_le_bytes([field[0], field[1]]) == 0x01ff {
+                return Ok(word(field, 2)? & 0x0008_0008 != 0x0008_0000);
+            }
+        }
+    }
+    Ok(true)
+}
+
+// A physical border may span many cells. Account for every unit segment
+// exactly once so overlapping lines, gaps and partial edits fail atomically.
+pub(super) fn format_grid(
+    slide: &[u8],
+    table: &TableShape,
+    cell: Option<(Position, Position)>,
+    changes: &[DrawingChange],
+    apply: &mut dyn FnMut(&[u8], &[DrawingChange]) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    use TableEdge::*;
+    let drawing = unique(slide, &[DRAWING])?;
+    let dg = unique(drawing, &[DG])?;
+    let group = unique(dg, &[GROUP])?;
+    let original = selected_table(group, table)?;
+    let grid = Grid::read(original, table)?;
+    let (cols, rows) = (table.columns(), table.rows());
+    let (left, top, right, bottom) = match cell {
+        Some((r, c)) => {
+            let (x, y) = (c.get(), r.get());
+            if table.cell_span(y, x) != Some((1, 1)) {
+                return Err(split_merge());
+            }
+            (x, y, x + 1, y + 1)
+        },
+        None => (0, 0, cols, rows),
+    };
+    let mut borders = [None; 6];
+    let mut header = grid.header.to_vec();
+    let mut resized = [None, None];
+    let mut remaining = 0;
+    let mut direct = Vec::new();
+    for change in changes {
+        let (edge, stroke) = match change {
+            DrawingChange::TableBorder(edge, stroke) => (edge, stroke),
+            DrawingChange::ColumnWidths(widths) => {
+                if widths.len() != cols {
+                    return Err(invalid());
+                }
+                if widths != &grid.widths {
+                    resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                }
+                continue;
+            },
+            DrawingChange::RowHeight(height) => {
+                if grid.heights.iter().any(|n| n != height) {
+                    resized[1] = Some(resize_axis(&mut header, 1, &vec![*height; rows])?);
+                }
+                continue;
+            },
+            _ => {
+                direct.push(change.clone());
+                continue;
+            },
+        };
+        let edges = match edge {
+            All if cell.is_none() => &[Left, Top, Right, Bottom, Horizontal, Vertical][..],
+            All => &[Left, Top, Right, Bottom],
+            _ => std::slice::from_ref(edge),
+        };
+        for &side in edges {
+            let count = match side {
+                Left | Right => bottom - top,
+                Top | Bottom => right - left,
+                Horizontal => cols * (bottom - top - 1),
+                Vertical => rows * (right - left - 1),
+                All => unreachable!(),
+            };
+            if (count == 0 && *edge != All) || borders[side as usize].replace(*stroke).is_some() {
+                return Err(invalid());
+            }
+            remaining += count;
+        }
+    }
+    let start = original.as_ptr() as usize - slide.as_ptr() as usize;
+    let mut out = slide[..start + wire::HEADER_LEN].to_vec();
+    if cell.is_none() && !direct.is_empty() {
+        out.extend(apply(&header, &direct)?);
+    } else {
+        out.extend(header);
+    }
+    let mut occupied = [false; MAX_SLOTS];
+    let mut painted = BTreeSet::new();
+    let vertical = |col| {
+        if col == left {
+            Left
+        } else if col == right {
+            Right
+        } else {
+            Vertical
+        }
+    };
+    let horizontal = |row| {
+        if row == top {
+            Top
+        } else if row == bottom {
+            Bottom
+        } else {
+            Horizontal
+        }
+    };
+    let requested = |edge: TableEdge| borders[edge as usize].is_some();
+    let mut outlined = false;
+    for child in wire::children(original)?.skip(1) {
+        let child = child?;
+        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied, true)?;
+        let [x, y, end, base] = part.rect;
+        let mut resized_child;
+        let child = if resized.iter().any(Option::is_some) {
+            resized_child = child.to_vec();
+            for (i, edge) in part.rect.iter().enumerate() {
+                if let Some(axis) = &resized[i % 2] {
+                    let at = part.anchor + 4 * i;
+                    resized_child[at..at + 4].copy_from_slice(&axis[*edge].to_le_bytes());
+                }
+            }
+            resized_child.as_slice()
+        } else {
+            child
+        };
+        if !part.line() {
+            let touches =
+                (y < bottom && base > top && (requested(vertical(x)) || requested(vertical(end))))
+                    || (x < right
+                        && end > left
+                        && (requested(horizontal(y)) || requested(horizontal(base))));
+            outlined |= touches && may_have_outline(child)?;
+            if cell.is_some() && (x, y) == (left, top) && !direct.is_empty() {
+                out.extend(apply(child, &direct)?);
+            } else {
+                out.extend(child);
+            }
+            continue;
+        }
+        let (edge, line, from, to, lo, hi) = if x == end {
+            (vertical(x), x, y, base, top, bottom)
+        } else {
+            (horizontal(y), y, x, end, left, right)
+        };
+        // A labelled shape or an arrow can lie on a grid edge without
+        // belonging to it. Never resize it or overwrite its stroke.
+        if resized.iter().any(Option::is_some) || borders[edge as usize].is_some() {
+            for opt in options(unique(child, &[0xf00b])?)? {
+                let id = u16::from_le_bytes([opt[0], opt[1]]) & 0x3fff;
+                if matches!(id, 0x01d0 | 0x01d1 | 0x0380 | 0x0381) && word(opt, 2)? != 0 {
+                    return Err(unsupported());
+                }
+            }
+        }
+        let Some(stroke) = borders[edge as usize].filter(|_| from < hi && to > lo) else {
+            out.extend(child);
+            continue;
+        };
+        if from < lo || to > hi || (from..to).any(|i| !painted.insert((x == end, line, i))) {
+            return Err(missing_border());
+        }
+        remaining = remaining
+            .checked_sub(to - from)
+            .ok_or_else(missing_border)?;
+        use crate::odraw::prop::Id;
+        use DrawingChange::{Line, Scalar};
+        let edits = match stroke {
+            None => &[Line(None)][..],
+            Some((rgb, width, dash)) => &[
+                Line(Some(rgb)),
+                Scalar(Id::LineWidth, width),
+                Scalar(Id::LineDashing, i32::from(dash)),
+            ][..],
+        };
+        out.extend(apply(child, edits)?);
+    }
+    if remaining != 0 {
+        return Err(missing_border());
+    }
+    if outlined {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: "table border",
+            reason: "a cell rectangle also draws an outline along the selected edge",
+        }));
+    }
+    if occupied[..rows * cols].contains(&false) {
+        return Err(unsupported());
+    }
+    finish_group(&mut out, [slide, drawing, dg, group, original])?;
+    Ok(out)
 }
 
 fn rewrite(
@@ -517,20 +787,7 @@ fn rewrite(
     {
         return Err(unsupported());
     }
-    let mut selected = None;
-    for child in wire::children(group)? {
-        let child = child?;
-        if wire::record_type(child)? == GROUP {
-            let header = wire::children(child)?
-                .next()
-                .transpose()?
-                .ok_or_else(unsupported)?;
-            if wire::shape_id_of(header)? == Some(table.id()) && selected.replace(child).is_some() {
-                return Err(unsupported());
-            }
-        }
-    }
-    let original = selected.ok_or_else(unsupported)?;
+    let original = selected_table(group, table)?;
     let mut grid = Grid::read(original, table)?;
     let mut inserted = None;
     let mut templates = Vec::new();
@@ -630,7 +887,7 @@ fn rewrite(
     };
     let mut borders = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(&grid.xs, &grid.ys, child?, table, &mut occupied)?;
+        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, false)?;
         match change {
             Merge {
                 row,
@@ -713,16 +970,14 @@ fn rewrite(
     if ids
         .len()
         .checked_add_signed(delta as isize)
-        .is_none_or(|n| n >= 1024)
+        .is_none_or(|n| delta > 0 && n >= 1024)
     {
         return Err(unsupported());
     }
     let (updated, mut next) = blank::resize_drawing(
         document,
         u32::from(wire::record_instance(fdg)?),
-        &ids,
-        delta,
-        "table",
+        blank::Resize::Table(&ids, delta),
     )?;
     for id in removed {
         ids.remove(&id);
@@ -779,15 +1034,7 @@ fn rewrite(
     if starts[..cols + rows].contains(&false) {
         return Err(split_merge());
     }
-    let new_end = payload.len();
-    payload.extend_from_slice(&slide[end..]);
-    for owner in [slide, drawing, dg, group, original] {
-        let at = offset(owner) + 4;
-        let len =
-            u32::try_from(owner.len() - original.len() + (new_end - start - wire::HEADER_LEN))
-                .map_err(|_| invalid())?;
-        payload[at..at + 4].copy_from_slice(&len.to_le_bytes());
-    }
+    let new_end = finish_group(&mut payload, [slide, drawing, dg, group, original])?;
     let at = offset(fdg) + wire::HEADER_LEN;
     let at = if at >= end { at - end + new_end } else { at };
     payload[at..at + 4].copy_from_slice(
