@@ -22,6 +22,8 @@ fn list(prefix: &str, contents: &str) -> String {
 }
 
 pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
+    let mark = litchi_core::xml::ReaderOrigin::of(xml).skipped();
+    let xml = &xml[mark..];
     let layout = WorksheetLayout::scan(xml)?;
     let prefix = &layout.prefix;
     let ns = if layout.strict {
@@ -39,22 +41,42 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
             let Some(priority) = rule.priority else {
                 continue;
             };
-            let Some(&after) = plan.changes.get(&priority) else {
+            let Some(binding) = plan.bars.get(&priority) else {
                 continue;
             };
-            if let Some((id, before)) = plan.links.get(&priority) {
-                if *before != after {
-                    updates.insert(id.as_str(), (*before, after));
+            let Some(after) = binding.staged else {
+                continue;
+            };
+            if let Some(before) = binding.original {
+                if before != after {
+                    updates.insert(
+                        rule.extension_id.as_deref().ok_or_else(unsupported)?,
+                        (before, after),
+                    );
                 }
                 continue;
             }
             let id = generate_guid_braced();
             extensions.push_str(&extension(group, &id, after)?);
+            // [MS-XLSX] 2.6.30 requires a 10–90 fallback for a 0–100 extension.
+            let bar = super::bar(rule)?;
+            let full = (bar.min_length, bar.max_length) == (0, 100);
             let binding = link(prefix, &id);
             if index < plan.original {
-                links.insert(priority, binding);
+                links.insert(priority, (binding, full));
             } else {
-                let raw = package::write_collections(std::slice::from_ref(group), ns)?;
+                let mut fallback;
+                let mut base = group;
+                if full {
+                    fallback = group.clone();
+                    if let Some(crate::conditional_formatting::Payload::DataBar(bar)) =
+                        &mut fallback.rules[0].payload
+                    {
+                        (bar.min_length, bar.max_length) = (10, 90);
+                    }
+                    base = &fallback;
+                }
+                let raw = package::write_collections(std::slice::from_ref(base), ns)?;
                 let mut text = string(package::in_root_prefix(&raw, ns, prefix.as_bytes()))?;
                 let close = text
                     .rfind(&format!("</{prefix}cfRule>"))
@@ -65,6 +87,9 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
         }
     }
     let mut edits = Vec::new();
+    if mark != 0 {
+        edits.push((0..0, "\u{feff}".into()));
+    }
     if !cores.is_empty() {
         let at = layout.insertion("conditionalFormatting");
         edits.push((at..at, cores));
@@ -73,6 +98,8 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
     let mut path = Vec::new();
     let mut collection = None;
     let mut sheet_list = None;
+    let mut link_owner = None;
+    let mut linked = false;
     let mut pending = None;
     let mut update = None;
     let mut colors = None;
@@ -81,10 +108,10 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
         let decoder = reader.decoder();
         let (ns, event) = reader.read_resolved_event().map_err(|_| unsupported())?;
         let core = package::spreadsheet(&ns);
-        let x14 = matches!(ns,ResolveResult::Bound(n) if n.as_ref()==X14.as_bytes());
+        let x14 = matches!(ns, ResolveResult::Bound(n) if n.as_ref() == X14.as_bytes());
         let end = reader.buffer_position() as usize;
         let open = matches!(event, Event::Start(_));
-        match event {
+        let (owner, slot) = match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let name = tag.local_name();
                 let attr = |key: &[u8]| unqualified_attribute_value(&tag, key, decoder);
@@ -92,13 +119,39 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     (None, b"worksheet") if core => Root,
                     (Some(Root), b"conditionalFormatting") if core => Group,
                     (Some(Group), b"cfRule") if core => {
-                        pending = attr(b"priority")?
-                            .and_then(|n| n.parse::<i32>().ok())
-                            .and_then(|n| links.remove(&n));
+                        let priority = attr(b"priority")?.and_then(|n| n.parse::<i32>().ok());
+                        pending = priority.and_then(|n| links.remove(&n));
+                        link_owner = priority
+                            .and_then(|n| plan.bars.get(&n))
+                            .filter(|b| b.original.is_some() && b.staged.is_some());
                         Rule
+                    },
+                    (Some(Rule), b"dataBar") if core && matches!(pending, Some((_, true))) => {
+                        // The classic lengths default to 10 and 90.
+                        let tag = crate::sheet::settings::attrs(
+                            &xml[start..end],
+                            &[("minLength", None), ("maxLength", None)],
+                        )?;
+                        edits.push((start..end, string(tag)?));
+                        Other
                     },
                     (Some(Root), b"extLst") if core => SheetList,
                     (Some(Rule), b"extLst") if core => RuleList,
+                    (Some(RuleList), b"ext")
+                        if core
+                            && link_owner.is_some()
+                            && attr(b"uri")?
+                                .is_some_and(|s| s.eq_ignore_ascii_case(super::LINK)) =>
+                    {
+                        Link
+                    },
+                    (Some(Link), b"id") if x14 => {
+                        if linked {
+                            return Err(unsupported());
+                        }
+                        linked = true;
+                        Other
+                    },
                     (Some(SheetList), b"ext")
                         if core
                             && attr(b"uri")?
@@ -128,32 +181,51 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                 };
                 if open {
                     path.push(owner);
-                } else if matches!(owner, SheetList | RuleList | Collection | Container) {
-                    return Err(unsupported());
+                    continue;
+                }
+                if !matches!(owner, SheetList | RuleList | Collection | Container) {
+                    continue;
+                }
+                (
+                    owner,
+                    Slot {
+                        at: end - 2,
+                        close: Some(string(tag.name().as_ref().to_vec())?),
+                    },
+                )
+            },
+            Event::End(_) => (
+                path.pop().ok_or_else(unsupported)?,
+                Slot {
+                    at: start,
+                    close: None,
+                },
+            ),
+            Event::Eof => break,
+            _ => continue,
+        };
+        match owner {
+            RuleList => {
+                if let Some((binding, _)) = pending.take() {
+                    slot.insert(binding, &mut edits);
                 }
             },
-            Event::End(_) => match path.pop().ok_or_else(unsupported)? {
-                RuleList => {
-                    if let Some(binding) = pending.take() {
-                        edits.push((start..start, binding));
-                    }
-                },
-                Rule => {
-                    if let Some(binding) = pending.take() {
-                        edits.push((start..start, list(prefix, &binding)));
-                    }
-                },
-                SheetList if sheet_list.replace(start).is_some() => return Err(unsupported()),
-                Collection if collection.replace(start).is_some() => return Err(unsupported()),
-                Container if collection.is_none() => return Err(unsupported()),
-                Bar => {
-                    if let Some(c) = colors.take() {
-                        c.finish(start, &mut edits);
-                    }
-                },
-                _ => {},
+            Rule => {
+                if link_owner.take().is_some() && !std::mem::take(&mut linked) {
+                    return Err(unsupported());
+                }
+                if let Some((binding, _)) = pending.take() {
+                    slot.insert(list(prefix, &binding), &mut edits);
+                }
             },
-            Event::Eof => break,
+            SheetList => record(&mut sheet_list, slot)?,
+            Collection => record(&mut collection, slot)?,
+            Container if collection.is_none() => return Err(unsupported()),
+            Bar => {
+                if let Some(c) = colors.take() {
+                    c.finish(start, &mut edits);
+                }
+            },
             _ => {},
         }
     }
@@ -161,14 +233,14 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
         return Err(unsupported());
     }
     if !extensions.is_empty() {
-        if let Some(at) = collection {
-            edits.push((at..at, extensions));
+        if let Some(slot) = collection {
+            slot.insert(extensions, &mut edits);
         } else {
             let text = format!(
                 r#"<{prefix}ext uri="{COLLECTION}" xmlns:x14="{X14}"><x14:conditionalFormattings>{extensions}</x14:conditionalFormattings></{prefix}ext>"#
             );
-            if let Some(at) = sheet_list {
-                edits.push((at..at, text));
+            if let Some(slot) = sheet_list {
+                slot.insert(text, &mut edits);
             } else {
                 edits.push((layout.root_close..layout.root_close, list(prefix, &text)));
             }
@@ -188,6 +260,7 @@ enum Owner {
     Group,
     Rule,
     RuleList,
+    Link,
     SheetList,
     Container,
     Collection,
@@ -195,6 +268,30 @@ enum Owner {
     ExtendedRule,
     Bar,
     Other,
+}
+
+// Insert before an end tag, or expand a self-closing extension list.
+struct Slot {
+    at: usize,
+    close: Option<String>,
+}
+
+fn record(place: &mut Option<Slot>, slot: Slot) -> Result<()> {
+    if place.replace(slot).is_some() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+impl Slot {
+    fn insert(self, text: String, edits: &mut Edits) {
+        let at = self.at;
+        if let Some(name) = self.close {
+            edits.push((at..at + 2, format!(">{text}</{name}>")));
+        } else {
+            edits.push((at..at, text));
+        }
+    }
 }
 
 struct Colors {

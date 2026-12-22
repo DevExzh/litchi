@@ -110,8 +110,14 @@ struct Plan {
     // The facade addresses a group's first rule, just as for a classic group.
     extensions: Vec<Option<i32>>,
     priority: i32,
-    links: HashMap<i32, (String, DataBarStyle)>,
-    changes: HashMap<i32, DataBarStyle>,
+    bars: HashMap<i32, Binding>,
+}
+
+#[derive(Debug)]
+struct Binding {
+    group: usize,
+    original: Option<DataBarStyle>,
+    staged: Option<DataBarStyle>,
 }
 
 impl Edit {
@@ -152,7 +158,14 @@ impl DataBars {
         let value = initial().merge(style)?;
         self.plan.core.push(group);
         self.plan.priority = priority;
-        self.plan.changes.insert(priority, value);
+        self.plan.bars.insert(
+            priority,
+            Binding {
+                group: index,
+                original: None,
+                staged: Some(value),
+            },
+        );
         self.plan.extensions.push(Some(priority));
         Ok(index)
     }
@@ -164,7 +177,13 @@ impl DataBars {
             let rule = group.rules.first().ok_or_else(unsupported)?;
             bar(rule)?;
             let priority = rule.priority.ok_or_else(unsupported)?;
-            if rule.extension_id.is_some() && !self.plan.links.contains_key(&priority) {
+            if rule.extension_id.is_some()
+                && self
+                    .plan
+                    .bars
+                    .get(&priority)
+                    .is_none_or(|b| b.original.is_none())
+            {
                 return Err(unsupported());
             }
             priority
@@ -205,9 +224,8 @@ impl Plan {
         let formats = parse_conditional_formattings(xml, edit.differentials()?.1)?;
         let mut core = Vec::new();
         let mut extensions = Vec::new();
-        let mut links = HashMap::new();
+        let mut bars = HashMap::new();
         let mut priority = 0;
-        let mut owners = HashMap::new();
         let mut ids = HashSet::new();
         for group in formats {
             for rule in &group.rules {
@@ -224,10 +242,17 @@ impl Plan {
                     return Err(unsupported());
                 }
                 for rule in &group.rules {
-                    if let Some(id) = rule.extension_id.as_ref()
+                    if let Some(priority) = rule.priority
                         && matches!(rule.payload, Some(Payload::DataBar(_)))
                     {
-                        owners.insert(rule.priority, (core.len(), id.clone()));
+                        bars.insert(
+                            priority,
+                            Binding {
+                                group: core.len(),
+                                original: None,
+                                staged: None,
+                            },
+                        );
                     }
                 }
                 core.push(group);
@@ -240,11 +265,13 @@ impl Plan {
                     if let Association::EnhancesCore { priority } = rule.extension_association
                         && let Some(Payload::DataBar(data)) = &rule.payload
                     {
-                        let (index, id) = owners.remove(&Some(priority)).ok_or_else(unsupported)?;
-                        if core[index].ranges != group.ranges || id.is_empty() {
+                        let binding = bars.get_mut(&priority).ok_or_else(unsupported)?;
+                        if core[binding.group].ranges != group.ranges
+                            || rule.extension_id.as_deref() == Some("")
+                        {
                             return Err(unsupported());
                         }
-                        links.insert(priority, (id, DataBarStyle::read(data)?));
+                        binding.original = Some(DataBarStyle::read(data)?);
                     }
                 }
             }
@@ -254,8 +281,7 @@ impl Plan {
             core,
             extensions,
             priority,
-            links,
-            changes: HashMap::new(),
+            bars,
         })
     }
 
@@ -263,11 +289,8 @@ impl Plan {
         if change == DataBarStyle::default() {
             return Ok(false);
         }
-        let before = self
-            .changes
-            .get(&priority)
-            .copied()
-            .or_else(|| self.links.get(&priority).map(|v| v.1));
+        let binding = self.bars.get_mut(&priority).ok_or_else(unsupported)?;
+        let before = binding.staged.or(binding.original);
         let after = before.unwrap_or_else(initial).merge(change)?;
         if before == Some(after) {
             return Ok(false);
@@ -275,12 +298,13 @@ impl Plan {
         if before.is_none() {
             self.extensions.push(Some(priority));
         }
-        self.changes.insert(priority, after);
+        binding.staged = Some(after);
         Ok(true)
     }
 
     fn apply(self, edit: &mut Edit, sheet: usize) -> Result<bool> {
-        if self.changes.is_empty() {
+        let pending = self.bars.values().filter(|b| b.staged.is_some()).count();
+        if pending == 0 {
             return Ok(false);
         }
         let uri = edit.staged.worksheet(sheet)?;
@@ -291,16 +315,16 @@ impl Plan {
         for group in parse_conditional_formattings(&updated, count)? {
             for rule in &group.rules {
                 if let Association::EnhancesCore { priority } = rule.extension_association
-                    && let Some(expected) = self.changes.get(&priority)
+                    && let Some(expected) = self.bars.get(&priority).and_then(|b| b.staged)
                 {
-                    if DataBarStyle::read(bar(rule)?)? != *expected {
+                    if DataBarStyle::read(bar(rule)?)? != expected {
                         return Err(unsupported());
                     }
                     verified += 1;
                 }
             }
         }
-        if verified != self.changes.len() {
+        if verified != pending {
             return Err(unsupported());
         }
         edit.staged.replace_blob(&uri, updated)
@@ -310,10 +334,12 @@ impl Plan {
 pub(super) fn linked(edit: &mut Edit, sheet: usize, id: &str, style: DataBarStyle) -> Result<bool> {
     let mut plan = Plan::read(edit, sheet)?;
     let priority = plan
-        .links
+        .core
         .iter()
-        .find(|(_, v)| v.0 == id)
-        .map(|(&p, _)| p)
+        .flat_map(|g| &g.rules)
+        .find(|rule| rule.extension_id.as_deref() == Some(id))
+        .and_then(|r| r.priority)
+        .filter(|p| plan.bars.get(p).is_some_and(|b| b.original.is_some()))
         .ok_or_else(unsupported)?;
     plan.set(priority, style)?;
     plan.apply(edit, sheet)
