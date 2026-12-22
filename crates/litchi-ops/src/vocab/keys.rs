@@ -1401,10 +1401,10 @@ pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 /// `printFormsData` (bool): document in docx.
 pub const PRINT_FORMS_DATA: PropKey<bool> = PropKey::new("printFormsData");
 
-/// `printTitleCols` (string): sheet in xls, xlsx.
+/// `printTitleCols` (string): sheet in xls, xlsb, xlsx.
 pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
-/// `printTitleRows` (string): sheet in xls, xlsx.
+/// `printTitleRows` (string): sheet in xls, xlsb, xlsx.
 pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
 /// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -10072,11 +10072,11 @@ pub mod sheet {
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
     /// `printTitleCols` (string), scoped to the `sheet` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
     /// `printTitleRows` (string), scoped to the `sheet` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
     /// `protect` (bool), scoped to the `sheet` element.
