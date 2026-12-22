@@ -150,3 +150,8 @@ litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "
 debug = 1
 codegen-units = 1
 lto = "thin"
+
+[patch.crates-io]
+allsorts = { path = "../../../vendor/allsorts" }
+flate2 = { path = "../../../vendor/flate2" }
+zlib-rs = { path = "../../../vendor/zlib-rs" }

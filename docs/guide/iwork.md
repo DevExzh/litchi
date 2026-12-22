@@ -3,7 +3,8 @@
 With the `pages`, `keynote` and `numbers` features (or `iwork` for all
 three), Pages, Keynote and Numbers files open through `litchi::open` as
 `File::Pages`, `File::Keynote` and `File::Numbers`. Building these features
-needs the `protoc` compiler. See [Cargo features](../features.md#system-requirements).
+from the repository needs the `protoc` compiler; the packages on crates.io do
+not. See [Cargo features](../features.md#system-requirements).
 
 Both forms of an iWork file open the same way: the single-file package and
 the package directory that the apps write. A package opened from a directory

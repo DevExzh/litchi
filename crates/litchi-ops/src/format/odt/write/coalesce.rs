@@ -1,6 +1,6 @@
-//! Coalesced ODT property sets: consecutive direct-path sets of one
-//! transaction share one leaf body edit, so a batch of N sets publishes one
-//! package instead of N.
+//! Compatible ODT sets and end insertions share a single native body edit.
+//! Appended children keep their source siblings' ordinals. Reads, edits of
+//! new children and structural changes publish the run before resolution.
 //!
 //! Every set is planned against the run's base handle. A set keeps the
 //! positional paths of every other node valid unless it replaces content
@@ -12,10 +12,13 @@
 
 use std::collections::BTreeMap;
 
-use litchi_odt::body::NodeId;
-use litchi_odt::transaction::Edit;
+use litchi_odt::body::{NodeId, authored_size};
+use litchi_odt::transaction::{Edit, EnvelopeKind};
 
-use super::{Commit, Planned, bound, finish};
+use super::{
+    Commit, Kind, LeafKind, LeafNew, LeafPlacement, Location, NewNode, Path, PathArg, Planned,
+    bound, finish,
+};
 use crate::Result;
 use crate::format::odt::Odt;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -23,14 +26,28 @@ use crate::transaction::{LimitKind, SemanticLimits};
 /// The most leaf body edits one run stages (the leaf's own ceiling).
 const MAX_RUN_OPERATIONS: usize = 65_536;
 
+/// The most markup a run with appends authors. The leaf audits all of it
+/// together and refuses 16 MiB of text, 250,000 attributes or 1,000,000
+/// events, so a longer batch is published in several runs.
+const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
+
+/// An append authoring more than this commits alone: it can exceed an audit
+/// limit by itself, and the refusal must name its own item.
+const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
+
 /// A run of planned sets sharing one leaf edit.
 pub(crate) struct Run {
     base: Odt,
     edit: Edit,
     limits: SemanticLimits,
     first_index: Option<usize>,
+    /// Number of children after sequential appends, by parent.
+    appended: BTreeMap<NodeId, usize>,
+    formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
+    /// Upper bound of the markup the appends and their formatting author.
+    authored: usize,
     /// Source ranges of nodes the run edits, by start offset: `(end, node)`.
     touched: BTreeMap<usize, (usize, NodeId)>,
     /// Source ranges whose content the run replaces, by start offset.
@@ -45,16 +62,111 @@ impl Run {
             edit: base.body_edit()?,
             limits: *limits,
             first_index: None,
+            appended: BTreeMap::new(),
+            formatting: None,
             operations: 0,
             staged_bytes: 0,
+            authored: 0,
             touched: BTreeMap::new(),
             replaced: BTreeMap::new(),
         })
     }
 
-    /// The transaction item index of the run's first set.
+    /// The transaction item index of the run's first command.
     pub(crate) const fn first_index(&self) -> Option<usize> {
         self.first_index
+    }
+
+    pub(crate) fn has_appends(&self) -> bool {
+        !self.appended.is_empty()
+    }
+
+    /// Only end insertions preserve the source ordinals. A later operation
+    /// addressing newly inserted content must resolve after publication.
+    pub(crate) fn append(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.operations >= MAX_RUN_OPERATIONS
+        {
+            return Ok(None);
+        }
+        // A signed or encrypted package refuses the edit. The ordinary add
+        // reports that at once, a run only when it is published.
+        if self.operations == 0
+            && !matches!(
+                self.base.package()?.envelope_kind(),
+                Ok(EnvelopeKind::Plain)
+            )
+        {
+            return Ok(None);
+        }
+        let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
+            return Ok(None);
+        };
+        let Ok(parent) = super::body_node(&self.base, parent) else {
+            return Ok(None);
+        };
+        let target = super::leaf(&parent)?;
+        let id = target.id();
+        if self.formatting.is_some_and(|pending| pending != id) {
+            return Ok(None);
+        }
+        let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
+            return Ok(None);
+        };
+        let authored = match &new {
+            LeafNew::Span { text, properties } => {
+                authored_size(self.base.body()?, text, properties, &Default::default())
+            },
+            LeafNew::Paragraph { text, .. } => authored_size(
+                self.base.body()?,
+                text,
+                &Default::default(),
+                &Default::default(),
+            ),
+            _ => return Ok(None),
+        };
+        let total = self.authored.saturating_add(authored);
+        if authored > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
+            return Ok(None);
+        }
+        match &new {
+            LeafNew::Span { .. }
+                if target.kind() == LeafKind::Paragraph
+                    && !self.appended.contains_key(&NodeId::BODY) =>
+            {
+                self.edit
+                    .append_body_run(id, &new)
+                    .map_err(super::staging_error)?;
+            },
+            LeafNew::Paragraph { style: None, .. }
+                if id == NodeId::BODY
+                    && self.appended.keys().all(|id| *id == NodeId::BODY)
+                    && super::paragraph_formatting(kind, node.props()).is_empty() =>
+            {
+                self.edit
+                    .insert(Location::new(id, LeafPlacement::End), &new)
+                    .map_err(super::staging_error)?;
+            },
+            _ => return Ok(None),
+        }
+        self.formatting = None;
+        self.authored = total;
+        self.operations += 1;
+        self.first_index.get_or_insert(index);
+        let count = self.appended.entry(id).or_insert_with(|| {
+            target
+                .children()
+                .filter(|child| Kind::of(child.kind()) == Some(kind))
+                .count()
+        });
+        let path = super::child_path(&parent, kind, *count);
+        *count += 1;
+        Ok(Some(path))
     }
 
     /// Whether `plan` must start a new run: it lies inside content an
@@ -65,6 +177,21 @@ impl Run {
             return true;
         }
         let Planned { id, range, staged } = plan;
+        if self.has_appends() {
+            return self.appended.contains_key(&NodeId::BODY)
+                || self.appended.contains_key(id)
+                || staged.replaces_content()
+                || !staged.attributes.is_empty()
+                || self.authored.saturating_add(self.formatting_size(plan)) > MAX_RUN_AUTHORED
+                || self
+                    .base
+                    .body()
+                    .ok()
+                    .and_then(|body| body.node(*id))
+                    .is_none_or(|node| {
+                        node.kind() != LeafKind::Paragraph || node.style_name().is_some()
+                    });
+        }
         let inside_replaced = self
             .replaced
             .range(..=range.start)
@@ -76,6 +203,18 @@ impl Run {
                 .range(range.start..range.end)
                 .any(|(_, (_, node))| *node != *id);
         inside_replaced || replaces_touched
+    }
+
+    fn formatting_size(&self, plan: &Planned) -> usize {
+        let staged = &plan.staged;
+        self.base.body().map_or(usize::MAX, |body| {
+            authored_size(
+                body,
+                "",
+                &staged.text_properties,
+                &staged.paragraph_properties,
+            )
+        })
     }
 
     /// Stage `plan`, recording `index` as the run's first item.
@@ -97,11 +236,16 @@ impl Run {
             self.limits.max_staged_bytes(),
         )?;
         plan.stage(&mut self.edit)?;
-        self.touched
-            .insert(plan.range.start, (plan.range.end, plan.id));
-        if plan.staged.replaces_content() {
-            self.replaced
+        if self.has_appends() {
+            self.authored = self.authored.saturating_add(self.formatting_size(&plan));
+            self.formatting = Some(plan.id);
+        } else {
+            self.touched
                 .insert(plan.range.start, (plan.range.end, plan.id));
+            if plan.staged.replaces_content() {
+                self.replaced
+                    .insert(plan.range.start, (plan.range.end, plan.id));
+            }
         }
         self.operations = operations;
         self.staged_bytes = staged_bytes;

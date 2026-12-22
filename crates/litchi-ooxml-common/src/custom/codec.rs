@@ -1,6 +1,6 @@
 //! Namespace-aware XML codec for the custom-properties part.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use litchi_core::metadata::{OffsetDateTime, Timestamp};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -1082,12 +1082,15 @@ fn parse_value(kind: WireKind, text: &str) -> Result<Value> {
             value => Err(invalid(format!("invalid vt:bool value '{value}'"))),
         },
         WireKind::Filetime => {
-            let value = DateTime::parse_from_rfc3339(text.trim()).map_err(|error| {
-                invalid(format!(
-                    "invalid vt:filetime RFC3339 date-time '{text}': {error}"
-                ))
-            })?;
-            Ok(Value::Time(value.with_timezone(&Utc)))
+            let value = OffsetDateTime::parse(text.trim())
+                .and_then(OffsetDateTime::timestamp)
+                .ok_or_else(|| {
+                    invalid(format!("invalid vt:filetime RFC3339 date-time '{text}'"))
+                })?;
+            Ok(match value {
+                Timestamp::Utc(instant) => Value::Time(instant),
+                _ => Value::ExtendedTime(value.clock()),
+            })
         },
     }
 }
@@ -1103,7 +1106,8 @@ fn value_lexical(value: &Value) -> Result<Cow<'_, str>> {
         Value::F64(value) => Cow::Owned(value.to_string()),
         Value::Bool(true) => Cow::Borrowed("true"),
         Value::Bool(false) => Cow::Borrowed("false"),
-        Value::Time(value) => Cow::Owned(value.to_rfc3339_opts(SecondsFormat::AutoSi, true)),
+        Value::Time(value) => Cow::Owned(Timestamp::Utc(*value).to_string()),
+        Value::ExtendedTime(clock) => Cow::Owned(format!("{clock}Z")),
     })
 }
 
@@ -1117,7 +1121,7 @@ fn validate_wire_value(wire: WireKind, value: &Value) -> Result<()> {
             | (WireKind::R4, Value::F32(_))
             | (WireKind::R8, Value::F64(_))
             | (WireKind::Bool, Value::Bool(_))
-            | (WireKind::Filetime, Value::Time(_))
+            | (WireKind::Filetime, Value::Time(_) | Value::ExtendedTime(_))
     );
     if matches {
         Ok(())

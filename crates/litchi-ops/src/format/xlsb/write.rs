@@ -85,6 +85,17 @@ impl Patch {
         }
     }
 
+    /// Whether the patch already holds the serialized package from before
+    /// and after its commit.
+    #[cfg(test)]
+    pub(crate) fn built_images(&self) -> (bool, bool) {
+        match self {
+            Self::Structure { .. } | Self::Cells(_) => (true, true),
+            Self::Metadata(images) => images.built(),
+            Self::Feature(images) => images.built(),
+        }
+    }
+
     /// Exact native history charge. Structural patches cache the checked
     /// native calculation at commit construction so transaction diagnostics
     /// remain infallible; cell patches retain their native semantic payloads.
@@ -1420,7 +1431,7 @@ fn apply_cell_assignments(
     }
     if !assignments.format.is_empty() {
         edit.set_format(reference, &assignments.format)
-            .map_err(native_error)?;
+            .map_err(|error| cell::format_error(error, &assignments.format))?;
     }
     Ok(())
 }

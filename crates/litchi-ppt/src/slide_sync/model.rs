@@ -2,7 +2,7 @@
 
 use crate::package::{Error, Result};
 use crate::records::Record;
-use chrono::NaiveDate;
+use litchi_core::metadata::WallTime;
 
 use super::{codec, transaction, validation};
 
@@ -291,12 +291,7 @@ impl SystemTime {
             || self.minute > 59
             || self.second > 59
             || self.millisecond > 999
-            || NaiveDate::from_ymd_opt(
-                i32::from(self.year),
-                u32::from(self.month),
-                u32::from(self.day),
-            )
-            .is_none()
+            || !WallTime::valid_date(self.year.into(), self.month.into(), self.day.into())
         {
             return Err(Error::InvalidFormat(
                 "SYSTEMTIME contains an out-of-range field".into(),
@@ -562,4 +557,17 @@ fn encode_printable(value: &str, field: &str) -> Result<Vec<u8>> {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     Ok(bytes)
+}
+
+#[test]
+fn system_time_preserves_the_full_wire_year_range() {
+    for (year, day, valid) in [
+        (1601, 28, true),
+        (10000, 29, true),
+        (10100, 29, false),
+        (30827, 28, true),
+        (30828, 28, false),
+    ] {
+        assert_eq!(SystemTime::new(year, 2, 0, day, 0, 0, 0, 0).is_ok(), valid);
+    }
 }

@@ -5,7 +5,6 @@ use std::fmt::Write as FmtWrite;
 
 use crate::Result as SheetResult;
 use crate::error::{fmt_error, invalid, malformed};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_core::xml::escape_xml;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
@@ -27,9 +26,7 @@ pub fn validate_timestamp(value: Option<&str>) -> SheetResult<()> {
     let Some(value) = value else {
         return Ok(());
     };
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!(

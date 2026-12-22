@@ -231,3 +231,190 @@ fn edit_a_shared_run_font_then_edit_its_inline_copy() {
         );
     }
 }
+
+#[test]
+fn diagonal_refusals_identify_the_missing_line() {
+    use litchi_ops::{Key, Props};
+    let file = workbook();
+    for key in [
+        "border.diagonalUp",
+        "border.diagonalDown",
+        "border.diagonal.color",
+    ] {
+        let props = if key.ends_with("color") {
+            Props::new().with(Key::wire(key), "FF0000")
+        } else {
+            Props::new().with(Key::wire(key), true)
+        };
+        let error = file.set("/Sheet1/A1", props).unwrap_err();
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("diagonal line"));
+    }
+}
+
+#[test]
+fn locked_top_aligned_values_replay_as_one_run_and_a_range() {
+    use litchi_ops::{BatchMode, Key};
+    let path = "/sheet[1]/A1:A3000";
+    let source = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            path,
+            props! {
+                Key::wire("value") => "text",
+                Key::wire("locked") => true,
+                Key::wire("alignment.vertical") => "top",
+            },
+        )
+        .unwrap();
+    let dump = source.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let items = dump.items();
+    assert_eq!(items.len(), 3003);
+    for item in &items[2..3002] {
+        let props = item.props.as_ref().unwrap();
+        assert_eq!(props.len(), 1);
+        assert!(props.get(Key::wire("value")).is_some());
+    }
+    assert_eq!(items[3002].path.as_deref(), Some(path));
+    let replay = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .batch(items, BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), source.text().unwrap());
+    for address in ["/sheet[1]/A1", "/sheet[1]/A1500", "/sheet[1]/A3000"] {
+        assert_eq!(
+            prop(replay.file(), address, "protection.locked").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn default_locks_warn_once_per_affected_sheet() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsb"
+    ))
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let warnings: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.property_wire() == Some("protection.locked"))
+        .collect();
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.message().contains("/sheet[1]"))
+            .count(),
+        1
+    );
+    assert!(warnings.iter().all(|w| w.message().contains("unlocked")));
+    assert!(
+        litchi_ops::create(FileFormat::Xlsb)
+            .unwrap()
+            .set(
+                "/sheet[1]/B2",
+                props! { litchi_ops::Key::wire("value") => 4 }
+            )
+            .unwrap()
+            .dump()
+            .unwrap()
+            .warnings()
+            .is_empty()
+    );
+}
+
+#[test]
+fn repeated_cell_styles_form_rectangles_without_covering_gaps() {
+    use litchi_ops::{BatchMode, Key};
+    let file = workbook()
+        .set("/Sheet1/A1:C3", props! { Key::wire("value") => 42 })
+        .unwrap();
+    let mut file = file;
+    for path in ["/Sheet1/A1:B2", "/Sheet1/C3"] {
+        file = file
+            .set(
+                path,
+                props! {
+                    Key::wire("fillPattern") => "lightGray",
+                    Key::wire("fill") => "445566",
+                    Key::wire("fillBg") => "778899",
+                    Key::wire("border.diagonal") => "thin",
+                    Key::wire("border.diagonalDown") => true,
+                    Key::wire("superscript") => true,
+                },
+            )
+            .unwrap();
+    }
+    let dump = file.dump().unwrap();
+    let items = dump.items();
+    assert_eq!(
+        items[items.len() - 2].path.as_deref(),
+        Some("/sheet[1]/A1:B2")
+    );
+    assert_eq!(items.last().unwrap().path.as_deref(), Some("/sheet[1]/C3"));
+    let replay = workbook().batch(items, BatchMode::Atomic).unwrap();
+    for path in [
+        "/Sheet1/A1",
+        "/Sheet1/B2",
+        "/Sheet1/C3",
+        "/Sheet1/C1",
+        "/Sheet1/A3",
+    ] {
+        for key in [
+            "fill",
+            "fillPattern",
+            "fillBg",
+            "border.diagonal",
+            "border.diagonalDown",
+            "superscript",
+        ] {
+            assert_eq!(
+                prop(&file, path, key),
+                prop(replay.file(), path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scattered_locks_do_not_split_value_replay_or_drop_other_formats() {
+    use litchi_ops::{BatchMode, Key};
+    let mut file = workbook()
+        .set("/Sheet1/A1:A150", props! { Key::wire("value") => 1 })
+        .unwrap();
+    for row in (1..150).step_by(2) {
+        file = file
+            .set(
+                &format!("/Sheet1/A{row}"),
+                props! { Key::wire("locked") => true },
+            )
+            .unwrap();
+    }
+    file = file
+        .set(
+            "/Sheet1/B151",
+            props! { Key::wire("value") => "last", Key::wire("bold") => true, Key::wire("locked") => true },
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("fragmented"))
+            .count(),
+        1
+    );
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        prop(replay.file(), "/Sheet1/B151", "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(replay.file(), "/Sheet1/A2", "protection.locked").as_deref(),
+        Some("false")
+    );
+}

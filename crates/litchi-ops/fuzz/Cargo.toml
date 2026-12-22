@@ -83,3 +83,8 @@ path = "fuzz_targets/smoke_batch_payload.rs"
 test = false
 doc = false
 bench = false
+
+[patch.crates-io]
+allsorts = { path = "../../../vendor/allsorts" }
+flate2 = { path = "../../../vendor/flate2" }
+zlib-rs = { path = "../../../vendor/zlib-rs" }

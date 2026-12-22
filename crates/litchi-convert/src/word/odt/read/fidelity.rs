@@ -298,11 +298,11 @@ pub(super) fn auxiliary(root: Element<'_>, m: &mut Metadata, rec: &mut Recorder<
                 },
                 (METANS, "editing-duration") => {
                     if let Ok(time) = litchi_odf_common::datatype::Duration::decode(value)
-                        && time.num_seconds() >= 0
-                        && let Ok(minutes) = u32::try_from(time.num_minutes())
+                        && time.as_secs() >= 0
+                        && let Ok(minutes) = u32::try_from(time.as_mins())
                     {
                         m.editing_time_minutes = Some(minutes);
-                        if time.num_seconds() % 60 != 0 || time.subsec_nanos() != 0 {
+                        if time.as_secs() % 60 != 0 || time.subsec_nanos() != 0 {
                             rec.degraded(Category::Metadata, Location::Document, Reason::Rounded)?;
                         }
                         true

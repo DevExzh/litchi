@@ -36,3 +36,30 @@ pub(crate) fn volatile(formula: &str) -> bool {
     });
     volatile
 }
+
+/// XLS and ODS root properties spell a UTC clock with a space and UTC suffix.
+#[cfg(any(feature = "xls", feature = "ods"))]
+pub(crate) fn utc_text(
+    stamp: litchi_core::metadata::Timestamp,
+) -> Option<crate::node::Value<'static>> {
+    if !stamp.is_utc() {
+        return None;
+    }
+    let mut text = stamp.clock().to_string();
+    if let Some(separator) = text.find('T') {
+        text.replace_range(separator..=separator, " ");
+    }
+    text.push_str(" UTC");
+    Some(crate::node::Value::Text(std::borrow::Cow::Owned(text)))
+}
+
+#[cfg(all(test, any(feature = "xls", feature = "ods")))]
+#[test]
+fn workbook_timestamps_keep_the_utc_suffix() {
+    let stamp = "2020-02-03T00:30:00.4+01:00".parse().unwrap();
+    let Some(crate::node::Value::Text(value)) = utc_text(stamp) else {
+        panic!("missing UTC property")
+    };
+    assert_eq!(value, "2020-02-02 23:30:00.400 UTC");
+    assert!(utc_text("2020-02-03T00:30:00".parse().unwrap()).is_none());
+}
