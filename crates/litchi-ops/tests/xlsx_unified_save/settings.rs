@@ -369,7 +369,12 @@ fn calculation_and_theme_batch_is_exact_and_reversible() {
 #[test]
 fn invalid_calculation_or_theme_is_atomic() {
     let file = create(FileFormat::Xlsx).unwrap();
+    let too_long = "界".repeat(257);
     for (key, invalid) in [
+        ("theme.font.major.latin", ""),
+        ("theme.font.minor.latin", too_long.as_str()),
+        ("theme.font.minor.eastAsia", "A\tB"),
+        ("theme.font.major.eastAsia", "A\u{ffff}"),
         ("calc.iterateCount", "0"),
         ("calc.iterateCount", "32768"),
         ("calc.iterateCount", "-1"),
@@ -1401,7 +1406,7 @@ fn theme_names_fonts_and_system_colours_round_trip() {
         let saved = file.set("/", change()).unwrap().to_bytes().unwrap();
         let after = String::from_utf8(member(&saved, THEME)).unwrap();
         assert!(after.contains(r#"<a:dk1><a:srgbClr val="123456"/></a:dk1>"#));
-        assert!(after.contains(r#"typeface="A &amp; B" panose="#));
+        assert!(after.contains(r#"<a:latin typeface="A &amp; B"/>"#));
         let reopened = open_bytes_owner(saved.clone(), eager);
         let root = reopened.root().unwrap();
         let values: std::collections::BTreeMap<_, _> = root
@@ -1468,5 +1473,110 @@ fn repeating_existing_pivot_labels_keeps_the_version_and_cache() {
             assert!(xml.contains(r#"updatedVersion="4""#));
             assert_eq!(xml.matches(r#"fillDownLabels="1""#).count(), 1);
         }
+    }
+}
+
+#[test]
+fn changing_a_face_discards_only_its_classification() {
+    let input = modify(&themed().to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(THEME).unwrap();
+        *xml = xml.replace(" panose=", r#" pitchFamily="34" charset="1" panose="#);
+    });
+    let before = String::from_utf8(member(&input, THEME)).unwrap();
+    let face = r#"<a:latin typeface="Calibri Light" pitchFamily="34" charset="1" panose="020F0302020204030204"/>"#;
+    assert!(before.contains(face));
+    let file = open_bytes_owner(input.clone(), false);
+    let key = "theme.font.major.latin";
+    let same = file
+        .set("/", props! { Key::wire(key) => "Calibri Light" })
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), input);
+    let next = file
+        .set("/", props! { Key::wire(key) => "Georgia" })
+        .unwrap();
+    assert_eq!(
+        member(&next.to_bytes().unwrap(), THEME),
+        before
+            .replace(face, r#"<a:latin typeface="Georgia"/>"#)
+            .as_bytes()
+    );
+}
+
+#[test]
+fn east_asian_typefaces_accept_256_characters_and_clear_to_an_absent_value() {
+    let key = "theme.font.minor.eastAsia";
+    let face = "界".repeat(256);
+    let file = themed()
+        .set("/", props! { Key::wire(key) => face.as_str() })
+        .unwrap();
+    expect_properties(&file, "/", &[(key, &face)]);
+    let cleared = file.set("/", props! { Key::wire(key) => "" }).unwrap();
+    let saved = cleared.to_bytes().unwrap();
+    let reopened = open_bytes_owner(saved.clone(), true);
+    assert!(
+        reopened
+            .root()
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .all(|p| p.key() != key)
+    );
+    let same = reopened.set("/", props! { Key::wire(key) => "" }).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), saved);
+}
+
+#[test]
+fn unsupported_theme_colour_does_not_hide_other_slots() {
+    let original = themed().to_bytes().unwrap();
+    for replacement in [
+        r#"<a:sysClr val="windowText"/>"#,
+        r#"<a:prstClr val="black"/>"#,
+        r#"<a:srgbClr val="123456"><a:tint val="20000"/></a:srgbClr>"#,
+    ] {
+        let input = modify(&original, |parts| {
+            let xml = parts.get_mut(THEME).unwrap();
+            *xml = xml
+                .replace(
+                    r#"<a:sysClr val="windowText" lastClr="000000"/>"#,
+                    replacement,
+                )
+                .replace(r#"name="Office Theme""#, r#"name="""#);
+        });
+        let file = open_bytes_owner(input, false);
+        assert!(
+            file.root()
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .all(|p| !matches!(
+                    p.key(),
+                    "theme.color.dk1" | "theme.name" | "theme.font.major.eastAsia"
+                ))
+        );
+        expect_properties(
+            &file,
+            "/",
+            &[
+                ("theme.font.major.latin", "Calibri Light"),
+                ("theme.color.lt1", "#FFFFFF"),
+                ("theme.colorScheme", "Office"),
+            ],
+        );
+        let next = file.set("/",props! { Key::wire("theme.font.major.eastAsia") => "游明朝", Key::wire("theme.color.lt1") => "#223344" }).unwrap();
+        expect_properties(
+            &next,
+            "/",
+            &[
+                ("theme.font.major.eastAsia", "游明朝"),
+                ("theme.color.lt1", "#223344"),
+            ],
+        );
+        assert!(
+            String::from_utf8(member(&next.to_bytes().unwrap(), THEME))
+                .unwrap()
+                .contains(replacement)
+        );
     }
 }

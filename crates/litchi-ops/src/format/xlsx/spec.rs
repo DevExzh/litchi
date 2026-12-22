@@ -1182,16 +1182,15 @@ const fn setting(
 }
 
 const fn theme_slot(index: usize) -> Entry<WorkbookSetter> {
-    let setter = if index < 12 {
-        WorkbookSetter::Theme(index)
+    let (setter, constraint) = if index < 12 {
+        (WorkbookSetter::Theme(index), Constraint::None)
     } else {
-        WorkbookSetter::ThemeFont(index - 12)
+        (
+            WorkbookSetter::ThemeFont(index - 12),
+            Constraint::Chars { max: 256 },
+        )
     };
-    setting(
-        WORKBOOK_PROPS[THEME_START + index].name,
-        setter,
-        Constraint::None,
-    )
+    setting(WORKBOOK_PROPS[THEME_START + index].name, setter, constraint)
 }
 
 const COUNT: Constraint = Constraint::Int {

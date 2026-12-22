@@ -291,7 +291,7 @@
         },
         "theme.color.dk1": {
           "type": "color",
-          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -299,7 +299,7 @@
         },
         "theme.color.dk2": {
           "type": "color",
-          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -307,7 +307,7 @@
         },
         "theme.color.lt1": {
           "type": "color",
-          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -315,7 +315,7 @@
         },
         "theme.color.lt2": {
           "type": "color",
-          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -323,24 +323,36 @@
         },
         "theme.font.major.latin": {
           "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "theme.font.major.eastAsia": {
           "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "theme.font.minor.latin": {
           "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "theme.font.minor.eastAsia": {
           "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
           "add": false,
           "set": true,
           "get": true

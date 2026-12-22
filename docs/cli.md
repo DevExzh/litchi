@@ -130,6 +130,10 @@ when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 On the XLSX workbook root, `get` shows the theme and scheme names.
 Use `set` with `theme.font.major.latin`, `theme.font.minor.eastAsia`
 or the other major and minor Latin and East Asian slots to change typefaces.
+Changing a typeface removes its old `panose`, `pitchFamily` and `charset`
+attributes. Other faces keep their font metadata. Typeface names are limited to
+256 characters. An empty East Asian face clears that slot, and Latin faces
+must be nonempty. Empty faces and theme names are omitted from `get`.
 For dark and light colours such as `theme.color.dk1` and `theme.color.lt2`,
 changing a system colour replaces it with a fixed RGB value. Assigning its
 stored RGB value keeps the system reference. The workbook must already

@@ -184,6 +184,7 @@ impl Xlsx {
                             }
                         },
                         (Key::ThemeFont(i), Some(Scalar::Text(v))) => {
+                            xlsx::workbook::settings::theme::validate_typeface(i, v)?;
                             theme.fonts[i] = Some(v.to_owned())
                         },
                         (Key::Application, Some(Scalar::Text(v))) => {

@@ -5,6 +5,7 @@ use crate::part_edit::Staged;
 use crate::workbook::SourceBackedWorkbook;
 use crate::{EditOptions, Package, Result};
 use litchi_core::xml::ReaderOrigin;
+use litchi_drawingml::theme::{FontSet, codec};
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, Relationships};
@@ -23,7 +24,7 @@ pub const SLOTS: [&str; 8] = [
 /// Opaque sRGB triples, indexed by [SLOTS]. Unassigned slots are preserved.
 pub type Colors = [Option<[u8; 3]>; SLOTS.len()];
 
-/// Scalars from the workbook theme. Missing fields have no direct representation.
+/// Scalars from the workbook theme. Empty names and typefaces are omitted on read.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Fields {
     /// The slots in [SLOTS], followed by dk1, dk2, lt1 and lt2.
@@ -34,6 +35,44 @@ pub struct Fields {
     pub names: [Option<String>; 4],
 }
 
+impl Fields {
+    // Keep empty attributes distinguishable from absent ones during editing.
+    fn reported(mut self) -> Self {
+        for text in self.fonts.iter_mut().chain(&mut self.names) {
+            if text.as_deref() == Some("") {
+                *text = None;
+            }
+        }
+        self
+    }
+}
+
+/// Validate one proposed typeface in [Fields::fonts] order before editing a workbook.
+///
+/// # Errors
+/// Rejects an unknown slot, an empty Latin face, control characters or more
+/// than 256 characters.
+pub fn validate_typeface(index: usize, value: &str) -> Result<()> {
+    let reason = if index >= 4 {
+        "unknown theme typeface slot"
+    } else if matches!(index, 0 | 2) && value.is_empty() {
+        "a Latin theme typeface cannot be empty"
+    } else if value.chars().count() > 256
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    {
+        "expected a theme typeface of at most 256 printable characters"
+    } else {
+        return Ok(());
+    };
+    Err(Error::refused(
+        litchi_core::edit::RefusalKind::InvalidValue,
+        OP,
+        reason,
+    ))
+}
+
 const STRICT_THEME: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/theme";
 const DRAWING: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DRAWING: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/main";
@@ -41,7 +80,7 @@ const OP: &str = "set_theme_colors";
 const LIMIT: usize = 4 * 1024 * 1024;
 
 fn ambiguous() -> Error {
-    unsupported("the workbook needs one unambiguous theme with direct sRGB colours")
+    unsupported("the workbook needs one unambiguous theme with direct sRGB accents and hyperlinks")
 }
 
 fn target(links: &Relationships) -> Result<Option<PackURI>> {
@@ -68,7 +107,6 @@ struct Palette {
     fields: Fields,
     spans: [Range<usize>; 12],
     systems: [Option<Range<usize>>; 12],
-    fonts: [Range<usize>; 4],
 }
 
 fn rgb(xml: &[u8]) -> Result<[u8; 3]> {
@@ -107,6 +145,7 @@ fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
     let mut in_elements = false;
     let mut in_scheme = false;
     let mut slot: Option<usize> = None;
+    let mut seen_slots = [false; 12];
     let mut extension = None;
     let mut in_fonts = false;
     let mut face = None;
@@ -142,22 +181,36 @@ fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
                         || uri != namespace
                         || !result.spans[i].is_empty()
                     {
-                        return Err(ambiguous());
-                    }
-                    let key = if system {
-                        b"lastClr".as_slice()
+                        if i < SLOTS.len() {
+                            return Err(ambiguous());
+                        }
+                        // An unsupported choice or a transform invalidates
+                        // just this optional dark/light slot.
+                        result.fields.colors[i] = None;
+                        slot = None;
                     } else {
-                        b"val"
-                    };
-                    let range = guard::attribute(xml, at, &tag, key)?;
-                    result.fields.colors[i] = Some(rgb(&xml[range.clone()])?);
-                    result.spans[i] = range;
-                    if system {
-                        result.systems[i] = Some(
-                            at..origin
-                                .offset(reader.buffer_position())
-                                .ok_or_else(ambiguous)?,
-                        );
+                        let key = if system {
+                            b"lastClr".as_slice()
+                        } else {
+                            b"val"
+                        };
+                        let color = guard::attribute(xml, at, &tag, key)
+                            .and_then(|range| Ok((rgb(&xml[range.clone()])?, range)));
+                        match color {
+                            Ok((value, range)) => {
+                                result.fields.colors[i] = Some(value);
+                                result.spans[i] = range;
+                                if system {
+                                    result.systems[i] = Some(
+                                        at..origin
+                                            .offset(reader.buffer_position())
+                                            .ok_or_else(ambiguous)?,
+                                    );
+                                }
+                            },
+                            Err(_) if i >= SLOTS.len() => slot = None,
+                            Err(err) => return Err(err),
+                        }
                     }
                 } else if name == b"themeElements" {
                     if depth != 1 || !start || uri != namespace || elements {
@@ -181,7 +234,7 @@ fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
                         || !start
                         || !in_scheme
                         || uri != namespace
-                        || result.fields.colors[i].is_some()
+                        || std::mem::replace(&mut seen_slots[i], true)
                     {
                         return Err(ambiguous());
                     }
@@ -222,11 +275,6 @@ fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
                         if result.fields.fonts[i].is_some() {
                             return Err(ambiguous());
                         }
-                        let attr = tag
-                            .try_get_attribute("typeface")
-                            .map_err(|_| ambiguous())?
-                            .ok_or_else(ambiguous)?;
-                        result.fonts[i] = crate::source_attributes::value_span(xml, &attr.value)?;
                         result.fields.fonts[i] =
                             unqualified_attribute_value(&tag, b"typeface", tag.decoder())?;
                     }
@@ -241,7 +289,7 @@ fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
                 match depth {
                     3 if slot
                         .take()
-                        .is_some_and(|i| result.fields.colors[i].is_none()) =>
+                        .is_some_and(|i| i < SLOTS.len() && result.fields.colors[i].is_none()) =>
                     {
                         return Err(ambiguous());
                     },
@@ -342,7 +390,10 @@ impl SourceBackedWorkbook {
         {
             return Ok(Default::default());
         }
-        Ok(palette(part.data()?.as_bytes()).unwrap_or_default().fields)
+        Ok(palette(part.data()?.as_bytes())
+            .unwrap_or_default()
+            .fields
+            .reported())
     }
 }
 
@@ -383,14 +434,15 @@ impl Package {
         }
         Ok(palette(opc.get_part(&name)?.blob())
             .unwrap_or_default()
-            .fields)
+            .fields
+            .reported())
     }
 
     fn theme_owner(&self) -> Result<PackURI> {
         let opc = self.opc();
         let main = guard::owner(opc)?;
         let name = target(main.rels())?.ok_or_else(|| {
-            unsupported("editing theme colours requires an existing workbook theme")
+            unsupported("editing theme properties requires an existing workbook theme")
         })?;
         guard::exclusive(opc, &name, true)?;
         let part = opc.part_metadata(&name).ok_or_else(ambiguous)?;
@@ -430,6 +482,11 @@ impl Package {
         if colors.iter().all(Option::is_none) && fonts.iter().all(Option::is_none) {
             return Ok(Commit::new(staged.commit()?));
         }
+        for (i, value) in fonts.iter().enumerate() {
+            if let Some(value) = value {
+                validate_typeface(i, value)?;
+            }
+        }
         let name = self.theme_owner()?;
         let xml = self.opc().get_part(&name)?.blob();
         let before = palette(xml)?;
@@ -440,7 +497,9 @@ impl Package {
                 && color != expected.colors[i]
             {
                 if expected.colors[i].is_none() {
-                    return Err(ambiguous());
+                    return Err(unsupported(
+                        "the selected theme colour needs direct RGB or an untransformed system colour with stored RGB",
+                    ));
                 }
                 expected.colors[i] = color;
                 let rgb = format!("{r:02X}{g:02X}{b:02X}");
@@ -451,36 +510,48 @@ impl Package {
                 }
             }
         }
-        for (i, font) in fonts.into_iter().enumerate() {
-            if let Some(value) = font
-                && expected.fonts[i].as_ref() != Some(&value)
+        let mut updated = (!edits.is_empty())
+            .then(|| splice(xml, edits))
+            .transpose()?;
+        if fonts
+            .iter()
+            .zip(&expected.fonts)
+            .any(|(new, old)| new.is_some() && new != old)
+        {
+            let input = updated.as_deref().unwrap_or(xml);
+            let limits = codec::Limits::new(LIMIT);
+            let source = codec::read_with_format_scheme(input, limits)?.0.fonts;
+            let mut major = source.major().clone();
+            let mut minor = source.minor().clone();
+            let faces = [
+                &mut major.latin,
+                &mut major.east_asian,
+                &mut minor.latin,
+                &mut minor.east_asian,
+            ];
+            for ((face, requested), expected) in
+                faces.into_iter().zip(fonts).zip(&mut expected.fonts)
             {
-                if expected.fonts[i].is_none() {
-                    return Err(unsupported(
-                        "the theme has no editable typeface in this slot",
-                    ));
+                if let Some(value) = requested {
+                    if expected.is_none() {
+                        return Err(unsupported(
+                            "the requested theme face has no typeface attribute",
+                        ));
+                    }
+                    *face = value.clone();
+                    *expected = Some(value);
                 }
-                if value.chars().count() > 256
-                    || value
-                        .chars()
-                        .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
-                {
-                    return Err(crate::error::invalid(
-                        "expected a theme typeface of at most 256 printable characters",
-                    ));
-                }
-                edits.push((
-                    before.fonts[i].clone(),
-                    quick_xml::escape::escape(&value).into_owned(),
-                ));
-                expected.fonts[i] = Some(value);
             }
+            let fonts = FontSet::new(source.name(), major, minor);
+            updated = Some(codec::replace_typefaces(input, &fonts, limits)?);
         }
-        if !edits.is_empty() {
-            staged.replace_blob(&name, splice(xml, edits)?)?;
+        if let Some(output) = updated {
+            staged.replace_blob(&name, output)?;
         }
         let commit = Commit::new(staged.commit()?);
-        if commit.package().theme_owner()? != name || commit.package().theme_fields()? != expected {
+        if commit.package().theme_owner()? != name
+            || commit.package().theme_fields()? != expected.reported()
+        {
             return Err(ambiguous());
         }
         Ok(commit)
