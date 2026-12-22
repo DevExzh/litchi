@@ -229,7 +229,11 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             None => Props::None,
         },
         Value::Row(row) => Props::Row(Box::new(row.properties()?)),
-        Value::Cell(cell) => Props::Cell(Box::new(cell.properties()?)),
+        Value::Cell(cell) => Props::Cell(Box::new(CellProps {
+            direct: cell.properties()?,
+            source: cell,
+            text: OnceLock::new(),
+        })),
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Props::Sdt(Box::new(SdtProps {
                 kind: control.kind()?,
@@ -309,7 +313,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             .is_some_and(|run| run.invalid_properties().next().is_some()),
         Props::Table(table) => table.props.invalid_properties().next().is_some(),
         Props::Row(props) => props.invalid_properties().next().is_some(),
-        Props::Cell(props) => props.invalid_properties().next().is_some(),
+        Props::Cell(props) => props.direct.invalid_properties().next().is_some(),
         _ => false,
     };
     require_valid(invalid)?;
@@ -413,7 +417,7 @@ pub(crate) enum Props<'a> {
     },
     Table(Box<TableProps>),
     Row(Box<direct::Row>),
-    Cell(Box<direct::Cell>),
+    Cell(Box<CellProps<'a>>),
     Sdt(Box<SdtProps>),
     /// A comment, with the handle its anchor is found through.
     Comment(Box<CommentProps>, &'a super::Docx),
@@ -453,7 +457,13 @@ impl<'a> Props<'a> {
             Self::Hyperlink { link, first } => hyperlink(link, first.as_deref(), index),
             Self::Table(table) => table_value(table, index),
             Self::Row(props) => row(props, index),
-            Self::Cell(props) => cell(props, index),
+            Self::Cell(props) if index >= C_ALIGN => {
+                let values = props
+                    .text
+                    .get_or_init(|| cell_text(props.source).unwrap_or_default());
+                values.get(index - C_ALIGN)?.clone()
+            },
+            Self::Cell(props) => cell(&props.direct, index),
             Self::Sdt(sdt) => sdt_value(sdt, index),
             Self::Comment(comment, docx) => comment_value(docx, comment, index),
             Self::Picture(picture) => picture_value(picture, index),
@@ -1584,6 +1594,59 @@ const C_RIGHT: usize = index_of(CELL_PROPS, "border.right");
 const C_TL2BR: usize = index_of(CELL_PROPS, "border.tl2br");
 const C_TR2BL: usize = index_of(CELL_PROPS, "border.tr2bl");
 const C_ALL: usize = index_of(CELL_PROPS, "border.all");
+const C_ALIGN: usize = index_of(CELL_PROPS, "align");
+type CellText = [Option<NodeValue<'static>>; 10];
+pub(crate) struct CellProps<'a> {
+    direct: direct::Cell,
+    source: &'a litchi_docx::Cell,
+    text: OnceLock<CellText>,
+}
+
+// A missing direct value counts as a difference too. Never use a nested
+// table's runs as the outer cell's formatting.
+fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
+    let mut values = CellText::default();
+    let mut first_run = true;
+    for (i, p) in cell
+        .blocks()?
+        .iter()
+        .filter_map(|block| block.paragraph())
+        .enumerate()
+    {
+        let direct = p.direct_properties()?;
+        for (slot, index) in values[..2].iter_mut().zip([P_ALIGN, P_DIRECTION]) {
+            let next = paragraph_value(&direct, None, index);
+            if i == 0 {
+                *slot = next;
+            } else if *slot != next {
+                *slot = None;
+            }
+        }
+        for r in p.addressable_runs()? {
+            let direct = r.direct_properties()?;
+            for (slot, index) in values[2..].iter_mut().zip([
+                R_FONT_LATIN,
+                R_SIZE,
+                R_BOLD,
+                R_ITALIC,
+                R_UNDERLINE,
+                R_STRIKE,
+                R_COLOR,
+                R_HIGHLIGHT,
+            ]) {
+                let next = run(&direct, index);
+                if first_run {
+                    *slot = next;
+                } else if *slot != next {
+                    *slot = None;
+                }
+            }
+            first_run = false;
+        }
+    }
+    Ok(values)
+}
+
 const C_WIDTH: usize = index_of(CELL_PROPS, "width");
 const C_VALIGN: usize = index_of(CELL_PROPS, "valign");
 const C_VMERGE: usize = index_of(CELL_PROPS, "vmerge");

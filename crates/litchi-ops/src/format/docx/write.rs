@@ -945,38 +945,92 @@ impl WorkEdit {
         path: &litchi_docx::document::ElementPath,
         assignments: &[Assignment<'_>],
     ) -> Result<()> {
-        let mut count = 0;
-        for assignment in assignments {
-            if assignment.setter() == Setter::CellText {
-                self.apply_element(path, TargetKind::Cell, assignment)
-                    .map_err(|error| property_error(error, &assignment.key))?;
-                count += 1;
+        use litchi_docx::properties::{Cell, Paragraph, Run};
+        let mut direct = false;
+        let mut text = false;
+        let mut fit = None;
+        for a in assignments {
+            match a.setter() {
+                Setter::CellText => self
+                    .apply_element(path, TargetKind::Cell, a)
+                    .map_err(|error| property_error(error, &a.key))?,
+                Setter::CellFitRuns => {
+                    fit = Some(a.entry.prepare(Operation::Set, &a.value, |_, value| {
+                        Ok(super::setters::bool_value(value)?.unwrap_or(false))
+                    })?)
+                },
+                s if s.cell_text() => text = true,
+                _ => direct = true,
             }
         }
-        if count == assignments.len() {
-            return Ok(());
+        if direct {
+            let mut result = Ok(());
+            let apply = |cell: &mut Cell| {
+                for a in assignments {
+                    let s = a.setter();
+                    if !s.cell_text() && !matches!(s, Setter::CellText | Setter::CellFitRuns) {
+                        result = a
+                            .entry
+                            .prepare(Operation::Set, &a.value, |s, v| s.apply_cell(cell, v))
+                            .map_err(|error| property_error(error, &a.key));
+                        if result.is_err() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let staged = both!(self, |edit| edit
+                .format_cell_at(path, apply)
+                .map(|_| ())
+                .map_err(Error::from));
+            result.and(staged)?;
         }
-        let mut result = Ok(());
-        let apply = |cell: &mut litchi_docx::properties::Cell| {
-            for a in assignments {
-                if a.setter() != Setter::CellText {
-                    result = a
-                        .entry
-                        .prepare(Operation::Set, &a.value, |setter, value| {
-                            setter.apply_cell(cell, value)
-                        })
-                        .map_err(|error| property_error(error, &a.key));
-                    if result.is_err() {
+        if text || fit.is_some() {
+            let mut paragraph_error = None;
+            let mut run_error = None;
+            let mut paragraph = |p: &mut Paragraph| {
+                for a in assignments {
+                    if matches!(
+                        a.setter(),
+                        Setter::ParagraphAlign | Setter::ParagraphDirection
+                    ) && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
+                        s.apply_paragraph(p, v)?;
+                        if s == Setter::ParagraphDirection && (v.is_some() || p.mark.is_some()) {
+                            Setter::RunDirection.apply_run(p.mark.get_or_insert_default(), v)?;
+                        }
+                        Ok(())
+                    }) {
+                        paragraph_error = Some(error);
                         break;
                     }
                 }
-            }
-        };
-        let staged = both!(self, |edit| edit
-            .format_cell_at(path, apply)
-            .map(|_| ())
-            .map_err(Error::from));
-        result.and(staged)
+            };
+            let mut run = |r: &mut Run| {
+                for a in assignments {
+                    let s = a.setter();
+                    if s.cell_text()
+                        && s != Setter::ParagraphAlign
+                        && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
+                            let s = if s == Setter::ParagraphDirection {
+                                Setter::RunDirection
+                            } else {
+                                s
+                            };
+                            s.apply_run(r, v)
+                        })
+                    {
+                        run_error = Some(error);
+                        break;
+                    }
+                }
+            };
+            let staged = both!(self, |edit| edit
+                .format_cell_text_at(path, &mut paragraph, &mut run, fit)
+                .map(|_| ())
+                .map_err(Error::from));
+            paragraph_error.or(run_error).map_or(staged, Err)?;
+        }
+        Ok(())
     }
 
     /// Apply every admitted assignment of a table or row target in one

@@ -3856,3 +3856,68 @@ fn cell_span_changes_only_in_free_trailing_grid_columns() {
         .unwrap();
     assert!(layout_value(&cleared, CELL_PATH, "colspan").is_none());
 }
+
+#[test]
+fn cell_shortcuts_respect_paragraph_and_run_boundaries() {
+    use litchi_ops::{Key, PropValue};
+    let nested = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let body = format!(
+        r#"<w:tcPr><w:tcW w:w="2040" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:hyperlink w:anchor="a"><w:r><w:t>B</w:t></w:r></w:hyperlink></w:p>{nested}"#
+    );
+    let original = layout_file(SourceMode::Auto, &body);
+    assert_eq!(layout_value(&original, CELL_PATH, "bold"), None);
+    let file=original.set(CELL_PATH,props!{
+        Key::wire("align")=>"center", Key::wire("direction")=>"rtl", Key::wire("fitText")=>true,
+        Key::wire("font")=>"A & B", Key::wire("size")=>"10.5pt", Key::wire("bold")=>true,
+        Key::wire("italic")=>true, Key::wire("underline")=>"double", Key::wire("strike")=>true,
+        Key::wire("color")=>"#AABBCC", Key::wire("highlight")=>"yellow",Key::wire("fill")=>"#113355"
+    }).unwrap();
+    let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let xml = main_document_xml(&file);
+    assert!(xml.contains(nested));
+    assert_eq!(xml.matches("<w:rtl").count(), 6);
+    assert_eq!(xml.matches(r#"<w:fitText w:val="2040"/>"#).count(), 4);
+    for (key, expected) in [
+        ("align", "center"),
+        ("direction", "rtl"),
+        ("size", "10.5pt"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("font", "A & B"),
+        ("underline", "double"),
+        ("color", "#AABBCC"),
+        ("strike", "true"),
+        ("highlight", "yellow"),
+    ] {
+        assert_eq!(
+            layout_value(&file, CELL_PATH, key).as_deref(),
+            Some(expected),
+            "{key} {xml}"
+        );
+    }
+    let cleared=file.set(CELL_PATH,props!{Key::wire("bold")=>PropValue::Null,Key::wire("direction")=>PropValue::Null,Key::wire("fitText")=>PropValue::Null}).unwrap();
+    let xml = main_document_xml(&cleared);
+    assert!(!xml.contains("<w:rtl") && !xml.contains("<w:b/>") && !xml.contains("<w:fitText"));
+    assert_eq!(layout_value(&cleared, CELL_PATH, "italic").unwrap(), "true");
+}
+
+#[test]
+fn cell_add_then_text_and_formatting_use_the_new_run() {
+    let file = layout_file(SourceMode::Auto, "");
+    let commands = items(
+        r##"[
+    {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","props":{"text":"added","nowrap":true,"hideMark":true,"tcFitText":true,"border.all":"single;4;333333","border.tl2br":"double;4;555555","direction":"rtl"}},
+    {"command":"set","path":"/body/tbl[1]/tr[1]/tc[3]","props":{"bold":true,"text":"replaced","fill":"#224466"}}
+    ]"##,
+    );
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    let path = "/body/tbl[1]/tr[1]/tc[3]";
+    for key in ["nowrap", "hideMark", "tcFitText", "bold"] {
+        assert_eq!(layout_value(commit.file(), path, key).unwrap(), "true");
+    }
+    assert!(main_document_xml(commit.file()).contains("replaced"));
+    assert_eq!(
+        layout_value(commit.file(), path, "border.tl2br").unwrap(),
+        "double;4;555555;0"
+    );
+}

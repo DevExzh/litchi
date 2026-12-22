@@ -1261,6 +1261,29 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
+    pub(crate) fn format_cell_text_at(
+        &mut self,
+        path: &ElementPath,
+        paragraph: &mut dyn FnMut(&mut properties::Paragraph),
+        run: &mut dyn FnMut(&mut properties::Run),
+        fit: Option<bool>,
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("format_cell_text")?;
+        let scope = properties::cell_scope(&self.projected, path)?;
+        let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
+        let strict = matches!(self.projected.conformance, Conformance::Strict);
+        let Some(after) =
+            properties::splice_cell_text(&before, &scope, strict, paragraph, run, fit)
+                .map_err(spliced(Position::new(0)))?
+        else {
+            return Ok(self);
+        };
+        if *before == after {
+            return Ok(self);
+        }
+        self.replace_element(path, &before, &Arc::new(after))
+    }
+
     // Only the last cell can change span without shifting another cell.
     // Count skipped columns as well as those already occupied by cells.
     fn check_cell_span(&self, path: &ElementPath, span: u32) -> Result<()> {

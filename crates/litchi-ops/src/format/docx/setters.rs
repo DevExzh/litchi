@@ -246,6 +246,7 @@ pub(crate) enum Setter {
     CellNoWrap,
     CellHideMark,
     CellFit,
+    CellFitRuns,
     CellSpan,
     CellTlBr,
     CellTrBl,
@@ -826,6 +827,22 @@ impl Setter {
                 "the setter does not target paragraph properties",
             )),
         }
+    }
+
+    pub(super) fn cell_text(self) -> bool {
+        matches!(
+            self,
+            Self::RunSize
+                | Self::RunBold
+                | Self::RunItalic
+                | Self::RunUnderline
+                | Self::RunStrike
+                | Self::RunHighlight
+                | Self::RunColor
+                | Self::RunFontLatin
+                | Self::ParagraphDirection
+                | Self::ParagraphAlign
+        )
     }
 
     pub(super) fn apply_cell(

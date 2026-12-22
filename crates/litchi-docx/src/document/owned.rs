@@ -576,6 +576,25 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Format a cell's direct paragraphs and their runs, including hyperlink
+    /// runs. Set `fit` to squeeze each run to the preferred width, clear it
+    /// with `Some(false)`, or keep run fitting unchanged with `None`.
+    ///
+    /// # Errors
+    /// Refuses ambiguous cells or unsupported formatting. Enabling run fitting
+    /// requires a positive preferred width in twips.
+    pub fn format_cell_text_at(
+        &mut self,
+        path: &super::ElementPath,
+        paragraph: &mut dyn FnMut(&mut crate::properties::Paragraph),
+        run: &mut dyn FnMut(&mut crate::properties::Run),
+        fit: Option<bool>,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?
+            .format_cell_text_at(path, paragraph, run, fit)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].

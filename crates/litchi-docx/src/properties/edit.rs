@@ -34,7 +34,7 @@
 mod cell;
 mod layout;
 
-pub(crate) use cell::splice_cell;
+pub(crate) use cell::{splice_cell, splice_cell_text};
 pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};

@@ -1057,7 +1057,7 @@ const fn cell_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 22, 0> = crate::registry::Table::new([
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 33, 0> = crate::registry::Table::new([
     read_add("width", ValueType::Text, Setter::CellWidth, Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("vmerge", ValueType::Token(&MERGE))),
@@ -1079,6 +1079,17 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 22, 0> = crate::
     cell_set("border.right", ValueType::Text, Setter::TableBorderRight, Constraint::NotEmpty),
     writable("border.tl2br", ValueType::Text, Setter::CellTlBr, Constraint::NotEmpty, true),
     writable("border.tr2bl", ValueType::Text, Setter::CellTrBl, Constraint::NotEmpty, true),
+    write_set("fitText", ValueType::Bool, Setter::CellFitRuns, Constraint::None),
+    cell_set("align", ValueType::Token(&ALIGN), Setter::ParagraphAlign, Constraint::None),
+    writable("direction", ValueType::Token(&DIRECTION), Setter::ParagraphDirection, Constraint::None, true),
+    cell_set("font", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty),
+    cell_set("size", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSize, Constraint::None),
+    cell_set("bold", ValueType::Bool, Setter::RunBold, Constraint::None),
+    cell_set("italic", ValueType::Bool, Setter::RunItalic, Constraint::None),
+    cell_set("underline", ValueType::Token(&UNDERLINE), Setter::RunUnderline, Constraint::None),
+    cell_set("strike", ValueType::Bool, Setter::RunStrike, Constraint::None),
+    cell_set("color", ValueType::Color(ColorContext::Word), Setter::RunColor, Constraint::None),
+    cell_set("highlight", ValueType::Token(&HIGHLIGHT), Setter::RunHighlight, Constraint::None),
     write_only("text", ValueType::Text, Setter::CellText),
 ], []);
 
