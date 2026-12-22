@@ -192,11 +192,26 @@ pub(super) fn set(
     let Data::Chart(chart, parent) = &f.data else {
         return Err(inline());
     };
-    let xml = chart
-        .model
-        .edit(&chart.xml, parent.map(|_| f.index as usize), props)?;
+    let xml = chart.model.edit(
+        &chart.xml,
+        parent.map(|_| f.index as usize),
+        props,
+        &chart.values,
+    )?;
     let mut edit = file.leaf_edit()?;
+    let Some(xml) = xml else {
+        return write::finish(file, edit, 0, limits);
+    };
     edit.replace_chart_content(&chart.path, &xml)
-        .map_err(odf_error)?;
+        .map_err(|e| match e {
+            litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(reason)) => {
+                let mut error = Error::new(Code::UnsupportedCapability, reason);
+                if let Some((key, _)) = props.iter().next() {
+                    error = error.with_property_wire(key.as_str().to_owned());
+                }
+                error
+            },
+            other => odf_error(other),
+        })?;
     write::finish(file, edit, 1, limits)
 }

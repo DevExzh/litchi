@@ -443,6 +443,22 @@ impl<'x> Document<'x> {
     }
 
     #[cfg(feature = "ods")]
+    pub(crate) fn shared_style(&self, attr: &str, name: &str, mut targets: usize) -> bool {
+        for index in 0..self.elements.len() {
+            if self.attribute(index, "style:parent-style-name").as_deref() == Some(name) {
+                return true;
+            }
+            if self.attribute(index, attr).as_deref() == Some(name) {
+                if targets == 0 {
+                    return true;
+                }
+                targets -= 1;
+            }
+        }
+        false
+    }
+
+    #[cfg(feature = "ods")]
     pub(crate) fn canonical_prefixes(&self, bindings: &[(&str, &str)]) -> bool {
         self.elements.iter().enumerate().all(|(i, e)| {
             e.declarations.iter().all(|(prefix, uri)| {

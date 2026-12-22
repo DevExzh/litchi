@@ -82,11 +82,8 @@ static LEGENDS: [(&str, &str); 6] = [
     ("topRight", "top-end"),
 ];
 
-fn unsupported() -> Error {
-    Error::new(
-        Code::UnsupportedCapability,
-        "this chart or value cannot be represented by the ODF chart editor",
-    )
+fn unsupported(reason: &'static str) -> Error {
+    Error::new(Code::UnsupportedCapability, reason)
 }
 
 fn invalid() -> Error {
@@ -144,7 +141,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
             {
                 v
             },
-            _ => return Err(unsupported()),
+            _ => return Err(unsupported("ODF chart text requires an opaque RGB color")),
         },
         Legend => LEGENDS[match lower().as_str() {
             "false" | "none" | "hidden" | "hide" | "off" => 0,
@@ -168,7 +165,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
             "true" | "yes" | "log" => "true",
             _ => match t.parse::<f64>() {
                 Ok(10.) => "true",
-                Ok(2.0..=1000.0) => return Err(unsupported()),
+                Ok(2.0..=1000.0) => return Err(unsupported("ODF logarithmic axes use base 10")),
                 _ => return Err(invalid()),
             },
         }
@@ -176,7 +173,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
         Grid | MinorGrid => match lower().as_str() {
             "true" | "show" => "true",
             "false" | "hide" | "none" => "false",
-            _ => return Err(unsupported()),
+            _ => return Err(unsupported("use true or false for ODF gridlines")),
         }
         .into(),
         Min | Max | Visible => v,
@@ -292,7 +289,10 @@ impl Model {
             Log if flag(k) => Value::number(10.)?,
             Log | Legend => return None,
             Visible => Value::Bool(!matches!(attr(k).as_deref(), Some("false" | "0"))),
-            Bold => Value::Bool(attr(k)? == "bold"),
+            Bold => Value::Bool(matches!(
+                attr(k).as_deref(),
+                Some("bold" | "700" | "800" | "900")
+            )),
             Font => attr(k)?.trim_matches('\'').to_string().into(),
             Size => Value::Length(Length::parse(&attr(k)?).ok()?),
             Color => {
@@ -307,13 +307,35 @@ impl Model {
     }
 }
 
-fn style(doc: &Document<'_>, el: &Element) -> Option<usize> {
-    let name = el.attribute(Some(ns::CHARTNS), "style-name")?;
+fn span(title: &Element) -> Option<&Element> {
+    let paragraph = title.children().first()?;
+    let run = paragraph.children().first()?;
+    (run.namespace_uri() == Some(ns::TEXTNS) && run.local_name() == "span").then_some(run)
+}
+
+fn style_ref(el: &Element) -> Option<&str> {
+    let namespace = if el.namespace_uri() == Some(ns::TEXTNS) {
+        ns::TEXTNS
+    } else {
+        ns::CHARTNS
+    };
+    el.attribute(Some(namespace), "style-name")
+}
+
+fn style(doc: &Document<'_>, el: &Element) -> Option<(usize, usize)> {
+    let name = style_ref(el)?;
+    let family = if el.namespace_uri() == Some(ns::TEXTNS) {
+        "text"
+    } else {
+        "chart"
+    };
     let auto = doc.children(0, "office:automatic-styles").next()?;
-    doc.children(auto, "style:style").find(|&id| {
-        doc.attribute(id, "style:name").as_deref() == Some(name)
-            && doc.attribute(id, "style:family").as_deref() == Some("chart")
-    })
+    doc.children(auto, "style:style")
+        .enumerate()
+        .find(|&(_, id)| {
+            doc.attribute(id, "style:name").as_deref() == Some(name)
+                && doc.attribute(id, "style:family").as_deref() == Some(family)
+        })
 }
 
 fn group(key: Key) -> &'static str {
@@ -325,15 +347,37 @@ fn group(key: Key) -> &'static str {
 }
 
 fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
-    let props = doc.children(style(doc, el)?, group(key)).next()?;
-    doc.attribute(props, key.attribute())
+    let read = |owner| {
+        let props = doc.children(style(doc, owner)?.1, group(key)).next()?;
+        doc.attribute(props, key.attribute()).or_else(|| {
+            if key == Font {
+                doc.attribute(props, "style:font-name")
+            } else {
+                None
+            }
+        })
+    };
+    span(el).and_then(read).or_else(|| read(el))
 }
 
 fn change(xml: &mut Vec<u8>, path: &str, action: Action, fragment: &str) -> Result<()> {
+    change_count(xml, path, action, fragment, 1)
+}
+
+fn change_count(
+    xml: &mut Vec<u8>,
+    path: &str,
+    action: Action,
+    fragment: &str,
+    expected: usize,
+) -> Result<()> {
     let (updated, count) = xpath::edit(xml, path, action, Some(fragment))?;
-    if count != 1 || updated.len() > litchi_odf_common::package::edit::MAX_CONTENT_REPLACEMENT_BYTES
+    if count != expected
+        || updated.len() > litchi_odf_common::package::edit::MAX_CONTENT_REPLACEMENT_BYTES
     {
-        return Err(unsupported());
+        return Err(unsupported(
+            "unexpected chart element count or XML size limit exceeded",
+        ));
     }
     *xml = updated;
     Ok(())
@@ -358,7 +402,9 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
         if v == "top-end"
             && elem.is_some_and(|e| e.attribute(Some(ns::CHARTNS), "legend-align").is_some())
         {
-            return Err(unsupported());
+            return Err(unsupported(
+                "topRight conflicts with the existing legend alignment",
+            ));
         }
         change(
             xml,
@@ -384,12 +430,18 @@ fn set_title(
         return Ok(());
     }
     if existing.is_some_and(|e| e.attribute(Some(ns::TABLENS), "cell-range").is_some()) {
-        return Err(unsupported());
+        return Err(unsupported("this title is linked to a cell range"));
     }
     // CDATA keeps whitespace between escaped characters through the
     // fragment splicer's indentation removal.
     let text = text.replace("]]>", "]]]]><![CDATA[>");
-    let p = format!("<text:p><![CDATA[{text}]]></text:p>");
+    let text = format!("<![CDATA[{text}]]>");
+    let p = if let Some(style) = existing.and_then(span).and_then(style_ref) {
+        let style = quick_xml::escape::escape(style);
+        format!(r#"<text:p><text:span text:style-name="{style}">{text}</text:span></text:p>"#)
+    } else {
+        format!("<text:p>{text}</text:p>")
+    };
     match existing {
         None => change(
             xml,
@@ -398,60 +450,85 @@ fn set_title(
             &format!("<chart:title>{p}</chart:title>"),
         ),
         Some(t) if t.children().is_empty() => change(xml, &path, Action::Append, &p),
-        Some(_) => change(xml, &format!("{path}/text:p"), Action::Replace, &p),
+        Some(t) if t.children().len() == 1 => {
+            change(xml, &format!("{path}/text:p"), Action::Replace, &p)
+        },
+        Some(_) => Err(unsupported("a chart title must have a single paragraph")),
     }
 }
 
-// Clone the complete automatic style once per edited element. Producer
-// attributes, data styles and other property groups travel with the copy.
-fn derive(xml: &mut Vec<u8>, owner: &str, source: Option<&Element>, key: Key) -> Result<String> {
+// Prefer the current style's ordinal. Producer names are data, never XPath.
+fn writable_style(
+    xml: &mut Vec<u8>,
+    owner: &str,
+    source: Option<&Element>,
+    key: Key,
+    targets: usize,
+) -> Result<String> {
     let doc = Document::parse(xml)?;
     let auto = doc.children(0, "office:automatic-styles").next();
     let old = source.and_then(|e| style(&doc, e));
-    if old.is_none()
-        && source.is_some_and(|e| e.attribute(Some(ns::CHARTNS), "style-name").is_some())
-    {
-        return Err(unsupported());
-    }
-    let has_group = old.is_some_and(|i| doc.children(i, group(key)).next().is_some());
-    let copy = if let Some(i) = old {
-        std::str::from_utf8(doc.fragment(i))
-            .map_err(|_| unsupported())?
-            .to_owned()
+    let name = source.and_then(style_ref);
+    let attr = if source.is_some_and(|e| e.namespace_uri() == Some(ns::TEXTNS)) {
+        "text:style-name"
     } else {
-        r#"<style:style style:family="chart"/>"#.to_owned()
+        "chart:style-name"
     };
-    if copy.contains("xml:id") {
-        return Err(unsupported());
-    }
-    let mut number = xml.len();
-    let name = loop {
-        let name = format!("lc{number}");
-        if !auto.is_some_and(|a| {
-            doc.children(a, "style:style")
-                .any(|i| doc.attribute(i, "style:name").as_deref() == Some(&name))
-        }) {
-            break name;
+    let has_group = old.is_some_and(|(_, i)| doc.children(i, group(key)).next().is_some());
+    let ordinal = if let (Some((pos, _)), Some(n)) = (old, name)
+        && !doc.shared_style(attr, n, targets)
+    {
+        pos + 1
+    } else {
+        let copy = match old {
+            Some((_, i)) => std::str::from_utf8(doc.fragment(i))
+                .map_err(|_| invalid())?
+                .to_owned(),
+            None if name.is_some() => {
+                return Err(unsupported("the referenced automatic style is missing"));
+            },
+            None => r#"<style:style style:family="chart"/>"#.to_owned(),
+        };
+        if copy.contains("xml:id") {
+            return Err(unsupported("cannot copy an XML ID from a shared style"));
         }
-        number += 1;
-    };
-    if auto.is_none() {
+        let ordinal = auto.map_or(1, |a| doc.children(a, "style:style").count() + 1);
+        let mut number = ordinal;
+        let name = loop {
+            let name = format!("lc{number}");
+            if !auto.is_some_and(|a| {
+                doc.children(a, "style:style")
+                    .any(|i| doc.attribute(i, "style:name").as_deref() == Some(&name))
+            }) {
+                break name;
+            }
+            number += 1;
+        };
+        if auto.is_none() {
+            change(
+                xml,
+                "/office:document-content/office:body",
+                Action::InsertBefore,
+                "<office:automatic-styles/>",
+            )?;
+        }
+        change(xml, STYLES, Action::Append, &copy)?;
         change(
             xml,
-            "/office:document-content/office:body",
-            Action::InsertBefore,
-            "<office:automatic-styles/>",
+            &format!("{STYLES}/style:style[last()]"),
+            Action::SetAttr,
+            &format!("style:name={name}"),
         )?;
-    }
-    change(xml, STYLES, Action::Append, &copy)?;
-    let path = format!("{STYLES}/style:style[last()]");
-    change(xml, &path, Action::SetAttr, &format!("style:name={name}"))?;
-    change(
-        xml,
-        owner,
-        Action::SetAttr,
-        &format!("chart:style-name={name}"),
-    )?;
+        change_count(
+            xml,
+            owner,
+            Action::SetAttr,
+            &format!("{attr}={name}"),
+            targets,
+        )?;
+        ordinal
+    };
+    let path = format!("{STYLES}/style:style[{ordinal}]");
     if !has_group {
         let position = if group(key) == "style:chart-properties" {
             Action::Prepend
@@ -460,13 +537,60 @@ fn derive(xml: &mut Vec<u8>, owner: &str, source: Option<&Element>, key: Key) ->
         };
         change(xml, &path, position, &format!("<{}/>", group(key)))?;
     }
-    Ok(format!(
-        "{STYLES}/style:style[@style:name='{name}']/{}",
-        group(key)
-    ))
+    Ok(format!("{path}/{}", group(key)))
 }
 
-fn admit(axis: Option<usize>, props: &Props<'_>) -> Result<Vec<Option<String>>> {
+// A text span overrides its chart title. Runs using one text style can
+// be retargeted together. Replacing the text collapses runs to the first.
+fn writable_title_style(
+    xml: &mut Vec<u8>,
+    title: Option<&Element>,
+    replacement: Option<&str>,
+    key: Key,
+) -> Result<String> {
+    if replacement.map_or(title.is_none(), str::is_empty) {
+        return Err(unsupported("set a chart title before formatting it"));
+    }
+    let mut owner = format!("{ROOT}/chart:title");
+    if let Some(t) = title {
+        if t.children().len() > 1 {
+            return Err(unsupported("a chart title must have a single paragraph"));
+        }
+        if let Some(p) = t.children().first() {
+            let first = span(t);
+            let name = first.and_then(style_ref);
+            let count = if replacement.is_some() {
+                1
+            } else {
+                p.children().len()
+            };
+            if replacement.is_none()
+                && p.children().iter().any(|e| {
+                    e.local_name() != "span"
+                        || e.namespace_uri() != Some(ns::TEXTNS)
+                        || style_ref(e) != name
+                        || !p.text().is_empty()
+                        || !e.children().is_empty()
+                })
+            {
+                return Err(unsupported(
+                    "replace the title text before formatting runs with different styles",
+                ));
+            }
+            if name.is_some() {
+                owner.push_str("/text:p/text:span");
+                return writable_style(xml, &owner, first, key, count);
+            }
+        }
+    }
+    writable_style(xml, &owner, title, key, 1)
+}
+
+fn admit(
+    axis: Option<usize>,
+    props: &Props<'_>,
+    values: &[Option<Value<'_>>],
+) -> Result<Vec<Option<String>>> {
     let (table, fields) = keys(axis);
     let mut changes = vec![None; table.len()];
     for (name, value) in props.iter() {
@@ -501,6 +625,84 @@ fn admit(axis: Option<usize>, props: &Props<'_>) -> Result<Vec<Option<String>>> 
             );
         }
     }
+    // Compare the whole request against the immutable read projection.
+    // Duplicate detection has already run, including for aliases.
+    for (i, slot) in changes.iter_mut().enumerate() {
+        if let (Some(next), Some(old)) = (slot.as_ref(), values[i].as_ref())
+            && encode(fields[i], Some(old.as_scalar())).as_ref().ok() == Some(next)
+        {
+            *slot = None;
+        }
+    }
+    let index = |key| {
+        fields
+            .iter()
+            .position(|&k| k == key)
+            .expect("both tables include axis scale properties")
+    };
+    let number = |i: usize| {
+        changes[i]
+            .as_ref()
+            .and_then(|v| v.parse::<f64>().ok())
+            .or_else(|| match &values[i] {
+                Some(Value::Number(n)) => Some(*n),
+                _ => None,
+            })
+    };
+    let min = index(Min);
+    let max = index(Max);
+    let log = index(Log);
+    if [min, max, log].iter().any(|&i| changes[i].is_some()) {
+        let logarithmic = changes[log]
+            .as_deref()
+            .map_or(values[log].is_some(), |v| v == "true");
+        let field = if changes[min].is_some() {
+            min
+        } else if changes[max].is_some() {
+            max
+        } else {
+            log
+        };
+        if number(min).zip(number(max)).is_some_and(|(a, b)| a >= b) {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "the axis minimum must be below its maximum",
+            )
+            .with_property_wire(table[field].name));
+        }
+        if logarithmic && number(min).or(number(max)).is_some_and(|n| n <= 0.) {
+            return Err(
+                Error::new(Code::InvalidValue, "logarithmic bounds must be positive")
+                    .with_property_wire(table[field].name),
+            );
+        }
+    }
+    // ODF stores a count of subdivisions. Preserve the reported interval
+    // when just the major step changes, even if minorUnit was supplied too.
+    let major = index(Major);
+    let minor = index(Minor);
+    if (changes[major].is_some() || changes[minor].is_some())
+        && let Some(step) = number(minor)
+    {
+        let unit = number(major).ok_or_else(|| {
+            unsupported("minorUnit needs an explicit majorUnit").with_property_wire("minorUnit")
+        })?;
+        let n = unit / step;
+        if !(1.0..=f64::from(i32::MAX)).contains(&n)
+            || (n.round() - n).abs() > f64::EPSILON * n * 2.0
+        {
+            let property = if changes[minor].is_some() {
+                "minorUnit"
+            } else {
+                "majorUnit"
+            };
+            return Err(unsupported(
+                "minorUnit must divide majorUnit into a whole number of intervals",
+            )
+            .with_property_wire(property));
+        }
+        changes[minor] = Some(n.round().to_string());
+    }
     Ok(changes)
 }
 
@@ -510,142 +712,149 @@ impl Model {
         source: &str,
         axis: Option<usize>,
         props: &Props<'_>,
-    ) -> Result<String> {
-        let doc = Document::parse(source.as_bytes())?;
-        if !doc.canonical_prefixes(&[
+        values: &[Option<Value<'_>>],
+    ) -> Result<Option<String>> {
+        let (table, fields) = keys(axis);
+        let changes = admit(axis, props, values)?;
+        let Some(first) = changes.iter().position(Option::is_some) else {
+            return Ok(None);
+        };
+        if !Document::parse(source.as_bytes())?.canonical_prefixes(&[
             ("chart", ns::CHARTNS),
             ("office", ns::OFFICENS),
             ("style", ns::STYLENS),
             ("text", ns::TEXTNS),
             ("fo", ns::FONS),
         ]) {
-            return Err(unsupported());
+            return Err(
+                unsupported("the chart rebinds a required ODF namespace prefix")
+                    .with_property_wire(table[first].name),
+            );
         }
-        let (_, fields) = keys(axis);
-        let changes = admit(axis, props)?;
-        let get = |key| {
-            fields
-                .iter()
-                .position(|k| *k == key)
-                .and_then(|i| changes[i].as_deref())
+        let new_title = fields
+            .iter()
+            .position(|k| *k == Title)
+            .and_then(|i| changes[i].as_deref());
+        let mut draft = Draft {
+            xml: source.as_bytes().to_vec(),
+            title: new_title,
+            title_style: None,
+            value_style: None,
         };
-        let current = |k| self.element(axis, k).and_then(|e| style_value(&doc, e, k));
-        let number = |k| {
-            get(k)
-                .map(str::to_owned)
-                .or_else(|| current(k))
-                .and_then(|n| n.parse::<f64>().ok())
-        };
-        if get(Min).is_some() || get(Max).is_some() || get(Log).is_some() {
-            let log = get(Log)
-                .map(str::to_owned)
-                .or_else(|| current(Log))
-                .as_deref()
-                == Some("true");
-            if number(Min).zip(number(Max)).is_some_and(|(a, b)| a >= b)
-                || log && number(Min).or(number(Max)).is_some_and(|n| n <= 0.)
-            {
-                return Err(invalid());
+        for (i, (&k, v)) in fields.iter().zip(&changes).enumerate() {
+            if let Some(value) = v {
+                self.apply(&mut draft, axis, k, value)
+                    .map_err(|error| error.with_property_wire(table[i].name))?;
             }
         }
-        let mut xml = source.as_bytes().to_vec();
-        let mut title_style = None;
-        let mut value_style = None;
-        for (&k, v) in fields.iter().zip(&changes) {
-            let Some(v) = v else { continue };
-            let elem = self.element(axis, k);
-            let title = matches!(k, Font | Size | Bold | Color);
-            let target = self.target(axis, k);
-            let axis_path = |i: usize| format!("{ROOT}/chart:plot-area/chart:axis[{}]", i + 1);
-            let path = || target.map(axis_path).ok_or_else(unsupported);
-            match k {
-                Title => set_title(&mut xml, ROOT, elem, v)?,
-                CatTitle | AxisTitle => set_title(
-                    &mut xml,
-                    &path()?,
-                    elem.and_then(|e| e.children_of_kind(Kind::Title).next()),
-                    v,
-                )?,
-                Legend => set_legend(&mut xml, elem, v)?,
-                Grid | MinorGrid => {
-                    let class = if k == Grid { "major" } else { "minor" };
-                    let grids = elem.ok_or_else(unsupported)?;
-                    let index = grids.children_of_kind(Kind::Grid).position(|g| {
-                        g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == class
-                    });
-                    match (index, v.as_str()) {
-                        (Some(i), "false") => {
-                            // Removing the major grid may have moved the minor grid.
-                            let selector = if k == MinorGrid {
-                                "@chart:class='minor'".to_owned()
-                            } else {
-                                (i + 1).to_string()
-                            };
-                            change(
-                                &mut xml,
-                                &format!("{}/chart:grid[{selector}]", path()?),
-                                Action::Remove,
-                                "",
-                            )?;
-                        },
-                        (None, "true") => change(
-                            &mut xml,
-                            &path()?,
-                            Action::Append,
-                            &format!(r#"<chart:grid chart:class="{class}"/>"#),
-                        )?,
-                        _ => {},
-                    }
-                },
-                _ => {
-                    let (slot, owner) = if title {
-                        if get(Title).map_or(elem.is_none(), str::is_empty) {
-                            return Err(unsupported());
-                        }
-                        (&mut title_style, format!("{ROOT}/chart:title"))
-                    } else {
-                        if matches!(k, Gap | Overlap)
-                            && self.root.attribute(Some(ns::CHARTNS), "class") != Some("chart:bar")
-                        {
-                            return Err(unsupported());
-                        }
-                        if !matches!(k, Visible | Orientation)
-                            && self.axes.get(target.ok_or_else(unsupported)?) == Some(&"category")
-                        {
-                            return Err(unsupported());
-                        }
-                        (&mut value_style, path()?)
-                    };
-                    let data = if k == Minor {
-                        let n = number(Major).ok_or_else(unsupported)?
-                            / number(Minor).ok_or_else(invalid)?;
-                        if !(1.0..=f64::from(i32::MAX)).contains(&n) || (n.round() - n).abs() > 1e-9
-                        {
-                            return Err(unsupported());
-                        }
-                        n.round().to_string()
-                    } else {
-                        v.clone()
-                    };
-                    let assignment = format!("{}={data}", k.attribute());
-                    if slot.is_none() {
-                        *slot = Some(derive(&mut xml, &owner, elem, k)?);
-                    }
-                    change(
-                        &mut xml,
-                        slot.as_deref().ok_or_else(unsupported)?,
-                        Action::SetAttr,
-                        &assignment,
-                    )?;
-                    if k == Visible && axis.is_none() {
-                        let i = self.target(None, CatTitle).ok_or_else(unsupported)?;
-                        let other =
-                            derive(&mut xml, &axis_path(i), self.element(None, CatTitle), k)?;
-                        change(&mut xml, &other, Action::SetAttr, &assignment)?;
-                    }
-                },
-            }
-        }
-        String::from_utf8(xml).map_err(|_| unsupported())
+        String::from_utf8(draft.xml)
+            .map(Some)
+            .map_err(|_| invalid())
     }
+
+    fn apply(&self, draft: &mut Draft<'_>, axis: Option<usize>, k: Key, v: &str) -> Result<()> {
+        let elem = self.element(axis, k);
+        let title = matches!(k, Font | Size | Bold | Color);
+        let target = self.target(axis, k);
+        let axis_path = |i: usize| format!("{ROOT}/chart:plot-area/chart:axis[{}]", i + 1);
+        let path = || {
+            target
+                .map(axis_path)
+                .ok_or_else(|| unsupported("the chart has no matching axis"))
+        };
+        match k {
+            Title => set_title(&mut draft.xml, ROOT, elem, v)?,
+            CatTitle | AxisTitle => set_title(
+                &mut draft.xml,
+                &path()?,
+                elem.and_then(|e| e.children_of_kind(Kind::Title).next()),
+                v,
+            )?,
+            Legend => set_legend(&mut draft.xml, elem, v)?,
+            Grid | MinorGrid => {
+                let class = if k == Grid { "major" } else { "minor" };
+                let grids = elem.ok_or_else(|| unsupported("gridlines need an axis"))?;
+                let index = grids.children_of_kind(Kind::Grid).position(|g| {
+                    g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == class
+                });
+                match (index, v) {
+                    (Some(i), "false") => {
+                        // Removing the major grid may have moved the minor grid.
+                        let selector = if k == MinorGrid {
+                            "@chart:class='minor'".to_owned()
+                        } else {
+                            (i + 1).to_string()
+                        };
+                        change(
+                            &mut draft.xml,
+                            &format!("{}/chart:grid[{selector}]", path()?),
+                            Action::Remove,
+                            "",
+                        )?;
+                    },
+                    (None, "true") => change(
+                        &mut draft.xml,
+                        &path()?,
+                        Action::Append,
+                        &format!(r#"<chart:grid chart:class="{class}"/>"#),
+                    )?,
+                    _ => {},
+                }
+            },
+            _ => {
+                let slot = if title {
+                    &mut draft.title_style
+                } else {
+                    &mut draft.value_style
+                };
+                if !title {
+                    if matches!(k, Gap | Overlap)
+                        && self.root.attribute(Some(ns::CHARTNS), "class") != Some("chart:bar")
+                    {
+                        return Err(unsupported("bar spacing requires a bar chart"));
+                    }
+                    if !matches!(k, Visible | Orientation)
+                        && target.is_some_and(|t| self.axes[t] == "category")
+                    {
+                        return Err(unsupported("a category axis has no numeric scale"));
+                    }
+                }
+                let style = match slot {
+                    Some(style) => style,
+                    None => {
+                        let resolved = if title {
+                            writable_title_style(&mut draft.xml, elem, draft.title, k)
+                        } else {
+                            writable_style(&mut draft.xml, &path()?, elem, k, 1)
+                        };
+                        slot.insert(resolved?)
+                    },
+                };
+                let assignment = format!("{}={v}", k.attribute());
+                change(&mut draft.xml, style, Action::SetAttr, &assignment)?;
+                if k == Visible && axis.is_none() {
+                    let i = self
+                        .target(None, CatTitle)
+                        .ok_or_else(|| unsupported("the chart has no category axis"))?;
+                    let other = writable_style(
+                        &mut draft.xml,
+                        &axis_path(i),
+                        self.element(None, CatTitle),
+                        k,
+                        1,
+                    )?;
+                    change(&mut draft.xml, &other, Action::SetAttr, &assignment)?;
+                }
+            },
+        }
+        Ok(())
+    }
+}
+
+// Reuse each resolved style for all assignments to its owner in this set.
+struct Draft<'a> {
+    xml: Vec<u8>,
+    title: Option<&'a str>,
+    title_style: Option<String>,
+    value_style: Option<String>,
 }
