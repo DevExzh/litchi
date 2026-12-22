@@ -242,6 +242,20 @@ impl<R: BufRead> ChartXmlReader<R> {
         Ok(value)
     }
 
+    pub(super) fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// The chart reader operates on a complete, bounded slice. Inspect just
+    /// the first paragraph under c:rich with the active namespace bindings,
+    /// leaving text consumption and limit accounting to the main reader.
+    pub(super) fn paragraph_font(&mut self) -> Option<crate::chart::edit::formatting::Font> {
+        let namespaces = self.inner.resolver().clone();
+        let mut reader = NsReader::from_reader(self.inner.get_mut().fill_buf().ok()?);
+        *reader.resolver_mut() = namespaces;
+        crate::chart::edit::formatting::Font::paragraph(&mut reader)
+    }
+
     pub(super) fn make_fragment_root_self_contained(
         &self,
         element: &BytesStart<'_>,
@@ -285,9 +299,9 @@ impl<R: BufRead> ChartXmlReader<R> {
         let fragment_depth = self.depth;
         let mut buffer = Vec::new();
         loop {
-            let (_, event) = self
+            let event = self
                 .inner
-                .read_resolved_event_into(&mut buffer)
+                .read_event_into(&mut buffer)
                 .map_err(|error| Error::Xml(error.to_string()))?;
             match event {
                 Event::Start(ref element) => {
@@ -350,7 +364,7 @@ impl<R: BufRead> ChartXmlReader<R> {
             }
             let finished = matches!(event, Event::End(_)) && self.depth < fragment_depth;
             writer
-                .write_event(event.into_owned())
+                .write_event(event)
                 .map_err(|error| Error::Xml(error.to_string()))?;
             buffer.clear();
             if finished {

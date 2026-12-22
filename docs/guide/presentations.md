@@ -100,7 +100,9 @@ On a PPTX chart such as `/slide[1]/chart[1]`, set `title.font`, `title.size`
 an existing title. Use `legendFont=11:333333:Arial` for the legend and
 `labelfont=10:333333:true:Arial` for data labels. To change one label setting,
 use `labelFont.size`, `labelFont.color`, `labelFont.bold` or `labelFont.name`.
-Setting a font leaves the labels' visibility unchanged.
+Setting a font leaves the labels' visibility unchanged. The chart reports
+`title.bold` and `labelFont.bold` only when true. In `legendFont`, RGB colors
+use six hexadecimal digits without a leading `#`.
 
 Use `chartFill` (also `chartareafill`) and `plotFill` for the backgrounds.
 Both accept a color, a gradient such as `4472C4-A5C8FF:90`, or `none`.
