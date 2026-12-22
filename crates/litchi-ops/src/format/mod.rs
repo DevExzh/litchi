@@ -29,10 +29,10 @@ pub(crate) mod metadata;
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]
 pub(crate) mod odf_metadata;
-#[cfg(feature = "odp")]
-pub(crate) mod odf_odp;
 #[cfg(odf_objects)]
 pub mod odf_tree;
+#[cfg(any(feature = "odp", feature = "odg", feature = "odc", feature = "odi"))]
+pub(crate) mod odf_units;
 #[cfg(feature = "odp")]
 pub mod odp;
 #[cfg(feature = "ods")]

@@ -1,7 +1,7 @@
 //! Table and cell properties of a presentation frame.
 use litchi_odp::scene::{TableAttribute as Attr, parts::CellProperties};
 
-use super::super::odf_odp::odf_length;
+use super::super::odf_units::odf_length;
 use super::registry::Setter;
 use super::write::rgb;
 use crate::node::{Value, spec::PropSpec};

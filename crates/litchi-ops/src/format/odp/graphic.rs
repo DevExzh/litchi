@@ -1,6 +1,6 @@
 //! Direct graphic properties of ODP shapes and text frames.
 
-use super::super::odf_odp::odf_length;
+use super::super::odf_units::odf_length;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
     Base, Color, ColorContext, Length, LengthContext, LengthSpec, Scalar, Tokens, ValueType,

@@ -479,7 +479,7 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
                             Setter::Width => 2,
                             _ => 3,
                         };
-                        values.geometry[index] = Some(crate::format::odf_odp::odf_length(length));
+                        values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
                     },
                     Setter::Bold | Setter::Italic | Setter::Underline => {
                         let Some(Scalar::Bool(flag)) = value else {
