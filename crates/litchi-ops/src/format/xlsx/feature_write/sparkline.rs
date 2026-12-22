@@ -4,70 +4,13 @@ use super::{
     Arg, Code, Commit, Nav, Operation, Path, Predicate, Props, Result, SemanticLimits, TargetArg,
     Xlsx, admit, authored, error, feature_path, invalid, part_edit_options,
 };
-use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{
-    Base, Color, ColorContext, ThemeSlot, Tokens,
-    ValueType::{self, Bool, Number, Text, Token},
+use crate::format::workbook::objects::{
+    sparkline::{TABLE, parse_kind},
+    sparkline_type,
 };
-use litchi_xlsx::sheet::sparklines::{self, Change, EmptyCells, Group, SparklineType, Target};
-
-static EMPTY: Tokens = Tokens::new("displayEmptyCellsAs", &["zero", "gap", "span"], &[]);
-const COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
-
-const fn entry(i: u8, name: &'static str, ty: ValueType) -> Entry<u8> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::SetAndAdd(i),
-        clear: i != 0 && i != 2,
-        constraint: Constraint::None,
-    }
-}
-
-pub(crate) static TABLE: Table<u8, 21, 4> = Table::new(
-    [
-        entry(0, "location", Text),
-        entry(1, "type", Text),
-        entry(2, "dataRange", Text),
-        entry(3, "lineWeight", Number),
-        entry(4, "displayEmptyCellsAs", Token(&EMPTY)),
-        entry(5, "markers", Bool),
-        entry(6, "highPoint", Bool),
-        entry(7, "lowPoint", Bool),
-        entry(8, "firstPoint", Bool),
-        entry(9, "lastPoint", Bool),
-        entry(10, "negative", Bool),
-        entry(11, "displayXAxis", Bool),
-        entry(12, "rightToLeft", Bool),
-        entry(13, "dateAxis", Bool),
-        entry(14, "color", COLOR),
-        entry(15, "negativeColor", COLOR),
-        entry(16, "markersColor", COLOR),
-        entry(17, "firstMarkerColor", COLOR),
-        entry(18, "lastMarkerColor", COLOR),
-        entry(19, "highMarkerColor", COLOR),
-        entry(20, "lowMarkerColor", COLOR),
-    ],
-    [
-        Alias {
-            name: "cell",
-            entry: 0,
-        },
-        Alias {
-            name: "ref",
-            entry: 0,
-        },
-        Alias {
-            name: "data",
-            entry: 2,
-        },
-        Alias {
-            name: "range",
-            entry: 2,
-        },
-    ],
-);
-pub(crate) static PROPS: &[PropSpec] = &TABLE.readable();
+use crate::node::Value;
+use crate::value::{Base, Color, ThemeSlot};
+use litchi_xlsx::sheet::sparklines::{self, Change, EmptyCells, Group, Target};
 
 pub(crate) fn value(g: &Group, member: usize, i: usize) -> Option<Value<'_>> {
     let o = &g.options;
@@ -75,14 +18,7 @@ pub(crate) fn value(g: &Group, member: usize, i: usize) -> Option<Value<'_>> {
     let item = &g.sparklines[member];
     Some(match i {
         0 => Value::Text(item.location.as_str().into()),
-        1 => Value::Text(
-            match g.sparkline_type {
-                SparklineType::Line => "line",
-                SparklineType::Column => "column",
-                SparklineType::WinLoss => "winloss",
-            }
-            .into(),
-        ),
+        1 => Value::Text(sparkline_type(g.sparkline_type).into()),
         2 => Value::Text(item.data_range.as_str().into()),
         3 => Value::Number(o.line_weight.unwrap_or(0.75)),
         4 => Value::Token(match o.display_empty_cells_as {
@@ -142,18 +78,12 @@ fn change(operation: Operation, props: &Props<'_>) -> Result<Change> {
             },
             1 => {
                 c.kind = Some(
-                    match arg
-                        .text()
-                        .as_deref()
-                        .map(str::to_ascii_lowercase)
-                        .as_deref()
-                    {
-                        None => None,
-                        Some("line") => Some(SparklineType::Line),
-                        Some("column") => Some(SparklineType::Column),
-                        Some("stacked" | "winloss" | "win-loss") => Some(SparklineType::WinLoss),
-                        _ => return Err(invalid(key, "expected line, column or winloss")),
-                    },
+                    arg.text()
+                        .map(|s| {
+                            parse_kind(&s)
+                                .ok_or_else(|| invalid(key, "expected line, column or winloss"))
+                        })
+                        .transpose()?,
                 )
             },
             2 => c.data_range = arg.text(),

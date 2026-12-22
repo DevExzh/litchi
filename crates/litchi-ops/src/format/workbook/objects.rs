@@ -4,6 +4,18 @@ use crate::node::{Value, spec::PropSpec};
 use crate::value::ValueType;
 use std::borrow::Cow;
 
+#[cfg(feature = "xlsx")]
+pub(crate) mod sparkline;
+
+pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'static str {
+    use litchi_sheet::sparkline::SparklineType;
+    match kind {
+        SparklineType::Line => "line",
+        SparklineType::Column => "column",
+        SparklineType::WinLoss => "winloss",
+    }
+}
+
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
 pub(crate) const PIVOT: &[PropSpec] = &[
@@ -17,8 +29,7 @@ pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("caption", ValueType::Text),
     PropSpec::new("columnCount", ValueType::Int),
 ];
-#[cfg(feature = "xlsb")]
-pub(crate) const SPARK: &[PropSpec] = &[
+pub(crate) static SPARK: &[PropSpec] = &[
     PropSpec::new("location", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
     PropSpec::new("dataRange", ValueType::Text),
@@ -60,8 +71,6 @@ impl Object {
     }
 
     pub(crate) fn value(&self, index: usize) -> Option<Value<'_>> {
-        #[cfg(feature = "xlsb")]
-        use litchi_sheet::sparkline::SparklineType;
         if index == 0 {
             return Some(Value::Text(Cow::Borrowed(self.label())));
         }
@@ -74,11 +83,7 @@ impl Object {
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
             (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),
             #[cfg(feature = "xlsb")]
-            (Self::Sparkline { kind, .. }, 1) => Value::Text(Cow::Borrowed(match kind {
-                SparklineType::Line => "line",
-                SparklineType::Column => "column",
-                SparklineType::WinLoss => "winloss",
-            })),
+            (Self::Sparkline { kind, .. }, 1) => Value::Text(Cow::Borrowed(sparkline_type(*kind))),
             #[cfg(feature = "xlsb")]
             (Self::Sparkline { data, .. }, 2) => Value::Text(Cow::Borrowed(data.as_deref()?)),
             _ => return None,

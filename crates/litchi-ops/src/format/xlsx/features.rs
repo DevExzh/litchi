@@ -247,7 +247,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::MergeCell => objects::MERGE,
-        Kind::Sparkline => super::feature_write::sparkline::PROPS,
+        Kind::Sparkline => objects::sparkline::PROPS,
         Kind::Slicer => objects::SLICER,
         Kind::PivotTable => super::feature_write::pivot::PROPS,
         Kind::Comment => COMMENT_PROPS,

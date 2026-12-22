@@ -319,7 +319,7 @@ impl Xlsx {
         }
         let parent = parent(parent_node)?;
         match kind {
-            Kind::Sparkline => self.sparkline(
+            Kind::Sparkline if parent.reference.is_none() => self.sparkline(
                 parent.sheet,
                 xlsx::sheet::sparklines::Target::Add,
                 Some(node.props()),
