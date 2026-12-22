@@ -85,10 +85,11 @@ impl StepPatch {
         }
     }
 
-    pub(crate) fn native(&self) -> Option<&litchi_docx::document::Patch> {
+    pub(crate) fn into_changes(self) -> litchi_docx::document::Changes {
+        use litchi_docx::document::Changes;
         match self {
-            Self::Native(patch, _) => Some(patch),
-            Self::Main { .. } => None,
+            Self::Native(patch, _) => Changes::native(&patch),
+            Self::Main { before, after } => Changes::main(before, after),
         }
     }
 

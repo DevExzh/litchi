@@ -116,3 +116,8 @@ lto = "thin"
 overflow-checks = true
 
 [workspace]
+
+[patch.crates-io]
+allsorts = { path = "../../../vendor/allsorts" }
+flate2 = { path = "../../../vendor/flate2" }
+zlib-rs = { path = "../../../vendor/zlib-rs" }

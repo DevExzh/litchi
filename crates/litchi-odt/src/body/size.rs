@@ -1,0 +1,151 @@
+//! How much audited XML an appended node or formatting change authors.
+
+use super::xml::{Ns, Prefixes};
+use super::{Body, ParagraphPropertyUpdate, TextPropertyUpdate};
+
+/// The charge for one element or attribute besides its value, with prefixes
+/// of ordinary length. No generated name is longer. The charge exceeds the
+/// written bytes so that a byte bound also bounds elements, attributes and events.
+const ITEM: usize = 64;
+
+/// The charge for one escaped character. The XML reader reports the reference
+/// and the text after it as separate events, which the audit also limits.
+const REFERENCE: usize = 24;
+
+/// The items around derived properties: the style element with its name and
+/// family, the properties elements and the reference to the style.
+const STYLE_ITEMS: usize = 6;
+
+/// An upper bound for the markup that `text` in a new element and a new
+/// automatic style with `character` and `paragraph` properties add to the
+/// content part. Callers sharing one publication between several appends
+/// use it to stay below the audit limits of authored XML.
+#[doc(hidden)]
+#[must_use]
+pub fn authored_size(
+    body: Body<'_>,
+    text: &str,
+    character: &TextPropertyUpdate,
+    paragraph: &ParagraphPropertyUpdate,
+) -> usize {
+    size(body.prefixes(), text, character, paragraph)
+}
+
+fn size(
+    prefixes: &Prefixes,
+    text: &str,
+    character: &TextPropertyUpdate,
+    paragraph: &ParagraphPropertyUpdate,
+) -> usize {
+    let prefix = [Ns::Text, Ns::Style, Ns::Fo]
+        .into_iter()
+        .map(|ns| prefixes.prefix(ns).len())
+        .fold(0, usize::max);
+    // An element names its prefix in both tags.
+    let item = ITEM.saturating_add(prefix.saturating_mul(2));
+    let mut total = item.saturating_add(escaped(text, item));
+    let attributes = [character.attributes(), paragraph.attributes()];
+    let tabs = paragraph.tab_stops_xml(prefixes);
+    if attributes.iter().all(Vec::is_empty) && tabs.is_none() {
+        return total;
+    }
+    total = total.saturating_add(item.saturating_mul(STYLE_ITEMS));
+    for (_, _, value) in attributes.iter().flatten() {
+        total = total
+            .saturating_add(item)
+            .saturating_add(escaped(value, item));
+    }
+    if let Some(tabs) = tabs {
+        let items = memchr::memchr2_iter(b'<', b'=', tabs.as_bytes()).count();
+        total = total
+            .saturating_add(tabs.len())
+            .saturating_add(item.saturating_mul(items));
+    }
+    total
+}
+
+/// The charge for escaped character data. Tabs, line feeds and spaces that do not
+/// follow a character become elements; a run of spaces also carries a count.
+fn escaped(text: &str, item: usize) -> usize {
+    let mut total = 0usize;
+    // A run of spaces keeps at most one literal space, after a character;
+    // one element encodes the rest.
+    let mut literal = false;
+    let mut encoded = false;
+    for byte in text.bytes() {
+        let charge = match byte {
+            b'\t' | b'\n' => item,
+            b' ' if literal || encoded => 1,
+            b' ' => item.saturating_mul(2),
+            b'&' | b'<' | b'>' | b'"' | b'\'' => REFERENCE,
+            _ => 1,
+        };
+        total = total.saturating_add(charge);
+        encoded = byte == b' ' && !literal;
+        literal = !matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
+    }
+    // A trailing space is encoded even after a character.
+    if text.ends_with(' ') {
+        total = total.saturating_add(item);
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::xml::encode_text;
+    use super::*;
+
+    #[test]
+    fn the_charge_covers_bytes_elements_and_attributes_of_encoded_text() {
+        let prefixes = Prefixes::default();
+        let plain = "word ".repeat(400);
+        for text in [
+            "",
+            " ",
+            "a",
+            "a ",
+            "a  b",
+            "  a",
+            "\t \t  \n",
+            " \r \r  ",
+            "<&>\"'",
+            "漢 😀",
+            &plain,
+        ] {
+            let mut encoded = String::new();
+            encode_text(&mut encoded, &prefixes, text);
+            let items = encoded.matches(['<', '=']).count();
+            let charge = size(
+                &prefixes,
+                text,
+                &TextPropertyUpdate::default(),
+                &ParagraphPropertyUpdate::default(),
+            );
+            assert!(charge >= encoded.len(), "{text:?}");
+            assert!(charge >= items * ITEM, "{text:?}");
+            let references = encoded.matches('&').count();
+            assert!(charge >= references * REFERENCE, "{text:?}");
+        }
+        // Ordinary prose costs about its own length.
+        assert!(escaped(&plain, ITEM) < plain.len() + 2 * ITEM);
+    }
+
+    #[test]
+    fn long_prefixes_and_derived_styles_raise_the_charge() {
+        let bold = TextPropertyUpdate {
+            bold: Some(true),
+            ..TextPropertyUpdate::default()
+        };
+        let none = ParagraphPropertyUpdate::default();
+        let plain = Prefixes::default();
+        let long = Prefixes::of_root(&format!(
+            "<a xmlns:{}=\"{}\"/>",
+            "p".repeat(500),
+            Ns::Text.uri()
+        ));
+        let base = size(&plain, "x", &TextPropertyUpdate::default(), &none);
+        assert!(size(&plain, "x", &bold, &none) > base + 3 * ITEM);
+        assert!(size(&long, "\t", &TextPropertyUpdate::default(), &none) > 2 * 1000);
+    }
+}

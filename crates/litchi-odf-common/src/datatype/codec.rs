@@ -1,10 +1,8 @@
 //! Checked ODF scalar parsing and canonical encoding.
 
-use chrono::{
-    DateTime as ChronoDateTime, Duration as ChronoDuration, FixedOffset, NaiveDate, NaiveDateTime,
-    Utc,
-};
+use jiff::{SignedDuration, civil, tz::Offset};
 use litchi_core::Result;
+use litchi_core::metadata::{OffsetDateTime, Timestamp, WallTime};
 
 use super::model::{Boolean, Date, DateTime, Duration, DurationValue};
 
@@ -45,22 +43,30 @@ impl Boolean {
 // Reference: odfdo/datatype.py lines 61-74
 
 impl Date {
-    /// Decode an ISO 8601 ODF date string to `chrono::NaiveDate`.
+    /// Decode an ISO 8601 ODF date string to `jiff::civil::Date`.
     ///
     /// # Errors
     ///
     /// Returns an error when `data` is not an ISO 8601 calendar date.
-    pub fn decode(data: &str) -> Result<NaiveDate> {
-        NaiveDate::parse_from_str(data, "%Y-%m-%d").map_err(|error| {
-            litchi_core::Error::Other(format!("Failed to parse ODF date '{data}': {error}"))
-        })
+    pub fn decode(data: &str) -> Result<civil::Date> {
+        WallTime::date(data)
+            .and_then(WallTime::civil)
+            .map(|dt| dt.date())
+            .ok_or_else(|| litchi_core::Error::Other(format!("Failed to parse ODF date '{data}'")))
     }
 
-    /// Encode a `chrono::NaiveDate` as an ISO 8601 ODF date string.
+    /// Encode a `jiff::civil::Date` as an ISO 8601 ODF date string.
     #[inline]
     #[must_use]
-    pub fn encode(value: &NaiveDate) -> String {
-        value.format("%Y-%m-%d").to_string()
+    pub fn encode(value: &civil::Date) -> String {
+        let year = value.year();
+        let month = value.month();
+        let day = value.day();
+        if year < 0 {
+            format!("{year:05}-{month:02}-{day:02}")
+        } else {
+            format!("{year:04}-{month:02}-{day:02}")
+        }
     }
 }
 
@@ -70,7 +76,7 @@ impl Date {
 // Reference: odfdo/datatype.py lines 77-111
 
 impl DateTime {
-    /// Decode an ODF datetime string to `chrono::DateTime<FixedOffset>`.
+    /// Decode an ODF datetime string to `OffsetDateTime`.
     ///
     /// RFC 3339 timezone forms are preserved. A timezone-free value is
     /// interpreted as UTC, matching the former scalar behavior.
@@ -78,50 +84,34 @@ impl DateTime {
     /// # Errors
     ///
     /// Returns an error when `data` cannot be parsed as an `ODF` date-time.
-    pub fn decode(data: &str) -> Result<ChronoDateTime<FixedOffset>> {
-        // Handle the `Z` suffix (UTC timezone).
-        let normalized = if data.ends_with('Z') {
-            data.replacen('Z', "+00:00", 1)
-        } else {
-            data.to_string()
-        };
-
-        // Try parsing with timezone.
-        if let Ok(dt) = ChronoDateTime::parse_from_rfc3339(&normalized) {
+    pub fn decode(data: &str) -> Result<OffsetDateTime> {
+        if let Some(dt) = OffsetDateTime::parse(data) {
             return Ok(dt);
         }
-
-        // Try parsing without timezone (assume UTC).
-        if let Ok(naive_dt) = NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%dT%H:%M:%S") {
-            return Ok(
-                ChronoDateTime::<Utc>::from_naive_utc_and_offset(naive_dt, Utc).fixed_offset(),
-            );
+        if let Some(local) = Timestamp::parse_exact(data) {
+            return Ok(OffsetDateTime {
+                local: local.clock(),
+                offset: Offset::UTC,
+            });
         }
-
-        // Try with fractional seconds.
-        if let Ok(naive_dt) = NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%dT%H:%M:%S%.f") {
-            return Ok(
-                ChronoDateTime::<Utc>::from_naive_utc_and_offset(naive_dt, Utc).fixed_offset(),
-            );
-        }
-
         Err(litchi_core::Error::Other(format!(
             "Failed to parse ODF datetime '{data}'"
         )))
     }
 
-    /// Encode a `chrono::DateTime<FixedOffset>` as an ODF datetime string.
+    /// Encode a `OffsetDateTime` as an ODF datetime string.
     ///
     /// UTC values use the canonical `Z` suffix.
     #[must_use]
-    pub fn encode(value: &ChronoDateTime<FixedOffset>) -> String {
-        let formatted = value.to_rfc3339();
-        // Convert +00:00 to Z for canonical representation.
-        if formatted.ends_with("+00:00") {
-            formatted.replacen("+00:00", "Z", 1)
-        } else {
-            formatted
+    pub fn encode(value: &OffsetDateTime) -> String {
+        let seconds = value.offset.seconds();
+        let local = value.local;
+        if seconds == 0 {
+            return format!("{local}Z");
         }
+        let sign = if seconds < 0 { '-' } else { '+' };
+        let minutes = (seconds.unsigned_abs() + 30) / 60;
+        format!("{local}{sign}{:02}:{:02}", minutes / 60, minutes % 60)
     }
 }
 
@@ -131,7 +121,7 @@ impl DateTime {
 // Reference: odfdo/datatype.py lines 114-165
 
 impl DurationValue {
-    /// Convert a day/time-only value to a checked [`chrono::Duration`].
+    /// Convert a day/time-only value to a checked [`jiff::SignedDuration`].
     ///
     /// Non-zero calendar years or months require a reference date and are
     /// rejected. Fractional precision beyond nanoseconds is accepted only when
@@ -140,8 +130,8 @@ impl DurationValue {
     /// # Errors
     ///
     /// Returns an error when calendar units are nonzero or the day/time value
-    /// cannot fit in `chrono::Duration`.
-    pub fn to_chrono(&self) -> Result<ChronoDuration> {
+    /// cannot fit in `jiff::SignedDuration`.
+    pub fn to_signed_duration(&self) -> Result<SignedDuration> {
         if self.years.as_deref().is_some_and(component_is_nonzero)
             || self.months.as_deref().is_some_and(component_is_nonzero)
         {
@@ -150,35 +140,14 @@ impl DurationValue {
             ));
         }
 
-        let mut value = ChronoDuration::zero();
-        add_duration_component(
-            &mut value,
-            self.days.as_deref(),
-            "days",
-            ChronoDuration::try_days,
-        )?;
-        add_duration_component(
-            &mut value,
-            self.hours.as_deref(),
-            "hours",
-            ChronoDuration::try_hours,
-        )?;
-        add_duration_component(
-            &mut value,
-            self.minutes.as_deref(),
-            "minutes",
-            ChronoDuration::try_minutes,
-        )?;
+        let mut value = SignedDuration::ZERO;
+        add_duration_component(&mut value, self.days.as_deref(), "days", 86400)?;
+        add_duration_component(&mut value, self.hours.as_deref(), "hours", 3600)?;
+        add_duration_component(&mut value, self.minutes.as_deref(), "minutes", 60)?;
 
         if let Some(seconds) = &self.seconds {
             let (whole_seconds_text, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
-            let whole_seconds = parse_duration_i64(whole_seconds_text, "seconds")?;
-            value = value
-                .checked_add(
-                    &ChronoDuration::try_seconds(whole_seconds)
-                        .ok_or_else(|| duration_range_error("seconds"))?,
-                )
-                .ok_or_else(|| duration_range_error("total"))?;
+            add_duration_component(&mut value, Some(whole_seconds_text), "seconds", 1)?;
             if !fraction.is_empty() {
                 let significant = fraction.trim_end_matches('0');
                 if !significant.is_empty() {
@@ -196,24 +165,19 @@ impl DurationValue {
                         nanoseconds *= 10;
                     }
                     value = value
-                        .checked_add(&ChronoDuration::nanoseconds(nanoseconds))
+                        .checked_add(SignedDuration::from_nanos(nanoseconds))
+                        .filter(|v| *v <= MAX_DURATION)
                         .ok_or_else(|| duration_range_error("total"))?;
                 }
             }
         }
 
-        if self.negative {
-            ChronoDuration::zero()
-                .checked_sub(&value)
-                .ok_or_else(|| duration_range_error("total"))
-        } else {
-            Ok(value)
-        }
+        if self.negative { Ok(-value) } else { Ok(value) }
     }
 }
 
 impl Duration {
-    /// Decode an ODF duration string to `chrono::Duration`.
+    /// Decode an ODF duration string to `jiff::SignedDuration`.
     ///
     /// Supports ISO 8601 duration values such as `PT1H30M`, `P1DT2H`, and
     /// `-PT5M`.
@@ -221,9 +185,9 @@ impl Duration {
     /// # Errors
     ///
     /// Returns an error when `data` is invalid, needs calendar arithmetic, or
-    /// does not fit in `chrono::Duration`.
-    pub fn decode(data: &str) -> Result<ChronoDuration> {
-        Self::decode_exact(data)?.to_chrono()
+    /// does not fit in `jiff::SignedDuration`.
+    pub fn decode(data: &str) -> Result<SignedDuration> {
+        Self::decode_exact(data)?.to_signed_duration()
     }
 
     /// Parse and retain a complete XML Schema duration without narrowing it.
@@ -235,11 +199,11 @@ impl Duration {
         parse_exact_duration(data)
     }
 
-    /// Encode a `chrono::Duration` as an ODF duration string.
+    /// Encode a `jiff::SignedDuration` as an ODF duration string.
     #[inline]
     #[must_use]
-    pub fn encode(value: &ChronoDuration) -> String {
-        let total_seconds = value.num_seconds();
+    pub fn encode(value: &SignedDuration) -> String {
+        let total_seconds = value.as_secs();
         let subsecond_nanoseconds = value.subsec_nanos();
         let negative = total_seconds < 0 || subsecond_nanoseconds < 0;
         let sign = if negative { "-" } else { "" };
@@ -261,19 +225,27 @@ impl Duration {
     }
 }
 
+// The fixed-duration codec accepts at most i64::MAX milliseconds.
+const MAX_DURATION: SignedDuration = SignedDuration::from_millis(i64::MAX);
+
 fn add_duration_component(
-    value: &mut ChronoDuration,
+    value: &mut SignedDuration,
     component: Option<&str>,
     description: &str,
-    unit: fn(i64) -> Option<ChronoDuration>,
+    seconds_per_unit: i64,
 ) -> Result<()> {
     let Some(component_text) = component else {
         return Ok(());
     };
     let amount = parse_duration_i64(component_text, description)?;
-    let part = unit(amount).ok_or_else(|| duration_range_error(description))?;
+    let part = amount
+        .checked_mul(seconds_per_unit)
+        .map(SignedDuration::from_secs)
+        .filter(|v| *v <= MAX_DURATION)
+        .ok_or_else(|| duration_range_error(description))?;
     *value = value
-        .checked_add(&part)
+        .checked_add(part)
+        .filter(|v| *v <= MAX_DURATION)
         .ok_or_else(|| duration_range_error("total"))?;
     Ok(())
 }
