@@ -128,7 +128,7 @@ fn duration_fractional_seconds_convert_and_encode_without_truncation() {
 }
 
 #[test]
-fn exact_duration_retains_precision_beyond_chrono() {
+fn exact_duration_retains_precision_beyond_nanoseconds() {
     let exact = Duration::decode_exact("PT0.123456789012300S").unwrap();
     assert_eq!(exact.seconds(), Some("0.123456789012300"));
     assert!(exact.to_signed_duration().is_err());
