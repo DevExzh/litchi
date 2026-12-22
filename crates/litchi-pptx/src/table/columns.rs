@@ -1254,10 +1254,23 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     // less.
                     let first = grid.rows[..row]
                         .iter()
+                        .enumerate()
                         .rev()
-                        .filter_map(|above| above.cells.get(column))
-                        .find(|above| !above.v_merge)
-                        .ok_or_else(|| invalid("a covered cell has no merge above it"))?;
+                        .filter_map(|(at, above)| Some((at, above.cells.get(column)?)))
+                        .find(|(_, above)| !above.v_merge);
+                    let first = match first {
+                        // A merge can mark the covered cells of its top row
+                        // with vMerge too. Then only its first column counts
+                        // the rows, and a cell further up is another merge's.
+                        _ if cell.h_merge
+                            && first
+                                .is_none_or(|(at, above)| row - at >= above.row_span as usize) =>
+                        {
+                            continue;
+                        },
+                        Some((_, first)) => first,
+                        None => return Err(invalid("a covered cell has no merge above it")),
+                    };
                     if first.row_span > 1 {
                         edits.push((
                             first.tag.clone(),
@@ -1774,6 +1787,35 @@ mod tests {
             change(one, 0..one.len(), Change::RemoveRow { row: 0 }),
             Err(Error::Refused(_))
         ));
+    }
+
+    #[test]
+    fn removing_a_row_accepts_top_row_cells_covered_both_ways() {
+        let head = r#"<a:tc gridSpan="2" rowSpan="3"/><a:tc hMerge="1" vMerge="1"/>"#;
+        let rest = r#"<a:tc gridSpan="2" vMerge="1"/><a:tc hMerge="1" vMerge="1"/>"#;
+        let above = r#"<a:tc gridSpan="2" rowSpan="2"/><a:tc hMerge="1" rowSpan="2"/>"#;
+        let source = merged();
+        let start = source.find("<a:tr ").unwrap();
+        let end = source.find("</a:tbl>").unwrap();
+        let table = |rows: &[&str]| {
+            let rows: String = rows
+                .iter()
+                .map(|cells| format!(r#"<a:tr h="50">{cells}<a:tc/></a:tr>"#))
+                .collect();
+            format!("{}{rows}{}", &source[..start], &source[end..])
+        };
+        for row in 0..3 {
+            let shorter = apply(&table(&[head, rest, rest]), Change::RemoveRow { row }).unwrap();
+            assert!(shorter.contains(r#"gridSpan="2" rowSpan="2""#), "{shorter}");
+            assert!(!shorter.contains(r#"rowSpan="3""#), "{shorter}");
+        }
+        // The merge above keeps its size.
+        for row in 2..5 {
+            let xml = table(&[above, rest, head, rest, rest]);
+            let shorter = apply(&xml, Change::RemoveRow { row }).unwrap();
+            assert!(shorter.contains(above), "{shorter}");
+            assert!(!shorter.contains(r#"rowSpan="3""#), "{shorter}");
+        }
     }
 
     #[test]

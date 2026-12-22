@@ -1563,7 +1563,9 @@ fn has_symbol_code_page(source: &Source<'_>, id: u16) -> bool {
                 match token {
                     Token::Control(C::IgnorableDestination) => break,
                     Token::Control(C::FontNumber(n)) => selected = *n == i32::from(id),
-                    Token::Control(C::FontCodePage(42)) => symbol = true,
+                    // The last encoding control wins.
+                    Token::Control(C::FontCodePage(n)) => symbol = *n == 42,
+                    Token::Control(C::FontCharset(_)) => symbol = false,
                     _ => {},
                 }
             }
