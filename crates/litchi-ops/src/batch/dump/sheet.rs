@@ -1,7 +1,7 @@
 //! Worksheet layout and cell order for batch replay.
 
 use super::{Command, ElementKind, FileFormat, Node, Out, Result, cell_item, children, last_step};
-#[cfg(any(feature = "ods", feature = "xlsb"))]
+#[cfg(feature = "xlsb")]
 use crate::{Code, Error};
 
 pub(super) fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
@@ -11,10 +11,7 @@ pub(super) fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: boo
     if let Some(node) = sheet.as_ods()
         && node.dump_omits_layout()?
     {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped ODS row and column layout on /sheet[{index}]"),
-        ));
+        out.skip_sheet_format(index, "ODS row and column layout");
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
@@ -56,14 +53,16 @@ pub(super) fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: boo
             _ => out.skip(&child),
         }
     }
-    // Keep value-only writes consecutive. Each additional style assignment
-    // would force a separate package edit when this dump is replayed.
-    #[cfg(feature = "ods")]
+    // A formatting item per cell would split consecutive values into
+    // separate workbook commits and could exhaust the replay budget.
+    #[cfg(any(feature = "ods", feature = "xls"))]
     if std::mem::take(&mut out.omitted_cell_styles) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped extended ODS cell formatting on /sheet[{index}]"),
-        ));
+        let omitted = if out.format == FileFormat::Xls {
+            "XLS text rotation, reading order, diagonals and border colors"
+        } else {
+            "extended ODS cell formatting"
+        };
+        out.skip_sheet_format(index, omitted);
     }
     Ok(())
 }
