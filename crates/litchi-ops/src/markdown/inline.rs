@@ -375,7 +375,7 @@ impl<'p> PackageImage<'p> {
 }
 
 /// Escape `text` for a double-quoted HTML attribute value.
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(super) fn escape_html_attribute(output: &mut String, text: &str) {
     for character in text.chars() {
         match character {

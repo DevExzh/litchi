@@ -1224,7 +1224,7 @@ fn set_note(slot: &mut Option<NoteKey>, key: NoteKey) -> Result<()> {
     Ok(())
 }
 
-fn hyperlink_destination(
+pub(super) fn hyperlink_destination(
     link: &litchi_docx::Hyperlink,
     document_location: Option<&str>,
     allow_empty: bool,

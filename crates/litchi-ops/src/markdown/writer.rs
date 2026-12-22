@@ -17,7 +17,7 @@ use super::inline::EmbeddedImage;
 use super::inline::NoteKey;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::Piece;
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 use super::inline::escape_html_attribute;
 #[cfg(feature = "rtf")]
 use super::rtf::RtfContext;
@@ -403,12 +403,12 @@ enum CellPart {
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkStart {
         destination: String,
         title: Option<String>,
     },
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
@@ -421,6 +421,7 @@ enum CellPart {
 /// **Performance**: Extracts cell text once before rendering, avoiding repeated XML parsing.
 fn extract_table_cell_data(
     table: &Table,
+    #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<Vec<Vec<CellPart>>>> {
@@ -437,6 +438,8 @@ fn extract_table_cell_data(
                 .map(|cell| {
                     cell_parts(
                         cell,
+                        #[cfg(feature = "docx")]
+                        links,
                         #[cfg(feature = "doc")]
                         doc,
                         #[cfg(feature = "rtf")]
@@ -448,6 +451,56 @@ fn extract_table_cell_data(
         .collect()
 }
 
+/// Keep zero-width links only when the typed runs account for the
+/// entire displayed cell. An unsupported wrapper still gets its usual text.
+#[cfg(feature = "docx")]
+fn runless_links(
+    paragraphs: &[litchi_docx::Paragraph],
+    rels: &litchi_opc::rel::Relationships,
+    displayed: &str,
+) -> Option<Vec<CellPart>> {
+    use litchi_docx::Inline;
+    let mut parts = Vec::new();
+    let mut rest = displayed;
+    let mut start = 0;
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        if index != 0 {
+            rest = rest.strip_prefix('\n')?;
+        }
+        for inline in paragraph.inlines_with_relationships(rels).ok()? {
+            match inline {
+                Inline::Run(run) => rest = rest.strip_prefix(&run.text().ok()?)?,
+                Inline::Hyperlink(link)
+                    if link.runs().is_empty()
+                        && link.nested_hyperlinks().is_empty()
+                        && !link.has_unmodeled_content_besides_equations() =>
+                {
+                    let at = displayed.len() - rest.len();
+                    parts.push(CellPart::Text(displayed[start..at].into()));
+                    parts.push(CellPart::LinkStart {
+                        destination: super::docx::hyperlink_destination(
+                            link.link(),
+                            link.document_location(),
+                            true,
+                        )
+                        .ok()?,
+                        title: link.link().tooltip().map(str::to_owned),
+                    });
+                    parts.push(CellPart::LinkEnd);
+                    start = at;
+                },
+                Inline::Hyperlink(link) => rest = rest.strip_prefix(link.link().text())?,
+                _ => {},
+            }
+        }
+    }
+    if !rest.is_empty() || parts.is_empty() {
+        return None;
+    }
+    parts.push(CellPart::Text(displayed[start..].into()));
+    Some(parts)
+}
+
 /// A cell's content: its text, with the equations of a DOCX cell (inline
 /// ones and math paragraphs) as inline math in their places.
 #[allow(
@@ -456,6 +509,7 @@ fn extract_table_cell_data(
 )]
 fn cell_parts(
     cell: &crate::view::document::Cell,
+    #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
@@ -495,6 +549,12 @@ fn cell_parts(
                 litchi_docx::TextPiece::Equation(_) | litchi_docx::TextPiece::MathParagraph(_)
             )
         });
+        if !math
+            && let Some(links) = links
+            && let Some(parts) = runless_links(&paragraphs, links, &cell.text()?)
+        {
+            return Ok(parts);
+        }
         if math {
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
@@ -2466,6 +2526,8 @@ impl MarkdownWriter {
     pub(super) fn write_table(&mut self, table: &Table) -> Result<()> {
         self.write_table_in(
             table,
+            #[cfg(feature = "docx")]
+            None,
             #[cfg(feature = "doc")]
             None,
             #[cfg(feature = "rtf")]
@@ -2478,6 +2540,7 @@ impl MarkdownWriter {
     pub(super) fn write_table_in(
         &mut self,
         table: &Table,
+        #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
@@ -2500,6 +2563,8 @@ impl MarkdownWriter {
         let has_merged_cells = self.table_has_merged_cells(table)?;
         let cell_data = extract_table_cell_data(
             table,
+            #[cfg(feature = "docx")]
+            links,
             #[cfg(feature = "doc")]
             doc,
             #[cfg(feature = "rtf")]
@@ -2605,7 +2670,7 @@ impl MarkdownWriter {
     /// whose `|` is written `\vert`, and links, note references and images
     /// with their `|` escaped, so that nothing ends the cell.
     fn write_markdown_cell(&mut self, parts: &[CellPart]) {
-        #[cfg(any(feature = "doc", feature = "rtf"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
         let mut link: Option<(&str, Option<&str>)> = None;
         for part in parts {
             match part {
@@ -2618,12 +2683,12 @@ impl MarkdownWriter {
                     let equation = self.format_equation(&latex, true);
                     self.buffer.push_str(&equation);
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     link = Some((destination, title.as_deref()));
                     self.buffer.push('[');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => {
                     let mut end = String::new();
                     if let Some((destination, title)) = link.take() {
@@ -2659,7 +2724,7 @@ impl MarkdownWriter {
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     html.push_str("<a href=\"");
                     escape_html_attribute(&mut html, destination);
@@ -2671,7 +2736,7 @@ impl MarkdownWriter {
                     }
                     html.push('>');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => html.push_str("</a>"),
                 #[cfg(feature = "doc")]
                 CellPart::Note(key) => {

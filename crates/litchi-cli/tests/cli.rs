@@ -394,6 +394,20 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
 }
 
 #[test]
+fn markdown_keeps_runless_links_between_cell_runs_on_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>left</w:t></w:r><w:hyperlink w:anchor="one"/><w:hyperlink w:anchor="two"></w:hyperlink><w:r><w:t>right</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let path = markdown_docx(dir.path(), body, "png", b"");
+    assert!(
+        expect(0, ["markdown", arg(&path)])
+            .stdout
+            .contains("leftright")
+    );
+    let kept = expect(0, ["markdown", arg(&path), "--keep-empty"]).stdout;
+    assert!(kept.contains("left[](<#one>)[](<#two>)right"), "{kept}");
+}
+
+#[test]
 fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
     let chart = fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx");
     assert!(
