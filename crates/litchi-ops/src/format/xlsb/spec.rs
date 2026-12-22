@@ -184,11 +184,13 @@ pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
 /// same blank-cell meaning) and `formula` text, compiled by the leaf for
 /// references within the sheet and stored for recalculation on open.
 ///
-/// Formatting: font flags, size, name and RGB color; a pattern or solid RGB `fill`
-/// (null removes the fill); protection and border sides with RGB colors
-/// (`border.all` sets all four); the number-format code; and the alignment
-/// fields. Each change is a partial edit of the cell's current format, so
-/// unnamed attributes keep their exact records.
+/// Formatting includes font attributes, protection, borders, number formats
+/// and alignment. `border.all` sets the four outer sides.
+///
+/// On a patterned cell, `fill` reads and sets the foreground color.
+/// `fill=null` resets that color to automatic and keeps the pattern and
+/// background. Repeating the current `fillPattern` keeps both colors unless
+/// replacements are supplied. Use `fillPattern=none` to remove the pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
     Value,

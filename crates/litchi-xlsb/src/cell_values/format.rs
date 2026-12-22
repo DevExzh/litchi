@@ -45,7 +45,7 @@ pub struct BorderLine {
 ///
 /// `None` leaves an attribute unchanged. Colors are direct ARGB values
 /// (`0xAARRGGBB`); `Some(None)` on a color, fill or border side resets it to
-/// the automatic color, no fill or no line.
+/// the automatic color, no solid fill or no line.
 ///
 /// ```
 /// use litchi_xlsb::cell_values::Format;
@@ -78,8 +78,11 @@ pub struct Format {
     /// Whether sheet protection locks the cell.
     pub locked: Option<bool>,
     /// Foreground color. A color alone creates a solid fill unless a pattern exists.
+    /// On a patterned cell, `Some(None)` resets the foreground to automatic
+    /// and preserves the pattern and background.
     pub fill: Option<Option<u32>>,
     /// BIFF12 pattern (0–18), or `Some(None)` to remove the pattern.
+    /// Repeating the current pattern preserves unspecified colors.
     pub fill_pattern: Option<Option<u32>>,
     /// Pattern background color, or `Some(None)` for automatic.
     pub fill_bg: Option<Option<u32>>,
