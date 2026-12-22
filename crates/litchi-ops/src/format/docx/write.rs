@@ -175,6 +175,14 @@ struct Assignment<'a> {
 }
 
 impl Assignment<'_> {
+    fn setter(&self) -> Setter {
+        use crate::registry::Access;
+        match self.entry.access {
+            Access::Set(s) | Access::SetAndAdd(s) => s,
+            _ => unreachable!("assignment admitted for set"),
+        }
+    }
+
     fn into_owned(self) -> Assignment<'static> {
         Assignment {
             key: self.key.into_owned(),
@@ -479,22 +487,29 @@ impl Docx {
             return O::publish(WorkEdit::from(editor)?, self);
         }
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
-        if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell)
-            && let Some(layout) = table_layout(&assignments)?
-        {
-            self.owner().check_source()?;
-            let mut work = WorkEdit::from(editor)?;
-            for target in &targets {
-                let Selection::Element(path) = &target.selection else {
-                    return Err(element::refusal(
-                        "table layout requires a main-body element",
-                    ));
-                };
-                both!(&mut work, |edit| edit
-                    .set_table_properties_at(path, &layout)
-                    .map(|_| ()))?;
+        if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
+            let cell = targets[0].kind == TargetKind::Cell;
+            let layout = table_layout(&assignments, cell)?;
+            if cell || layout.is_some() {
+                self.owner().check_source()?;
+                let mut work = WorkEdit::from(editor)?;
+                for target in &targets {
+                    let Selection::Element(path) = &target.selection else {
+                        return Err(element::refusal(
+                            "table formatting requires a main-body element",
+                        ));
+                    };
+                    if let Some(update) = &layout {
+                        both!(&mut work, |edit| edit
+                            .set_table_properties_at(path, update)
+                            .map(|_| ()))?;
+                    }
+                    if cell {
+                        work.format_cell(path, &assignments)?;
+                    }
+                }
+                return O::publish(work, self);
             }
-            return O::publish(work, self);
         }
         self.resolve_style_names(&mut assignments)?;
         if targets
@@ -916,6 +931,116 @@ impl WorkEdit {
             },
         };
         result.map_err(|error| property_error(error, &assignment.key))
+    }
+
+    pub(super) fn seed_cell(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if !props.is_empty() {
+            self.format_cell(path, &admit_assignments(TargetKind::Cell, props)?)?;
+        }
+        Ok(())
+    }
+
+    fn format_cell(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        assignments: &[Assignment<'_>],
+    ) -> Result<()> {
+        use litchi_docx::properties::{Cell, Paragraph, Run};
+        let mut direct = false;
+        let mut text = false;
+        let mut fit = None;
+        for a in assignments {
+            match a.setter() {
+                Setter::TableLayout(_) => {},
+                Setter::CellText => self
+                    .apply_element(path, TargetKind::Cell, a)
+                    .map_err(|error| property_error(error, &a.key))?,
+                Setter::CellFitRuns => {
+                    fit = Some(a.entry.prepare(Operation::Set, &a.value, |_, value| {
+                        Ok(super::setters::bool_value(value)?.unwrap_or(false))
+                    })?)
+                },
+                s if s.cell_text() => text = true,
+                _ => direct = true,
+            }
+        }
+        if direct {
+            let mut result = Ok(());
+            let mut apply = |cell: &mut Cell| {
+                for a in assignments {
+                    let s = a.setter();
+                    if !s.cell_text()
+                        && !matches!(
+                            s,
+                            Setter::CellText | Setter::CellFitRuns | Setter::TableLayout(_)
+                        )
+                    {
+                        result = a
+                            .entry
+                            .prepare(Operation::Set, &a.value, |s, v| s.apply_cell(cell, v))
+                            .map_err(|error| property_error(error, &a.key));
+                        if result.is_err() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let staged = both!(self, |edit| edit
+                .format_cell_at(path, &mut apply)
+                .map(|_| ())
+                .map_err(Error::from));
+            result.and(staged)?;
+        }
+        if text || fit.is_some() {
+            let mut paragraph_error = None;
+            let mut run_error = None;
+            let mut paragraph = |p: &mut Paragraph| {
+                for a in assignments {
+                    if matches!(
+                        a.setter(),
+                        Setter::ParagraphAlign | Setter::ParagraphDirection
+                    ) && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
+                        s.apply_paragraph(p, v)?;
+                        if s == Setter::ParagraphDirection && (v.is_some() || p.mark.is_some()) {
+                            Setter::RunDirection.apply_run(p.mark.get_or_insert_default(), v)?;
+                        }
+                        Ok(())
+                    }) {
+                        paragraph_error = Some(error);
+                        break;
+                    }
+                }
+            };
+            let mut run = |r: &mut Run| {
+                for a in assignments {
+                    let s = a.setter();
+                    if s.cell_text()
+                        && s != Setter::ParagraphAlign
+                        && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
+                            let s = if s == Setter::ParagraphDirection {
+                                Setter::RunDirection
+                            } else {
+                                s
+                            };
+                            s.apply_run(r, v)
+                        })
+                    {
+                        run_error = Some(error);
+                        break;
+                    }
+                }
+            };
+            let staged = both!(self, |edit| edit
+                .format_cell_text_at(path, &mut paragraph, &mut run, fit)
+                .map(|_| ())
+                .map_err(Error::from));
+            paragraph_error.or(run_error).map_or(staged, Err)?;
+        }
+        Ok(())
     }
 
     /// Apply every admitted assignment of a table or row target in one
@@ -1542,6 +1667,11 @@ fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
             Kind::Paragraph => TargetKind::Paragraph,
             Kind::Run => TargetKind::Run,
             Kind::Hyperlink => TargetKind::Hyperlink,
+            Kind::Cell if !super::nav::load_body(node.docx)?.raw_positions_proven() => {
+                return Err(element::refusal(
+                    "resolve markup compatibility branches (AlternateContent) before editing the cell",
+                ));
+            },
             Kind::Cell => TargetKind::Cell,
             Kind::Table => TargetKind::Table,
             Kind::Row => TargetKind::Row,
@@ -1655,6 +1785,7 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
+    cell: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments.iter().any(|a| {
         matches!(
@@ -1670,6 +1801,9 @@ fn table_layout(
             .entry
             .prepare(Operation::Set, &assignment.value, |setter, value| {
                 let Setter::TableLayout(key) = setter else {
+                    if cell && setter != Setter::CellText {
+                        return Ok(());
+                    }
                     return Err(element::refusal(
                         "set table layout separately from text, style or borders",
                     ));

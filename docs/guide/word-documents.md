@@ -159,6 +159,22 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## DOCX shapes and text boxes
+
+You can add a `shape` or `textbox` to `/body`. Use the returned path to edit
+its fill, outline, preset geometry, size or placement. A shape added without
+paint has a black outline. Entering an absolute width or height replaces
+relative sizing on that axis. Choose either an offset or an alignment per
+axis, and either `fill` or `fill.gradient`.
+
+Only DrawingML shapes and text boxes stored directly in runs of body
+paragraphs are editable. Word often saves drawings in alternate content
+with a VML fallback. You cannot yet edit those drawings, VML shapes,
+groups, or drawings in tables, headers, hyperlinks or tracked insertions.
+
+Markdown export includes text from direct text boxes and skips shapes
+without text. The CLI reports a warning for each skipped shape.
+
 ## Paragraph layout in binary Word documents
 
 On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,

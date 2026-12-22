@@ -197,7 +197,15 @@ pub enum Refusal {
     /// the object.
     AlternateContentText,
     /// The alternatives do not identify one editable Word shape.
-    AlternateDrawing,
+    DrawingAlternateContent,
+    /// A drawing belongs to a hyperlink.
+    DrawingHyperlink,
+    /// A drawing belongs to a tracked change.
+    DrawingRevision,
+    /// A drawing belongs to a text-box story.
+    DrawingInTextBox,
+    /// The selected frame contains a drawing group.
+    DrawingGroup,
     /// The change names a property the operation does not write (a table
     /// edit writes its style and borders, a row edit its
     /// height and flags).
@@ -266,8 +274,12 @@ impl Refusal {
             | Self::NamespaceBinding
             | Self::OpenRange
             | Self::StoryReference
-            | Self::AlternateContentText
-            | Self::AlternateDrawing => RefusalKind::UnsupportedContent,
+            | Self::DrawingAlternateContent
+            | Self::DrawingHyperlink
+            | Self::DrawingRevision
+            | Self::DrawingInTextBox
+            | Self::DrawingGroup
+            | Self::AlternateContentText => RefusalKind::UnsupportedContent,
         }
     }
 }
@@ -316,9 +328,11 @@ impl std::fmt::Display for Refusal {
             },
             Self::FieldInterior => "insertion point lies inside a complex field",
             Self::BlockNotFound => "anchor block was not found",
-            Self::AlternateDrawing => {
-                "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink"
-            },
+            Self::DrawingAlternateContent => "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink",
+            Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",
+            Self::DrawingRevision => "cannot edit a drawing inside a tracked change",
+            Self::DrawingInTextBox => "cannot edit a drawing nested inside a text box",
+            Self::DrawingGroup => "cannot edit a grouped drawing",
             Self::AlternateContentText => {
                 "content holds markup-compatibility alternate content (a text box) with its own text"
             },
@@ -9740,7 +9754,7 @@ fn paragraph_has_revision_range_marker(
     }
 }
 
-fn is_revision_range_marker(local: &[u8]) -> bool {
+pub(crate) fn is_revision_range_marker(local: &[u8]) -> bool {
     matches!(
         local,
         b"moveFromRangeStart"

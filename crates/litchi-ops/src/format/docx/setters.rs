@@ -245,6 +245,13 @@ pub(crate) enum Setter {
     CellText,
     /// A new cell's preferred width, `w:tcW`.
     CellWidth,
+    CellNoWrap,
+    CellHideMark,
+    CellFit,
+    CellFitRuns,
+    CellSpan,
+    CellTlBr,
+    CellTrBl,
     /// A grid column's width in twips.
     ColumnWidth,
     /// A new column's cell text.
@@ -831,6 +838,93 @@ impl Setter {
             _ => Err(unsupported(
                 "the setter does not target paragraph properties",
             )),
+        }
+    }
+
+    pub(super) fn cell_text(self) -> bool {
+        matches!(
+            self,
+            Self::RunSize
+                | Self::RunBold
+                | Self::RunItalic
+                | Self::RunUnderline
+                | Self::RunStrike
+                | Self::RunHighlight
+                | Self::RunColor
+                | Self::RunFontLatin
+                | Self::ParagraphDirection
+                | Self::ParagraphAlign
+        )
+    }
+
+    pub(super) fn apply_cell(
+        self,
+        cell: &mut direct::Cell,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        match self {
+            Self::CellNoWrap => set_bool(&mut cell.no_wrap, value),
+            Self::CellHideMark => set_bool(&mut cell.hide_mark, value),
+            Self::CellFit => set_bool(&mut cell.fit_text, value),
+            Self::CellSpan => {
+                cell.grid_span = value
+                    .map(int)
+                    .transpose()?
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| invalid("invalid cell column span"))?;
+                Ok(())
+            },
+            Self::ParagraphShadingFill => {
+                // An explicit shading pattern can override a table style
+                // even when the cell has no fill of its own.
+                if value.is_none()
+                    && cell
+                        .shading
+                        .is_none_or(|s| s.fill.is_none() && s.theme_fill.is_none())
+                {
+                    return Ok(());
+                }
+                let mut p = direct::Paragraph::default();
+                p.shading = cell.shading;
+                self.apply_paragraph(&mut p, value)?;
+                cell.shading = p.shading;
+                Ok(())
+            },
+            _ => {
+                let edge = text(value)?.map(parse_border).transpose()?;
+                if edge.is_none() && cell.borders.is_none() {
+                    return Ok(());
+                }
+                let b = cell.borders.get_or_insert_default();
+                // Logical edges take precedence. Remove a competing legacy
+                // spelling even when the requested value already matches.
+                let set_side =
+                    |logical: &mut Option<direct::Border>, legacy: &mut Option<direct::Border>| {
+                        if logical.is_some() {
+                            *logical = edge;
+                            *legacy = None;
+                        } else {
+                            *legacy = edge;
+                        }
+                    };
+                match self {
+                    Self::TableBorderAll => {
+                        b.top = edge;
+                        b.bottom = edge;
+                        set_side(&mut b.start, &mut b.left);
+                        set_side(&mut b.end, &mut b.right);
+                    },
+                    Self::TableBorderTop => b.top = edge,
+                    Self::TableBorderBottom => b.bottom = edge,
+                    Self::TableBorderLeft => set_side(&mut b.start, &mut b.left),
+                    Self::TableBorderRight => set_side(&mut b.end, &mut b.right),
+                    Self::CellTlBr => b.top_left_to_bottom_right = edge,
+                    Self::CellTrBl => b.top_right_to_bottom_left = edge,
+                    _ => return Err(unsupported("expected a cell formatting property")),
+                }
+                Ok(())
+            },
         }
     }
 

@@ -653,11 +653,34 @@ impl OpaqueInline {
 #[derive(Debug, Clone)]
 pub struct OpaqueRunContent {
     source: XmlRef,
+    word_shape: bool,
 }
 
 impl OpaqueRunContent {
-    pub(super) const fn from_xml_ref(source: XmlRef) -> Self {
-        Self { source }
+    pub(super) const fn from_xml_ref(source: XmlRef, word_shape: bool) -> Self {
+        Self { source, word_shape }
+    }
+
+    /// The text of a direct Word shape, empty for a shape without text.
+    /// Returns `None` for other run children, including drawing groups.
+    ///
+    /// # Errors
+    /// Returns an error for malformed drawing markup or an exceeded parser limit.
+    pub fn shape_text(&self) -> Result<Option<String>> {
+        if !self.word_shape {
+            return Ok(None);
+        }
+        let _admission = self.source.parser_admission()?;
+        let objects = crate::drawing::parse(self.xml_bytes())?;
+        Ok(objects
+            .first()
+            .filter(|o| {
+                matches!(
+                    o.kind(),
+                    crate::drawing::Kind::Shape | crate::drawing::Kind::TextBox
+                )
+            })
+            .map(|o| o.text().to_owned()))
     }
 
     /// Borrow the retained run child exactly as it appeared in source XML.

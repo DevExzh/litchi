@@ -188,7 +188,7 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                         if let Some(value) = inert_attribute(&element, b"name") {
                             name = value;
                         }
-                        if let Some(value) = inert_attribute(&element, b"descr") {
+                        if let Some(value) = super::placement::attribute(&element, b"descr") {
                             description = value;
                         }
                     },

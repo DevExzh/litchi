@@ -24,6 +24,7 @@ enum Kind {
     NoBreakHyphen,
     SoftHyphen,
     Drawing,
+    WordShape,
     Object,
     FootnoteReference,
     EndnoteReference,
@@ -121,6 +122,17 @@ impl Run {
                             run_depth = Some(depth);
                             saw_run = true;
                         }
+                    } else if let Some((kind @ Kind::Drawing, _, start)) = &mut capture
+                        && depth == *start + 4
+                        && element.local_name().as_ref() == b"wsp"
+                        && namespace
+                            == quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(
+                                crate::textbox::WPS_NAMESPACE,
+                            ))
+                    {
+                        // A direct payload of graphicData. Group and nested story
+                        // children must not turn the outer frame into a text box.
+                        *kind = Kind::WordShape;
                     } else if run_depth.is_some_and(|root| depth == root + 1)
                         && !is_fragment_word_name(
                             &namespace,
@@ -301,10 +313,10 @@ fn push_content(
         Kind::CarriageReturn => contents.push(RunContent::CarriageReturn),
         Kind::NoBreakHyphen => contents.push(RunContent::NoBreakHyphen),
         Kind::SoftHyphen => contents.push(RunContent::SoftHyphen),
-        Kind::Drawing => {
+        Kind::Drawing | Kind::WordShape => {
             let images = parse_inline_images(raw)?;
             if images.is_empty() {
-                push_unknown(contents, &range);
+                push_unknown(contents, &range, matches!(kind, Kind::WordShape));
             } else {
                 contents.extend(
                     images
@@ -315,7 +327,7 @@ fn push_content(
         },
         Kind::Object => match parse_embedded_object(raw)? {
             Some(object) => contents.push(RunContent::EmbeddedObject(Box::new(object))),
-            None => push_unknown(contents, &range),
+            None => push_unknown(contents, &range, false),
         },
         Kind::FootnoteReference => contents.push(RunContent::FootnoteReference(note_id(
             raw,
@@ -331,7 +343,7 @@ fn push_content(
         },
         Kind::FootnoteMark => contents.push(RunContent::FootnoteMark),
         Kind::EndnoteMark => contents.push(RunContent::EndnoteMark),
-        Kind::Unknown => push_unknown(contents, &range),
+        Kind::Unknown => push_unknown(contents, &range, false),
     }
     Ok(())
 }
@@ -388,8 +400,8 @@ fn scalar_element(
     }
 }
 
-fn push_unknown(contents: &mut Vec<RunContent>, source: &XmlRef) {
+fn push_unknown(contents: &mut Vec<RunContent>, source: &XmlRef, word_shape: bool) {
     contents.push(RunContent::Unknown(Box::new(
-        OpaqueRunContent::from_xml_ref(source.clone()),
+        OpaqueRunContent::from_xml_ref(source.clone(), word_shape),
     )));
 }

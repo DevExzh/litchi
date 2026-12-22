@@ -324,7 +324,7 @@ fn project_inlines<'p>(
                 projection.runs.push(if deleted {
                     RunProjection::Deleted
                 } else {
-                    project_run(&run, package, fields, index)?
+                    project_run(&run, package, fields, index, &mut projection.omitted)?
                 });
             },
             litchi_docx::Inline::Hyperlink(hyperlink) => {
@@ -463,7 +463,7 @@ fn project_hyperlink<'p>(
             projection.runs.push(if deleted {
                 RunProjection::Deleted
             } else {
-                project_run(run, package, fields, index)?
+                project_run(run, package, fields, index, &mut projection.omitted)?
             });
         }
         if (from < to || empty) && !deleted {
@@ -916,6 +916,7 @@ fn project_run<'p>(
     package: &PackageContext<'p, '_>,
     fields: &mut Option<FieldScan>,
     run_index: usize,
+    omitted: &mut bool,
 ) -> Result<RunProjection<'p>> {
     let contents = run.contents()?;
     // Ordinary text is read with its formatting by the writer. It has
@@ -1046,6 +1047,21 @@ fn project_run<'p>(
                     push_text(&mut pieces, &text);
                 },
                 RunChild::Unmodeled => {
+                    if let Some(text) = child.shape_text()? {
+                        needs_pieces = true;
+                        if text.is_empty() {
+                            *omitted = true;
+                            if let Some(warn) = package.images.export.and_then(|e| e.warning) {
+                                warn(&unrepresentable(
+                                    "skipped a DOCX drawing shape without text",
+                                ));
+                            }
+                        } else {
+                            has_visible_text = true;
+                            push_text(&mut pieces, &text);
+                        }
+                        continue;
+                    }
                     unknown_count = unknown_count
                         .checked_add(1)
                         .ok_or_else(|| invariant("the DOCX run-content counter overflowed"))?;

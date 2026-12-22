@@ -46,7 +46,8 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-const WPS_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+pub(crate) const WPS_NAMESPACE: &[u8] =
+    b"http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const WP_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const STRICT_WP_NAMESPACE: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing";
@@ -231,7 +232,6 @@ struct ShapeBuilder {
     name: Option<String>,
     preset: Option<Preset>,
     body: TextBoxBodyProperties,
-    saw_body_pr: bool,
     saw_content: bool,
     warp: Option<TextPreset>,
     from_word_art: bool,
@@ -263,9 +263,6 @@ impl ShapeBuilder {
     }
 
     fn finish(self) -> Option<TextBox> {
-        if !self.saw_content && !self.saw_body_pr && !self.legacy_word_art {
-            return None;
-        }
         let warped = self.warp.is_some_and(|warp| warp != TextPreset::NoShape);
         let styled = self.text_fill || self.text_outline || self.text_effects;
         let word_art = if warped || self.from_word_art || self.legacy_word_art || styled {
@@ -278,6 +275,10 @@ impl ShapeBuilder {
         } else {
             None
         };
+        // A bodyPr is required even on a geometric shape without a text story.
+        if !self.saw_content && word_art.is_none() {
+            return None;
+        }
         Some(TextBox {
             id: self.id,
             name: self.name,
@@ -575,6 +576,7 @@ fn handle_element(
                         builder.name = attribute(element, b"name", decoder)?;
                     }
                 },
+                b"txbx" | b"linkedTxbx" => builder.saw_content = true,
                 b"bodyPr" => parse_body_pr(builder, element, decoder)?,
                 _ => {},
             }
@@ -651,7 +653,6 @@ fn parse_body_pr(
     element: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<()> {
-    builder.saw_body_pr = true;
     let body = &mut builder.body;
     if let Some(value) = attribute(element, b"lIns", decoder)? {
         body.insets.left = parse_text_value(&value, "left text inset")?;
@@ -1031,6 +1032,18 @@ mod tests {
              </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>";
         let xml = document(false, body);
         assert!(load_text_boxes(xml.as_bytes()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn empty_shape_bodies_do_not_consume_text_box_slots() {
+        let empty = "<w:p><w:r><w:drawing><wp:anchor><wps:wsp><wps:bodyPr/></wps:wsp></wp:anchor></w:drawing></w:r></w:p>";
+        let mut body = empty.repeat(300);
+        body.push_str(&floating_text_box());
+        let boxes = load_text_boxes(document(false, &body).as_bytes()).unwrap();
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].text(), "Hello");
+        let excess = floating_text_box().repeat(MAX_TEXT_BOXES + 1);
+        assert!(load_text_boxes(document(false, &excess).as_bytes()).is_err());
     }
 
     #[test]

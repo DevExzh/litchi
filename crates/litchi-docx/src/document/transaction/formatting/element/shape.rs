@@ -6,9 +6,11 @@ use super::{
     Refusal, Result, picture, refusal, validate_authored_text,
 };
 use crate::drawing::ShapeChange;
-use crate::part_scan::{Child, Tree, escape, rewrite_children, scan};
+use crate::part_scan::{Child, Tree, escape, rewrite_children, scan, scan_qualified};
 use crate::picture_spans::with_attribute;
+use litchi_drawingml::lexical::percentage;
 
+const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
 const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const FILLS: &[&str] = &[
     "noFill",
@@ -40,6 +42,14 @@ const FIT: &[&str] = &["noAutofit", "normAutofit", "spAutoFit"];
 
 fn invalid() -> Error {
     refusal(Refusal::InvalidPropertyValue)
+}
+fn location(reason: &'static str) -> Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedTarget,
+        "edit drawing",
+        reason,
+    )
+    .into()
 }
 fn unsupported() -> Error {
     refusal(Refusal::ComplexContent)
@@ -174,24 +184,6 @@ fn story(
     Ok(())
 }
 
-// The writer includes namespace declarations on new children. Do not
-// replace an existing paint, dash or autofit just to change its spelling.
-fn same_property(old: &[u8], new: &[u8]) -> Result<bool> {
-    let a = crate::part_scan::scan_qualified(old, usize::MAX, |_| true).map_err(Error::Document)?;
-    let b = scan(new, usize::MAX).map_err(Error::Document)?;
-    Ok(a.elements.len() == b.elements.len()
-        && a.elements.iter().zip(&b.elements).all(|(x, y)| {
-            x.local == y.local
-                && x.depth == y.depth
-                && x.attributes.len() == y.attributes.len()
-                && y.attributes.iter().all(|(key, value)| {
-                    x.attribute(key).is_some_and(|old| {
-                        old == value || (x.is(b"srgbClr") && old.eq_ignore_ascii_case(value))
-                    })
-                })
-        }))
-}
-
 impl Edit {
     // Resolve an inventory id in the raw XML. A projected MCE choice may
     // have a different ordinal, and duplicate identifiers are ambiguous.
@@ -215,7 +207,7 @@ impl Edit {
                             .replace(origin.offset(at).ok_or_else(unsupported)?)
                             .is_some()
                     {
-                        return Err(unsupported());
+                        return Err(location("the drawing identifier is not unique"));
                     }
                 },
                 Event::Eof => return Ok((maximum, found)),
@@ -230,20 +222,37 @@ impl Edit {
         }
         let at = Self::drawing_ids(self.main_xml(), Some(id))?
             .1
-            .ok_or_else(unsupported)?;
+            .ok_or_else(|| location("the drawing identifier was not found"))?;
         let index = (0..self.projected.paragraph_count())
             .find(|&i| {
                 self.projected.paragraphs.get(i).is_some_and(|p| {
                     (p.start as usize..p.start as usize + p.length as usize).contains(&at)
                 })
             })
-            .ok_or_else(unsupported)?;
+            .ok_or_else(|| {
+                location("the drawing is in a table or outside a direct body paragraph")
+            })?;
+        self.edit_shape_in_paragraph(index, at, change)
+            .map_err(|error| match error {
+                Error::Refused { reason, .. } => Error::Refused {
+                    position: index,
+                    reason,
+                },
+                other => other,
+            })
+    }
+
+    fn edit_shape_in_paragraph(
+        &mut self,
+        index: usize,
+        at: usize,
+        change: &ShapeChange,
+    ) -> Result<()> {
         let path = ElementPath::new([ElementStep::Paragraph(Position::new(index))]);
         let (located, inherited) = self.element_with_scope(&path, b"p")?;
         let offset = at - located.start;
         let before = self.element_bytes(located)?;
-        let mut tree = crate::part_scan::scan_qualified(&before, usize::MAX, |_| true)
-            .map_err(Error::Document)?;
+        let mut tree = scan_qualified(&before, usize::MAX, |_| true).map_err(Error::Document)?;
         tree.elements[0].declarations = inherited;
         let doc = tree
             .elements
@@ -251,6 +260,32 @@ impl Edit {
             .position(|e| e.start == offset)
             .ok_or_else(unsupported)?;
         let frame = tree.elements[doc].parent.ok_or_else(unsupported)?;
+        let drawing = tree.elements[frame].parent.ok_or_else(unsupported)?;
+        let parent = tree.elements[drawing].parent.ok_or_else(unsupported)?;
+        let run = if tree.elements[parent].is(b"Choice") {
+            let wrapper = tree.elements[parent].parent.ok_or_else(unsupported)?;
+            tree.elements[wrapper].parent.ok_or_else(unsupported)?
+        } else {
+            parent
+        };
+        let mut ancestor = Some(run);
+        while let Some(i) = ancestor {
+            let e = &tree.elements[i];
+            ancestor = e.parent;
+            return Err(refusal(match e.local.as_ref() {
+                b"AlternateContent" => Refusal::DrawingAlternateContent,
+                b"hyperlink" => Refusal::DrawingHyperlink,
+                b"ins" | b"del" | b"moveTo" | b"moveFrom" => Refusal::DrawingRevision,
+                b"txbxContent" => Refusal::DrawingInTextBox,
+                _ => continue,
+            }));
+        }
+        if tree.elements[run].parent != Some(0)
+            || !tree.elements[run].is(b"r")
+            || !tree.elements[drawing].is(b"drawing")
+        {
+            return Err(unsupported());
+        }
         let after = change.rewrite(&before, &tree, frame, self.projected.conformance)?;
         if *before != after {
             self.replace_element(&path, &before, &Arc::new(after))?;
@@ -296,9 +331,13 @@ impl Edit {
         } else {
             String::new()
         };
-        let name = escape(change.alt.as_deref().unwrap_or(name));
+        let outline = if text.is_none() && change.fill.is_none() && change.line.is_none() {
+            r#"<a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#
+        } else {
+            ""
+        };
         let xml = format!(
-            r#"<wp:anchor xmlns:wp="{wp}" xmlns:a="{a}" xmlns:wps="{WPS}" xmlns:w="{w}"{start}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="{WPS}"><wps:wsp><wps:cNvSpPr txBox="{tx}"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{effects}</wps:spPr>{story}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor>"#
+            r#"<wp:anchor xmlns:wp="{wp}" xmlns:a="{a}" xmlns:wps="{WPS}" xmlns:w="{w}"{start}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="{WPS}"><wps:wsp><wps:cNvSpPr txBox="{tx}"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{outline}{effects}</wps:spPr>{story}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor>"#
         );
         let tree = scan(xml.as_bytes(), 10).map_err(Error::Document)?;
         let frame = change.rewrite(xml.as_bytes(), &tree, 0, conformance)?;
@@ -313,16 +352,50 @@ impl Edit {
 }
 
 fn attr(xml: &[u8], key: &str, value: &str) -> Result<Vec<u8>> {
-    let (end, _) = super::super::root_tag(xml)?;
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    if let Ok(Event::Start(e) | Event::Empty(e)) = reader.read_event()
-        && crate::drawing::placement::attribute(&e, key.as_bytes()).as_deref() == Some(value)
+    if let Ok(Event::Start(tag) | Event::Empty(tag)) =
+        quick_xml::Reader::from_reader(xml).read_event()
+        && let Some(old) = crate::drawing::placement::attribute(&tag, key.as_bytes())
+        && (old == value
+            || (key != "descr"
+                && old
+                    .trim()
+                    .parse::<i64>()
+                    .is_ok_and(|n| Some(n) == value.parse().ok())))
     {
         return Ok(xml.to_vec());
     }
+    let (end, _) = super::super::root_tag(xml)?;
     let mut tag = with_attribute(&xml[..end], key, value).ok_or_else(invalid)?;
     tag.extend_from_slice(&xml[end..]);
     Ok(tag)
+}
+
+// These DrawingML properties store their values in attributes. Compare the
+// ordered elements, ignoring prefix choices, namespace declarations and quotes.
+fn same_property(old: &[u8], new: &[u8]) -> Result<bool> {
+    let old = scan_qualified(old, 6, |_| true).map_err(Error::Document)?;
+    let new = scan_qualified(new, 6, |_| true).map_err(Error::Document)?;
+    if old.elements.len() != new.elements.len() {
+        return Ok(false);
+    }
+    for (a, b) in old.elements.iter().zip(&new.elements) {
+        if a.local != b.local || a.depth != b.depth {
+            return Ok(false);
+        }
+        for (key, value) in &b.attributes {
+            let Some(v) = a.attribute(key) else {
+                return Ok(false);
+            };
+            if v != value
+                && !(a.is(b"srgbClr") && v.eq_ignore_ascii_case(value))
+                && !((a.is(b"alpha") || key.as_ref() == b"pos")
+                    && percentage(v).is_ok_and(|n| Some(n) == percentage(value).ok()))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 // Rewrite one property container, retaining unrelated children and resolving
@@ -354,11 +427,10 @@ impl<'a> Properties<'a> {
         if existing.next().is_some() {
             return Err(unsupported());
         }
-        if matches!(
-            local,
-            "noFill" | "solidFill" | "gradFill" | "alpha" | "prstDash" | "spAutoFit" | "noAutofit"
-        ) && let Some(old) = self.child(local)
-            && same_property(old, &bytes)?
+        if let Some(old) = self.child(local)
+            && (old == bytes
+                || (matches!(names[0], "noFill" | "prstDash" | "noAutofit" | "alpha")
+                    && same_property(old, &bytes)?))
         {
             return Ok(());
         }
@@ -376,8 +448,8 @@ impl<'a> Properties<'a> {
 }
 
 impl ShapeChange {
-    fn resize(&self, mut xml: Vec<u8>) -> Result<Vec<u8>> {
-        for (key, value) in ["cx", "cy"].into_iter().zip(self.extent) {
+    fn resize(mut xml: Vec<u8>, extent: [Option<i64>; 2]) -> Result<Vec<u8>> {
+        for (key, value) in ["cx", "cy"].into_iter().zip(extent) {
             if let Some(n) = value {
                 if !(1..=20_116_800).contains(&n) {
                     return Err(invalid());
@@ -387,14 +459,19 @@ impl ShapeChange {
         }
         Ok(xml)
     }
-    fn properties(&self, xml: &[u8], conformance: Conformance) -> Result<Vec<u8>> {
+    fn properties(
+        &self,
+        xml: &[u8],
+        conformance: Conformance,
+        extent: [Option<i64>; 2],
+    ) -> Result<Vec<u8>> {
         let a = picture::namespaces(conformance).1;
         let mut sp = Properties::new(xml)?;
-        if self.rotation.is_some() || (self.extent != [None; 2] && sp.child("xfrm").is_some()) {
+        if self.rotation.is_some() || (extent != [None; 2] && sp.child("xfrm").is_some()) {
             let blank = format!(r#"<a:xfrm xmlns:a="{a}"/>"#);
             let mut transform = Properties::new(sp.child("xfrm").unwrap_or(blank.as_bytes()))?;
             if let Some(ext) = transform.child("ext") {
-                transform.set(&["ext"], self.resize(ext.to_vec())?)?;
+                transform.set(&["ext"], Self::resize(ext.to_vec(), extent)?)?;
             }
             let mut bytes = transform.finish(&["off", "ext"])?;
             if let Some(n) = self.rotation {
@@ -407,14 +484,18 @@ impl ShapeChange {
                 return Err(unsupported());
             }
             let blank = format!(r#"<a:prstGeom xmlns:a="{a}"/>"#);
-            sp.set(
-                &["prstGeom"],
-                attr(
-                    sp.child("prstGeom").unwrap_or(blank.as_bytes()),
-                    "prst",
-                    geom.token(),
-                )?,
-            )?;
+            let mut preset = Properties::new(sp.child("prstGeom").unwrap_or(blank.as_bytes()))?;
+            if preset.tree.elements[0].attribute(b"prst").map(str::trim) != Some(geom.token()) {
+                // Adjustment guides are specific to the previous preset.
+                preset.set(
+                    &["avLst"],
+                    format!(r#"<a:avLst xmlns:a="{a}"/>"#).into_bytes(),
+                )?;
+                sp.set(
+                    &["prstGeom"],
+                    attr(&preset.finish(&["avLst"])?, "prst", geom.token())?,
+                )?;
+            }
         }
         if let Some(fill) = &self.fill {
             sp.set(
@@ -524,23 +605,21 @@ impl ShapeChange {
         }
         check(frame, wp)?;
         let data = child(child(frame, b"graphic", a)?, b"graphicData", a)?;
+        if tree.child(data, b"wgp").is_some() {
+            return Err(refusal(Refusal::DrawingGroup));
+        }
         let shape = child(data, b"wsp", WPS)?;
         let sp = child(shape, b"spPr", WPS)?;
         let w = conformance.namespace();
         let mut fallback = None;
         if let Some(drawing) = el[frame].parent {
             check(drawing, w)?;
-            if !el[drawing].is(b"drawing") {
-                return Err(unsupported());
-            }
             let parent = el[drawing].parent.ok_or_else(unsupported)?;
             if el[parent].is(b"Choice") {
                 fallback = alternate::fallback(tree, drawing, data, w)
-                    .map_err(|_| refusal(Refusal::AlternateDrawing))?;
-            } else if el[parent].is(b"r") && el[parent].parent == Some(0) {
-                check(parent, w)?;
+                    .map_err(|_| refusal(Refusal::DrawingAlternateContent))?;
             } else {
-                return Err(refusal(Refusal::AlternateDrawing));
+                check(parent, w)?;
             }
         }
         let mut edits = Vec::new();
@@ -552,7 +631,7 @@ impl ShapeChange {
             .take_while(|(_, e)| e.depth > el[frame].depth)
         {
             if e.is(b"AlternateContent") {
-                return Err(refusal(Refusal::AlternateDrawing));
+                return Err(refusal(Refusal::DrawingAlternateContent));
             }
             if (e.parent == Some(frame)
                 && (e.local.starts_with(b"wrap")
@@ -570,7 +649,7 @@ impl ShapeChange {
                     .chain(LINE)
                     .chain(COLORS)
                     .any(|n| e.is(n.as_bytes()))
-                    || matches!(&*e.local, b"ext" | b"alpha"))
+                    || matches!(&*e.local, b"ext" | b"alpha" | b"avLst"))
             {
                 check(i, a)?;
             }
@@ -578,43 +657,49 @@ impl ShapeChange {
         if el[frame].parent.is_some()
             && let Some(pos) = &self.placement
         {
-            let mut placement = pos.clone();
-            for (name, axis) in [
-                (b"positionH", &mut placement.horizontal),
-                (b"positionV", &mut placement.vertical),
-            ] {
-                if axis.offset.is_some() && axis.alignment.is_some() {
-                    return Err(invalid());
-                }
-                if let Some(parent) = tree.child(frame, name) {
-                    if axis.relative.as_deref() == el[parent].attribute(b"relativeFrom") {
-                        axis.relative = None;
-                    }
-                    if let Some(align) = tree.child(parent, b"align")
-                        && let Some(value) = &axis.alignment
-                        && xml[el[align].tag_end..el[align].close].trim_ascii() == value.as_bytes()
-                    {
-                        axis.alignment = None;
-                    }
-                }
-            }
-            picture::placement(xml, tree, (0, frame), &placement, conformance, &mut edits)?;
+            picture::placement(xml, tree, (0, frame), pos, conformance, &mut edits)?;
         }
         if let Some(alt) = &self.alt {
             validate_authored_text(alt).map_err(refusal)?;
             let doc = &el[child(frame, b"docPr", wp)?];
-            let r = doc.start..doc.end;
-            if doc.attribute(b"descr").unwrap_or_default() != alt {
+            if !alt.is_empty() || doc.attribute(b"descr").is_some() {
+                let r = doc.start..doc.end;
                 edits.push((r.clone(), attr(&xml[r], "descr", alt)?));
             }
         }
-        if self.extent != [None; 2] {
-            let extent = &el[child(frame, b"extent", wp)?];
-            let r = extent.start..extent.end;
-            edits.push((r.clone(), self.resize(xml[r].to_vec())?));
+        let mut extent = self.extent;
+        if extent != [None; 2] {
+            let size = &el[child(frame, b"extent", wp)?];
+            for (value, (axis, relative, pct)) in extent.iter_mut().zip([
+                (b"cx", b"sizeRelH", b"pctWidth".as_slice()),
+                (b"cy", b"sizeRelV", b"pctHeight".as_slice()),
+            ]) {
+                let Some(n) = *value else { continue };
+                // An active percentage overrides the absolute frame extent.
+                // Switch just the edited axis to absolute sizing even if the
+                // cached extent already holds the requested number.
+                if let Some(rel) = tree.child(frame, relative) {
+                    check(rel, WP14)?;
+                    let percent = &el[child(rel, pct, WP14)?];
+                    let raw = std::str::from_utf8(&xml[percent.tag_end..percent.close])
+                        .map_err(|_| invalid())?;
+                    if percentage(raw).map_err(|_| unsupported())? != 0 {
+                        if tree.children(rel).count() != 1 {
+                            return Err(unsupported());
+                        }
+                        edits.push((el[rel].start..el[rel].end, Vec::new()));
+                    }
+                }
+                if size.attribute(axis).and_then(|s| s.trim().parse().ok()) == Some(n) {
+                    *value = None;
+                    continue;
+                }
+            }
+            let r = size.start..size.end;
+            edits.push((r.clone(), Self::resize(xml[r].to_vec(), extent)?));
         }
         let r = el[sp].start..el[sp].end;
-        edits.push((r.clone(), self.properties(&xml[r], conformance)?));
+        edits.push((r.clone(), self.properties(&xml[r], conformance, extent)?));
         if self.insets != [None; 4]
             || self.auto_fit.is_some()
             || self.anchor.is_some()

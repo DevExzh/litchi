@@ -3744,3 +3744,599 @@ fn document_defaults_create_a_reversible_styles_part() {
         assert_eq!(original.to_bytes().unwrap(), bytes());
     }
 }
+
+#[test]
+fn cell_edges_fill_and_flags_round_trip_without_changing_other_cells() {
+    use litchi_ops::{Key, PropValue};
+    let history =
+        r#"<w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:noWrap/></w:tcPr></w:tcPrChange>"#;
+    let extra = r#"<w:insideV w:val="dotted"/><q:ext xmlns:q="urn:extra"/>"#;
+    let tc_pr = format!(
+        r#"<w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:tcBorders>{extra}</w:tcBorders><w:shd w:val="pct10" w:color="332211"/><w:vAlign w:val="center"/>{history}</w:tcPr>"#
+    );
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, &tc_pr);
+        let bytes = file.to_bytes().unwrap();
+        let commands = items(
+            r##"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{
+            "border.all":"single;8;FF0000","border.tl2br":"double;6;00FF00",
+            "border.tr2bl":"dotted;4;0000FF","fill":"#112233","nowrap":true,"tcFitText":true,"hideMark":true
+        }}]"##,
+        );
+        let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let file = litchi_ops::open_bytes(saved.clone()).unwrap();
+        let xml = main_document_xml(&file);
+        assert!(xml.contains("<w:tc><w:p/></w:tc>"));
+        assert!(
+            xml.contains(r#"<w:insideV w:val="dotted"/>"#)
+                && xml.contains(r#"<q:ext xmlns:q="urn:extra"/>"#),
+            "{xml}"
+        );
+        assert!(xml.contains(history));
+        let mut rest = xml.as_str();
+        for name in [
+            "tcW",
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "insideV",
+            "tl2br",
+            "tr2bl",
+            "shd",
+            "noWrap",
+            "tcFitText",
+            "vAlign",
+            "hideMark",
+            "tcPrChange",
+        ] {
+            rest = rest
+                .split_once(&format!("<w:{name}"))
+                .unwrap_or_else(|| panic!("{name} in {xml}"))
+                .1;
+        }
+        for side in ["top", "bottom", "left", "right", "all"] {
+            assert_eq!(
+                layout_value(&file, CELL_PATH, &format!("border.{side}")).unwrap(),
+                "single;8;FF0000;0"
+            );
+        }
+        assert_eq!(layout_value(&file, CELL_PATH, "fill").unwrap(), "#112233");
+        assert_eq!(
+            file.batch(&commands, BatchMode::Atomic)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        let cleared = file.set(CELL_PATH,props!{
+            Key::wire("border.left") => PropValue::Null, Key::wire("fill") => PropValue::Null,
+            Key::wire("nowrap") => PropValue::Null, Key::wire("tcFitText") => false
+        }).unwrap();
+        for key in ["border.left", "border.all", "fill", "nowrap"] {
+            assert!(layout_value(&cleared, CELL_PATH, key).is_none());
+        }
+        let xml = main_document_xml(&cleared);
+        assert!(xml.contains(r#"<w:shd w:val="pct10" w:color="332211"/>"#));
+        assert!(
+            xml.contains(r#"<q:ext xmlns:q="urn:extra"/>"#)
+                && xml.contains(history)
+                && xml.contains("<w:tr2bl")
+        );
+        assert_eq!(
+            layout_value(&cleared, CELL_PATH, "tcFitText").unwrap(),
+            "false"
+        );
+    }
+}
+
+#[test]
+fn cell_span_changes_only_in_free_trailing_grid_columns() {
+    use litchi_ops::{Key, PropValue};
+    let src = layout_file(SourceMode::Auto, "");
+    let span = props! { Key::wire("colspan") => 2 };
+    assert!(src.set(CELL_PATH, span.clone()).is_err());
+    let xml =
+        main_document_xml(&src).replace("</w:tblGrid>", r#"<w:gridCol w:w="1000"/></w:tblGrid>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    assert!(file.set("/body/tbl[1]/tr[1]/tc[1]", span.clone()).is_err());
+    let wide = file.set(CELL_PATH, span).unwrap();
+    assert_eq!(layout_value(&wide, CELL_PATH, "colspan").unwrap(), "2");
+    assert_eq!(
+        main_document_xml(&wide).replace(r#"<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>"#, ""),
+        xml
+    );
+    let cleared = wide
+        .set(
+            CELL_PATH,
+            props! { Key::wire("colspan") => PropValue::Null },
+        )
+        .unwrap();
+    assert!(layout_value(&cleared, CELL_PATH, "colspan").is_none());
+}
+
+#[test]
+fn cell_clear_keeps_unrelated_markup() {
+    use litchi_ops::{Key, PropValue};
+    let file = layout_file(
+        SourceMode::Auto,
+        r#"<w:tcPr><w:tcBorders><w:top w:val="single"><v:extra xmlns:v="urn:vendor"/></w:top></w:tcBorders><w:shd w:val="clear"/></w:tcPr><w:p><w:r><w:t>fitText</w:t></w:r></w:p>"#,
+    );
+    let bytes = file.to_bytes().unwrap();
+    for key in ["fitText", "fill"] {
+        let cleared = file
+            .set(CELL_PATH, props! { Key::wire(key) => PropValue::Null })
+            .unwrap();
+        assert_eq!(cleared.to_bytes().unwrap(), bytes, "{key}");
+    }
+    // A side containing an unmodelled extension cannot be deleted safely.
+    assert!(
+        file.set(
+            CELL_PATH,
+            props! { Key::wire("border.top") => PropValue::Null }
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn cell_shortcuts_respect_paragraph_and_run_boundaries() {
+    use litchi_ops::{Key, PropValue};
+    let nested = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let body = format!(
+        r#"<w:tcPr><w:tcW w:w="2040" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:hyperlink w:anchor="a"><w:r><w:t>B</w:t></w:r></w:hyperlink></w:p>{nested}"#
+    );
+    let original = layout_file(SourceMode::Auto, &body);
+    assert_eq!(layout_value(&original, CELL_PATH, "bold"), None);
+    let file=original.set(CELL_PATH,props!{
+        Key::wire("textDirection")=>"tbRl", Key::wire("align")=>"center", Key::wire("direction")=>"rtl", Key::wire("fitText")=>true,
+        Key::wire("font")=>"A & B", Key::wire("size")=>"10.5pt", Key::wire("bold")=>true,
+        Key::wire("italic")=>true, Key::wire("underline")=>"double", Key::wire("strike")=>true,
+        Key::wire("color")=>"#AABBCC", Key::wire("highlight")=>"yellow",Key::wire("fill")=>"#113355"
+    }).unwrap();
+    let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let xml = main_document_xml(&file);
+    assert!(xml.contains(nested));
+    assert_eq!(xml.matches("<w:rtl").count(), 6);
+    assert_eq!(xml.matches(r#"<w:fitText w:val="2040"/>"#).count(), 4);
+    for (key, expected) in [
+        ("align", "center"),
+        ("direction", "rtl"),
+        ("size", "10.5pt"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("font", "A & B"),
+        ("underline", "double"),
+        ("color", "#AABBCC"),
+        ("strike", "true"),
+        ("highlight", "yellow"),
+    ] {
+        assert_eq!(
+            layout_value(&file, CELL_PATH, key).as_deref(),
+            Some(expected),
+            "{key} {xml}"
+        );
+    }
+    let cleared=file.set(CELL_PATH,props!{Key::wire("bold")=>PropValue::Null,Key::wire("direction")=>PropValue::Null,Key::wire("fitText")=>PropValue::Null}).unwrap();
+    let xml = main_document_xml(&cleared);
+    assert!(!xml.contains("<w:rtl") && !xml.contains("<w:b/>") && !xml.contains("<w:fitText"));
+    assert_eq!(layout_value(&cleared, CELL_PATH, "italic").unwrap(), "true");
+}
+
+#[test]
+fn cell_add_then_text_and_formatting_use_the_new_run() {
+    let file = layout_file(SourceMode::Auto, "");
+    let commands = items(
+        r##"[
+    {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","props":{"text":"added","nowrap":true,"hideMark":true,"tcFitText":true,"border.all":"single;4;333333","border.tl2br":"double;4;555555","direction":"rtl"}},
+    {"command":"set","path":"/body/tbl[1]/tr[1]/tc[3]","props":{"bold":true,"text":"replaced","fill":"#224466"}}
+    ]"##,
+    );
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    let path = "/body/tbl[1]/tr[1]/tc[3]";
+    for key in ["nowrap", "hideMark", "tcFitText", "bold"] {
+        assert_eq!(layout_value(commit.file(), path, key).unwrap(), "true");
+    }
+    assert!(main_document_xml(commit.file()).contains("replaced"));
+    assert_eq!(
+        layout_value(commit.file(), path, "border.tl2br").unwrap(),
+        "double;4;555555;0"
+    );
+}
+
+fn cell_with_content(body: &str) -> File {
+    let table = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="2100"/><w:gridCol w:w="1900"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc><w:tc>{body}</w:tc></w:tr></w:tbl>"#
+    );
+    litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap()
+}
+
+#[test]
+fn empty_cell_mark_supplies_the_first_run_after_reopening() {
+    use litchi_ops::Key;
+    let file = cell_with_content("<w:p/><w:p/>");
+    let styled = file.set(CELL_PATH, props! {
+        Key::wire("bold") => true, Key::wire("size") => "12pt", Key::wire("align") => "center"
+    }).unwrap();
+    let restored = litchi_ops::open_bytes(styled.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        layout_value(&restored, CELL_PATH, "bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        layout_value(&restored, CELL_PATH, "size").as_deref(),
+        Some("12pt")
+    );
+    let xml = main_document_xml(&restored);
+    let mark = r#"<w:rPr><w:b/><w:sz w:val="24"/></w:rPr>"#;
+    assert_eq!(xml.matches(mark).count(), 1, "{xml}");
+    let filled = restored
+        .set(CELL_PATH, props! { Key::wire("text") => "future" })
+        .unwrap();
+    let xml = main_document_xml(&filled);
+    assert!(xml.contains(&format!("<w:r>{mark}<w:t")), "{xml}");
+    assert_eq!(
+        layout_value(&filled, CELL_PATH, "align").as_deref(),
+        Some("center")
+    );
+}
+
+#[test]
+fn empty_cell_fit_text_reaches_the_new_run() {
+    use litchi_ops::Key;
+    let f = cell_with_content(r#"<w:tcPr><w:tcW w:w="2100" w:type="dxa"/></w:tcPr><w:p/>"#);
+    let marked = f
+        .set(CELL_PATH, props! {Key::wire("fitText")=>true})
+        .unwrap();
+    let fit = r#"<w:rPr><w:fitText w:val="2100"/></w:rPr>"#;
+    assert!(main_document_xml(&marked).contains(&format!("<w:pPr>{fit}</w:pPr>")));
+    let filled = marked
+        .set(CELL_PATH, props! {Key::wire("text")=>"fit"})
+        .unwrap();
+    assert!(main_document_xml(&filled).contains(&format!("<w:r>{fit}")));
+}
+
+#[test]
+fn cell_shortcuts_format_all_runs_in_inline_wrappers() {
+    use litchi_ops::Key;
+    for name in ["ins", "smartTag", "customXml"] {
+        let f = cell_with_content(&format!(
+            "<w:p><w:{name}><w:r><w:t>A</w:t></w:r></w:{name}></w:p>"
+        ));
+        let file = f.set(CELL_PATH, props! {Key::wire("bold")=>true}).unwrap();
+        assert_eq!(
+            layout_value(&file, CELL_PATH, "bold").as_deref(),
+            Some("true"),
+            "{name}"
+        );
+        assert!(main_document_xml(&file).contains(&format!("<w:{name}><w:r><w:rPr><w:b/>")));
+    }
+}
+
+#[test]
+fn cell_shortcuts_cover_tracked_and_direct_runs_together() {
+    use litchi_ops::Key;
+    let file = cell_with_content(
+        r#"<w:p><w:r><w:t>A</w:t></w:r><w:ins w:id="1" w:author="a"><w:r><w:t>I</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#,
+    );
+    let file = file
+        .set(CELL_PATH, props! {Key::wire("bold")=>true})
+        .unwrap();
+    let xml = main_document_xml(&file);
+    assert_eq!(xml.matches("<w:b/>").count(), 3, "{xml}");
+    assert_eq!(
+        layout_value(&file, CELL_PATH, "bold").as_deref(),
+        Some("true")
+    );
+}
+
+fn refused_cell_content(body: &str, name: &str) {
+    use litchi_ops::Key;
+    let f = cell_with_content(body);
+    let before = f.to_bytes().unwrap();
+    for key in ["bold", "align"] {
+        assert_eq!(layout_value(&f, CELL_PATH, key), None, "{key} in {body}");
+    }
+    let error=f.set(CELL_PATH,props!{Key::wire("fill")=>"#112233",Key::wire("bold")=>true,Key::wire("align")=>"center"}).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains(name), "{}", error.message());
+    assert_eq!(f.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn cell_shortcuts_refuse_simple_fields_and_controls_without_direct_runs() {
+    refused_cell_content(
+        r#"<w:p><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#,
+        "fldSimple",
+    );
+    refused_cell_content(
+        "<w:p><w:sdt><w:sdtContent><w:r><w:t>S</w:t></w:r></w:sdtContent></w:sdt></w:p>",
+        "sdt",
+    );
+}
+
+#[test]
+fn cell_shortcuts_never_claim_uniformity_across_inline_controls() {
+    refused_cell_content(
+        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>S</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+        "sdt",
+    );
+}
+
+#[test]
+fn cell_shortcuts_never_skip_a_block_control_before_an_empty_paragraph() {
+    refused_cell_content(
+        r#"<w:sdt><w:sdtContent><w:p><w:r><w:t>S</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p>"#,
+        "sdt",
+    );
+}
+
+#[test]
+fn cell_span_and_run_fitting_use_the_covered_grid_width() {
+    use litchi_ops::{Key, PropValue};
+    let f = cell_with_content(
+        r#"<w:tcPr><w:tcW w:w="2100" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p>"#,
+    );
+    let big = f
+        .set(
+            CELL_PATH,
+            props! {Key::wire("colspan")=>2, Key::wire("fitText")=>true},
+        )
+        .unwrap();
+    assert_eq!(
+        layout_value(&big, CELL_PATH, "width").as_deref(),
+        Some("4000dxa")
+    );
+    assert!(main_document_xml(&big).contains(r#"<w:fitText w:val="4000"/>"#));
+    let normal = big
+        .set(
+            CELL_PATH,
+            props! {Key::wire("colspan")=>PropValue::Null, Key::wire("fitText")=>true},
+        )
+        .unwrap();
+    assert_eq!(
+        layout_value(&normal, CELL_PATH, "width").as_deref(),
+        Some("2100dxa")
+    );
+    assert!(main_document_xml(&normal).contains(r#"<w:fitText w:val="2100"/>"#));
+}
+
+#[test]
+fn cell_format_refusals_name_the_obstacle_and_remedy() {
+    use litchi_ops::Key;
+    let source = cell_with_content(r#"<w:tcPr><w:tcW w:w="2100" w:type="dxa"/></w:tcPr><w:p/>"#);
+    let xml = main_document_xml(&source);
+    for (xml, path, prop, reason) in [
+        (
+            xml.clone(),
+            CELL_PATH,
+            props! {Key::wire("colspan")=>3},
+            "free grid columns",
+        ),
+        (
+            xml.clone(),
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {Key::wire("colspan")=>2},
+            "last cell",
+        ),
+        (
+            xml.replace("</w:tcPr>", r#"<w:vMerge w:val="restart"/></w:tcPr>"#),
+            CELL_PATH,
+            props! {Key::wire("colspan")=>2},
+            "unmerge",
+        ),
+        (
+            xml.replace(r#"w:w="1900""#, ""),
+            CELL_PATH,
+            props! {Key::wire("colspan")=>2},
+            "readable width",
+        ),
+        (
+            xml.replace("dxa", "pct"),
+            CELL_PATH,
+            props! {Key::wire("fitText")=>true},
+            "percentage",
+        ),
+        (
+            xml,
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {Key::wire("fitText")=>true},
+            "positive cell width",
+        ),
+    ] {
+        let f = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let e = f.set(path, prop).unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedCapability);
+        let msg = e.message();
+        assert!(msg.contains("cell") && msg.contains(reason), "{msg}");
+    }
+}
+
+#[test]
+fn cell_border_aliases_collapse_on_set_and_clear_together() {
+    use litchi_ops::{Key, PropValue};
+    let f = cell_with_content(
+        r#"<w:tcPr><w:tcBorders><w:start w:val="double"/><w:left w:val="single"/><w:end w:val="double"/><w:right w:val="single"/></w:tcBorders></w:tcPr><w:p/>"#,
+    );
+    for key in ["border.all", "border.left", "border.right"] {
+        let set = f
+            .set(CELL_PATH, props! {Key::wire(key)=>"thick;8;00FF00"})
+            .unwrap();
+        let cleared = f
+            .set(CELL_PATH, props! {Key::wire(key)=>PropValue::Null})
+            .unwrap();
+        for (side, logical) in [("left", "start"), ("right", "end")] {
+            if key == "border.all" || key.ends_with(side) {
+                let xml = main_document_xml(&set);
+                assert!(!xml.contains(&format!("<w:{side} ")), "{xml}");
+                assert!(
+                    xml.contains(&format!(r#"<w:{logical} w:val="thick""#)),
+                    "{xml}"
+                );
+                assert_eq!(
+                    layout_value(&cleared, CELL_PATH, &format!("border.{side}")),
+                    None
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cell_shortcuts_do_not_project_uneditable_text_as_uniform() {
+    refused_cell_content(
+        r#"<w:customXml w:element="group"><w:p><w:r><w:t>wrapped</w:t></w:r></w:p></w:customXml><w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p>"#,
+        "customXml",
+    );
+    refused_cell_content(
+        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:v"><mc:Choice Requires="v"><w:r><w:t>hidden</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:rPr><w:b/></w:rPr><w:t>B</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>"#,
+        "compatibility",
+    );
+}
+
+#[test]
+fn cell_text_read_propagates_duplicate_run_property_containers() {
+    let file = cell_with_content("<w:p><w:r><w:rPr/><w:rPr/><w:t>X</w:t></w:r></w:p>");
+    assert!(file.get(CELL_PATH).unwrap().view().format().is_err());
+}
+
+#[test]
+fn cell_shortcuts_require_complete_inline_coverage() {
+    const START: &str = r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>"#;
+    const BOLD: &str = "<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r>";
+    for (wrapper, reason) in [
+        (format!(r#"<w:bdo w:val="rtl">{BOLD}</w:bdo>"#), "bdo"),
+        (format!(r#"<w:dir w:val="rtl">{BOLD}</w:dir>"#), "dir"),
+        (format!("<w:ins><w:bdo>{BOLD}</w:bdo></w:ins>"), "bdo"),
+        (
+            format!(r#"<q:thing xmlns:q="urn:q">{BOLD}</q:thing>"#),
+            "wrapper",
+        ),
+        (
+            format!(r#"<w:ins><q:thing xmlns:q="urn:q">{BOLD}</q:thing></w:ins>"#),
+            "wrapper",
+        ),
+        (
+            format!(
+                "<w:r><w:rPr><w:b/></w:rPr><w:ruby><w:rubyPr/><w:rt>{BOLD}</w:rt><w:rubyBase>{BOLD}</w:rubyBase></w:ruby></w:r>"
+            ),
+            "ruby",
+        ),
+        (
+            format!(
+                "<w:ins><w:r><w:ruby><w:rt>{BOLD}</w:rt><w:rubyBase>{BOLD}</w:rubyBase></w:ruby></w:r></w:ins>"
+            ),
+            "ruby",
+        ),
+    ] {
+        for direct in ["", BOLD] {
+            refused_cell_content(&format!("{START}{direct}{wrapper}</w:p>"), reason);
+        }
+    }
+}
+
+#[test]
+fn cell_equations_are_opaque_to_shortcuts_but_allow_layout_edits() {
+    use litchi_ops::Key;
+    let equation = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let body = format!("<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r>{equation}</w:p>");
+    refused_cell_content(&body, "equation");
+    let edited = cell_with_content(&body)
+        .set(
+            CELL_PATH,
+            props! {
+                Key::wire("valign") => "center", Key::wire("textDirection") => "tbRl",
+                Key::wire("padding.top") => 80
+            },
+        )
+        .unwrap();
+    assert!(main_document_xml(&edited).contains(&body));
+}
+
+#[test]
+fn cell_shortcuts_keep_named_range_markers() {
+    use litchi_ops::Key;
+    let start = r#"<w:bookmarkStart w:id="2" w:name="x"/><w:proofErr w:type="spellStart"/>"#;
+    let end = r#"<w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="2"/>"#;
+    let body = format!("<w:p>{start}<w:ins><w:r><w:t>A</w:t></w:r></w:ins>{end}</w:p>");
+    let file = cell_with_content(&body)
+        .set(CELL_PATH, props! {Key::wire("bold") => true})
+        .unwrap();
+    assert_eq!(
+        layout_value(&file, CELL_PATH, "bold").as_deref(),
+        Some("true")
+    );
+    let xml = main_document_xml(&file);
+    assert!(xml.contains(start) && xml.contains(end));
+}
+
+#[test]
+fn cell_text_uses_the_formatted_empty_run() {
+    use litchi_ops::Key;
+    for run in ["<w:r/>", "<w:r><w:rPr><w:i/></w:rPr></w:r>"] {
+        let file = cell_with_content(&format!(
+            r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{run}</w:p>"#
+        ));
+        let styled = file
+            .set(CELL_PATH, props! { Key::wire("bold") => true })
+            .unwrap();
+        let filled = litchi_ops::open_bytes(styled.to_bytes().unwrap())
+            .unwrap()
+            .set(CELL_PATH, props! { Key::wire("text") => "later" })
+            .unwrap();
+        assert_eq!(
+            layout_value(&filled, CELL_PATH, "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            layout_value(&filled, CELL_PATH, "align").as_deref(),
+            Some("center")
+        );
+        if run.contains("<w:i/>") {
+            assert_eq!(
+                layout_value(&filled, CELL_PATH, "italic").as_deref(),
+                Some("true")
+            );
+        }
+        assert!(main_document_xml(&filled).contains("<w:t>later</w:t>"));
+    }
+}
+
+#[test]
+fn cell_implicit_single_column_span_does_not_touch_the_grid() {
+    use litchi_ops::Key;
+    let file = cell_with_content("<w:p/>");
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    let unchanged = file.set(first, props! {Key::wire("colspan")=>1}).unwrap();
+    assert_eq!(file.to_bytes().unwrap(), unchanged.to_bytes().unwrap());
+}
+
+#[test]
+fn cell_border_extension_refusal_names_the_cell() {
+    use litchi_ops::Key;
+    let file = cell_with_content(
+        r#"<w:tcPr><w:tcBorders><w:start w:val="double"/><w:left w:val="single"><q:extra xmlns:q="urn:q"/></w:left></w:tcBorders></w:tcPr><w:p/>"#,
+    );
+    let error = file
+        .set(CELL_PATH, props! {Key::wire("border.left")=>"thick"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(
+        error.message().contains("cell border"),
+        "{}",
+        error.message()
+    );
+}

@@ -287,6 +287,9 @@ fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8
     let mut export = MarkdownExport::new();
     export.external_images = args.output.is_some();
     export.omit_empty = !args.keep_empty;
+    if !json {
+        export.warning = Some(|warning| render::warnings(std::slice::from_ref(warning)));
+    }
     export.convert_image = (!args.no_convert_images).then_some(crate::markdown::convert_image);
     let output = crate::limits::open(&args.file)?.export_markdown(&options, &export)?;
     if let Some(path) = &args.output {
