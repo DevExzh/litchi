@@ -296,3 +296,25 @@ fn clearing_the_only_default_run_property_removes_its_element() {
         );
     }
 }
+
+#[test]
+fn compact_tab_text_preserves_unsorted_stops() {
+    let path = "/slide[1]/shape[1]/paragraph[1]";
+    let bytes = with_paragraphs(&[
+        r#"<a:pPr><a:tabLst><a:tab pos="914401"/><a:tab pos="100" algn="dec"/></a:tabLst></a:pPr>"#,
+    ]);
+    for file in owners(&bytes) {
+        let reported = value(&file, path, "tabs").unwrap();
+        assert_eq!(reported, "914401emu, 100emu:decimal");
+        for compact in [
+            "914401emu,100emu:decimal",
+            "914401emu ,   100emu:decimal",
+            " 914401emu,\t100emu : decimal ",
+        ] {
+            let edited = file
+                .set(path, props! {Key::wire("tabs") => compact})
+                .unwrap();
+            assert!(edited.to_bytes().unwrap() == bytes);
+        }
+    }
+}

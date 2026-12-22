@@ -91,6 +91,26 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     let Some(current) = current else {
         return false;
     };
+    // Compare the reported order before the tab setter sorts new stops.
+    if spec.name == "tabs"
+        && let crate::node::Value::List(stops) = &current
+        && let crate::PropValue::Text(input) = wanted
+    {
+        fn parts(stop: &str) -> (&str, Option<&str>) {
+            match stop.split_once(':') {
+                Some((pos, align)) => (pos.trim(), Some(align.trim())),
+                None => (stop.trim(), None),
+            }
+        }
+        return if stops.is_empty() {
+            input.trim().is_empty()
+        } else {
+            input
+                .split(',')
+                .map(parts)
+                .eq(stops.iter().map(|s| parts(s)))
+        };
+    }
     let requested = wanted.to_string();
     let same = current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
