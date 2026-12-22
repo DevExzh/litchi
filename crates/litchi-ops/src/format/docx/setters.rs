@@ -318,6 +318,16 @@ pub(crate) enum Setter {
     PictureAlt,
     /// A new picture's name.
     PictureName,
+    PictureAnchor,
+    PictureWrap,
+    PictureBehind,
+    PictureStack,
+    /// The axis flag selects horizontal (true) or vertical (false).
+    PictureOffset(bool),
+    PictureRelative(bool),
+    PictureAlign(bool),
+    /// All edges, or one index in left, top, right, bottom order.
+    PictureCrop(Option<u8>),
     /// A new comment's author.
     CommentAuthor,
     /// A new comment's author initials.
