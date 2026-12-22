@@ -290,6 +290,7 @@ pub(crate) struct BodyEdits {
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     named_splices: Vec<Splice>,
+    named_inserts: String,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -1977,9 +1978,6 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let body = document.body()?;
     let content = body.content();
     let prefixes = body.prefixes();
-    if edits.named_style {
-        return named::publish(document, body, edits.named_splices);
-    }
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
@@ -2111,20 +2109,29 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         }
         publications.push(publication);
     }
-    if !edits.regions.is_empty() {
-        let part = XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
-        if part.bytes() != body.styles.as_bytes() {
-            return Err(invalid(
-                "ODT styles.xml changed between indexing and publication",
-            ));
+    if !edits.named_inserts.is_empty() {
+        edits
+            .named_splices
+            .push(named::insert(body, edits.named_inserts)?);
+    }
+    if !edits.regions.is_empty() || !edits.named_splices.is_empty() {
+        let named_only =
+            publications.is_empty() && edits.regions.is_empty() && edits.metadata.is_empty();
+        for (range, bytes) in edits.regions {
+            edits.named_splices.push(Splice {
+                range,
+                bytes,
+                start_tag: false,
+            });
         }
-        let mut regions = std::mem::take(&mut edits.regions);
-        regions.sort_by_key(|(range, _)| range.start);
-        let mut publication = XmlSplicePublication::new(part.clone());
-        for (range, bytes) in regions {
-            let source = &body.styles.as_bytes()[range.clone()];
-            let proof = part.checked_range(range, source)?;
-            publication.replace(proof, classify(bytes, false)?)?;
+        let publication = named::publication(document, body, edits.named_splices)?;
+        if named_only {
+            let bytes =
+                litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
+            if bytes.len() > MAX_PACKAGE_BYTES {
+                return Err(invalid("ODT style edit exceeds the package limit"));
+            }
+            return Ok(Some(bytes));
         }
         publications.push(publication);
     }

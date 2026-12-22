@@ -9,7 +9,7 @@ use quick_xml::{Reader, events::Event};
 use std::borrow::Cow;
 
 /// Changes to one common style. Absent properties keep their source values.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct NamedStyleUpdate {
     /// Human-readable name, independent of the identifier used by references.
@@ -312,34 +312,43 @@ impl BodyEdits {
             p.push_name(&mut tag, Ns::Style, "style");
             tag.push('>');
             declare(&mut tag);
-            let mut bytes = format!("{}{insert}{}", rewrite_tag(&tag, p, &root), end_tag(&tag));
-            let range = match body
-                .tree
-                .common_insert
-                .ok_or_else(|| invalid("missing ODT styles part"))?
-            {
-                AutomaticInsert::Before(at) => at as usize..at as usize,
-                AutomaticInsert::Expand(a, b) => {
-                    let range = a as usize..b as usize;
-                    let tag = &body.styles[range.clone()];
-                    bytes = format!("{}{bytes}{}", open_form(tag), end_tag(tag));
-                    range
-                },
-                AutomaticInsert::Create(at) => {
-                    let o = p.prefix(Ns::Office);
-                    bytes = format!("<{o}:styles>{bytes}</{o}:styles>");
-                    at as usize..at as usize
-                },
-            };
-            edits.push(Splice {
-                range,
-                bytes,
-                start_tag: false,
-            });
+            if body.tree.common_insert.is_none() {
+                return Err(invalid("missing ODT styles part"));
+            }
+            self.named_inserts.push_str(&rewrite_tag(&tag, p, &root));
+            self.named_inserts.push_str(&insert);
+            self.named_inserts.push_str(&end_tag(&tag));
         }
         self.named_splices.extend(edits);
         Ok(())
     }
+}
+
+pub(super) fn insert(body: Body<'_>, mut bytes: String) -> Result<Splice> {
+    let p = &body.tree.style_prefixes;
+    let range = match body
+        .tree
+        .common_insert
+        .ok_or_else(|| invalid("missing ODT styles part"))?
+    {
+        AutomaticInsert::Before(at) => at as usize..at as usize,
+        AutomaticInsert::Expand(a, b) => {
+            let range = a as usize..b as usize;
+            let tag = &body.styles[range.clone()];
+            bytes = format!("{}{bytes}{}", open_form(tag), end_tag(tag));
+            range
+        },
+        AutomaticInsert::Create(at) => {
+            let o = p.prefix(Ns::Office);
+            bytes = format!("<{o}:styles>{bytes}</{o}:styles>");
+            at as usize..at as usize
+        },
+    };
+    Ok(Splice {
+        range,
+        bytes,
+        start_tag: false,
+    })
 }
 
 // References also occur outside the visible body, including master pages,
@@ -420,14 +429,12 @@ fn referenced(source: &str, family: &str, name: &str, declaration: Option<usize>
     }
 }
 
-pub(super) fn publish(
+pub(super) fn publication(
     document: &super::Document,
     body: Body<'_>,
-    splices: Vec<Splice>,
-) -> Result<Option<Vec<u8>>> {
-    if splices.is_empty() {
-        return Ok(None);
-    }
+    mut splices: Vec<Splice>,
+) -> Result<super::XmlSplicePublication> {
+    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
     let package = document.transaction_package();
     let part = super::XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
     let mut publication = super::XmlSplicePublication::new(part.clone());
@@ -440,9 +447,5 @@ pub(super) fn publish(
         let proof = part.checked_range(range.clone(), &body.styles.as_bytes()[range])?;
         publication.replace(proof, super::classify(bytes, start_tag)?)?;
     }
-    let bytes = litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
-    if bytes.len() > super::MAX_PACKAGE_BYTES {
-        return Err(invalid("ODT style edit exceeds the package limit"));
-    }
-    Ok(Some(bytes))
+    Ok(publication)
 }

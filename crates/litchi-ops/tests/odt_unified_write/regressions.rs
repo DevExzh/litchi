@@ -1,5 +1,5 @@
 use super::{File, FileFormat, NewNode, fixture, open_bytes, prop, props};
-use litchi_ops::{BatchMode, Code, Key};
+use litchi_ops::{BatchItem, BatchMode, Code, Key, Props};
 
 fn document(styles: &str, paragraphs: &str) -> File {
     open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
@@ -177,4 +177,72 @@ fn style_name_selectors_use_display_name_and_id_selectors_use_the_identifier() {
     assert_eq!(f.query("style[id=F]").unwrap().count(), 1);
     assert_eq!(f.query(r#"style[name="Full one"]"#).unwrap().count(), 1);
     assert_eq!(f.query("style[name=F]").unwrap().count(), 0);
+}
+
+fn assignment(path: &str, key: &'static str, value: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(Props::from_wire([(key, value)]));
+    item
+}
+
+#[test]
+fn style_and_paragraph_sets_share_a_publication() {
+    let file = document(BASE, BODY);
+    let original = file.to_bytes().unwrap();
+    let mut items = vec![
+        assignment("/styles/P", "bold", "true"),
+        assignment(P, "italic", "true"),
+        assignment("/styles/F", "bold", "false"),
+    ];
+    let commit = file.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    assert_eq!(prop(commit.file(), P, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(commit.file(), P, "italic").as_deref(), Some("true"));
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    items.push(assignment("/styles/F", "color", "wrong"));
+    let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(3));
+    assert_eq!(file.to_bytes().unwrap(), original);
+}
+
+#[test]
+fn style_adds_share_one_publication() {
+    for file in [
+        document(BASE, BODY),
+        litchi_ops::create(FileFormat::Odt).unwrap(),
+    ] {
+        let commit = file
+            .edit(|tx| {
+                for i in 0..20 {
+                    tx.add(
+                        "/styles",
+                        NewNode::wire("style").prop(Key::wire("name"), format!("Item {i}")),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert!(commit.file().get("/styles/Item_20_19").is_ok());
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
 }
