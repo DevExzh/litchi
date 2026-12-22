@@ -1946,11 +1946,6 @@ impl Parser<'_> {
                 self.current_state_mut()?.formatting.associated.language = Some(language);
                 return Ok(());
             },
-            ControlWord::DocumentWidowControl(enabled) => {
-                self.document_widow_control = *enabled;
-                self.current_state_mut()?.paragraph.widow_control = *enabled;
-                return Ok(());
-            },
             ControlWord::LeftToRightDocument => {
                 self.document_direction = Some(TextDirection::LeftToRight);
                 return Ok(());
