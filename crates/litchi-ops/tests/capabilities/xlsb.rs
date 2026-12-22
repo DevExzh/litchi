@@ -307,13 +307,13 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             assert!(property.get() && property.set(), "{kind:?}.{key}");
         }
     }
-    // Rich-text runs read their formatting and replace their text.
+    // Existing rich-text runs support text and font changes.
     let run = caps.element(litchi_ops::ElementKind::Run).unwrap();
     assert!(run.operations().get && run.operations().set && !run.operations().add);
     for property in run.properties() {
         assert_eq!(
             property.set(),
-            property.name() == "text",
+            !matches!(property.name(), "strike" | "underline"),
             "run.{}",
             property.name()
         );

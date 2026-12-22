@@ -3838,13 +3838,13 @@
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "strike": {
@@ -3862,19 +3862,31 @@
         "font": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

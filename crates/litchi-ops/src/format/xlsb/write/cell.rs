@@ -14,6 +14,37 @@ use crate::value::Scalar;
 use litchi_core::FileFormat;
 use litchi_xlsb::cell_values::BorderLine as NativeBorderLine;
 
+/// Rich-text runs share the cell font vocabulary and value checks.
+pub(in crate::format::xlsb) fn run_font(
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<NativeFormat> {
+    use crate::registry::Access;
+    for (key, _) in props.iter() {
+        if !matches!(
+            CELL_WRITE_TABLE
+                .lookup(key.as_str())
+                .map(|(_, entry)| entry.access),
+            Some(Access::SetAndAdd(
+                CellSetter::Bold
+                    | CellSetter::Italic
+                    | CellSetter::FontName
+                    | CellSetter::FontSize
+                    | CellSetter::FontColor
+                    | CellSetter::Subscript
+                    | CellSetter::Superscript
+            ))
+        ) {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "expected an XLSB run font property",
+            )
+            .with_property_wire(key.as_str().to_owned()));
+        }
+    }
+    Ok(admit_cell_properties(props, limits)?.format)
+}
+
 pub(super) fn admit_cell_properties(
     props: &Props<'_>,
     limits: &SemanticLimits,

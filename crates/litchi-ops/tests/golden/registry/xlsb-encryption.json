@@ -4228,13 +4228,13 @@
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "strike": {
@@ -4251,22 +4251,44 @@
         },
         "font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 5194300
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "spreadsheet",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
           "get": true
         }
       },

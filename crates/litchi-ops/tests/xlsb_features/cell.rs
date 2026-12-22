@@ -147,3 +147,87 @@ fn binary_styles_project_font_effects_pattern_diagonals_and_xf_flags() {
         }
     }
 }
+
+#[test]
+fn edit_a_shared_run_font_then_edit_its_inline_copy() {
+    use litchi_ops::Key;
+    let original = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-metadata.xlsb"
+    ))
+    .unwrap();
+    let run = "/sheet[1]/A2/run[2]";
+    let font = || {
+        props! {
+            Key::wire("bold") => false, Key::wire("italic") => true,
+            Key::wire("size") => "16pt", Key::wire("font") => "Arial",
+            Key::wire("color") => "335577", Key::wire("subscript") => true,
+        }
+    };
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(original.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let commit = file
+            .edit(|tx| {
+                tx.set(run, font())?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = reopen(commit.file(), mode == SourceMode::Eager);
+        for (key, value) in [
+            ("bold", "false"),
+            ("italic", "true"),
+            ("size", "16pt"),
+            ("font", "Arial"),
+            ("color", "#335577"),
+            ("subscript", "true"),
+            ("text", "bold"),
+        ] {
+            assert_eq!(prop(&saved, run, key).as_deref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            saved.set(run, font()).unwrap().to_bytes().unwrap(),
+            saved.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+        let updated = saved
+            .set(
+                run,
+                props! { Key::wire("text") => "😀", Key::wire("superscript") => true },
+            )
+            .unwrap();
+        let updated = reopen(&updated, mode == SourceMode::Eager);
+        assert_eq!(prop(&updated, run, "superscript").as_deref(), Some("true"));
+        assert_eq!(prop(&updated, run, "subscript"), None);
+        assert_eq!(prop(&updated, run, "font").as_deref(), Some("Arial"));
+        assert_eq!(
+            prop(&updated, "/sheet[1]/A2/run[4]", "text").as_deref(),
+            Some("italic")
+        );
+        assert_eq!(prop(&file, run, "bold").as_deref(), Some("true"));
+        assert!(
+            file.set(
+                run,
+                props! { Key::wire("bold") => true, Key::wire("fill") => "00FF00" }
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(
+                run,
+                props! { Key::wire("text") => "", Key::wire("bold") => false }
+            )
+            .is_err()
+        );
+    }
+}

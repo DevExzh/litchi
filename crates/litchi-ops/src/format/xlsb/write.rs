@@ -6,7 +6,7 @@
 //! The native `Package` transaction remains responsible for exact package
 //! replay, binary validation, signature policy, and retained patch proofs.
 
-mod cell;
+pub(super) mod cell;
 
 use cell::admit_cell_properties;
 use std::collections::{BTreeMap, HashSet};
