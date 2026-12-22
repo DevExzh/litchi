@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 #: running server serves checkouts and target directories added later. The
 #: versions before it fix the list when the server starts.
 PER_COMPILE_BASEDIRS = (0, 21)
-#: First version that caches procedural macros, and whose clients run the
+#: First version that caches procedural macros, and whose clients can run the
 #: compiler themselves.
 PROC_MACROS = (0, 22)
 
@@ -167,9 +167,9 @@ def settings(
         values["SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS"] = VERBATIM_VARIABLES
     if version >= PROC_MACROS:
         values["SCCACHE_CACHE_PROC_MACROS"] = "1"
-        # Compile in the calling process, so that cargo's job limit and the
-        # shell's CPU and memory limits hold; the server only stores.
-        values["SCCACHE_CLIENT_SIDE"] = environ.get("SCCACHE_CLIENT_SIDE") or "1"
+        # Compile in the server. In 0.22.0 a client that compiles itself also
+        # runs the whole compiler when it reports a cache hit.
+        values["SCCACHE_CLIENT_SIDE"] = environ.get("SCCACHE_CLIENT_SIDE") or "0"
     return values
 
 

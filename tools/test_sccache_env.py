@@ -100,10 +100,11 @@ class SccacheEnvironment(unittest.TestCase):
             "SCCACHE_DIR": "/cache",
             "SCCACHE_CACHE_SIZE": "5G",
             "SCCACHE_SERVER_PORT": "4000",
-            "SCCACHE_CLIENT_SIDE": "0",
+            "SCCACHE_CLIENT_SIDE": "1",
         }
         values = self.prepare(self.sccache("0.22.0"), **chosen)
         self.assertEqual(chosen, {name: values[name] for name in chosen})
+        self.assertEqual(self.prepare(self.sccache("0.22.0"))["SCCACHE_CLIENT_SIDE"], "0")
 
     def test_nothing_is_set_without_a_usable_sccache(self) -> None:
         self.assertEqual(self.prepare(str(self.scratch / "missing")), {})

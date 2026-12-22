@@ -43,6 +43,11 @@ What to expect:
 - **Incremental compilation is off**, because sccache does not cache
   incremental crates. While you edit one large crate over and over, plain
   `cargo` in a warm target directory is faster.
+- **Compilers run in the server**, not in your shell. A memory or CPU limit on
+  the shell does not cover them; start the server under a limit of its own if
+  you need one.
+- **Keep `CARGO_*` variables the same.** Most of them are part of the cache key,
+  so a build with another value compiles again.
 - **Older versions share less.** Before 0.21, sccache reuses generated code,
   and the crates that depend on it, only for the same checkout and target
   directory paths. Before 0.22, it does not cache procedural macros. The tool
