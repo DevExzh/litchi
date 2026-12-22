@@ -167,6 +167,31 @@ fn pictures_are_added_from_data_uris_and_files() {
 }
 
 #[test]
+fn picture_batch_with_null_alt_leaves_the_description_absent() {
+    use litchi_ops::{BatchMode, ItemResult, batch};
+
+    let json = format!(
+        r#"[
+            {{"command":"add","parent":"/slide[1]","type":"picture","props":{{"alt":null}}}},
+            {{"command":"add","parent":"/slide[1]","type":"picture","props":{{"src":"{}","alt":null}}}}
+        ]"#,
+        data_uri()
+    );
+    let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    let bytes = fixture();
+    for eager in [false, true] {
+        let commit = open(&bytes, eager)
+            .batch(&items, BatchMode::BestEffort)
+            .unwrap();
+        assert!(matches!(&commit.value()[0], ItemResult::Failed(error)
+            if error.code() == Code::MissingProperty && error.item() == Some(0)));
+        let reread = reopen(commit.file());
+        let picture = reread.get("/slide[1]/picture[1]").unwrap();
+        assert!(!picture.view().format().unwrap().any(|p| p.key() == "alt"));
+    }
+}
+
+#[test]
 fn picture_refusals_are_typed() {
     let file = open(&fixture(), false);
     let code = |node: NewNode<'_>| file.add("/slide[1]", node).err().map(|error| error.code());
