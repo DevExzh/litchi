@@ -1626,3 +1626,181 @@ fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
         });
     }
 }
+#[test]
+fn cell_borders_only_change_the_selected_line() {
+    use litchi_ops::props::wire_entries;
+    use litchi_ppt::writer::table::{CellBorder, CellBorderSide};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = litchi_ppt::writer::Table::new(2, 2).unwrap();
+    for row in 0..2 {
+        table.set_cell_text(row, 0, "Label").unwrap();
+        table
+            .set_cell_border(
+                row,
+                0,
+                CellBorderSide::Left,
+                CellBorder {
+                    color: 0x123456,
+                    width_pt: 1,
+                },
+            )
+            .unwrap();
+    }
+    writer.add_table(slide, 30, 20, table).unwrap();
+    let source = writer.build().unwrap().to_bytes().unwrap();
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let line_data = |file: &File| {
+        let pkg = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = pkg.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        drawing.shapes()[0]
+            .children()
+            .iter()
+            .map(|s| s.container().record().data().to_vec())
+            .collect::<Vec<_>>()
+    };
+    each_owner(&source, |file| {
+        let before = line_data(&file);
+        let edits = ["border.left=2pt dash #123456"];
+        let commit = file
+            .edit(|edit| edit.set(cell, wire_entries(&edits[..])))
+            .unwrap();
+        let after = reopen(commit.file());
+        let mut expected = before;
+        let output = line_data(&after);
+        assert_ne!(expected[1], output[1]);
+        assert!(
+            output[1]
+                .windows(6)
+                .any(|v| v == [0xc0, 1, 0x12, 0x34, 0x56, 0])
+        );
+        assert!(
+            output[1]
+                .windows(6)
+                .any(|v| v == [0xcb, 1, 0x38, 0x63, 0, 0])
+        );
+        expected[1].clone_from(&output[1]);
+        assert_eq!(expected, output);
+        assert_eq!(
+            after
+                .set(cell, wire_entries(&edits[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            after.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+        let mixed = after
+            .set(
+                cell,
+                wire_entries(
+                    &[
+                        "border.left=none",
+                        "fill=#775533",
+                        "bold=true",
+                        "padding.top=1pt",
+                        "valign=bottom",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let mixed = reopen(&mixed);
+        assert_eq!(prop(&mixed, cell, "bold").as_deref(), Some("true"));
+        assert_eq!(prop(&mixed, cell, "fill").as_deref(), Some("#775533"));
+        assert_eq!(&line_data(&mixed)[2..], &output[2..]);
+        for invalid in [
+            &["border.right=none", "fill=#000000"][..],
+            &["border.all=none"],
+            &["border.left=none", "border.all=none"],
+            &["border.left=-1pt"],
+        ] {
+            assert!(file.set(cell, wire_entries(invalid)).is_err());
+        }
+        assert_eq!(file.to_bytes().unwrap(), source);
+    });
+}
+
+#[test]
+fn table_dimensions_keep_bands_and_dividers_aligned() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    let edits = [
+        "colWidths=1in,2in,1in",
+        "rowHeight=0.5in",
+        "x=2in",
+        "name=Results",
+        "alt=Revenue",
+    ];
+    each_owner(&table_deck(), |file| {
+        let before = file.to_bytes().unwrap();
+        let commit = file
+            .edit(|edit| edit.set(table, wire_entries(&edits[..])))
+            .unwrap();
+        let changed = reopen(commit.file());
+        for (path, key, value) in [
+            (table, "width", "10.16cm"),
+            (table, "height", "2.54cm"),
+            (table, "alt", "Revenue"),
+            ("/slide[1]/table[1]/col[3]", "width", "2.54cm"),
+            ("/slide[1]/table[1]/tr[2]", "height", "1.27cm"),
+        ] {
+            assert_eq!(prop(&changed, path, key).as_deref(), Some(value));
+        }
+        assert_eq!(text(&changed, "/slide[1]/table[1]/tr[2]/tc[3]"), "C2");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        for invalid in [
+            &["rowHeight=0pt"][..],
+            &["colWidths=1in"],
+            &["rowHeight=1in", "height=3in"],
+            &["rowHeight=200in"],
+        ] {
+            assert!(file.set(table, wire_entries(invalid)).is_err());
+        }
+    });
+    let file = eager(&fixture(TABLES));
+    let table = "/slide[11]/table[1]";
+    let cell = "/slide[11]/table[1]/tr[1]/tc[1]";
+    assert_eq!(
+        file.set(cell, wire_entries(&["border.left=none"][..]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    let edits = [
+        "colWidths=2in",
+        "rowHeight=0.5in",
+        "border.left=2pt solid #AA2255",
+        "border.top=single;4; #AA2255",
+    ];
+    let changed = reopen(&file.set(table, wire_entries(&edits[..])).unwrap());
+    assert_eq!(prop(&changed, table, "height").as_deref(), Some("6.35cm"));
+    assert_eq!(prop(&changed, table, "width").as_deref(), Some("5.08cm"));
+    assert_eq!(
+        changed
+            .set(table, wire_entries(&edits[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}

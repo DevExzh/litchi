@@ -419,17 +419,11 @@ fn table_and_media_frame_names_use_the_same_drawing_property() {
         same(&file, path, &["name=Entries"]);
     }
     let file = open(ELEMENTS);
-    let bytes = file.to_bytes().unwrap();
-    assert_eq!(
-        file.set(
-            "/slide[1]/table[1]",
-            wire_entries(&["name=Entries", "alt=Discard"][..])
-        )
-        .unwrap_err()
-        .code(),
-        Code::UnsupportedProperty
-    );
-    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let table = "/slide[1]/table[1]";
+    let edits = ["name=Entries", "alt=Revenue by region"];
+    let changed = set(&file, table, &edits);
+    assert_eq!(props(&changed, table)["alt"], "Revenue by region");
+    same(&changed, table, &edits);
 }
 
 #[test]
