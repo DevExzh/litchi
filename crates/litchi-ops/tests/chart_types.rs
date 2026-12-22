@@ -1100,3 +1100,28 @@ fn chart_format_errors_name_the_requested_field() {
         assert_eq!(error.property_wire(), Some("labelfont"), "{error}");
     }
 }
+
+#[test]
+fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
+    for fixture in [
+        "ooxml/xlsx/StructuredRefs-lots-with-lookups.xlsx",
+        "poi/test-data/spreadsheet/StructuredRefs-lots-with-lookups.xlsx",
+        "ooxml/pptx/scatter-chart.pptx",
+    ] {
+        let file = ok(litchi_ops::open(format!(
+            "{}/../../test-data/{fixture}",
+            env!("CARGO_MANIFEST_DIR")
+        )));
+        let chart = ok(ok(file.query("chart")).next().unwrap());
+        let path = chart.positional_path().to_string();
+        if fixture.ends_with(".pptx") {
+            assert!(
+                prop(&file, &path, "categories")
+                    .unwrap()
+                    .contains("1st Qtr")
+            );
+        } else {
+            assert!(prop(&file, &path, "seriesCount").is_some(), "{fixture}");
+        }
+    }
+}

@@ -5,9 +5,9 @@
 
 use super::super::model::{ChartXmlReader, IGNORED_NAMESPACE_ELEMENT};
 use super::semantic::{
-    parse_chart_protection, parse_color_map_override, parse_external_data, parse_legend,
-    parse_pivot_formats, parse_pivot_source, parse_plot_area, parse_print_settings, parse_title,
-    parse_view_3d, parse_wall_floor, required_chart_relationship_id,
+    parse_chart_protection, parse_color_map_override, parse_color_mapping, parse_external_data,
+    parse_legend, parse_pivot_formats, parse_pivot_source, parse_plot_area, parse_print_settings,
+    parse_title, parse_view_3d, parse_wall_floor, required_chart_relationship_id,
 };
 use super::validation::{
     bounded_u32_attr, parse_bool_attr, parse_display_blanks, required_string_attr,
@@ -114,11 +114,16 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                         "chart contains duplicate color-map overrides".into(),
                     ));
                 }
-                chart.color_map_override = Some(parse_color_map_override(&mut xml_reader)?);
+                chart.color_map_override = Some(parse_color_map_override(&mut xml_reader, e)?);
             },
             Ok(Event::Empty(ref e)) if e.local_name().as_ref() == b"clrMapOvr" => {
-                return Err(Error::Invalid(
-                    "chart color-map override requires a mapping choice".into(),
+                if chart.color_map_override.is_some() {
+                    return Err(Error::Invalid(
+                        "chart contains duplicate color-map overrides".into(),
+                    ));
+                }
+                chart.color_map_override = Some(crate::chart::ColorMapOverride::Override(
+                    parse_color_mapping(e)?,
                 ));
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"protection" => {
