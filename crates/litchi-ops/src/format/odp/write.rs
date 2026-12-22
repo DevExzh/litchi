@@ -20,9 +20,8 @@ use litchi_odp::scene::{
 
 use super::node::{Item, Node, object_kind};
 use super::registry::{
-    CELL_WRITE_TABLE, FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE,
-    PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-    TABLE_WRITE_TABLE,
+    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE,
+    RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
 };
 use super::spec::Kind;
 use super::{Nav, Odp, core_error, odf_error};
@@ -67,6 +66,12 @@ pub(crate) struct WriteCommit {
 /// One planned write: the scene changes of one call.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
+    // A text replacement can expand an empty cell and replaces its paragraphs.
+    // Format the resulting nodes in a second splice of the same edit.
+    cell_text: Vec<Change>,
+    // Grid extents are constrained by one call. Comparisons that elide a
+    // property must also see the results of all earlier calls.
+    separate: bool,
     pub(crate) changes: Vec<Change>,
     /// Text bytes the changes stage.
     pub(crate) staged: usize,
@@ -82,6 +87,7 @@ struct Values {
     format: TextPropertyUpdate,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
+    table: Vec<(litchi_odp::scene::TableAttribute, String)>,
 }
 
 /// A font size as ODF points (`18pt`, `10.5pt`).
@@ -92,15 +98,14 @@ fn points(length: Length) -> litchi_odf_common::value::Length {
 }
 
 /// An opaque colour as `#rrggbb`.
-fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
+pub(super) fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
     match color.base() {
         Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(
             litchi_odf_common::value::RGBColor::new(rgba.red(), rgba.green(), rgba.blue()),
         ),
         _ => Err(
             Error::new(Code::InvalidValue, "ODP colours are opaque #RRGGBB values")
-                .with_format(FileFormat::Odp)
-                .with_property_wire("color"),
+                .with_format(FileFormat::Odp),
         ),
     }
 }
@@ -125,7 +130,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return commit_changes(file, &changes, limits);
     }
     let plan = plan_set(&nodes, &props, limits)?;
-    commit_changes(file, &plan.changes, limits)
+    commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
 
 /// Metadata and slide-show settings live in different package members.
@@ -351,7 +356,7 @@ pub(crate) fn plan_set(
     let mut plan = Plan::default();
     for node in nodes {
         let values = admit(Some(node), props, limits)?;
-        plan_node(node, values, &mut plan)?;
+        plan_node(node, values, &mut plan, limits)?;
         bound(
             LimitKind::StagedBytes,
             plan.staged,
@@ -372,15 +377,23 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
+        let table_entry;
         let (index, entry) = match kind {
             Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
             Kind::Shape | Kind::Placeholder => SHAPE_WRITE_TABLE.resolve(key),
             Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Table => TABLE_WRITE_TABLE.resolve(key),
+            Kind::Table | Kind::Cell => {
+                match super::registry::table_entry(kind == Kind::Cell, key) {
+                    Ok((index, entry)) => {
+                        table_entry = entry;
+                        Ok((index, &table_entry))
+                    },
+                    Err(error) => Err(error),
+                }
+            },
             Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
             Kind::Paragraph => PARAGRAPH_WRITE_TABLE.resolve(key),
             Kind::Run => RUN_WRITE_TABLE.resolve(key),
-            Kind::Cell => CELL_WRITE_TABLE.resolve(key),
             Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
             _ => {
                 return Err(unsupported_target(
@@ -406,6 +419,21 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
         entry
             .prepare(operation, value, |setter, value| {
                 match setter {
+                    Setter::Table(key) => super::table::stage(
+                        &mut values.table,
+                        key,
+                        value.expect("table property requires a value"),
+                    )?,
+                    Setter::Strike | Setter::Align => {
+                        let Some(Scalar::Token(s)) = value else {
+                            unreachable!("ODP formatting token")
+                        };
+                        if setter == Setter::Strike {
+                            values.format.strike = litchi_odp::scene::Strike::parse(s);
+                        } else {
+                            values.format.align = litchi_odf_common::value::TextAlign::parse(s);
+                        }
+                    },
                     Setter::Graphic(key) => {
                         super::graphic::stage(
                             &mut values.graphic,
@@ -451,7 +479,7 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
                             Setter::Width => 2,
                             _ => 3,
                         };
-                        values.geometry[index] = Some(crate::format::odf_odp::odf_length(length));
+                        values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
                     },
                     Setter::Bold | Setter::Italic | Setter::Underline => {
                         let Some(Scalar::Bool(flag)) = value else {
@@ -500,6 +528,7 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
         && values.format.is_empty()
         && values.graphic.is_empty()
         && values.z_index.is_none()
+        && values.table.is_empty()
     {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -510,10 +539,92 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
     Ok(values)
 }
 
+/// Admit cell-only overrides before dropping any redundant ones. Legacy
+/// character writes keep their original repeated and covered cell semantics.
+fn prepare_cell(node: &Node<'_>, values: &mut Values, plan: &mut Plan) -> Result<()> {
+    let current = super::node::Props::new(node)?;
+    let (cell, style) = current
+        .cell()
+        .ok_or_else(|| unsupported_target("missing ODP cell"))?;
+    if cell.is_covered() || cell.is_repeated() {
+        return Err(unsupported_target(
+            "a covered or repeated ODP cell cannot be styled separately",
+        ));
+    }
+    if !values.format.is_empty()
+        && cell.story().paragraphs().is_empty()
+        && values.text.as_ref().is_none_or(String::is_empty)
+    {
+        return Err(unsupported_target(
+            "the ODP cell has no paragraph to format",
+        ));
+    }
+    if let Some(style) = style {
+        let count = values.table.len();
+        values
+            .table
+            .retain(|(k, v)| super::table::normalized(style, *k).as_ref() != Some(v));
+        plan.separate |= count != values.table.len();
+    }
+    if values.text.is_none() && (values.format.strike.is_some() || values.format.align.is_some()) {
+        plan.separate = true;
+        let same = |key, value| {
+            matches!(current.shared(node.file(), cell.story(), key),
+                    Some(crate::node::Value::Token(token)) if token == value)
+        };
+        if values
+            .format
+            .strike
+            .is_some_and(|v| same("strike", v.as_str()))
+        {
+            values.format.strike = None;
+        }
+        if values
+            .format
+            .align
+            .is_some_and(|v| same("align", v.as_str()))
+        {
+            values.format.align = None;
+        }
+    }
+    Ok(())
+}
+
 /// The scene changes one node's values make.
-fn plan_node(node: &Node<'_>, values: Values, plan: &mut Plan) -> Result<()> {
+fn plan_node(
+    node: &Node<'_>,
+    mut values: Values,
+    plan: &mut Plan,
+    limits: &SemanticLimits,
+) -> Result<()> {
     let text_len = values.text.as_ref().map_or(0, String::len);
     plan.staged = plan.staged.saturating_add(text_len);
+    let style_cell = matches!(node.item(), Item::Cell(..))
+        && (!values.table.is_empty() || !values.format.is_empty());
+    if matches!(node.item(), Item::Cell(..))
+        && (!values.table.is_empty()
+            || values.format.align.is_some()
+            || values.format.strike.is_some())
+    {
+        prepare_cell(node, &mut values, plan)?;
+    }
+    if !values.table.is_empty() {
+        let target = match node.item() {
+            Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),
+            _ => node
+                .own_story()
+                .ok_or_else(|| unsupported_target("missing ODP cell"))?,
+        };
+        for (attr, value) in &values.table {
+            use litchi_odp::scene::TableAttribute::{ColumnWidth, RowHeight};
+            plan.separate |= matches!(attr, ColumnWidth | RowHeight);
+            plan.staged = plan.staged.saturating_add(value.len());
+        }
+        plan.changes.push(Change::SetTableProperties {
+            target,
+            properties: values.table,
+        });
+    }
     match node.item() {
         Item::Slide(page) => {
             if let Some(name) = values.name {
@@ -631,6 +742,27 @@ fn plan_node(node: &Node<'_>, values: Values, plan: &mut Plan) -> Result<()> {
                     .ok_or_else(|| unsupported_target("this ODP element has no text story"))
             };
             if let Some(text) = values.text {
+                if style_cell && node.text_member()?.as_deref() != Some(text.as_str()) {
+                    let story = story()?;
+                    if !values.format.is_empty() {
+                        let count = text.split('\n').count();
+                        bound(
+                            LimitKind::ExpandedTargets,
+                            plan.changes.len().saturating_add(count),
+                            limits.max_expanded_targets(),
+                        )?;
+                        for paragraph in 0..count {
+                            plan.changes.push(Change::SetTextProperties {
+                                story: story.clone(),
+                                paragraph,
+                                run: None,
+                                properties: values.format.clone(),
+                            });
+                        }
+                    }
+                    plan.cell_text.push(Change::SetStoryText { story, text });
+                    return Ok(());
+                }
                 plan.changes.push(Change::SetStoryText {
                     story: story()?,
                     text,
@@ -679,7 +811,11 @@ fn format_story(
                     story: story.clone(),
                     paragraph: index,
                     run: Some(run),
-                    properties: format.clone(),
+                    properties: {
+                        let mut properties = format.clone();
+                        properties.align = None;
+                        properties
+                    },
                 });
             }
         }
@@ -694,6 +830,10 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
     differs(format.bold, own.bold())
         || differs(format.italic, own.italic())
         || differs(format.underline, own.underline())
+        || format
+            .strike
+            .zip(own.strike())
+            .is_some_and(|(new, old)| new != old)
         || format.size.zip(own.size()).is_some_and(|(set, held)| {
             litchi_odf_common::value::LengthOrPercent::Length(set) != held
         })
@@ -726,7 +866,7 @@ fn set_metadata(
         return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
     }
     let after = if changed {
-        file.with_package(next)?
+        file.with_package(next, true)?
     } else {
         file.clone()
     };
@@ -746,13 +886,37 @@ pub(crate) fn commit_changes(
     changes: &[Change],
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    commit_scene(file, &[], changes, limits)
+}
+
+fn commit_scene(
+    file: &Odp,
+    cell_text: &[Change],
+    changes: &[Change],
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package
         .edit()
         .map_err(|error| file.flat_refusal(odf_error(error)))?;
+    if !cell_text.is_empty() {
+        edit.splice_scene(cell_text).map_err(leaf_error)?;
+    }
     edit.splice_scene(changes).map_err(leaf_error)?;
-    finish(file, edit, changes.len(), limits)
+    let table_styles = file.is_flat()
+        && changes.iter().any(|change| match change {
+            Change::SetTableProperties { .. } => true,
+            Change::SetTextProperties { story, .. } => story.cell.is_some(),
+            _ => false,
+        });
+    finish(
+        file,
+        edit,
+        changes.len() + cell_text.len(),
+        limits,
+        !table_styles,
+    )
 }
 
 fn check_snapshot(package: &litchi_odp::Package, limits: &SemanticLimits) -> Result<()> {
@@ -768,6 +932,7 @@ fn finish(
     edit: litchi_odp::edit::Edit,
     operations: usize,
     limits: &SemanticLimits,
+    reuse_projection: bool,
 ) -> Result<WriteCommit> {
     let commit = edit
         .commit()
@@ -780,7 +945,7 @@ fn finish(
         return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
     }
     let after = if changed {
-        file.with_package(package)?
+        file.with_package(package, reuse_projection)?
     } else {
         file.clone()
     };

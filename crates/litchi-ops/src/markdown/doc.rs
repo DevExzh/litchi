@@ -22,7 +22,7 @@ use std::io::Read as _;
 use litchi_doc::body_text::Story;
 use litchi_doc::writer::PictureKind as Kind;
 
-use super::inline::{EmbeddedImage, ImageBudget, NoteKey, Piece};
+use super::inline::{EmbeddedImage, ImageBudget, NoteKey, Piece, bmp};
 use super::unrepresentable;
 use crate::Result;
 
@@ -65,6 +65,8 @@ struct Frame<'c> {
     /// instruction and how many pieces its parent held at its separator:
     /// an empty result shows what the instruction draws.
     drawn: Option<(String, usize)>,
+    /// Position of the picture in this EMBED field's equation result.
+    equation_preview: Option<u32>,
 }
 
 impl<'d> DocContext<'d> {
@@ -240,7 +242,17 @@ impl<'d> DocContext<'d> {
         let mut deferred_notes = Vec::new();
 
         for (index, run) in runs.iter().enumerate() {
-            if run.has_mtef_equation() {
+            if let Some(latex) = run.mtef_equation_latex() {
+                // The separator names the OLE storage. The following picture
+                // character is its result, and both belong to this field.
+                if self.images.export.is_some_and(|e| e.omit_preview(latex))
+                    && run.text()? == "\u{14}"
+                    && let Some(frame) = stack.last_mut()
+                    && frame.instruction
+                    && super::inline::field_keyword(&held_text(&frame.held)) == "EMBED"
+                {
+                    frame.equation_preview = run.cp_range().map(litchi_doc::CpRange::end);
+                }
                 sink(&mut stack, &mut output).push((index, Held::Piece(Piece::Run)));
                 continue;
             }
@@ -296,6 +308,7 @@ impl<'d> DocContext<'d> {
                             opened: false,
                             held: Vec::new(),
                             drawn: None,
+                            equation_preview: None,
                         });
                     },
                     '\u{14}' => {
@@ -365,6 +378,13 @@ impl<'d> DocContext<'d> {
                                 ));
                             }
                             inline_pictures += 1;
+                            if here.is_some()
+                                && stack
+                                    .last()
+                                    .is_some_and(|frame| frame.equation_preview == here)
+                            {
+                                continue;
+                            }
                             sink(&mut stack, &mut output).push((index, Held::Picture(*image)));
                         }
                     },
@@ -660,64 +680,6 @@ fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
         .read_to_end(&mut output)
         .ok()?;
     (!output.is_empty()).then_some(output)
-}
-
-/// A BMP file of the packed device-independent bitmap `dib`: the 14-byte
-/// `BITMAPFILEHEADER` in front of it.
-fn bmp(dib: &[u8]) -> Option<Vec<u8>> {
-    let read_u32 = |at: usize| {
-        dib.get(at..at + 4)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map(u32::from_le_bytes)
-    };
-    let header = read_u32(0)?;
-    if header < 12 {
-        return None;
-    }
-    let (bit_count, compression, used) = if header == 12 {
-        // BITMAPCOREHEADER: 3-byte palette entries.
-        (
-            u32::from(u16::from_le_bytes(dib.get(10..12)?.try_into().ok()?)),
-            0,
-            0,
-        )
-    } else {
-        (
-            u32::from(u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?)),
-            read_u32(16)?,
-            read_u32(32)?,
-        )
-    };
-    let entries = if used != 0 {
-        used
-    } else if bit_count <= 8 {
-        1u32.checked_shl(bit_count)?
-    } else {
-        0
-    };
-    let entry_size = if header == 12 { 3 } else { 4 };
-    // BI_BITFIELDS with a BITMAPINFOHEADER: three colour masks follow it.
-    let masks = if header == 40 && compression == 3 {
-        12
-    } else {
-        0
-    };
-    let offset = 14u32
-        .checked_add(header)?
-        .checked_add(masks)?
-        .checked_add(entries.checked_mul(entry_size)?)?;
-    let total = u32::try_from(dib.len()).ok()?.checked_add(14)?;
-    if offset > total {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(dib.len().checked_add(14)?).ok()?;
-    bytes.extend_from_slice(b"BM");
-    bytes.extend_from_slice(&total.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(dib);
-    Some(bytes)
 }
 
 #[cfg(test)]

@@ -35,6 +35,7 @@ mod layout_source;
 mod marks;
 mod picture_payload;
 mod producer_paragraphs;
+mod table;
 mod transfer;
 pub use composition::{
     Composition, CompositionConflict, CompositionError, CompositionLimits, ConflictSet,
@@ -44,6 +45,7 @@ pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
+pub use table::{TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].

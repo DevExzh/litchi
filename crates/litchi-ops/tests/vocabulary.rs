@@ -385,6 +385,14 @@ fn base(ty: &str) -> &str {
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
 fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    // Keep the shared padding and exact-height keys source compatible.
+    // RTF uses integer table padding and a length for exact row height.
+    if name == "padding" && property.types.contains("length") {
+        return KeyType::Plain("Length");
+    }
+    if name == "height.exact" && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // Binary PowerPoint published integer image adjustments. Fractional
     // PPTX inputs are available through the format-qualified picture keys.
     if matches!(name, "brightness" | "contrast") && property.types.contains("int") {
@@ -394,7 +402,10 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // formats that still accept free text. The format-scoped key is numeric.
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
-    if matches!(name, "pageNumFmt" | "opacity") && property.types.contains("string") {
+    // DOCX row heights were published as text. ODF also has a length key.
+    if matches!(name, "pageNumFmt" | "opacity" | "height.exact")
+        && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     let types: BTreeSet<&str> = property.types.iter().map(|t| base(t)).collect();
@@ -426,13 +437,19 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // The shared table indent accepts DOCX text. RTF has a twip count.
+    if (element, name) == ("table", "indent") && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // Keep the shared picture anchor key textual for spreadsheet drawings.
     // DOCX has its own boolean anchor flag.
     if (element, name) == ("picture", "anchor") && property.types.contains("string") {
         return KeyType::Plain("Text");
     }
-    // The DOC form field type remains a free-text key.
-    if (element, name) == ("formfield", "type") && property.types.contains("string") {
+    // Keep the published free-text keys for DOC form fields and DOCX tables.
+    if matches!((element, name), ("formfield", "type") | ("table", "indent"))
+        && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     // Keep existing text keys for spreadsheet and binary PowerPoint
@@ -644,6 +661,11 @@ fn scoped_ident(element: &str, name: &str) -> String {
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")
+    } else if element == "cell" && matches!(name, "bold" | "italic" | "size" | "color") {
+        // Spreadsheet BOLD, ITALIC and SIZE name font.*. COLOR names border.all.color.
+        format!("TEXT_{}", screaming(last))
+    } else if element == "cell" && name.starts_with("padding.") {
+        format!("PADDING_{}", screaming(last))
     } else if element == "chart"
         && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
     {
@@ -995,6 +1017,16 @@ fn cell_padding_keys_keep_their_published_meanings() {
     ] {
         assert_eq!(key.name(), wire);
     }
+}
+
+#[test]
+fn table_formatting_keeps_spreadsheet_and_word_keys() {
+    use litchi_ops::{PropKey, keys, vocab::Text};
+    let _: [PropKey<Text>; 3] = [keys::height::EXACT, keys::row::EXACT, keys::table::INDENT];
+    assert_eq!(keys::cell::BOLD.name(), "font.bold");
+    assert_eq!(keys::cell::ITALIC.name(), "font.italic");
+    assert_eq!(keys::cell::SIZE.name(), "font.size");
+    assert_eq!(keys::cell::COLOR.name(), "border.all.color");
 }
 
 #[test]

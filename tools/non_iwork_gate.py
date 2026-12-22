@@ -35,7 +35,9 @@ reuse them.  A root with more than 32 integration-test targets is tested as
 arguments, each batch followed by a prune, so its test executables never all
 exist at once.
 ``--shard`` restricts ``lib-tests`` and ``doc-tests`` to one named set of
-roots; the shards of each lane partition its roots exactly.
+roots; the shards of each lane partition its roots exactly.  A split shard
+takes the integration tests with one name prefix from a root that is too slow
+for one runner, and the shard that owns the root runs the rest.
 
 All Cargo invocations are argv lists.  In particular, feature names and
 package exclusions never pass through a shell.  ``verify`` does not build
@@ -81,6 +83,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 FACADE_PACKAGE = "litchi"
 PY_FACADE_PACKAGE = "litchi-py"
+# Members that a plain `cargo build` or `cargo test` leaves out.
+NON_DEFAULT_PACKAGES = frozenset({"litchi-bench", PY_FACADE_PACKAGE})
 NON_RELEASE_PACKAGE_NAMES = frozenset({"litchi-bench"})
 IWORK_LEAF_PACKAGES = frozenset(
     {
@@ -466,9 +470,32 @@ TEST_SHARDS: Mapping[str, Mapping[str, frozenset[str]]] = {
     },
     IWORK_LANE: {
         "iwork-leaves": EXPECTED_IWORK_PACKAGE_NAMES,
-        "unified": EXPECTED_UNIFIED_PACKAGE_NAMES | {FACADE_PACKAGE},
+        "cli-facade": frozenset({"litchi-cli", FACADE_PACKAGE}),
+        "ops": frozenset({"litchi-ops"}),
     },
 }
+
+
+@dataclass(frozen=True)
+class SplitShard:
+    """A shard with the integration tests of one package that share a prefix."""
+
+    package: str
+    test_prefix: str
+
+
+# The PowerPoint tests take more than half of the time of the litchi-ops tests.
+# The name prefix assigns every test, also a new one, to exactly one shard.
+SPLIT_SHARDS: Mapping[str, Mapping[str, SplitShard]] = {
+    NON_IWORK_LANE: {},
+    IWORK_LANE: {"ops-slides": SplitShard("litchi-ops", "ppt")},
+}
+
+
+def shard_names(lane: str) -> list[str]:
+    """Return the names that `--shard` accepts in one lane."""
+
+    return sorted({*TEST_SHARDS[lane], *SPLIT_SHARDS[lane]})
 
 
 class GateError(RuntimeError):
@@ -1023,8 +1050,6 @@ def _metadata_packages(metadata: Mapping[str, Any]) -> dict[str, Package]:
         default_member_ids.append(package_id)
     if len(set(default_member_ids)) != len(default_member_ids):
         raise GateError("cargo metadata repeats a workspace default member ID")
-    if frozenset(default_member_ids) != frozenset(member_ids):
-        raise GateError("workspace_default_members does not match workspace_members")
 
     by_id: dict[str, Mapping[str, Any]] = {}
     for raw_package in raw_packages:
@@ -1045,6 +1070,16 @@ def _metadata_packages(metadata: Mapping[str, Any]) -> dict[str, Package]:
         if missing:
             details.append("missing package IDs: " + ", ".join(missing))
         raise GateError("cargo metadata package/member identity mismatch (" + "; ".join(details) + ")")
+    non_default_ids = {
+        package_id
+        for package_id, raw_package in by_id.items()
+        if raw_package.get("name") in NON_DEFAULT_PACKAGES
+    }
+    if frozenset(default_member_ids) != frozenset(member_ids) - non_default_ids:
+        raise GateError(
+            "workspace_default_members does not match workspace_members without "
+            + ", ".join(sorted(NON_DEFAULT_PACKAGES))
+        )
 
     packages: dict[str, Package] = {}
     crates_root = ROOT / "crates"
@@ -1833,8 +1868,16 @@ def _shard_roots(plan: WorkspacePlan, lane: str, shard: str | None) -> frozenset
     _require_exact_package_set(
         seen, lane_packages, f"{lane} test shard assignment"
     )
+    splits = SPLIT_SHARDS[lane]
+    if len({split.package for split in splits.values()}) != len(splits):
+        raise GateError(f"lane {lane!r} splits one package more than once")
+    for name, split in splits.items():
+        if name in shards or split.package not in lane_packages or not split.test_prefix:
+            raise GateError(f"lane {lane!r} has an invalid split shard {name!r}")
     if shard is None:
         return lane_packages
+    if shard in splits:
+        return frozenset({splits[shard].package})
     if shard not in shards:
         raise GateError(f"lane {lane!r} has no test shard {shard!r}")
     return frozenset(shards[shard])
@@ -1960,9 +2003,18 @@ def _enabled_root_features(package: Package, selection: Sequence[str]) -> frozen
 
 
 def _lib_test_specs(
-    cargo: str, plan: WorkspacePlan, root: GateRoot, test_threads: int
+    cargo: str,
+    plan: WorkspacePlan,
+    root: GateRoot,
+    test_threads: int,
+    lane: str,
+    shard: str | None,
 ) -> list[CommandSpec]:
-    """Test one root with --lib --tests, or in chunks, each followed by a prune."""
+    """Test one root with --lib --tests, or in chunks, each followed by a prune.
+
+    A split root always puts the tests of its split shard in chunks of their
+    own, so the shards together run the same commands as an unsharded run.
+    """
 
     package = plan.packages[root.package]
     tail = ("--", f"--test-threads={test_threads}")
@@ -1971,7 +2023,15 @@ def _lib_test_specs(
         for target in package.targets
         if "test" in target.kinds and target.test
     ]
-    if len(integration_tests) <= TEST_CHUNK_SIZE:
+    split_name, split = next(
+        (
+            (name, split)
+            for name, split in SPLIT_SHARDS[lane].items()
+            if split.package == root.package
+        ),
+        (None, None),
+    )
+    if split is None and len(integration_tests) <= TEST_CHUNK_SIZE:
         return [
             CommandSpec(
                 root.test_scope,
@@ -1988,8 +2048,8 @@ def _lib_test_specs(
     )
     if harnesses:
         raise GateError(
-            f"root {root.test_scope!r} has more than {TEST_CHUNK_SIZE} test targets "
-            "and test = true bin, example or bench targets that chunked testing "
+            f"root {root.test_scope!r} is tested in chunks "
+            "and has test = true bin, example or bench targets that chunked testing "
             "would skip: " + ", ".join(harnesses)
         )
     enabled = _enabled_root_features(package, root.selection)
@@ -2010,28 +2070,45 @@ def _lib_test_specs(
         if target.required_features <= enabled:
             names.append(target.name)
     names.sort()
-    specs = [
-        CommandSpec(
-            f"{root.test_scope}/lib",
-            (cargo, "test", *root.selection, "--lib", *tail),
-        ),
-        CommandSpec(f"{root.prune_scope}/lib", (), kind="prune"),
-    ]
-    for number, start in enumerate(range(0, len(names), TEST_CHUNK_SIZE), start=1):
-        selected = [
-            argument
-            for name in names[start : start + TEST_CHUNK_SIZE]
-            for argument in ("--test", name)
-        ]
-        specs.append(
-            CommandSpec(
-                f"{root.test_scope}/tests-{number}",
-                (cargo, "test", *root.selection, *selected, *tail),
+    groups = [("tests", names)]
+    if split is not None:
+        moved = [name for name in names if name.startswith(split.test_prefix)]
+        if not moved:
+            raise GateError(
+                f"shard {split_name!r} selects no test of {split.package!r}: none "
+                f"starts with {split.test_prefix!r}"
             )
-        )
-        specs.append(
-            CommandSpec(f"{root.prune_scope}/tests-{number}", (), kind="prune")
-        )
+        rest = [name for name in names if not name.startswith(split.test_prefix)]
+        groups = [("tests", rest), (split_name, moved)]
+        if shard is not None:
+            groups = groups[1:] if shard == split_name else groups[:1]
+    specs: list[CommandSpec] = []
+    if split is None or shard != split_name:
+        specs += [
+            CommandSpec(
+                f"{root.test_scope}/lib",
+                (cargo, "test", *root.selection, "--lib", *tail),
+            ),
+            CommandSpec(f"{root.prune_scope}/lib", (), kind="prune"),
+        ]
+    for group, members in groups:
+        for number, start in enumerate(
+            range(0, len(members), TEST_CHUNK_SIZE), start=1
+        ):
+            selected = [
+                argument
+                for name in members[start : start + TEST_CHUNK_SIZE]
+                for argument in ("--test", name)
+            ]
+            specs.append(
+                CommandSpec(
+                    f"{root.test_scope}/{group}-{number}",
+                    (cargo, "test", *root.selection, *selected, *tail),
+                )
+            )
+            specs.append(
+                CommandSpec(f"{root.prune_scope}/{group}-{number}", (), kind="prune")
+            )
     return specs
 
 
@@ -2100,6 +2177,8 @@ def command_specs(
         )
     roots = _lane_roots(plan, lane, mode)
     if mode in SHARDED_MODES:
+        if mode == "doc-tests" and shard in SPLIT_SHARDS[lane]:
+            raise GateError(f"test shard {shard!r} has no documentation tests")
         selected = _shard_roots(plan, lane, shard)
         roots = [root for root in roots if root.package in selected]
     if mode == "lib-tests":
@@ -2110,7 +2189,7 @@ def command_specs(
         return tuple(
             spec
             for root in roots
-            for spec in _lib_test_specs(cargo, plan, root, test_threads)
+            for spec in _lib_test_specs(cargo, plan, root, test_threads, lane, shard)
         )
     # All features are intentional for package roots: each package must prove
     # that its non-default feature surface stays inside its lane.  Each root is
@@ -3265,6 +3344,8 @@ def print_plan(plan: WorkspacePlan, lane: str = NON_IWORK_LANE) -> None:
     print("lane-roots=" + ",".join(sorted(lane_packages)))
     for shard in sorted(TEST_SHARDS[lane]):
         print(f"shard-{shard}=" + ",".join(sorted(_shard_roots(plan, lane, shard))))
+    for name, split in sorted(SPLIT_SHARDS[lane].items()):
+        print(f"split-shard-{name}={split.package}:{split.test_prefix}*")
 
 
 def _bounded_parallelism(value: str) -> int:
@@ -3324,9 +3405,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--shard",
         help=(
             "run lib-tests or doc-tests for one named root set only; non-iwork: "
-            + ", ".join(sorted(TEST_SHARDS[NON_IWORK_LANE]))
+            + ", ".join(shard_names(NON_IWORK_LANE))
             + "; iwork: "
-            + ", ".join(sorted(TEST_SHARDS[IWORK_LANE]))
+            + ", ".join(shard_names(IWORK_LANE))
         ),
     )
     parser.add_argument(
@@ -3337,10 +3418,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if args.shard is not None:
         if args.mode not in SHARDED_MODES:
             parser.error("--shard is only valid with lib-tests and doc-tests")
-        if args.shard not in TEST_SHARDS[args.lane]:
+        if args.shard not in shard_names(args.lane):
             parser.error(
                 f"--shard {args.shard!r} is not a {args.lane} shard; choose from "
-                + ", ".join(sorted(TEST_SHARDS[args.lane]))
+                + ", ".join(shard_names(args.lane))
             )
     if args.lane != NON_IWORK_LANE and args.mode in NON_IWORK_ONLY_MODES:
         parser.error(f"{args.mode} belongs to the non-iwork lane")

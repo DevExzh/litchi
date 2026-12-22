@@ -70,8 +70,8 @@ impl Dump {
         self.items
     }
 
-    /// What the dump skipped, one `unsupported_element` error per node:
-    /// its message names the element kind and its positional path.
+    /// Elements and properties omitted from the batch, including one warning
+    /// per sheet for omitted XLSB or ODS row and column layout.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -139,7 +139,7 @@ impl File {
     ///
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
-    /// sheets and cells, with row layout except in ODS. PPTX slides (by layout name),
+    /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
     /// placeholders, shapes and notes.
     ///
     /// # Errors
@@ -298,6 +298,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "ods")]
+    omitted_cell_styles: bool,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -335,6 +337,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "ods")]
+            omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -422,7 +426,17 @@ impl Out {
         };
         let mut dropped: Vec<&'static str> = Vec::new();
         let mut table_entries: Vec<&'static str> = Vec::new();
-        for prop in node.view().format()? {
+        #[cfg(feature = "ods")]
+        let format = if let Some(ods) = node.as_ods()
+            && element == ElementKind::Cell
+        {
+            ods.dump_props(&mut self.omitted_cell_styles)?
+        } else {
+            node.view().format()?
+        };
+        #[cfg(not(feature = "ods"))]
+        let format = node.view().format()?;
+        for prop in format {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.
@@ -1380,6 +1394,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         ElementKind::Table,
         &["rows", "cols", "data", "colWidths"],
     )?;
+    #[cfg(feature = "odt")]
+    if let Some(odt) = table.as_odt() {
+        // The empty document has no table styles. Paragraph style names
+        // are not interchangeable with table style names.
+        add = out.known_styles(table, add, &[]);
+        if odt.leaf().is_some_and(|node| node.has_table_layout()) {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump omitted column, row or cell formatting at {path}"),
+            ));
+        }
+    }
     add.push(
         crate::Key::wire("rows"),
         i64::try_from(rows.len()).unwrap_or(i64::MAX),
@@ -1443,7 +1469,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 // Workbooks: sheets, cells and row layout.
 
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
-    #[cfg(feature = "xlsx")]
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     let workbook_start = out.items.len();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
@@ -1527,6 +1553,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
+    }
+    #[cfg(feature = "xlsb")]
+    if format == FileFormat::Xlsb {
+        xlsb_settings(out, root, workbook_start)?;
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1633,6 +1663,62 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     Ok(())
 }
 
+#[cfg(feature = "xlsb")]
+fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
+    use litchi_xlsb::calc::{Opts, Props as Calculation};
+    let defaults = Calculation::default();
+    let mut settings = Props::new();
+    for prop in root.view().format()? {
+        let key = prop.key();
+        let Some((_, entry)) = crate::format::xlsb::WORKBOOK_TABLE.lookup(key) else {
+            continue;
+        };
+        let value = match (key, prop.value()) {
+            ("calc.mode", Value::Token("auto")) => continue,
+            ("calc.iterate", Value::Bool(v)) if *v == defaults.has(Opts::ITERATE) => continue,
+            ("calc.fullPrecision", Value::Bool(v)) if *v == defaults.has(Opts::FULL_PRECISION) => {
+                continue;
+            },
+            ("calc.iterateCount", Value::Int(n)) if *n == i64::from(defaults.iters()) => continue,
+            ("calc.iterateDelta", Value::Number(v)) if *v == defaults.delta().get() => continue,
+            (_, Value::Bool(v)) => PropValue::Bool(*v),
+            (_, Value::Int(n)) => PropValue::Int(*n),
+            (_, Value::Number(v)) => PropValue::Number(*v),
+            _ => PropValue::Text(Cow::Owned(prop.to_string())),
+        };
+        // The reader admits iteration counts and deltas outside the setter's domain.
+        if entry
+            .prepare(crate::registry::Operation::Set, &value, |_, _| Ok(()))
+            .is_err()
+        {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump skipped {key} outside the XLSB write range"),
+                )
+                .with_property_wire(key),
+            );
+            continue;
+        }
+        settings.push(crate::Key::wire(key), value);
+    }
+    if !settings.is_empty() {
+        if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLSB workbook settings at the batch item limit",
+            ));
+        } else {
+            // Apply the settings to the empty workbook, before replay grows the sheets.
+            let mut item = BatchItem::new("set");
+            item.path = Some("/".into());
+            item.props = Some(settings);
+            out.items.insert(start, item);
+        }
+    }
+    Ok(())
+}
+
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
     #[cfg(feature = "xlsx")]
     if let Some(node) = child.as_xlsx() {
@@ -1656,11 +1742,20 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped ODS row and column layout on /sheet[{index}]"),
         ));
     }
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_layout()?
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
+        ));
+    }
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
             ElementKind::Row => {
-                if out.format != FileFormat::Ods {
+                if !matches!(out.format, FileFormat::Ods | FileFormat::Xlsb) {
                     let row_path = format!("/sheet[{index}]/{}", last_step(&child));
                     let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
                     out.set(&row_path, props);
@@ -1678,6 +1773,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             _ => out.skip(&child),
         }
     }
+    // Keep value-only writes consecutive. Each additional style assignment
+    // would force a separate package edit when this dump is replayed.
+    #[cfg(feature = "ods")]
+    if std::mem::take(&mut out.omitted_cell_styles) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped extended ODS cell formatting on /sheet[{index}]"),
+        ));
+    }
     Ok(())
 }
 
@@ -1692,6 +1796,11 @@ fn last_step(node: &Node<'_>) -> String {
 type CellContent = (Option<String>, Option<String>, Option<&'static str>);
 
 fn cell_content(cell: &Node<'_>, separate: bool) -> Result<CellContent> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = cell.as_ods() {
+        let (kind, formula) = node.dump_content();
+        return Ok((kind, formula, None));
+    }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
         let (kind, formula) = node.dump_content()?;
