@@ -1,10 +1,10 @@
 //! Copy-on-write automatic text styles for spreadsheet spans.
 
-use super::super::{OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, tag_parts};
-use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
-use crate::advanced::{
-    invalid, push_optional_attribute, scan_part, validate_token, write_style_open,
+use super::super::{
+    OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
 };
+use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
+use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
 
 /// Character attributes of an ODF text style.
@@ -36,11 +36,23 @@ static NAMES: &[&str] = &[
     "style:font-name",
 ];
 
+// Keep producer extensions in source order and put the editable fields in
+// registry order. The same assignments in any order share an automatic style.
+fn canonicalize(attrs: &mut [(String, String)]) {
+    let mut end = attrs.len();
+    for &key in NAMES.iter().rev() {
+        if let Some(i) = attrs[..end].iter().position(|(k, _)| k == key) {
+            attrs[i..end].rotate_left(1);
+            end -= 1;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Style {
     automatic: bool,
     parent: Option<String>,
-    attributes: BTreeMap<String, String>,
+    attributes: Vec<(String, String)>,
     base: Option<Arc<Style>>,
     opaque: bool,
 }
@@ -48,8 +60,9 @@ pub(super) struct Style {
 impl Style {
     pub(super) fn get(&self, key: Property) -> Option<&str> {
         self.attributes
-            .get(NAMES[key as usize])
-            .map(String::as_str)
+            .iter()
+            .find(|(k, _)| k == NAMES[key as usize])
+            .map(|(_, v)| v.as_str())
             .or_else(|| self.base.as_ref()?.get(key))
     }
 }
@@ -100,9 +113,8 @@ impl Styles {
             };
             for (_, child) in descendants(spans, i) {
                 if child.parent == Some(i) && is_element(child, STYLE, "text-properties") {
-                    for (key, value) in tag_parts(&xml[child.start..child.tag_end])?.1 {
-                        style.attributes.insert(key, value);
-                    }
+                    style.attributes = tag_parts(&xml[child.start..child.tag_end])?.1;
+                    canonicalize(&mut style.attributes);
                 } else {
                     style.opaque = true;
                 }
@@ -117,6 +129,7 @@ impl Styles {
         self.entries.get(*self.names.get(name)?).cloned()
     }
 
+    #[inline(never)]
     pub(super) fn derive(
         &self,
         xml: &str,
@@ -138,10 +151,10 @@ impl Styles {
                 }
                 (old.parent.clone(), old.attributes.clone())
             } else {
-                (Some(n.to_owned()), BTreeMap::new())
+                (Some(n.to_owned()), Vec::new())
             }
         } else {
-            (None, BTreeMap::new())
+            (None, Vec::new())
         };
         for (key, value) in changes {
             if *key == Property::FontName
@@ -150,17 +163,17 @@ impl Styles {
                 ensure_face(xml, spans, family, edits)?;
             }
             let key = NAMES[*key as usize];
+            attrs.retain(|(k, _)| k != key);
 
             if let Some(v) = value {
                 validate_token(v, "run property")?;
-                attrs.insert(key.to_owned(), v.clone());
-            } else {
-                attrs.remove(key);
+                attrs.push((key.to_owned(), v.clone()));
             }
         }
         if attrs.is_empty() {
             return Ok(parent);
         }
+        canonicalize(&mut attrs);
         for (n, &index) in &self.names {
             let s = &self.entries[index];
             if s.automatic && !s.opaque && s.parent == parent && s.attributes == attrs {
@@ -173,11 +186,8 @@ impl Styles {
             .ok_or_else(|| invalid_error("no unused ODS text style name"))?;
         let mut markup = String::new();
         write_style_open(&mut markup, &name, "text", parent.as_deref(), None)?;
-        markup.push_str("<style:text-properties");
-        for (name, value) in &attrs {
-            push_optional_attribute(&mut markup, name, Some(value));
-        }
-        markup.push_str("/></style:style>");
+        markup.push_str(&render_tag("style:text-properties", &attrs, true));
+        markup.push_str("</style:style>");
         let (range, style) = append_automatic_styles(xml, spans, markup)?;
         if let Some((at, faces)) = edits.last_mut()
             && range.is_empty()
@@ -193,6 +203,7 @@ impl Styles {
 }
 
 // Calc resolves the run font through the content part's face declarations.
+#[inline(never)]
 fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>) -> Result<()> {
     let escaped = escape_xml(family);
     let face = format!(

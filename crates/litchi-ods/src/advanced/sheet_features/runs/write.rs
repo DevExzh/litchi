@@ -8,6 +8,7 @@ use super::{Change, Result, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{invalid, start_qname};
 use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
+#[inline(never)]
 pub(crate) fn edit(
     source: &[u8],
     xml: &str,

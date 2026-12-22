@@ -222,6 +222,7 @@ impl Change {
     ///
     /// # Errors
     /// Returns an error for malformed XML or a missing document body.
+    #[inline(never)]
     pub fn prepare_flat(&self, xml: &str) -> Result<Option<Vec<u8>>> {
         if !self.properties.iter().any(|(_, v)| v.is_some()) {
             return Ok(None);
