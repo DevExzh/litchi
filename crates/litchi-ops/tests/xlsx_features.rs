@@ -2009,18 +2009,9 @@ fn sparkline_add_clear_and_remove() {
     }
 }
 
-#[test]
-fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
-    use litchi_ops::Key;
-    let sheet = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+fn sparkline_file(xml: &str) -> File {
     let mut opc = litchi_xlsx::Package::new().unwrap().into_plain_opc();
-    let xml = r#"<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:m="http://schemas.microsoft.com/office/excel/2006/main">
-<s:sheetData/><s:extLst><s:ext uri="untouched"><m:f>Sheet1!A2</m:f></s:ext>
-<s:ext uri="{05c60535-1f16-4fd2-b633-f4f36f0b64e0}" xmlns:g="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
-<g:sparklineGroups><g:sparklineGroup  high = '1' displayHidden='true'>
-<g:colorAxis theme="2"/><m:f>Sheet1!A2:A4</m:f>
-<g:sparklines><g:sparkline><m:f>Sheet1!B2:B4</m:f><m:sqref>C1</m:sqref></g:sparkline></g:sparklines>
-</g:sparklineGroup></g:sparklineGroups></s:ext><s:ext uri="after"><m:f>unchanged</m:f></s:ext></s:extLst></s:worksheet>"#;
+    let sheet = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
     opc.get_part_mut(&sheet)
         .unwrap()
         .set_blob(xml.as_bytes().to_vec());
@@ -2028,15 +2019,61 @@ fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
         .unwrap()
         .to_plain_bytes()
         .unwrap();
-    let file=litchi_ops::open_bytes(bytes).unwrap().set("/Sheet1/sparkline[1]",props!{
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+fn sparkline_xml(file: &File) -> String {
+    let package =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let sheet = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    String::from_utf8(package.get_part(&sheet).unwrap().blob().to_vec()).unwrap()
+}
+
+fn sparkline_sheet(inside: &str) -> File {
+    sparkline_file(&format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+     xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+     xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">
+     <sheetData/><extLst><ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}">
+     <x14:sparklineGroups>{inside}</x14:sparklineGroups></ext></extLst></worksheet>"#
+    ))
+}
+
+#[test]
+fn cell_edits_keep_sparkline_date_ranges() {
+    let group = r#"<x14:sparklineGroup dateAxis="1"><xm:f>Sheet1!A1:C1</xm:f>
+        <x14:sparklines><x14:sparkline><xm:f>Sheet1!A2:C2</xm:f><xm:sqref>D2</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>"#;
+    let file = sparkline_sheet(group);
+    let edited = file
+        .set("/Sheet1/A2", props! {litchi_ops::Key::wire("value") => 9})
+        .unwrap();
+    assert!(sparkline_xml(&edited).contains(group));
+    assert_eq!(
+        edited
+            .get("/Sheet1/A2")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("9")
+    );
+}
+
+#[test]
+fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
+    use litchi_ops::Key;
+    let xml = r#"<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:m="http://schemas.microsoft.com/office/excel/2006/main">
+<s:sheetData/><s:extLst><s:ext uri="untouched"><m:f>Sheet1!A2</m:f></s:ext>
+<s:ext uri="{05c60535-1f16-4fd2-b633-f4f36f0b64e0}" xmlns:g="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+<g:sparklineGroups><g:sparklineGroup  high = '1' displayHidden='true'>
+<g:colorAxis theme="2"/><m:f>Sheet1!A2:A4</m:f>
+<g:sparklines><g:sparkline><m:f>Sheet1!B2:B4</m:f><m:sqref>C1</m:sqref></g:sparkline></g:sparklines>
+</g:sparklineGroup></g:sparklineGroups></s:ext><s:ext uri="after"><m:f>unchanged</m:f></s:ext></s:extLst></s:worksheet>"#;
+    let file = sparkline_file(xml).set("/Sheet1/sparkline[1]",props!{
         Key::wire("highPoint")=>false, Key::wire("color")=>"#123ABC", Key::wire("firstMarkerColor")=>"#FF0000", Key::wire("location")=>"D3"
     }).unwrap();
-    let out =
-        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
     let expected=xml.replace("high = '1'", "high = '0'").replace("C1</m:sqref>", "D3</m:sqref>")
         .replace(r#"<g:colorAxis theme="2"/>"#,r#"<g:colorSeries rgb="FF123ABC"/><g:colorAxis theme="2"/><g:colorFirst rgb="FFFF0000"/>"#);
-    assert_eq!(
-        std::str::from_utf8(out.get_part(&sheet).unwrap().blob()).unwrap(),
-        expected
-    );
+    assert_eq!(sparkline_xml(&file), expected);
 }
