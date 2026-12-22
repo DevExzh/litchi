@@ -156,11 +156,7 @@ fn convert_in_format(
                 writer.write_table_in(
                     &table,
                     #[cfg(feature = "docx")]
-                    document
-                        .as_ref()
-                        .filter(|_| images.export.is_some() && !omit_empty)
-                        .and_then(|doc| doc.opc_package().main_document_part().ok())
-                        .map(|part| part.rels()),
+                    docx_bundle.as_ref().map(|bundle| bundle.package),
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
                     #[cfg(feature = "rtf")]

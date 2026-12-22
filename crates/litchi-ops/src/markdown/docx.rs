@@ -77,7 +77,8 @@ impl ParagraphProjection<'_> {
     }
 }
 
-pub(super) struct Bundle<'p> {
+pub(super) struct Bundle<'p, 'b> {
+    pub(super) package: PackageContext<'p, 'b>,
     pub(super) paragraphs: Vec<Option<ParagraphProjection<'p>>>,
     /// The paragraphs of each referenced note, in reference order, with
     /// their projections.
@@ -89,13 +90,22 @@ pub(super) struct Bundle<'p> {
 
 /// The package a paragraph's runs resolve their images and links in.
 #[derive(Clone, Copy)]
-struct PackageContext<'p, 'b> {
+pub(super) struct PackageContext<'p, 'b> {
     relationships: &'p litchi_opc::rel::Relationships,
     opc: &'p litchi_opc::OpcPackage,
     images: &'b ImageBudget,
 }
 
-impl<'p> Bundle<'p> {
+impl<'p> PackageContext<'p, '_> {
+    pub(super) fn runless_link_relationships(self) -> Option<&'p litchi_opc::rel::Relationships> {
+        self.images
+            .export
+            .filter(|e| !e.omit_empty)
+            .map(|_| self.relationships)
+    }
+}
+
+impl<'p, 'b> Bundle<'p, 'b> {
     #[allow(
         unreachable_patterns,
         reason = "DOCX is the only paragraph variant in a docx-only feature build"
@@ -103,7 +113,7 @@ impl<'p> Bundle<'p> {
     pub(super) fn build(
         elements: &[DocumentElement],
         document: &'p litchi_docx::Document,
-        images: &ImageBudget,
+        images: &'b ImageBudget,
     ) -> Result<Self> {
         let opc = document.opc_package();
         let main_part = opc.main_document_part()?;
@@ -204,7 +214,11 @@ impl<'p> Bundle<'p> {
             }
         }
 
-        Ok(Self { paragraphs, notes })
+        Ok(Self {
+            package,
+            paragraphs,
+            notes,
+        })
     }
 
     pub(super) fn render_note_definitions(

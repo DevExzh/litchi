@@ -10,7 +10,7 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 #[cfg(feature = "doc")]
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
-use super::docx::{ParagraphProjection, RunPiece, RunProjection};
+use super::docx::{PackageContext, ParagraphProjection, RunPiece, RunProjection};
 #[cfg(any(feature = "doc", feature = "rtf", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
@@ -421,7 +421,7 @@ pub(super) enum CellPart {
 /// **Performance**: Extracts cell text once before rendering, avoiding repeated XML parsing.
 fn extract_table_cell_data(
     table: &Table,
-    #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<Vec<Vec<CellPart>>>> {
@@ -439,7 +439,7 @@ fn extract_table_cell_data(
                     cell_parts(
                         cell,
                         #[cfg(feature = "docx")]
-                        links,
+                        docx,
                         #[cfg(feature = "doc")]
                         doc,
                         #[cfg(feature = "rtf")]
@@ -510,7 +510,7 @@ fn runless_links(
 )]
 fn cell_parts(
     cell: &crate::view::document::Cell,
-    #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
@@ -532,7 +532,7 @@ fn cell_parts(
             )
         });
         if !math
-            && let Some(links) = links
+            && let Some(links) = docx.and_then(PackageContext::runless_link_relationships)
             && let Some(parts) = runless_links(&paragraphs, links, &cell.text()?)
         {
             return Ok(parts);
@@ -2528,7 +2528,7 @@ impl MarkdownWriter {
     pub(super) fn write_table_in(
         &mut self,
         table: &Table,
-        #[cfg(feature = "docx")] links: Option<&litchi_opc::rel::Relationships>,
+        #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
@@ -2552,7 +2552,7 @@ impl MarkdownWriter {
         let cell_data = extract_table_cell_data(
             table,
             #[cfg(feature = "docx")]
-            links,
+            docx,
             #[cfg(feature = "doc")]
             doc,
             #[cfg(feature = "rtf")]
