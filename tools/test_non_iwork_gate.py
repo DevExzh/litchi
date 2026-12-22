@@ -311,6 +311,18 @@ def metadata_fixture() -> dict[str, object]:
             "features": feature_values if name == FIXTURE_FACADE_PACKAGE else {},
             "dependencies": [],
         }
+        if name == "litchi-ops":
+            # One integration test on each side of the split of this package.
+            raw["targets"] += [
+                {
+                    "name": test,
+                    "kind": ["test"],
+                    "crate_types": ["bin"],
+                    "src_path": str(package_root / f"tests/{test}.rs"),
+                    "test": True,
+                }
+                for test in ("doc_fixture", "ppt_fixture")
+            ]
         if name == "litchi-py":
             raw["dependencies"] = [
                 {
@@ -396,7 +408,11 @@ def metadata_fixture() -> dict[str, object]:
         "version": 1,
         "packages": packages,
         "workspace_members": workspace_members,
-        "workspace_default_members": workspace_members.copy(),
+        "workspace_default_members": [
+            package["id"]
+            for package in packages
+            if package["name"] not in gate.NON_DEFAULT_PACKAGES
+        ],
         "workspace_root": str(ROOT),
     }
 
@@ -2326,6 +2342,15 @@ class NonIworkGateTests(unittest.TestCase):
         ):
             gate.derive_plan(metadata)
 
+    def test_metadata_rejects_a_wrong_default_member_set(self) -> None:
+        everything = metadata_fixture()
+        everything["workspace_default_members"] = list(everything["workspace_members"])
+        one_short = metadata_fixture()
+        one_short["workspace_default_members"] = list(one_short["workspace_default_members"])[1:]
+        for metadata in (everything, one_short):
+            with self.assertRaisesRegex(gate.GateError, "workspace_default_members does not match"):
+                gate.derive_plan(metadata)
+
     def test_workspace_inventory_rejects_renamed_or_swapped_package(self) -> None:
         for replacement in ("litchi-iwa-protos-renamed", "litchi-new-unclassified"):
             with self.subTest(replacement=replacement):
@@ -2406,7 +2431,13 @@ class NonIworkGateTests(unittest.TestCase):
                 self.assertIn("    runs-on: ubuntu-latest\n", body)
                 self.assertIn("    timeout-minutes: 90\n", body)
                 self.assertNotIn("    needs:", body)
-                self.assertNotIn("rust-cache", body)
+                # Pull requests only read the cache, so they cannot push main's
+                # entries out of the repository's limit.
+                self.assertEqual(body.count("uses: Swatinem/rust-cache@v2\n"), 1)
+                self.assertIn(f"          workspaces: '. -> target/{lane}-gate'\n", body)
+                self.assertRegex(
+                    body, r"          save-if: \$\{\{ github\.ref == 'refs/heads/main'[ }]"
+                )
                 self.assertIn(
                     f"      CARGO_TARGET_DIR: target/{lane}-gate\n", body
                 )
@@ -2421,13 +2452,18 @@ class NonIworkGateTests(unittest.TestCase):
                     self.assertNotIn("protoc", body)
                 shards = matrix_shards(body)
                 if name.endswith("-tests"):
-                    self.assertEqual(set(shards), set(gate.TEST_SHARDS[lane]))
+                    self.assertEqual(sorted(shards), gate.shard_names(lane))
                     self.assertEqual(len(shards), len(set(shards)))
                     self.assertIn("      fail-fast: false\n", body)
                 else:
                     self.assertEqual(shards, [])
                 for value in shards or [None]:
                     for step_name, step in steps:
+                        skipped = re.search(r"if: matrix\.shard != '([^']+)'", step)
+                        if skipped and skipped.group(1) == value:
+                            self.assertIn(value, gate.SPLIT_SHARDS[lane])
+                            self.assertIn(" doc-tests\n", step + "\n")
+                            continue
                         for invocation in gate_invocations(step):
                             if value is not None:
                                 invocation = [
@@ -2703,9 +2739,12 @@ class NonIworkGateTests(unittest.TestCase):
         self.assertEqual(
             set(gate.TEST_SHARDS["non-iwork"]), {"sheet", "word", "slide", "facade"}
         )
-        self.assertEqual(set(gate.TEST_SHARDS["iwork"]), {"iwork-leaves", "unified"})
+        self.assertEqual(
+            set(gate.TEST_SHARDS["iwork"]), {"iwork-leaves", "cli-facade", "ops"}
+        )
         self.assertEqual(gate.TEST_SHARDS["iwork"]["iwork-leaves"], FIXTURE_IWORK_PACKAGES)
         self.assertEqual(gate.TEST_SHARDS["non-iwork"]["facade"], {FIXTURE_FACADE_PACKAGE})
+        plan = self._plan_with_split_tests()
         for lane, shards in gate.TEST_SHARDS.items():
             with self.subTest(lane=lane):
                 union: set[str] = set()
@@ -2715,19 +2754,24 @@ class NonIworkGateTests(unittest.TestCase):
                 self.assertEqual(union, lane_roots[lane])
                 for mode in ("lib-tests", "doc-tests"):
                     unsharded = gate.command_specs(
-                        "cargo", self.plan, mode, lane=lane, test_threads=4
+                        "cargo", plan, mode, lane=lane, test_threads=4
                     )
+                    names = [
+                        name
+                        for name in gate.shard_names(lane)
+                        if mode == "lib-tests" or name in shards
+                    ]
                     sharded = [
                         spec
-                        for shard in sorted(shards)
+                        for shard in names
                         for spec in gate.command_specs(
-                            "cargo", self.plan, mode, lane=lane, test_threads=4, shard=shard
+                            "cargo", plan, mode, lane=lane, test_threads=4, shard=shard
                         )
                     ]
                     self.assertEqual(sorted(map(repr, sharded)), sorted(map(repr, unsharded)))
-                    for shard in shards:
+                    for shard in names:
                         shard_specs = gate.command_specs(
-                            "cargo", self.plan, mode, lane=lane, test_threads=4, shard=shard
+                            "cargo", plan, mode, lane=lane, test_threads=4, shard=shard
                         )
                         self.assertTrue(shard_specs)
                         # A shard keeps the unsharded relative order.
@@ -2746,12 +2790,12 @@ class NonIworkGateTests(unittest.TestCase):
                 "facade-prune/safe-features",
             ],
         )
-        unified = gate.command_specs(
-            "cargo", self.plan, "doc-tests", lane="iwork", shard="unified"
+        cli_facade = gate.command_specs(
+            "cargo", self.plan, "doc-tests", lane="iwork", shard="cli-facade"
         )
         self.assertEqual(
-            [spec.scope for spec in unified],
-            ["iwork/litchi-cli", "iwork/litchi-ops", "facade-all-features"],
+            [spec.scope for spec in cli_facade],
+            ["iwork/litchi-cli", "facade-all-features"],
         )
 
         broken_cases = {
@@ -2779,22 +2823,73 @@ class NonIworkGateTests(unittest.TestCase):
                     with self.assertRaises(gate.GateError):
                         gate.command_specs("cargo", self.plan, "doc-tests")
         with self.assertRaisesRegex(gate.GateError, "no test shard"):
-            gate.command_specs("cargo", self.plan, "lib-tests", shard="unified")
+            gate.command_specs("cargo", self.plan, "lib-tests", shard="ops")
 
         iwork_shards = {
             **gate.TEST_SHARDS["iwork"],
-            "unified": frozenset({"litchi-ops", FIXTURE_FACADE_PACKAGE}),
+            "cli-facade": frozenset({FIXTURE_FACADE_PACKAGE}),
         }
         with mock.patch.dict(gate.TEST_SHARDS, {"iwork": iwork_shards}):
             with self.assertRaisesRegex(gate.GateError, "litchi-cli"):
                 gate.command_specs("cargo", self.plan, "lib-tests", lane="iwork")
+
+    def _plan_with_split_tests(self) -> gate.WorkspacePlan:
+        names = [f"doc_{index:02}" for index in range(35)]
+        names += [f"pptx_{index:02}" for index in range(40)]
+        return self._plan_with_targets(
+            "litchi-ops", [self._fixture_target("litchi-ops", name, "test") for name in names]
+        )
+
+    def test_split_shard_takes_the_tests_with_its_prefix(self) -> None:
+        def selected(shard: str | None) -> tuple[list[str], list[str]]:
+            specs = [
+                spec
+                for spec in gate.command_specs(
+                    "cargo", plan, "lib-tests", lane="iwork", shard=shard
+                )
+                if spec.kind != "prune" and "litchi-ops" in spec.argv
+            ]
+            names = [
+                spec.argv[index + 1]
+                for spec in specs
+                for index, item in enumerate(spec.argv)
+                if item == "--test"
+            ]
+            return [spec.scope.rsplit("/", 1)[1] for spec in specs], names
+
+        plan = self._plan_with_split_tests()
+        scopes, every_test = selected(None)
+        self.assertEqual(
+            scopes, ["lib", "tests-1", "tests-2", "ops-slides-1", "ops-slides-2"]
+        )
+        package_tests = [
+            target.name
+            for target in plan.packages["litchi-ops"].targets
+            if "test" in target.kinds
+        ]
+        self.assertEqual(sorted(every_test), sorted(package_tests))
+        scopes, rest = selected("ops")
+        self.assertEqual(scopes, ["lib", "tests-1", "tests-2"])
+        self.assertFalse([name for name in rest if name.startswith("ppt")])
+        scopes, slides = selected("ops-slides")
+        self.assertEqual(scopes, ["ops-slides-1", "ops-slides-2"])
+        self.assertEqual(rest + slides, every_test)
+
+        with self.assertRaisesRegex(gate.GateError, "no documentation tests"):
+            gate.command_specs("cargo", plan, "doc-tests", lane="iwork", shard="ops-slides")
+        unused = {"ops-slides": gate.SplitShard("litchi-ops", "unused")}
+        with mock.patch.dict(gate.SPLIT_SHARDS, {"iwork": unused}):
+            for shard in (None, "ops", "ops-slides"):
+                with self.assertRaisesRegex(gate.GateError, "selects no test"):
+                    selected(shard)
 
     def test_shard_is_rejected_outside_test_modes(self) -> None:
         for argv in (
             ["--shard", "sheet", "check"],
             ["--shard", "sheet", "verify"],
             ["--shard", "facade", "facade-format-tests"],
-            ["--shard", "unified", "lib-tests"],
+            ["--shard", "ops", "lib-tests"],
+            ["--shard", "ops-slides", "lib-tests"],
             ["--lane", "iwork", "--shard", "sheet", "doc-tests"],
             ["--lane", "iwork", "facade-format-tests"],
             ["--lane", "iwork", "facade-polyglot-tests"],
@@ -2805,8 +2900,8 @@ class NonIworkGateTests(unittest.TestCase):
                     gate.parse_args(argv)
         args = gate.parse_args(["--shard", "sheet", "lib-tests"])
         self.assertEqual((args.lane, args.shard), ("non-iwork", "sheet"))
-        args = gate.parse_args(["--lane", "iwork", "--shard", "unified", "doc-tests"])
-        self.assertEqual((args.lane, args.shard), ("iwork", "unified"))
+        args = gate.parse_args(["--lane", "iwork", "--shard", "ops", "doc-tests"])
+        self.assertEqual((args.lane, args.shard), ("iwork", "ops"))
         with self.assertRaisesRegex(gate.GateError, "does not take a test shard"):
             gate.command_specs("cargo", self.plan, "check", shard="sheet")
         with self.assertRaisesRegex(gate.GateError, "non-iWork lane"):
@@ -2982,7 +3077,7 @@ class NonIworkGateTests(unittest.TestCase):
         non_iwork = gate.command_specs("cargo", plan, "lib-tests", shard="facade")
         self.assertEqual(selected(non_iwork, "facade-safe-features"), facade_names)
         self.assertEqual(selected(non_iwork, "facade-default-feature"), facade_names)
-        iwork = gate.command_specs("cargo", plan, "lib-tests", lane="iwork", shard="unified")
+        iwork = gate.command_specs("cargo", plan, "lib-tests", lane="iwork", shard="cli-facade")
         self.assertEqual(
             selected(iwork, "facade-all-features"),
             facade_names | {"pages_only", "office_alias"},
@@ -3131,7 +3226,7 @@ class NonIworkGateTests(unittest.TestCase):
             status = gate.main(
                 [
                     "--lane", "iwork", "--jobs", "4", "--test-threads", "4",
-                    "--shard", "unified", "lib-tests",
+                    "--shard", "ops-slides", "lib-tests",
                 ]
             )
         self.assertEqual(status, 0)
@@ -3141,7 +3236,7 @@ class NonIworkGateTests(unittest.TestCase):
         self.assertEqual(environment["CARGO_TARGET_DIR"], str(ROOT / "target/iwork-gate"))
         self.assertEqual(
             (kwargs["lane"], kwargs["test_threads"], kwargs["shard"]),
-            ("iwork", 4, "unified"),
+            ("iwork", 4, "ops-slides"),
         )
         with (
             mock.patch.object(gate, "_cargo_metadata", return_value=metadata_fixture()),

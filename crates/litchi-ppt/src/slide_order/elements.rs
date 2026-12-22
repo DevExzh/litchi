@@ -458,6 +458,7 @@ fn set_fsp_flip(
         flags.set(Flags::FLIP_V, value);
     }
     *field = flags.bits().to_le_bytes();
+    wire::finish_drawing_edit(shape, &mut output, 0)?;
     Ok(output)
 }
 

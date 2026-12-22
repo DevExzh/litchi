@@ -2973,14 +2973,17 @@ pub(crate) fn replace_shape_texts_batch(
     drop(inspected_shapes);
     drop(indexed_shapes);
 
-    // Input order is retained in the semantic change list. Each native slide
-    // drawing is rewritten exactly once after all of its shape replacements
-    // succeed; the rewrite itself visits the OfficeArt tree once and applies
-    // every selected textbox while preserving wire order.
+    // Keep input order in the semantic change list, grouping edits by
+    // slide for publication. Outline-backed bodies also have a shape owner.
+    let mut outline_shapes = BTreeMap::<u32, BTreeSet<u32>>::new();
     let mut grouped = BTreeMap::<u32, Vec<ShapeTextRewrite<'_>>>::new();
     let mut outline = BTreeMap::<(u32, usize), ShapeTextRewrite<'_>>::new();
     for prepared in &prepared {
         if let Some(body) = prepared.outline_body {
+            outline_shapes
+                .entry(prepared.resolved.slide_persist_id)
+                .or_default()
+                .insert(prepared.resolved.native_shape_id);
             let rewrite = ShapeTextRewrite {
                 shape_id: prepared.resolved.native_shape_id,
                 kind: prepared.resolved.kind,
@@ -3024,6 +3027,17 @@ pub(crate) fn replace_shape_texts_batch(
             slide_persist_id,
             rewrite_slide_grouped(original, &replacements)?,
         );
+    }
+
+    for (persist, ids) in outline_shapes {
+        let slide = staged_slides
+            .get(&persist)
+            .map(Vec::as_slice)
+            .or_else(|| original_slides.get(&persist).map(AsRef::as_ref))
+            .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
+        if let Some(updated) = invalidate_outline_shapes(slide, &ids)? {
+            staged_slides.insert(persist, updated);
+        }
     }
 
     for (persist_id, staged) in staged_slides {
@@ -4474,6 +4488,7 @@ fn rewrite_officeart_grouped_into(
     let data_length = u32::try_from(output.len() - start - PPT_HEADER_LEN)
         .map_err(|_err| PackageError::ResourceLimit("PPT text-edit record exceeds u32".into()))?;
     output[start + 4..start + PPT_HEADER_LEN].copy_from_slice(&data_length.to_le_bytes());
+    crate::record_wire::finish_drawing_edit(record, output, start)?;
     Ok(())
 }
 
@@ -4702,6 +4717,23 @@ fn rewrite_anchor_officeart(
     rebuild(record, &data).map_err(Into::into)
 }
 
+// The outline text lives in the document. Its shape can have a cached
+// representation even though the slide's text reference stays the same.
+fn invalidate_outline_shapes(slide: &[u8], ids: &BTreeSet<u32>) -> Result<Option<Vec<u8>>> {
+    rewrite_ppt_record(slide, 0, &mut |record| {
+        if record_type(record)? == OFFICEART_SP_CONTAINER
+            && shape_id_of(record)?.is_some_and(|id| ids.contains(&id))
+        {
+            let mut updated = record.to_vec();
+            crate::record_wire::drop_metro_blob(&mut updated, 0)?;
+            if updated.len() != record.len() {
+                return Ok(Some(updated));
+            }
+        }
+        Ok(None)
+    })
+}
+
 fn rewrite_ppt_record(
     record: &[u8],
     depth: usize,
@@ -4824,6 +4856,7 @@ fn rewrite_officeart_into(
     let data_length = u32::try_from(output.len() - start - PPT_HEADER_LEN)
         .map_err(|_err| PackageError::ResourceLimit("PPT text-edit record exceeds u32".into()))?;
     output[start + 4..start + PPT_HEADER_LEN].copy_from_slice(&data_length.to_le_bytes());
+    crate::record_wire::finish_drawing_edit(record, output, start)?;
     Ok(())
 }
 
@@ -5356,6 +5389,7 @@ pub(crate) fn rebuild(record: &[u8], data: &[u8]) -> PackageResult<Vec<u8>> {
     output.extend_from_slice(&record[..4]);
     output.extend_from_slice(&data_length.to_le_bytes());
     output.extend_from_slice(data);
+    crate::record_wire::finish_drawing_edit(record, &mut output, 0)?;
     Ok(output)
 }
 

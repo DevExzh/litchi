@@ -39,3 +39,8 @@ The API reference is on [docs.rs](https://docs.rs/litchi).
 ## Format support
 
 - [Feature matrices](FEATURE_MATRIX.md): what each format reads and writes.
+
+## Working on Litchi
+
+- [Developing Litchi](development.md): build profiles, and reusing compiled
+  crates between worktrees and target directories.

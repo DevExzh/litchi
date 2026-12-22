@@ -36,7 +36,7 @@ pub(crate) use workbook::{
 };
 
 static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
-pub(super) const THEME_START: usize = EXCEL_PROPS.len() + 4;
+pub(super) const THEME_START: usize = EXCEL_PROPS.len();
 pub(super) const DIRECT_PROPERTIES: usize = THEME_START + 20;
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
@@ -45,31 +45,27 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
         props[i] = EXCEL_PROPS[i];
         i += 1;
     }
-    props[i] = PropSpec::new("calc.iterate", ValueType::Bool);
-    props[i + 1] = PropSpec::new("calc.iterateCount", ValueType::Int);
-    props[i + 2] = PropSpec::new("calc.iterateDelta", ValueType::Number);
-    props[i + 3] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
     let color = ValueType::Color(ColorContext::Drawing);
-    props[i + 4] = PropSpec::new("theme.color.accent1", color);
-    props[i + 5] = PropSpec::new("theme.color.accent2", color);
-    props[i + 6] = PropSpec::new("theme.color.accent3", color);
-    props[i + 7] = PropSpec::new("theme.color.accent4", color);
-    props[i + 8] = PropSpec::new("theme.color.accent5", color);
-    props[i + 9] = PropSpec::new("theme.color.accent6", color);
-    props[i + 10] = PropSpec::new("theme.color.hlink", color);
-    props[i + 11] = PropSpec::new("theme.color.folHlink", color);
-    props[i + 12] = PropSpec::new("theme.color.dk1", color);
-    props[i + 13] = PropSpec::new("theme.color.dk2", color);
-    props[i + 14] = PropSpec::new("theme.color.lt1", color);
-    props[i + 15] = PropSpec::new("theme.color.lt2", color);
-    props[i + 16] = PropSpec::new("theme.font.major.latin", ValueType::Text);
-    props[i + 17] = PropSpec::new("theme.font.major.eastAsia", ValueType::Text);
-    props[i + 18] = PropSpec::new("theme.font.minor.latin", ValueType::Text);
-    props[i + 19] = PropSpec::new("theme.font.minor.eastAsia", ValueType::Text);
-    props[i + 20] = PropSpec::new("theme.name", ValueType::Text);
-    props[i + 21] = PropSpec::new("theme.colorScheme", ValueType::Text);
-    props[i + 22] = PropSpec::new("theme.fontScheme", ValueType::Text);
-    props[i + 23] = PropSpec::new("theme.formatScheme", ValueType::Text);
+    props[i] = PropSpec::new("theme.color.accent1", color);
+    props[i + 1] = PropSpec::new("theme.color.accent2", color);
+    props[i + 2] = PropSpec::new("theme.color.accent3", color);
+    props[i + 3] = PropSpec::new("theme.color.accent4", color);
+    props[i + 4] = PropSpec::new("theme.color.accent5", color);
+    props[i + 5] = PropSpec::new("theme.color.accent6", color);
+    props[i + 6] = PropSpec::new("theme.color.hlink", color);
+    props[i + 7] = PropSpec::new("theme.color.folHlink", color);
+    props[i + 8] = PropSpec::new("theme.color.dk1", color);
+    props[i + 9] = PropSpec::new("theme.color.dk2", color);
+    props[i + 10] = PropSpec::new("theme.color.lt1", color);
+    props[i + 11] = PropSpec::new("theme.color.lt2", color);
+    props[i + 12] = PropSpec::new("theme.font.major.latin", ValueType::Text);
+    props[i + 13] = PropSpec::new("theme.font.major.eastAsia", ValueType::Text);
+    props[i + 14] = PropSpec::new("theme.font.minor.latin", ValueType::Text);
+    props[i + 15] = PropSpec::new("theme.font.minor.eastAsia", ValueType::Text);
+    props[i + 16] = PropSpec::new("theme.name", ValueType::Text);
+    props[i + 17] = PropSpec::new("theme.colorScheme", ValueType::Text);
+    props[i + 18] = PropSpec::new("theme.fontScheme", ValueType::Text);
+    props[i + 19] = PropSpec::new("theme.formatScheme", ValueType::Text);
     let i = DIRECT_PROPERTIES;
     props[i] = PropSpec::new("calc.fullCalcOnLoad", ValueType::Bool);
     props[i + 1] = PropSpec::new("calc.refMode", ValueType::Text);
@@ -1339,181 +1335,11 @@ pub(crate) static WORKBOOK_CAPABILITY_PROPS: [PropSpec; WORKBOOK_PROPS.len()] = 
     props
 };
 
-/// Row assignments supported by the native worksheet layout editor.
-///
-/// The wire-facing read property remains `outlineLevel`, while OfficeCLI's
-/// setter vocabulary uses `outline` and accepts `outlineLevel`/`group` as
-/// aliases.  `outline` is therefore write-only in the capability projection;
-/// the existing `outlineLevel` read property is deliberately left in place.
-/// Native reset operations are represented by `null`: they remove the
-/// explicit height/custom-height or outline marker, show the row, or expand
-/// it, respectively.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowSetter {
-    Height,
-    Hidden,
-    Outline,
-    Collapsed,
-}
-
-pub(crate) const ROW_WRITE_TABLE: Table<RowSetter, 4, 2> = Table::new(
-    [
-        Entry {
-            spec: PropSpec::new("height", ROW_PROPS[0].ty),
-            access: Access::Set(RowSetter::Height),
-            constraint: Constraint::Length {
-                min: Length::from_points(0),
-                max: Length::from_points(409),
-            },
-            clear: true,
-        },
-        Entry {
-            spec: PropSpec::new("hidden", ROW_PROPS[1].ty),
-            access: Access::Set(RowSetter::Hidden),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: write_only("outline", ROW_PROPS[2].ty),
-            access: Access::Set(RowSetter::Outline),
-            constraint: Constraint::Int { min: 0, max: 7 },
-            clear: true,
-        },
-        Entry {
-            spec: PropSpec::new("collapsed", ROW_PROPS[3].ty),
-            access: Access::Set(RowSetter::Collapsed),
-            constraint: Constraint::None,
-            clear: true,
-        },
-    ],
-    [
-        Alias {
-            name: "group",
-            entry: 2,
-        },
-        Alias {
-            name: "outlinelevel",
-            entry: 2,
-        },
-    ],
-);
-
-/// Read-schema projection of the row write registry.
-pub(crate) const ROW_WRITE_PROPS: &[PropSpec] = &ROW_WRITE_TABLE.readable();
-
-/// Column assignments supported by the native worksheet layout editor.
-///
-/// Widths use the native SpreadsheetML character-unit number domain
-/// (`0..=255`).  `null` resets width/custom-width, shows the column, removes
-/// its outline marker, or expands it, as appropriate.  `outline` follows the
-/// same setter spelling and aliases as the row registry while the read
-/// projection continues to expose `outlineLevel`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ColumnSetter {
-    Width,
-    Hidden,
-    Outline,
-    Collapsed,
-}
-
-pub(crate) const COLUMN_WRITE_TABLE: Table<ColumnSetter, 4, 2> = Table::new(
-    [
-        Entry {
-            spec: PropSpec::new("width", COLUMN_PROPS[0].ty),
-            access: Access::Set(ColumnSetter::Width),
-            constraint: Constraint::Number {
-                min: 0.0,
-                max: 255.0,
-            },
-            clear: true,
-        },
-        Entry {
-            spec: PropSpec::new("hidden", COLUMN_PROPS[1].ty),
-            access: Access::Set(ColumnSetter::Hidden),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: write_only("outline", COLUMN_PROPS[3].ty),
-            access: Access::Set(ColumnSetter::Outline),
-            constraint: Constraint::Int { min: 0, max: 7 },
-            clear: true,
-        },
-        Entry {
-            spec: PropSpec::new("collapsed", COLUMN_PROPS[4].ty),
-            access: Access::Set(ColumnSetter::Collapsed),
-            constraint: Constraint::None,
-            clear: true,
-        },
-    ],
-    [
-        Alias {
-            name: "group",
-            entry: 2,
-        },
-        Alias {
-            name: "outlinelevel",
-            entry: 2,
-        },
-    ],
-);
-
-/// Read-schema projection of the column write registry.
-pub(crate) const COLUMN_WRITE_PROPS: &[PropSpec] = &COLUMN_WRITE_TABLE.readable();
-
-const fn row_capability_array() -> [PropSpec; ROW_PROPS.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); ROW_PROPS.len() + 1];
-    let mut index = 0;
-    while index < ROW_PROPS.len() {
-        let mut prop = ROW_PROPS[index];
-        let mut write_index = 0;
-        while write_index < ROW_WRITE_PROPS.len() {
-            let write = ROW_WRITE_PROPS[write_index];
-            if same_name(prop.name, write.name)
-                || (same_name(prop.name, "outlineLevel") && same_name(write.name, "outline"))
-            {
-                prop.access.set = write.access.set;
-                prop.access.add = write.access.add;
-                prop.admission = write.admission;
-            }
-            write_index += 1;
-        }
-        props[index] = prop;
-        index += 1;
-    }
-    props[ROW_PROPS.len()] = ROW_WRITE_PROPS[2];
-    props
-}
-
-/// Row capability projection derived from the row write registry.
-pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &row_capability_array();
-
-const fn column_capability_array() -> [PropSpec; COLUMN_PROPS.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); COLUMN_PROPS.len() + 1];
-    let mut index = 0;
-    while index < COLUMN_PROPS.len() {
-        let mut prop = COLUMN_PROPS[index];
-        let mut write_index = 0;
-        while write_index < COLUMN_WRITE_PROPS.len() {
-            let write = COLUMN_WRITE_PROPS[write_index];
-            if same_name(prop.name, write.name)
-                || (same_name(prop.name, "outlineLevel") && same_name(write.name, "outline"))
-            {
-                prop.access.set = write.access.set;
-                prop.access.add = write.access.add;
-                prop.admission = write.admission;
-            }
-            write_index += 1;
-        }
-        props[index] = prop;
-        index += 1;
-    }
-    props[COLUMN_PROPS.len()] = COLUMN_WRITE_PROPS[2];
-    props
-}
-
-/// Column capability projection derived from the column write registry.
-pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &column_capability_array();
+use crate::format::workbook::dimensions;
+pub(crate) use dimensions::{COLUMN_CAPABILITY_PROPS, COLUMN_WRITE_TABLE};
+pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
+    dimensions::rows(Length::from_points(409));
+pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
 
 const fn with_props(
     element: &'static ElementSpec<Kind>,
