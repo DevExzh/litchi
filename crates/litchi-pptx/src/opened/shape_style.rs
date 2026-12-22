@@ -2,14 +2,18 @@
 use super::{
     ChildChange, DrawingSibling, NamespaceResolver, Node, Result, Splices, child, drawing_children,
     element_scope, invalid_property_value, percent_lexical, rewrite_scoped_properties, root,
-    sppr_rank, unsupported_property,
+    sppr_rank,
 };
 use crate::backgrounds::PatternType;
-use litchi_drawingml::{
-    chart::edit::formatting::{Color, Fill},
-    fill, lexical,
-};
-use quick_xml::{NsReader, events::Event};
+use litchi_drawingml::{chart::edit::formatting::Color, fill};
+
+fn unsupported(key: &'static str, message: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        key,
+        message,
+    )
+}
 
 /// Gradient colors, optional positions in thousandths of a percent, and clockwise degrees.
 pub type LinearGradient = (Vec<Color>, Vec<u32>, u16);
@@ -49,7 +53,7 @@ fn rank(name: &[u8]) -> u8 {
 }
 
 impl ShapeStyle {
-    fn effects(&self, old: &Self, p: &[u8], strict: bool) -> Result<Vec<ChildChange>> {
+    fn effects(&self, p: &[u8], strict: bool) -> Result<Vec<ChildChange>> {
         let mut edits = Vec::new();
         let mut push = |name: &str, value: Option<String>| {
             edits.push(ChildChange {
@@ -57,13 +61,10 @@ impl ShapeStyle {
                 bytes: value.map(String::into_bytes),
             })
         };
-        for (name, shadow, prior, inner) in [
-            ("outerShdw", self.shadow, old.shadow, false),
-            ("innerShdw", self.inner_shadow, old.inner_shadow, true),
+        for (name, shadow, inner) in [
+            ("outerShdw", self.shadow, false),
+            ("innerShdw", self.inner_shadow, true),
         ] {
-            if shadow == prior {
-                continue;
-            }
             if let Some(value) = shadow {
                 push(
                     name,
@@ -79,9 +80,7 @@ impl ShapeStyle {
         } else {
             format!("{prefix}:")
         };
-        if let Some(value) = self.glow
-            && self.glow != old.glow
-        {
+        if let Some(value) = self.glow {
             let glow = match value {
                 Some((c, r, n)) => Some(format!(
                     r#"<{a}glow rad="{r}">{}</{a}glow>"#,
@@ -91,17 +90,13 @@ impl ShapeStyle {
             };
             push("glow", glow);
         }
-        if let Some(value) = self.soft_edge
-            && self.soft_edge != old.soft_edge
-        {
+        if let Some(value) = self.soft_edge {
             push(
                 "softEdge",
                 value.map(|r| format!(r#"<{a}softEdge rad="{r}"/>"#)),
             );
         }
-        if let Some(value) = self.reflection
-            && self.reflection != old.reflection
-        {
+        if let Some(value) = self.reflection {
             if value.is_some_and(|n| n > 100_000) {
                 return Err(invalid_property_value("invalid reflection length"));
             }
@@ -122,13 +117,6 @@ impl ShapeStyle {
         inherited: &NamespaceResolver,
         strict: bool,
     ) -> Result<Vec<u8>> {
-        let mut reader = NsReader::from_reader(xml);
-        *reader.resolver_mut() = inherited.clone();
-        let old = if matches!(reader.read_event()?, Event::Start(_)) {
-            Self::read_sppr(&reader)
-        } else {
-            Self::default()
-        };
         let sp = root(xml)?;
         let scope = element_scope(xml, &sp, inherited)?;
         let kids = drawing_children(xml, &sp, Some(inherited))?;
@@ -139,7 +127,7 @@ impl ShapeStyle {
             fill::linear_xml(p, &g.0, &g.1, g.2, strict, false).map(String::into_bytes)
         };
         if let Some(value) = &self.gradient
-            && self.gradient != old.gradient
+            && !matches!(self.pattern, Some(Some(_)))
             && (value.is_some() || child(xml, &kids, b"gradFill").is_some())
         {
             let bytes = value
@@ -151,7 +139,7 @@ impl ShapeStyle {
             changes.push(ChildChange { rank: 2, bytes });
         }
         if let Some(value) = self.pattern
-            && self.pattern != old.pattern
+            && !matches!(self.gradient, Some(Some(_)))
             && (value.is_some() || child(xml, &kids, b"pattFill").is_some())
         {
             let bytes = value.map(|(kind, fg, bg)| {
@@ -164,9 +152,7 @@ impl ShapeStyle {
             }).transpose()?;
             changes.push(ChildChange { rank: 2, bytes });
         }
-        if let Some(value) = &self.line_gradient
-            && self.line_gradient != old.line_gradient
-        {
+        if let Some(value) = &self.line_gradient {
             let empty = sibling.bind(super::drawing_format::empty(sibling.prefix, "ln"))?;
             let line = child(xml, &kids, b"ln").map_or(empty.as_slice(), |n| &xml[n.span.clone()]);
             let node = root(line)?;
@@ -196,23 +182,28 @@ impl ShapeStyle {
             }
         }
         let list = child(xml, &kids, b"effectLst");
-        let effects = self.effects(&old, list.map_or(sibling.prefix, |n| n.prefix(xml)), strict)?;
-        if self.shadow.is_some()
-            || self.inner_shadow.is_some()
-            || self.glow.is_some()
-            || self.reflection.is_some()
-            || self.soft_edge.is_some()
-        {
+        let effects = self.effects(list.map_or(sibling.prefix, |n| n.prefix(xml)), strict)?;
+        if !effects.is_empty() {
             if child(xml, &kids, b"effectDag").is_some()
                 || kids.iter().filter(|n| n.local(xml) == b"effectLst").count() > 1
             {
-                return Err(unsupported_property(
+                let key = if self.shadow.is_some() {
+                    "shadow"
+                } else if self.inner_shadow.is_some() {
+                    "innerShadow"
+                } else if self.glow.is_some() {
+                    "glow"
+                } else if self.reflection.is_some() {
+                    "reflection"
+                } else {
+                    "softEdge"
+                };
+                return Err(unsupported(
+                    key,
                     "shape effects require a single effect list without an effect graph",
                 ));
             }
-            if let Some(node) = list
-                && !effects.is_empty()
-            {
+            if let Some(node) = list {
                 let bytes = rewrite_scoped_properties(
                     &xml[node.span.clone()],
                     &[],
@@ -264,7 +255,8 @@ impl ShapeStyle {
                 opacity(&edited, ln, &scope, alpha, strict, &mut splices)?;
             }
             if before == splices.0.len() && alpha.is_some() {
-                return Err(unsupported_property(
+                return Err(unsupported(
+                    if line { "lineOpacity" } else { "opacity" },
                     "opacity requires a directly colored fill or outline",
                 ));
             }
@@ -317,124 +309,4 @@ fn opacity(
         }
     }
     Ok(())
-}
-
-impl ShapeStyle {
-    /// Inspect only direct values after an opening PresentationML shape properties
-    /// tag. The reader retains the parent namespace bindings and its position.
-    pub fn read_sppr(reader: &NsReader<&[u8]>) -> Self {
-        let mut r = reader.clone();
-        r.config_mut().expand_empty_elements = true;
-        let mut result = Self::default();
-        result.read_children(&mut r, b"spPr");
-        result
-    }
-
-    fn read_children(&mut self, r: &mut NsReader<&[u8]>, owner: &[u8]) -> Option<()> {
-        use litchi_ooxml_common::xml::is_drawingml_name;
-        loop {
-            let (ns, event) = r.read_resolved_event().ok()?;
-            let tag = match event {
-                Event::Start(tag) => tag,
-                Event::End(_) | Event::Eof => return Some(()),
-                _ => continue,
-            };
-            let name = tag.local_name();
-            if is_drawingml_name(&ns, tag.name(), name.as_ref()) {
-                let line = owner == b"ln";
-                let get = |key: &[u8]| lexical::attribute(&tag, key, tag.decoder()).ok().flatten();
-                let unit = |key: &[u8]| get(key).as_deref().unwrap_or("0").parse::<u32>().ok();
-                match (owner, name.as_ref()) {
-                    (b"spPr", b"ln" | b"effectLst") => {
-                        self.read_children(r, name.as_ref())?;
-                        continue;
-                    },
-                    (b"spPr" | b"ln", b"gradFill") => {
-                        let mut stops = Vec::new();
-                        if let Some(Fill::Linear(colors, angle)) =
-                            Fill::read_linear(&mut r.clone(), Some(&mut stops))
-                            && stops.len() >= 2
-                        {
-                            let alpha = stops[0]
-                                .1
-                                .filter(|n| stops.iter().all(|(_, v)| *v == Some(*n)));
-                            let uniform = stops
-                                .iter()
-                                .enumerate()
-                                .all(|(i, (p, _))| *p as usize == i * 100_000 / (stops.len() - 1));
-                            let positions = if uniform {
-                                Vec::new()
-                            } else {
-                                stops.into_iter().map(|(p, _)| p).collect()
-                            };
-                            let gradient = Some(Some((colors, positions, angle)));
-                            if line {
-                                self.line_gradient = gradient;
-                                self.line_opacity = alpha.map(Some);
-                            } else {
-                                self.gradient = gradient;
-                                self.opacity = alpha.map(Some);
-                            }
-                        }
-                    },
-                    (b"spPr", b"pattFill") => {
-                        if let Some(kind) = get(b"prst").and_then(|s| PatternType::from_token(&s))
-                            && let Some((fg, bg, a)) = fill::read_pattern(&mut r.clone())
-                        {
-                            self.pattern = Some(Some((kind, fg, bg)));
-                            self.opacity = a.map(Some);
-                        }
-                    },
-                    (b"spPr" | b"ln", b"solidFill") => {
-                        if let Some(a) = fill::read_opacity(&mut r.clone()) {
-                            if line {
-                                self.line_opacity = Some(Some(a));
-                            } else {
-                                self.opacity = Some(Some(a));
-                            }
-                        }
-                    },
-                    (b"effectLst", b"softEdge") => self.soft_edge = unit(b"rad").map(Some),
-                    (b"effectLst", b"reflection") => {
-                        self.reflection = lexical::percentage_in(
-                            get(b"endPos").as_deref().unwrap_or("100%"),
-                            0,
-                            100_000,
-                        )
-                        .ok()
-                        .map(|n| {
-                            Some(match n {
-                                0..70_000 => 50_000,
-                                70_000..95_000 => 75_000,
-                                _ => 100_000,
-                            })
-                        });
-                    },
-                    (b"effectLst", kind @ (b"innerShdw" | b"outerShdw" | b"glow")) => {
-                        if let Some((color, alpha)) = fill::read_color(&mut r.clone()) {
-                            let n = alpha.unwrap_or(100_000);
-                            if kind == b"glow" {
-                                self.glow = Some(Some((color, unit(b"rad")?, n)));
-                            } else {
-                                let v = Some(Some((
-                                    color,
-                                    unit(b"blurRad")?,
-                                    unit(b"dist")?,
-                                    unit(b"dir")?,
-                                    n,
-                                )));
-                                if kind == b"innerShdw" {
-                                    self.inner_shadow = v;
-                                } else {
-                                    self.shadow = v;
-                                }
-                            }
-                        }
-                    },
-                    _ => {},
-                }
-            }
-            r.read_to_end(tag.name()).ok()?;
-        }
-    }
 }

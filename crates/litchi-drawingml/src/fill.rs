@@ -8,10 +8,14 @@ pub fn write_stretch_rect(xml: &mut String) {
 
 use crate::chart::edit::{
     codec::{element, qname},
-    formatting::{Color, child},
+    formatting::Color,
 };
-use crate::{Error, Result, lexical::attribute};
-use quick_xml::NsReader;
+use crate::{Error, Result};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::{
+    NsReader,
+    events::{BytesStart, Event},
+};
 
 /// Child order of a DrawingML effect list.
 pub const EFFECT_ORDER: &str =
@@ -60,7 +64,7 @@ pub fn linear_xml(
         || (!positions.is_empty() && positions.len() != colors.len())
         || positions.iter().any(|&v| v > 100_000)
     {
-        return Err(Error::Invalid("invalid chart gradient".into()));
+        return Err(Error::Invalid("a linear gradient needs 2 to 256 colors, positions from 0 to 100 percent and an angle below 360 degrees".into()));
     }
     let mut stops = String::new();
     for (i, c) in colors.iter().enumerate() {
@@ -137,51 +141,71 @@ pub fn shadow_xml(
     ))
 }
 
-/// Read a direct RGB or theme color and its optional alpha through the closing
-/// parent tag, with empty elements expanded.
-pub fn read_color(r: &mut NsReader<&[u8]>) -> Option<(Color, Option<u32>)> {
-    let e = child(r, &[b"srgbClr", b"schemeClr"])?;
-    let token = attribute(&e, b"val", r.decoder()).ok()??;
-    let c = if e.local_name().as_ref() == b"srgbClr" {
-        Color::Rgb(crate::color::Rgb::parse(&token).ok()?)
-    } else {
-        Color::Scheme(crate::color::Scheme::from_token(&token)?)
-    };
-    let mut alpha = None;
-    while let Some(tag) = child(r, &[b"alpha"]) {
-        let v = attribute(&tag, b"val", r.decoder()).ok()??;
-        alpha = Some(crate::lexical::percentage_in(&v, 0, 100_000).ok()? as u32);
-        r.read_to_end(tag.name()).ok()?;
+/// Reject properties that carry extra attributes the edit would discard.
+pub fn only_attributes(tag: &BytesStart<'_>, names: &[&[u8]]) -> Option<()> {
+    for attr in tag.checked_attributes() {
+        let attr = attr.ok()?;
+        if attr.key.as_namespace_binding().is_none() && !names.contains(&attr.key.as_ref()) {
+            return None;
+        }
     }
-    if child(r, &[b"srgbClr", b"schemeClr"]).is_some() {
-        return None;
-    }
-    Some((c, alpha))
+    Some(())
 }
 
-/// Read directly authored pattern colors and their shared alpha, with empty elements expanded.
-pub fn read_pattern(r: &mut NsReader<&[u8]>) -> Option<(Color, Color, Option<u32>)> {
-    child(r, &[b"fgClr"])?;
-    let (fg, a) = read_color(r)?;
-    child(r, &[b"bgClr"])?;
-    let (bg, b) = read_color(r)?;
-    Some((fg, bg, a.filter(|_| a == b)))
+// Consume one direct child or the end of its parent. Keep the original
+// slice so the color codec sees the entire choice, including transforms.
+fn next<'a>(r: &mut NsReader<&'a [u8]>) -> Option<(Option<BytesStart<'a>>, &'a [u8])> {
+    loop {
+        let input = *r.get_ref();
+        match r.read_resolved_event().ok()? {
+            (ns, Event::Start(e))
+                if litchi_ooxml_common::xml::is_drawingml_name(
+                    &ns,
+                    e.name(),
+                    e.local_name().as_ref(),
+                ) =>
+            {
+                return Some((Some(e), input));
+            },
+            (_, Event::End(_)) => return Some((None, input)),
+            (_, Event::Text(t)) if t.as_ref().trim_ascii().is_empty() => {},
+            (_, Event::Comment(_)) => {},
+            _ => return None,
+        }
+    }
 }
 
-/// Read an explicit alpha from a solid fill with empty elements expanded.
-pub fn read_opacity(r: &mut NsReader<&[u8]>) -> Option<u32> {
-    child(
-        r,
-        &[
-            b"srgbClr",
-            b"schemeClr",
-            b"sysClr",
-            b"prstClr",
-            b"scrgbClr",
-            b"hslClr",
-        ],
-    )?;
-    let tag = child(r, &[b"alpha"])?;
-    let v = attribute(&tag, b"val", r.decoder()).ok()??;
-    Some(crate::lexical::percentage_in(&v, 0, 100_000).ok()? as u32)
+/// Read the next DrawingML paint child with empty elements expanded.
+/// The inner option ends the list. The outer one rejects unexpected markup.
+pub fn child<'a>(r: &mut NsReader<&'a [u8]>, name: &[u8]) -> Option<Option<BytesStart<'a>>> {
+    let (tag, _) = next(r)?;
+    if let Some(e) = &tag {
+        if e.local_name().as_ref() != name {
+            return None;
+        }
+        only_attributes(
+            e,
+            match name {
+                b"lin" => &[b"ang", b"scaled"],
+                b"gs" => &[b"pos"],
+                _ => &[],
+            },
+        )?;
+    }
+    Some(tag)
+}
+
+/// Consume the closing tag, rejecting any additional paint children.
+pub fn end(r: &mut NsReader<&[u8]>) -> Option<()> {
+    next(r)?.0.is_none().then_some(())
+}
+
+/// Read the only color child of a paint, preserving its transforms.
+/// The namespace reader must expand empty elements.
+pub fn read_color(r: &mut NsReader<&[u8]>) -> Option<crate::color::Value> {
+    let (tag, input) = next(r)?;
+    r.read_to_end(tag?.name()).ok()?;
+    let fragment = &input[..input.len() - r.get_ref().len()];
+    end(r)?;
+    crate::color::read(fragment, &Default::default()).ok()
 }

@@ -94,10 +94,7 @@ pub struct Formatting {
 
 // These fragments are retained by the chart reader. Project just the
 // requested children, skipping unrelated effects, extensions and runs.
-pub(crate) fn child<'a>(
-    reader: &mut NsReader<&'a [u8]>,
-    names: &[&[u8]],
-) -> Option<BytesStart<'a>> {
+fn child<'a>(reader: &mut NsReader<&'a [u8]>, names: &[&[u8]]) -> Option<BytesStart<'a>> {
     loop {
         match reader.read_resolved_event().ok()? {
             (ns, Event::Start(e)) => {
@@ -154,6 +151,12 @@ fn color(reader: &mut NsReader<&[u8]>, plain: bool) -> Option<Color> {
     result
 }
 
+/// A gradient stop position and optional opacity, both in thousandths of a percent.
+pub type Stop = (u32, Option<u32>);
+
+/// Project a shape color into the gradient's base color and explicit alpha.
+pub type StopColor = fn(&crate::color::Value) -> Option<(Color, Option<u32>)>;
+
 impl Fill {
     pub(super) fn read(shape: &crate::chart::ShapeProperties) -> Option<Self> {
         let mut r = fragment(shape.as_xml())?;
@@ -171,17 +174,31 @@ impl Fill {
     /// in thousandths of a percent. Empty elements must be expanded.
     pub fn read_linear(
         r: &mut NsReader<&[u8]>,
-        mut positions: Option<&mut Vec<(u32, Option<u32>)>>,
+        mut stops: Option<(&mut Vec<Stop>, StopColor)>,
     ) -> Option<Self> {
-        child(r, &[b"gsLst"])?;
+        // Chart summaries skip unrelated children. Shape edits need the
+        // complete gradient, including the order and opacity of every stop.
+        let complete = stops.is_some();
+        fn next<'a>(
+            name: &[u8],
+            r: &mut NsReader<&'a [u8]>,
+            complete: bool,
+        ) -> Option<Option<BytesStart<'a>>> {
+            if complete {
+                crate::fill::child(r, name)
+            } else {
+                Some(child(r, &[name]))
+            }
+        }
+        next(b"gsLst", r, complete)??;
         let mut colors = Vec::new();
-        while let Some(stop) = child(r, &[b"gs"]) {
-            if let Some(positions) = positions.as_deref_mut() {
+        while let Some(stop) = next(b"gs", r, complete)? {
+            if let Some((positions, project)) = stops.as_mut() {
                 let pos = attribute(&stop, b"pos", r.decoder()).ok()??;
                 if positions.len() >= 256 {
                     return None;
                 }
-                let (c, alpha) = crate::fill::read_color(r)?;
+                let (c, alpha) = project(&crate::fill::read_color(r)?)?;
                 positions.push((
                     crate::lexical::percentage_in(&pos, 0, 100_000).ok()? as u32,
                     alpha,
@@ -191,13 +208,29 @@ impl Fill {
             }
             colors.push(color(r, false)?);
         }
-        let linear = child(r, &[b"lin"])?;
+        let linear = next(b"lin", r, complete)??;
         let angle = attribute(&linear, b"ang", r.decoder())
             .ok()?
             .map(|v| v.trim().parse::<u32>())
             .transpose()
             .ok()?
             .unwrap_or(0);
+        if complete
+            && (colors.len() < 2
+                || angle >= 21_600_000
+                || angle % 60_000 != 0
+                || attribute(&linear, b"scaled", r.decoder())
+                    .ok()?
+                    .as_deref()
+                    .and_then(crate::lexical::boolean)
+                    != Some(true))
+        {
+            return None;
+        }
+        if complete {
+            crate::fill::end(r)?; // lin
+            crate::fill::end(r)?; // gradFill
+        }
         Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
     }
 }
