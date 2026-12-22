@@ -6,7 +6,7 @@ use super::super::model::{
     CodePage, SUMMARY_INFORMATION_FMTID, Section, Stream, Value, invalid, try_clone_property_set,
     try_vec_with_capacity,
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use litchi_cfb::{OleError, OleFile};
 use std::io::{Read, Seek};
 
@@ -71,20 +71,20 @@ impl FileTime {
         self.0
     }
 
-    /// Converts a timestamp FILETIME to UTC when it fits chrono's range.
+    /// Converts a timestamp FILETIME to UTC when it fits the signed nanosecond range.
     #[must_use]
-    pub fn date_time(self) -> Option<DateTime<Utc>> {
+    pub fn date_time(self) -> Option<Timestamp> {
         const EPOCH_DIFF: i64 = 116_444_736_000_000_000;
         let ticks = i64::try_from(self.0).ok()?;
         let nanos = ticks.checked_sub(EPOCH_DIFF)?.checked_mul(100)?;
-        Some(DateTime::from_timestamp_nanos(nanos))
+        Timestamp::from_nanosecond(nanos.into()).ok()
     }
 
     /// Converts an editing-time FILETIME to a nonnegative duration.
     #[must_use]
-    pub fn duration(self) -> Option<Duration> {
+    pub fn duration(self) -> Option<SignedDuration> {
         let nanos = self.0.checked_mul(100)?;
-        Some(Duration::nanoseconds(i64::try_from(nanos).ok()?))
+        Some(SignedDuration::from_nanos(i64::try_from(nanos).ok()?))
     }
 
     /// Encodes a UTC timestamp without losing sub-100-nanosecond precision.
@@ -93,11 +93,10 @@ impl FileTime {
     ///
     /// Returns an error if the timestamp is outside the FILETIME range or is
     /// not exactly representable in 100-nanosecond ticks.
-    pub fn from_date_time(value: DateTime<Utc>) -> Result<Self, OleError> {
+    pub fn from_date_time(value: Timestamp) -> Result<Self, OleError> {
         const EPOCH_DIFF: i64 = 116_444_736_000_000_000;
-        let nanos = value
-            .timestamp_nanos_opt()
-            .ok_or_else(|| invalid("DateTime is outside FILETIME precision range"))?;
+        let nanos = i64::try_from(value.as_nanosecond())
+            .map_err(|_| invalid("DateTime is outside FILETIME precision range"))?;
         if nanos % 100 != 0 {
             return Err(invalid(
                 "DateTime must be representable by 100-nanosecond FILETIME ticks",
@@ -121,10 +120,9 @@ impl FileTime {
     ///
     /// Returns an error if the duration is negative, outside the FILETIME
     /// range, or not exactly representable in 100-nanosecond ticks.
-    pub fn from_duration(value: Duration) -> Result<Self, OleError> {
-        let nanos = value
-            .num_nanoseconds()
-            .ok_or_else(|| invalid("Editing duration is outside FILETIME range"))?;
+    pub fn from_duration(value: SignedDuration) -> Result<Self, OleError> {
+        let nanos = i64::try_from(value.as_nanos())
+            .map_err(|_| invalid("Editing duration is outside FILETIME range"))?;
         if nanos < 0 || nanos % 100 != 0 {
             return Err(invalid(
                 "Editing duration must be a nonnegative multiple of 100 nanoseconds",

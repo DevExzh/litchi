@@ -184,6 +184,8 @@ const SPECS: &[Spec] = &[
         fixtures: &[
             "ole/doc/documentProperties.doc",
             "ole/doc/hyperlink.doc",
+            // Inline row marks with unmerged cells for formatting.
+            "ole/doc/HeaderFooterProblematic.doc",
             "ole/doc/table-merged-cells.doc",
             "poi/test-data/hpsf/TestNon4ByteBoundary.doc",
             "libreoffice-core/sw/qa/extras/ww8import/data/changes-in-footnote.doc",
@@ -557,6 +559,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "ole/ppt/ppt_with_png.ppt",
         parent: "/slide[1]",
         props: &[("width", "2in"), ("height", "1in"), ("text", "Caption")],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
+        element: "connector",
+        fixture: "ole/ppt/text_shapes.ppt",
+        parent: "/slide[1]",
+        props: &[("width", "2in"), ("height", "1in"), ("shape", "elbow")],
         start: false,
     },
     // A PPT comment needs its author; a hyperlink its target.

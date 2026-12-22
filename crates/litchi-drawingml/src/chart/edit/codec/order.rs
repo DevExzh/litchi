@@ -15,12 +15,13 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"view3D" => "rotX hPercent rotY depthPercent rAngAx perspective extLst",
         b"title" => "tx layout overlay spPr txPr extLst",
         b"legend" => "legendPos legendEntry layout overlay spPr txPr extLst",
-        b"plotArea" => "spPr extLst",
+        b"plotArea" => "dTable spPr extLst",
+        b"upDownBars" => "gapWidth upBars downBars extLst",
         b"dLbls" => {
             "dLbl delete numFmt spPr txPr dLblPos showLegendKey showVal showCatName showSerName showPercent showBubbleSize separator showLeaderLines leaderLines extLst"
         },
         group if group.ends_with(b"Chart") => {
-            "ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents axId shape extLst"
+            "ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap splitType splitPos custSplit secondPieSize serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents shape axId extLst"
         },
 
         b"ser" => {
@@ -33,7 +34,7 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"ln" => {
             "noFill solidFill gradFill pattFill prstDash custDash round bevel miter headEnd tailEnd extLst"
         },
-        b"effectLst" => "blur fillOverlay glow innerShdw outerShdw prstShdw reflection softEdge",
+        b"effectLst" => crate::fill::EFFECT_ORDER,
         b"valAx" | b"catAx" | b"dateAx" | b"serAx" => {
             "axId scaling delete axPos majorGridlines minorGridlines title numFmt majorTickMark minorTickMark tickLblPos spPr txPr crossAx crosses crossesAt auto lblAlgn lblOffset tickLblSkip tickMarkSkip noMultiLvlLbl crossBetween baseTimeUnit majorUnit majorTimeUnit minorUnit minorTimeUnit dispUnits extLst"
         },

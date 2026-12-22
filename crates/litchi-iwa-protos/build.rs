@@ -13,6 +13,8 @@ mod generated_cache;
 mod lexed_source;
 #[path = "build/native.rs"]
 mod native;
+#[path = "build/prebuilt.rs"]
+mod prebuilt;
 
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
@@ -140,6 +142,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo:rerun-if-env-changed={variable}");
     }
 
+    let schemas = [proto_directory, buffa_projection_directory];
+    let schemas_before = prebuilt::schema_digest(&schemas)?;
     let mut proto_files = fs::read_dir(proto_directory)?
         .map(|directory_entry| directory_entry.map(|entry| entry.path()))
         .collect::<Result<Vec<PathBuf>, _>>()?;
@@ -155,6 +159,39 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_source_rules()?;
 
     let out_directory = PathBuf::from(env::var("OUT_DIR")?);
+    if let Some(prebuilt) = prebuilt::directory() {
+        println!("cargo:rerun-if-changed={}", prebuilt.display());
+        prebuilt::check(prebuilt, &schemas_before)?;
+        clear_directory(&out_directory)?;
+        prebuilt::copy(prebuilt, &out_directory)?;
+        return generate(
+            proto_directory,
+            buffa_projection_directory,
+            &proto_files,
+            true,
+        );
+    }
+    restore_or_generate(
+        proto_directory,
+        buffa_projection_directory,
+        &proto_files,
+        &out_directory,
+    )?;
+    // Without this record the output cannot be packaged, so leave it out when
+    // a schema was edited while the generators ran.
+    if prebuilt::schema_digest(&schemas)? == schemas_before {
+        prebuilt::record(&out_directory, &schemas_before)?;
+    }
+    Ok(())
+}
+
+/// Fill the output directory from the cache, or run the generators.
+fn restore_or_generate(
+    proto_directory: &Path,
+    buffa_projection_directory: &Path,
+    proto_files: &[PathBuf],
+    out_directory: &Path,
+) -> Result<(), Box<dyn Error>> {
     let identify = || {
         generated_cache::entry(
             &[proto_directory, buffa_projection_directory],
@@ -162,25 +199,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     };
     let cache = identify();
-    clear_directory(&out_directory)?;
+    clear_directory(out_directory)?;
     if let Some(cache) = &cache
-        && cache.restore(&out_directory)
+        && cache.restore(out_directory)
     {
         match generate(
             proto_directory,
             buffa_projection_directory,
-            &proto_files,
+            proto_files,
             true,
         ) {
             Ok(()) => return Ok(()),
             Err(_) => cache.discard(),
         }
     }
-    clear_directory(&out_directory)?;
+    clear_directory(out_directory)?;
     generate(
         proto_directory,
         buffa_projection_directory,
-        &proto_files,
+        proto_files,
         false,
     )?;
     // A schema edited while the generators ran must not be stored under the
@@ -188,7 +225,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(cache) = &cache
         && identify().is_some_and(|now| now.is(cache))
     {
-        cache.store(&out_directory);
+        cache.store(out_directory);
     }
     Ok(())
 }

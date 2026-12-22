@@ -15,8 +15,8 @@ sign = ["litchi-odf-common/sign"]
 
 [dependencies]
 base64 = { workspace = true }
-chrono = { workspace = true }
 fast-float2 = { workspace = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
 litchi-odf-common = { workspace = true, default-features = false }
 memchr = { workspace = true }
@@ -25,7 +25,7 @@ quick-xml = { workspace = true }
 serde_json = { workspace = true }
 soapberry-zip = { workspace = true }
 tempfile = { workspace = true }
-xml-minifier = { workspace = true, default-features = false }
+xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

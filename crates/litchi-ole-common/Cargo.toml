@@ -18,7 +18,7 @@ default = []
 performance-diagnostics = []
 
 [dependencies]
-chrono = { workspace = true }
+jiff = { workspace = true }
 litchi-cfb = { workspace = true }
 litchi-codepage = { workspace = true }
 litchi-core = { workspace = true }

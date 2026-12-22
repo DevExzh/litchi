@@ -527,8 +527,8 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -539,14 +539,14 @@
         },
         "link": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "value": {
@@ -810,6 +810,12 @@
         },
         "protection.locked": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": true

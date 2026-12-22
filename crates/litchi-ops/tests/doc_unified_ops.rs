@@ -500,9 +500,11 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
             .expect("DOC run property");
         assert!(property.get() && property.set() && property.add(), "{key}");
     }
-    for element in [
-        "table", "row", "cell", "header", "footer", "footnote", "endnote", "comment",
-    ] {
+    for kind in ["table", "row", "cell"] {
+        let element = capabilities.element_named(kind).unwrap();
+        assert!(element.operations().get && element.operations().set);
+    }
+    for element in ["header", "footer", "footnote", "endnote", "comment"] {
         let element = capabilities
             .element_named(element)
             .expect("DOC read element");

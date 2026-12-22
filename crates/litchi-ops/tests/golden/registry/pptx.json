@@ -1383,19 +1383,93 @@
           "set": true,
           "get": true
         },
+        "opacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "gradient": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineGradient": {
+          "type": "string",
+          "aliases": [
+            "line.gradient"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pattern": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "innerShadow": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "glow": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "softEdge": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "reflection": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
           "add": true,
           "set": true,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "opacity": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the shape does not project fill opacity"
         }
       },
       "predicates": {
@@ -2140,6 +2214,87 @@
             "oval",
             "arrow"
           ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gradient": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineGradient": {
+          "type": "string",
+          "aliases": [
+            "line.gradient"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pattern": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "innerShadow": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "glow": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "softEdge": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "reflection": {
+          "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -3975,6 +4130,84 @@
         },
         "view3d.rotateY": {
           "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dispBlanksAs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotvisonly": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dataTable": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "droplines": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hilowlines": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "updownbars": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "serlines": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "leaderlines": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "gapdepth": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shape": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bubbleScale": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shownegbubbles": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "sizerepresents": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": true

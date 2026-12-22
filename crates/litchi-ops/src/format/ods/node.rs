@@ -316,6 +316,21 @@ impl<'f> Node<'f> {
         }
     }
 
+    pub(crate) fn omitted_sheet_properties(&self) -> Result<Option<&'static str>> {
+        let features = self
+            .sheet()?
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
+        Ok(match (self.dump_omits_layout()?, features) {
+            (true, true) => Some("ODS row and column layout, links and merged spans"),
+            (true, false) => Some("ODS row and column layout"),
+            (false, true) => Some("ODS links and merged spans"),
+            (false, false) => None,
+        })
+    }
+
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
             Item::Cell(_) => self
@@ -400,6 +415,13 @@ impl<'f> Node<'f> {
                 if resolve_style {
                     style.get();
                 }
+                // Merge edits interrupt a coalesced run of value assignments.
+                // The dump reports the omission once per sheet.
+                let merge = if dump.is_some() {
+                    None
+                } else {
+                    self.cell_merge(cell)?
+                };
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
                         *omitted = style.get().is_some_and(|s| s.has_extended_properties());
@@ -413,7 +435,7 @@ impl<'f> Node<'f> {
                     Props::Cell {
                         style,
                         cell: cell.cell,
-                        merge: self.cell_merge(cell)?,
+                        merge,
                     },
                 )
             },
@@ -711,14 +733,10 @@ fn workbook_value(metadata: &litchi_core::Metadata, key: WorkbookKey) -> Option<
         WorkbookKey::Category => text(&metadata.category),
         WorkbookKey::LastModifiedBy => text(&metadata.last_modified_by),
         WorkbookKey::RevisionNumber => text(&metadata.revision),
-        WorkbookKey::Created => metadata
-            .created
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+        WorkbookKey::Created => metadata.created.and_then(crate::format::workbook::utc_text),
         WorkbookKey::Modified => metadata
             .modified
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+            .and_then(crate::format::workbook::utc_text),
         _ => None,
     }
 }
@@ -777,6 +795,11 @@ fn cell_value<'a>(
         CellKey::MergeAnchor => merge
             .filter(|(_, anchor)| *anchor)
             .map(|_| Value::Bool(true)),
+        CellKey::Tooltip => cell
+            .hyperlink()?
+            .title
+            .as_deref()
+            .map(|s| Value::Text(Cow::Borrowed(s))),
         CellKey::Link => cell
             .hyperlinks
             .first()
