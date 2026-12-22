@@ -1449,7 +1449,7 @@ pub const QUARTILE_METHOD: PropKey<Text> = PropKey::new("quartileMethod");
 /// `queryCount` (int, read only): database in odb.
 pub const QUERY_COUNT: PropKey<i64> = PropKey::new("queryCount");
 
-/// `quotePrefix` (bool): cell, range in xlsb, xlsx.
+/// `quotePrefix` (bool): cell, range in xls, xlsb, xlsx.
 pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
 /// `rStyle` (string): hyperlink, paragraph, run in doc, docx, rtf.
@@ -2695,7 +2695,7 @@ pub mod cell {
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
     /// `quotePrefix` (bool), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
     /// `ref` (string), scoped to the `cell` element.
@@ -3607,7 +3607,7 @@ pub mod column {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
-    /// Declared by xlsb.
+    /// Declared by xls, xlsb.
     pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 
     /// `outline` (int), scoped to the `column` element.
