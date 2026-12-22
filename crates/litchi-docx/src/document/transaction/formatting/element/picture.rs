@@ -1,0 +1,224 @@
+//! Crop and placement edits within the drawing of a selected picture.
+
+use std::ops::Range;
+
+use super::{Conformance, Error, PictureRewrite, Refusal, Result, refusal};
+use crate::drawing::{AxisPosition, FloatingPosition};
+use crate::picture_spans::{PictureSpan, with_attribute};
+
+fn invalid() -> Error {
+    refusal(Refusal::InvalidPropertyValue)
+}
+
+pub(super) fn namespaces(conformance: Conformance) -> (&'static str, &'static str, &'static str) {
+    match conformance {
+        Conformance::Strict => (
+            "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
+            "http://purl.oclc.org/ooxml/drawingml/main",
+            "http://purl.oclc.org/ooxml/drawingml/picture",
+        ),
+        Conformance::Transitional => (
+            "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+            "http://schemas.openxmlformats.org/drawingml/2006/main",
+            "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        ),
+    }
+}
+
+pub(super) fn crop_tag(
+    conformance: Conformance,
+    tag: &[u8],
+    sides: [Option<i32>; 4],
+) -> Result<String> {
+    if sides.iter().all(Option::is_none) {
+        return Ok(String::new());
+    }
+    let mut bytes = if tag.is_empty() {
+        format!(r#"<a:srcRect xmlns:a="{}"/>"#, namespaces(conformance).1).into_bytes()
+    } else {
+        tag.to_vec()
+    };
+    for (key, value) in ["l", "t", "r", "b"].into_iter().zip(sides) {
+        if let Some(n) = value {
+            let value = match conformance {
+                Conformance::Strict => format!("{}%", f64::from(n) / 1000.0),
+                Conformance::Transitional => n.to_string(),
+            };
+            bytes = with_attribute(&bytes, key, &value).ok_or_else(invalid)?;
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| invalid())
+}
+
+fn coordinate(axis: &AxisPosition, namespace: &str) -> String {
+    if let Some(align) = &axis.alignment {
+        format!(r#"<wp:align xmlns:wp="{namespace}">{align}</wp:align>"#)
+    } else {
+        format!(
+            r#"<wp:posOffset xmlns:wp="{namespace}">{}</wp:posOffset>"#,
+            axis.offset.unwrap_or_default()
+        )
+    }
+}
+
+fn wrap(mode: &str, namespace: &str) -> String {
+    match mode {
+        "square" => format!(r#"<wp:wrapSquare xmlns:wp="{namespace}" wrapText="bothSides"/>"#),
+        "topAndBottom" => format!(r#"<wp:wrapTopAndBottom xmlns:wp="{namespace}"/>"#),
+        "through" | "tight" => {
+            let tag = if mode == "through" {
+                "wrapThrough"
+            } else {
+                "wrapTight"
+            };
+            format!(
+                r#"<wp:{tag} xmlns:wp="{namespace}" wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:{tag}>"#
+            )
+        },
+        _ => format!(r#"<wp:wrapNone xmlns:wp="{namespace}"/>"#),
+    }
+}
+
+/// The placement-specific parts before and after the extent.
+pub(super) fn anchor(pos: &FloatingPosition, id: u32, namespace: &str) -> (String, String) {
+    let height = pos.relative_height.unwrap_or(id);
+    let behind = u8::from(pos.behind_text.unwrap_or_default());
+    let mut start = format!(
+        r#" simplePos="0" relativeHeight="{height}" behindDoc="{behind}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#
+    );
+    for (name, axis, default) in [
+        ("positionH", &pos.horizontal, "column"),
+        ("positionV", &pos.vertical, "paragraph"),
+    ] {
+        let origin = axis.relative.as_deref().unwrap_or(default);
+        let value = coordinate(axis, namespace);
+        start.push_str(&format!(
+            r#"<wp:{name} relativeFrom="{origin}">{value}</wp:{name}>"#
+        ));
+    }
+    (start, wrap(pos.wrap.unwrap_or("none"), namespace))
+}
+
+pub(super) fn rewrite(
+    before: &[u8],
+    span: &PictureSpan,
+    change: &PictureRewrite<'_>,
+    conformance: Conformance,
+    edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+) -> Result<()> {
+    if change.floating.is_none() && change.crop.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let base = span.drawing.start;
+    // Locate the selected blip by its original offset, even if an extension
+    // or another drawing uses the same local names or relationship.
+    let tree = crate::part_scan::scan(&before[span.drawing.clone()], 6).map_err(Error::Document)?;
+    let elements = &tree.elements;
+    let start = span.blip.as_ref().ok_or_else(invalid)?.start;
+    let blip = elements
+        .iter()
+        .find(|e| base + e.start == start)
+        .ok_or_else(invalid)?;
+    let parent = blip.parent.ok_or_else(invalid)?;
+    let mut anchor = parent;
+    for name in ["blipFill", "pic", "graphicData", "graphic"] {
+        let e = &elements[anchor];
+        if !e.is(name.as_bytes()) {
+            return Err(invalid());
+        }
+        anchor = e.parent.ok_or_else(invalid)?;
+    }
+    if change.crop.iter().any(Option::is_some) {
+        // Insert after the complete blip, including any SVG or effect extensions.
+        let at = base + blip.end;
+        let range = tree.child(parent, b"srcRect").map_or(at..at, |i| {
+            let e = &elements[i];
+            base + e.start..base + e.tag_end
+        });
+        let tag = crop_tag(conformance, &before[range.clone()], change.crop)?;
+        edits.push((range, tag.into_bytes()));
+    }
+    let Some(pos) = change.floating else {
+        return Ok(());
+    };
+    if !elements[anchor].is(b"anchor") {
+        return Err(invalid());
+    }
+    let namespace = namespaces(conformance).0;
+    let frame = &elements[anchor];
+    if pos.behind_text.is_some() || pos.relative_height.is_some() {
+        let range = base + frame.start..base + frame.tag_end;
+        let mut tag = before[range.clone()].to_vec();
+        if let Some(behind) = pos.behind_text {
+            tag = with_attribute(&tag, "behindDoc", if behind { "1" } else { "0" })
+                .ok_or_else(invalid)?;
+        }
+        if let Some(height) = pos.relative_height {
+            tag =
+                with_attribute(&tag, "relativeHeight", &height.to_string()).ok_or_else(invalid)?;
+        }
+        edits.push((range, tag));
+    }
+    for (name, axis) in [
+        (b"positionH", &pos.horizontal),
+        (b"positionV", &pos.vertical),
+    ] {
+        if axis == &AxisPosition::default() {
+            continue;
+        }
+        // In simple positioning mode Word ignores both axis elements.
+        if matches!(frame.attribute(b"simplePos"), Some("1" | "true" | "on")) {
+            return Err(invalid());
+        }
+        let parent = tree.child(anchor, name).ok_or_else(invalid)?;
+        if let Some(origin) = &axis.relative {
+            let e = &elements[parent];
+            let range = base + e.start..base + e.tag_end;
+            let tag = with_attribute(&before[range.clone()], "relativeFrom", origin)
+                .ok_or_else(invalid)?;
+            edits.push((range, tag));
+        }
+        if axis.offset.is_some() || axis.alignment.is_some() {
+            let i = tree
+                .children(parent)
+                .find(|&i| elements[i].is(b"align") || elements[i].is(b"posOffset"))
+                .ok_or_else(invalid)?;
+            let e = &elements[i];
+            if let Some(n) = axis.offset
+                && axis.alignment.is_none()
+                && e.is(b"posOffset")
+                && !e.empty
+            {
+                edits.push((base + e.tag_end..base + e.close, n.to_string().into_bytes()));
+            } else {
+                edits.push((
+                    base + e.start..base + e.end,
+                    coordinate(axis, namespace).into_bytes(),
+                ));
+            }
+        }
+    }
+    if let Some(mode) = pos.wrap {
+        let current = tree
+            .children(anchor)
+            .map(|i| &elements[i])
+            .find(|e| {
+                matches!(
+                    &*e.local,
+                    b"wrapNone"
+                        | b"wrapSquare"
+                        | b"wrapTight"
+                        | b"wrapThrough"
+                        | b"wrapTopAndBottom"
+                )
+            })
+            .ok_or_else(invalid)?;
+        if !current.local[4..].eq_ignore_ascii_case(mode.as_bytes()) {
+            edits.push((
+                base + current.start..base + current.end,
+                wrap(mode, namespace).into_bytes(),
+            ));
+        }
+    }
+    Ok(())
+}
