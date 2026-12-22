@@ -1410,6 +1410,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
+        if format == FileFormat::Xls
+            && let Some(anchor) = child.view().format()?.find(|prop| prop.key() == "freeze")
+        {
+            out.set(
+                &format!("/sheet[{sheets}]"),
+                Props::new().with(crate::Key::wire("freeze"), anchor.to_string()),
+            );
+        }
     }
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
@@ -1428,8 +1436,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         );
     }
     if format == FileFormat::Xls {
-        let settings = out.props(root, ElementKind::Workbook, Command::Set, &[])?;
-        out.set("/", settings);
+        // The date system and OLE document properties use separate transactions.
+        let mut metadata = Props::new();
+        for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
+            if key.as_str() == "workbook.date1904" {
+                out.set("/", Props::new().with(key, value));
+            } else {
+                metadata.push(key, value);
+            }
+        }
+        out.set("/", metadata);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

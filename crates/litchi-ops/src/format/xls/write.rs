@@ -11,6 +11,7 @@ use std::mem::size_of;
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
 use litchi_xls::sheet_features::edit::CellAppearance;
+use litchi_xls::writer::FrozenPanes;
 
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
@@ -122,6 +123,7 @@ enum SheetAssignment {
     View {
         zoom: Option<u16>,
         rtl: Option<bool>,
+        freeze: Option<FrozenPanes>,
     },
 }
 
@@ -268,12 +270,17 @@ fn set_sheet_with_limits(
     }
     let name = match assignment {
         SheetAssignment::Name(name) => name,
-        SheetAssignment::View { zoom, rtl } => {
+        SheetAssignment::View { zoom, rtl, freeze } => {
             use super::feature_write::native;
             file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
             let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
             for sheet in positions {
-                edit.set_sheet_view(sheet, zoom, rtl).map_err(native)?;
+                if zoom.is_some() || rtl.is_some() {
+                    edit.set_sheet_view(sheet, zoom, rtl).map_err(native)?;
+                }
+                if let Some(panes) = freeze {
+                    edit.set_frozen_panes(sheet, panes).map_err(native)?;
+                }
             }
             return file.publish_features(edit.commit().map_err(native)?, limits);
         },
@@ -443,6 +450,37 @@ fn set_cells_with_limits(
     finish_commit(file, native, 1, limits)
 }
 
+fn freeze_anchor(value: Option<Scalar<'_>>) -> Result<FrozenPanes> {
+    use litchi_xls::writer::{Column, Row};
+    let invalid = || {
+        Error::new(
+            Code::InvalidValue,
+            "expected an XLS cell in A1:IV65536 or none",
+        )
+    };
+    let text = match value {
+        None => "",
+        Some(Scalar::Text(text)) => text.trim(),
+        _ => return Err(invalid()),
+    };
+    let (row, column) = if text.is_empty()
+        || text.eq_ignore_ascii_case("none")
+        || text.eq_ignore_ascii_case("false")
+    {
+        (0, 0)
+    } else {
+        let cell = litchi_core::selector::CellRef::parse(text).ok_or_else(invalid)?;
+        (
+            cell.row(),
+            u16::try_from(cell.column()).map_err(|_| invalid())?,
+        )
+    };
+    Ok(FrozenPanes::new(
+        Row::new(row).map_err(|_| invalid())?,
+        Column::new(column).map_err(|_| invalid())?,
+    ))
+}
+
 fn admit_sheet_property(
     props: &Props<'_>,
     limits: &SemanticLimits,
@@ -458,11 +496,12 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
-                SheetSetter::Zoom | SheetSetter::Direction => {
-                    let SheetAssignment::View { zoom, rtl } =
+                SheetSetter::Zoom | SheetSetter::Direction | SheetSetter::Freeze => {
+                    let SheetAssignment::View { zoom, rtl, freeze } =
                         assignment.get_or_insert(SheetAssignment::View {
                             zoom: None,
                             rtl: None,
+                            freeze: None,
                         })
                     else {
                         return Err(duplicate_sheet_property());
@@ -473,6 +512,9 @@ fn admit_sheet_property(
                         },
                         (SheetSetter::Direction, Some(Scalar::Token(t))) if rtl.is_none() => {
                             *rtl = Some(t == "rtl")
+                        },
+                        (SheetSetter::Freeze, value) if freeze.is_none() => {
+                            *freeze = Some(freeze_anchor(value)?)
                         },
                         _ => {
                             return Err(Error::new(
