@@ -1,8 +1,3 @@
-#![allow(
-    dead_code,
-    reason = "the sparkline wire model is retained for lossless round trips before public exposure"
-)]
-
 use crate::Result as SheetResult;
 use crate::error::{invalid, malformed};
 use litchi_core::{id::generate_guid_braced, xml::escape_xml};
@@ -17,6 +12,9 @@ use std::fmt::Write as FmtWrite;
 use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{decode_xml_reference, unqualified_attribute_value};
+
+mod edit;
+pub use edit::{Change, Target};
 pub use litchi_sheet::sparkline::{AxisType, EmptyCells, SparklineType};
 
 fn sparkline_type_as_str(value: SparklineType) -> &'static str {
@@ -202,7 +200,10 @@ pub fn parse_groups(content: &str) -> SheetResult<Vec<Group>> {
         .understand_namespace("http://schemas.microsoft.com/office/spreadsheetml/2015/revision2");
     let processed =
         process_markup_compatibility(content.as_bytes(), &capabilities, &Limits::default())?;
-    Parser::parse(std::str::from_utf8(processed.xml.as_ref()).map_err(malformed)?)
+    Parser::parse(
+        std::str::from_utf8(processed.xml.as_ref()).map_err(malformed)?,
+        None,
+    )
 }
 
 pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
@@ -210,16 +211,12 @@ pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
         return Ok(());
     }
 
+    check_group_count(groups.len())?;
     xml.push_str(r#"<ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#);
     xml.push_str(
         r#"<x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main" xmlns:xr2="http://schemas.microsoft.com/office/spreadsheetml/2015/revision2">"#,
     );
 
-    if groups.len() >= 231 {
-        return Err(invalid(
-            "sparklineGroups must contain fewer than 231 sparklineGroup elements",
-        ));
-    }
     for group in groups {
         if group.sparklines.is_empty() {
             return Err(invalid(
@@ -351,7 +348,7 @@ pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
             ("colorLow", group.colors.low.as_ref()),
         ] {
             if let Some(color) = color {
-                write_color(xml, name, color)?;
+                write_color(xml, "x14:", name, color)?;
             }
         }
         xml.push_str("<x14:sparklines>");
@@ -361,14 +358,7 @@ pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
                 return Err(invalid("sparkline data formula cannot be empty"));
             }
             litchi_sheet::Cell::from_a1(sp.location.trim())?;
-            xml.push_str("<x14:sparkline>");
-            xml.push_str("<xm:f>");
-            xml.push_str(&escape_xml(&sp.data_range));
-            xml.push_str("</xm:f>");
-            xml.push_str("<xm:sqref>");
-            xml.push_str(&escape_xml(&sp.location));
-            xml.push_str("</xm:sqref>");
-            xml.push_str("</x14:sparkline>");
+            write_item(xml, &sp.data_range, &sp.location);
         }
 
         xml.push_str("</x14:sparklines>");
@@ -380,8 +370,19 @@ pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_color(xml: &mut String, name: &str, color: &Color) -> SheetResult<()> {
-    write!(xml, "<x14:{name}").map_err(|error| invalid(format!("XML write error: {error}")))?;
+fn write_item(xml: &mut String, data: &str, location: &str) {
+    xml.push_str("<x14:sparkline>");
+    xml.push_str("<xm:f>");
+    xml.push_str(&escape_xml(data));
+    xml.push_str("</xm:f>");
+    xml.push_str("<xm:sqref>");
+    xml.push_str(&escape_xml(location));
+    xml.push_str("</xm:sqref>");
+    xml.push_str("</x14:sparkline>");
+}
+
+fn write_color(xml: &mut String, prefix: &str, name: &str, color: &Color) -> SheetResult<()> {
+    write!(xml, "<{prefix}{name}").map_err(|error| invalid(format!("XML write error: {error}")))?;
     if !color.rgb.is_empty() {
         if color.rgb.len() != 8 || !color.rgb.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid(format!(
@@ -455,8 +456,24 @@ fn valid_xml_name_part(part: &str) -> bool {
 
 const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
 const SPARKLINE_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+const REVISION_NAMESPACE: &[u8] =
+    b"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2";
 const EXCEL_MAIN_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
-const MAX_SPARKLINE_GROUPS: usize = 230;
+// Bound the retained group models well below the 2^31 format ceiling
+// in [MS-XLSX] 2.6.6.
+const MAX_SPARKLINE_GROUPS: usize = 65_536;
+
+fn check_group_count(count: usize) -> SheetResult<()> {
+    if count > MAX_SPARKLINE_GROUPS {
+        return Err(crate::Error::ResourceLimit(litchi_core::ResourceLimit {
+            resource: litchi_core::Resource::Objects,
+            scope: "worksheet sparkline groups".into(),
+            observed: count as u64,
+            limit: MAX_SPARKLINE_GROUPS as u64,
+        }));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
@@ -469,6 +486,8 @@ enum Context {
     Item,
     Formula,
     Location,
+    Color(ColorSlot),
+    Dates,
     Other,
 }
 
@@ -505,17 +524,37 @@ impl Parser {
         }
     }
 
-    fn parse(content: &str) -> SheetResult<Vec<Group>> {
-        let mut reader = NsReader::from_reader(content.as_bytes());
+    fn parse(content: &str, mut spans: Option<&mut Vec<edit::Span>>) -> SheetResult<Vec<Group>> {
+        let input = content.strip_prefix('\u{feff}').unwrap_or(content);
+        let mut reader = NsReader::from_reader(input.as_bytes());
         let mut parser = Self::new();
         let mut stack = Vec::new();
+        let mut starts = Vec::new();
+        // Ancestors below the worksheet root that are all wrappers.
+        let mut wrappers = 0;
         let mut closed_root = false;
 
         loop {
+            let at = content.len() - reader.get_mut().len();
             let decoder = reader.decoder();
             let event = reader.read_event().map_err(malformed)?.into_owned();
+            let end = content.len() - reader.get_mut().len();
+            if spans.is_some() {
+                // The edit addresses physical bytes. Skip the grid in this same pass.
+                if let Event::Start(tag) = &event
+                    && stack.as_slice() == [Context::Worksheet]
+                    && tag.local_name().as_ref() == b"sheetData"
+                {
+                    reader.read_to_end(tag.name()).map_err(malformed)?;
+                    continue;
+                }
+                if matches!(event, Event::Start(_)) {
+                    starts.push(at..end);
+                }
+            }
             let resolver = reader.resolver().clone();
             let (namespace, event) = resolver.resolve_event(event);
+            let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(element) if stack.is_empty() => {
                     if closed_root
@@ -537,19 +576,41 @@ impl Parser {
                     }
                     closed_root = true;
                 },
-                Event::Start(element) => {
+                Event::Start(element) | Event::Empty(element) => {
                     let parent = *stack
                         .last()
                         .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
                     let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
-                    stack.push(context);
-                },
-                Event::Empty(element) => {
-                    let parent = *stack
-                        .last()
-                        .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
-                    let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
-                    parser.finish(context)?;
+                    if spans.is_some() && wrappers + 1 == stack.len() {
+                        if wrappers > 0
+                            && is_spreadsheetml_name(&namespace, element.name(), b"extLst")
+                        {
+                            return Err(edit::conditional_markup());
+                        }
+                        if !empty
+                            && !is_spreadsheetml_name(
+                                &namespace,
+                                element.name(),
+                                element.local_name().as_ref(),
+                            )
+                        {
+                            wrappers += 1;
+                        }
+                    }
+                    if spans.is_some()
+                        && context == Context::Other
+                        && edit::indirect_markup(&stack, namespace, element.name())
+                    {
+                        return Err(edit::conditional_markup());
+                    }
+                    if empty {
+                        if let Some(out) = spans.as_deref_mut() {
+                            edit::record(out, context, at..end, end..end, &resolver);
+                        }
+                        parser.finish(context)?;
+                    } else {
+                        stack.push(context);
+                    }
                 },
                 Event::Text(text) => {
                     if let Some(context) = sparkline_text_context(&stack) {
@@ -570,6 +631,13 @@ impl Parser {
                     let context = stack.pop().ok_or_else(|| {
                         invalid("sparkline XML has a closing element outside its root")
                     })?;
+                    wrappers = wrappers.min(stack.len().saturating_sub(1));
+                    if let Some(out) = spans.as_deref_mut() {
+                        let tag = starts
+                            .pop()
+                            .ok_or_else(|| invalid("missing sparkline start tag"))?;
+                        edit::record(out, context, tag, at..end, &resolver);
+                    }
                     parser.finish(context)?;
                     if context == Context::Worksheet {
                         if !is_spreadsheetml_name(&namespace, element.name(), b"worksheet") {
@@ -657,7 +725,10 @@ impl Parser {
                 )
             {
                 self.color(slot, bit, element, decoder)?;
-                return Ok(Context::Other);
+                return Ok(Context::Color(slot));
+            }
+            if is_name(namespace, element.name(), b"f", EXCEL_MAIN_NAMESPACE) {
+                return Ok(Context::Dates);
             }
             if is_name(
                 namespace,
@@ -718,11 +789,7 @@ impl Parser {
         if self.group.is_some() {
             return Err(invalid("nested sparkline group"));
         }
-        if self.groups.len() >= MAX_SPARKLINE_GROUPS {
-            return Err(invalid(
-                "sparklineGroups must contain fewer than 231 sparklineGroup elements",
-            ));
-        }
+        check_group_count(self.groups.len() + 1)?;
         let sparkline_type = parse_enum_attribute(
             element,
             b"type",
@@ -732,6 +799,7 @@ impl Parser {
         )?
         .unwrap_or(SparklineType::Line);
         let mut group = Group::new(sparkline_type);
+        group.colors.series = None;
         group.options.display_empty_cells_as = parse_enum_attribute(
             element,
             b"displayEmptyCellsAs",
@@ -837,6 +905,8 @@ impl Parser {
             | Context::Group
             | Context::Sparklines
             | Context::Item
+            | Context::Color(_)
+            | Context::Dates
             | Context::Other => return Err(invalid("unexpected sparkline text context")),
         }
         Ok(())
@@ -904,13 +974,15 @@ impl Parser {
             | Context::Sparklines
             | Context::Formula
             | Context::Location
+            | Context::Color(_)
+            | Context::Dates
             | Context::Other => {},
         }
         Ok(())
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ColorSlot {
     Series,
     Negative,
@@ -1081,7 +1153,7 @@ fn extra_group_attributes(
         let (namespace, local) = resolver.resolve_attribute(attribute.key);
         let revision_uid = local.as_ref() == b"uid"
             && matches!(namespace, ResolveResult::Bound(Namespace(value))
-                if value == b"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2");
+                if value == REVISION_NAMESPACE);
         let name = if revision_uid {
             // The standalone fragment declares this canonical prefix; preserve
             // the identity even when the source uses a different prefix.
@@ -1228,12 +1300,11 @@ mod tests {
             );
         }
 
-        let group = format!("<sl:sparklineGroup>{valid_sparkline}</sl:sparklineGroup>");
-        let too_many = worksheet(&format!(
-            "<sl:sparklineGroups>{}</sl:sparklineGroups>",
-            group.repeat(MAX_SPARKLINE_GROUPS + 1)
+        assert!(check_group_count(MAX_SPARKLINE_GROUPS).is_ok());
+        assert!(matches!(
+            check_group_count(MAX_SPARKLINE_GROUPS + 1),
+            Err(crate::Error::ResourceLimit(_))
         ));
-        assert!(parse_groups(&too_many).is_err());
 
         let duplicate_extension = format!(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"

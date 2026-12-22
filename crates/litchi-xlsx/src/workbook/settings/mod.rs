@@ -18,6 +18,7 @@ mod guard;
 mod layout;
 mod properties;
 pub use layout::SheetLayout;
+pub(crate) use layout::qualifier;
 pub use properties::{Flags, Properties, ShowObjects};
 pub mod theme;
 pub use calculation::Calculation;
@@ -165,7 +166,7 @@ impl Update {
     }
 }
 
-fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+pub(crate) fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
     edits.sort_by_key(|(range, _)| range.start);
     let mut output = Vec::with_capacity(xml.len());
     let mut cursor = 0;

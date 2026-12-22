@@ -1,10 +1,20 @@
 //! Worksheet layout and cell order for batch replay.
 
 use super::{Command, ElementKind, FileFormat, Node, Out, Result, cell_item, children, last_step};
-#[cfg(feature = "xlsb")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use crate::{Code, Error};
 
 pub(super) fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    if sheet
+        .as_xlsx()
+        .is_some_and(|node| node.dump_omits_sparklines())
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped sparklines on /sheet[{index}]"),
+        ));
+    }
     // A source style name need not exist on a fresh workbook. A set per
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
