@@ -1,0 +1,77 @@
+//! Replace one worksheet picture's media without rewriting the anchor.
+
+use super::{
+    BlobPart, Edit, Limits, LinkPolicy, PackageError, Result, drawing_layout, invalid, rt,
+    unsupported_drawing,
+};
+
+impl Edit {
+    /// Replace the image of the top-level picture with the given non-visual ID.
+    /// A separate relationship to the old image keeps that media part alive.
+    ///
+    /// # Errors
+    /// Refuses an ambiguous or shared relationship, invalid image metadata,
+    /// an oversized image, or a change to a signed workbook.
+    pub fn replace_image(
+        &mut self,
+        sheet: usize,
+        id: u32,
+        image: Vec<u8>,
+        content_type: &str,
+        extension: &str,
+    ) -> Result<bool> {
+        let package = self.staged.opc();
+        let limits = Limits::from_source_limits(package.read_limits());
+        if image.len() > limits.max_image_bytes {
+            return Err(PackageError::limit(
+                super::LimitKind::ImageBytes,
+                image.len(),
+                limits.max_image_bytes,
+            ));
+        }
+        if !content_type.starts_with("image/")
+            || extension.is_empty()
+            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(invalid(
+                "a picture needs an image content type and extension",
+            ));
+        }
+        let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
+        let part = package.get_part(&drawing)?;
+        let (relationship, shared) = drawing_layout(part.blob(), &limits, false)?
+            .picture_relationship(id)
+            .map_err(|_| unsupported_drawing())?;
+        let old = part
+            .rels()
+            .get(&relationship)
+            .filter(|r| !r.is_external() && matches!(r.reltype(), rt::IMAGE | rt::STRICT_IMAGE))
+            .ok_or_else(unsupported_drawing)?
+            .target_partname()?;
+        let source = package.get_part(&old)?;
+        if source.blob() == image && source.content_type() == content_type {
+            return Ok(false);
+        }
+        if shared
+            || !source.content_type().starts_with("image/")
+            || source.rels().iter().next().is_some()
+        {
+            return Err(unsupported_drawing());
+        }
+        let media = self
+            .staged
+            .free_name("/xl/media/image", &format!(".{extension}"))?;
+        self.staged
+            .opc_mut()?
+            .get_part_mut(&drawing)?
+            .rels_mut()
+            .retarget(&relationship, media.relative_ref(drawing.base_uri()))?;
+        self.staged.touch(&drawing);
+        self.staged
+            .add_part(BlobPart::new(media, content_type.to_owned(), image))?;
+        if !crate::part_edit::is_referenced(self.staged.opc(), &old) {
+            self.staged.remove_part(&old)?;
+        }
+        Ok(true)
+    }
+}

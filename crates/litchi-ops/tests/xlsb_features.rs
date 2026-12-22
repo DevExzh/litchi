@@ -6,6 +6,8 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsb_features/picture.rs"]
+mod picture;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;

@@ -6,11 +6,11 @@ use super::{
     feature_path, features, flip_value, invalid, measure, native, xlsb,
 };
 use features::PictureKey;
-use xlsb::drawing::edit::{Change, PictureSpec};
+use xlsb::drawing::edit::{Change, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str) -> Result<Vec<u8>> {
-    const MAXIMUM: usize = xlsb::drawing::edit::MAX_IMAGE_BYTES;
+fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {
+    let maximum = staged.min(xlsb::drawing::edit::MAX_IMAGE_BYTES);
     if let Some(rest) = src.strip_prefix("data:") {
         let (header, payload) = rest
             .split_once(',')
@@ -22,16 +22,18 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             )
             .with_property_wire("src"));
         }
-        if payload.len() / 4 * 3 > MAXIMUM {
+        let payload = payload.trim();
+        let padding = payload.len() - payload.trim_end_matches('=').len();
+        if (payload.len() / 4 * 3).saturating_sub(padding.min(2)) > maximum {
             return Err(invalid("src", "the image is too large"));
         }
         use base64::Engine as _;
         return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
+            .decode(payload)
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
-    crate::format::picture_bytes(src, MAXIMUM, |size| {
-        if size > MAXIMUM {
+    crate::format::picture_bytes(src, maximum, |size| {
+        if size > maximum {
             return Err(invalid("src", "the image is too large"));
         }
         Ok(())
@@ -55,6 +57,62 @@ fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
+    let image = read_source(src, staged)?;
+    let (content_type, extension) = classify(&image).ok_or_else(|| {
+        error(
+            Code::UnsupportedCapability,
+            "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
+        )
+        .with_property_wire("src")
+    })?;
+    Ok((image, content_type, extension))
+}
+
+fn picture_properties(
+    operation: Operation,
+    props: &Props<'_>,
+) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
+    use PictureKey::{Anchor, AnchorMode, Flip, FlipBoth, FlipH, FlipV, Height, Width, X, Y};
+    let values = admit(&features::PICTURE_TABLE, operation, props)?;
+    let mut flips = 0;
+    let mut anchor = false;
+    let mut dimensions = false;
+    let mut mode = false;
+    for (key, name, arg) in &values {
+        let axes = match key {
+            Flip | FlipBoth => 3,
+            FlipH => 1,
+            FlipV => 2,
+            _ => 0,
+        };
+        if flips & axes != 0 {
+            return Err(invalid(name, "a flip axis was assigned more than once"));
+        }
+        flips |= axes;
+        match key {
+            Anchor if !is_mode(&arg.text().unwrap_or_default()) => anchor = true,
+            Anchor | AnchorMode if mode => return Err(invalid(name, "duplicate anchor mode")),
+            Anchor | AnchorMode => mode = true,
+            X | Y | Width | Height => dimensions = true,
+            _ => {},
+        }
+    }
+    if anchor && (mode || dimensions) {
+        return Err(invalid(
+            "anchor",
+            "a cell anchor already specifies position and size",
+        ));
+    }
+    Ok(values)
+}
+
+fn is_mode(value: &str) -> bool {
+    ["onecell", "twocell", "absolute"]
+        .iter()
+        .any(|mode| value.eq_ignore_ascii_case(mode))
+}
+
 impl Xlsb {
     pub(super) fn add_picture(
         &self,
@@ -69,7 +127,7 @@ impl Xlsb {
         let mut rotation = None;
         let (mut flip_h, mut flip_v) = (false, false);
         let mut geometry = Geometry::default();
-        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
+        for (key, name_key, arg) in picture_properties(Operation::Add, props)? {
             match key {
                 PictureKey::Src => src = arg.text(),
                 PictureKey::Name => name = arg.text(),
@@ -88,10 +146,7 @@ impl Xlsb {
                 PictureKey::Height => geometry.height = Some(measure(name_key, &arg)?),
                 PictureKey::Anchor => {
                     let value = arg.text().unwrap_or_default();
-                    if matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "onecell" | "twocell" | "absolute"
-                    ) {
+                    if is_mode(&value) {
                         geometry.mode = Some(value);
                     } else {
                         geometry.anchor = Some(value);
@@ -108,14 +163,8 @@ impl Xlsb {
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
-        let image = read_source(&src)?;
-        let (content_type, extension) = classify(&image).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-            )
-            .with_property_wire("src")
-        })?;
+        let (image, content_type, extension) =
+            image_source(&src, xlsb::drawing::edit::MAX_IMAGE_BYTES)?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
             geometry.mode = Some("twocell".to_owned());
             geometry.placement(None, [0, 0, 5, 5])?
@@ -164,6 +213,7 @@ impl Xlsb {
             ));
         };
         let mut change = Change::default();
+        let mut image = None;
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
@@ -202,7 +252,7 @@ impl Xlsb {
             return publish!(self, edit, limits);
         }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
+            picture_properties(Operation::Set, props)?
                 .into_iter()
                 .map(|(key, name, arg)| (Some(key), None, name, arg))
                 .collect()
@@ -214,6 +264,13 @@ impl Xlsb {
         };
         for (picture_key, shape_key, name, arg) in admitted {
             let field = match (picture_key, shape_key) {
+                (Some(PictureKey::Src), _) => {
+                    image = Some(image_source(
+                        &arg.text().unwrap_or_default(),
+                        limits.max_staged_bytes(),
+                    )?);
+                    continue;
+                },
                 (Some(PictureKey::Name), _) | (_, Some(ShapeKey::Name)) => "name",
                 (Some(PictureKey::Alt), _) | (_, Some(ShapeKey::Alt)) => "alt",
                 (Some(PictureKey::X), _) | (_, Some(ShapeKey::X)) => "x",
@@ -258,6 +315,43 @@ impl Xlsb {
         if !geometry.is_empty() {
             change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
         }
+        if picture {
+            // Compare with the projected values before touching the anchor. In
+            // particular, cell coordinates do not expose the marker offsets.
+            if change.name == element.name {
+                change.name = None;
+            }
+            if change.description.as_ref() == Some(&element.description) {
+                change.description = None;
+            }
+            if change.rotation == element.rotation {
+                change.rotation = None;
+            }
+            change.flip_h = change.flip_h.filter(|&v| v != element.flip_h);
+            change.flip_v = change.flip_v.filter(|&v| v != element.flip_v);
+            match (&mut change.placement, element.placement) {
+                (
+                    Some(Placement::OneCell { from, .. }),
+                    Some(Placement::OneCell { from: old, .. }),
+                ) => {
+                    from.col_offset = old.col_offset;
+                    from.row_offset = old.row_offset;
+                },
+                (
+                    Some(Placement::TwoCell { from, to }),
+                    Some(Placement::TwoCell { from: a, to: b }),
+                ) => {
+                    from.col_offset = a.col_offset;
+                    from.row_offset = a.row_offset;
+                    to.col_offset = b.col_offset;
+                    to.row_offset = b.row_offset;
+                },
+                _ => {},
+            }
+            if change.placement == element.placement {
+                change.placement = None;
+            }
+        }
         let kind = if picture {
             ElementKind::Picture
         } else {
@@ -267,8 +361,17 @@ impl Xlsb {
         let mut edit = editor
             .edit_drawings_with_options(feature_edit_options!(drawing, limits.max_snapshot_bytes()))
             .map_err(native)?;
-        edit.set(sheet, kind, feature.index as usize, &change)
-            .map_err(authored)?;
+        if let Some((bytes, content_type, extension)) = image {
+            let id = element
+                .id
+                .ok_or_else(|| invalid("src", "the picture has no drawing ID"))?;
+            edit.replace_image(sheet, id, bytes, content_type, extension)
+                .map_err(|e| authored(e).with_property_wire("src"))?;
+        }
+        if change != Change::default() {
+            edit.set(sheet, kind, feature.index as usize, &change)
+                .map_err(authored)?;
+        }
         publish!(self, edit, limits)
     }
 }

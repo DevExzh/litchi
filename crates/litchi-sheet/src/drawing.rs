@@ -1,5 +1,6 @@
 //! Partial edits to the preset shapes shared by the two Excel packages.
 
+mod picture;
 pub mod plot;
 
 use litchi_core::xml::escape_xml;
