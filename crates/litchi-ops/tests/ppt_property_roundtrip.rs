@@ -1,13 +1,16 @@
 //! Native PPT property round trips on producer-authored files.
 #![cfg(feature = "ppt")]
 
-use litchi_core::FileFormat;
 #[path = "ppt_property_roundtrip/master_background.rs"]
 mod master_background;
 
 #[path = "ppt_property_roundtrip/connectors.rs"]
 mod connectors;
 
+#[path = "ppt_property_roundtrip/picture_identity.rs"]
+mod picture_identity;
+
+use litchi_core::FileFormat;
 use litchi_ops::{Code, File, props::wire_entries};
 use std::collections::BTreeMap;
 
