@@ -150,7 +150,7 @@ pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
         .map(|(index, (text, id))| {
             let font = styles.font(id);
             let color = font
-                .and_then(|f| styles.palette().color(f.color_index()))
+                .and_then(|f| styles.palette.color(f.color_index()))
                 .map(|c| Color::rgb(c.red(), c.green(), c.blue()));
             Feature {
                 kind: Kind::Run,

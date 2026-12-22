@@ -298,7 +298,7 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
-    #[cfg(feature = "ods")]
+    #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     format: FileFormat,
     capabilities: Capabilities,
@@ -337,7 +337,7 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
-            #[cfg(feature = "ods")]
+            #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
@@ -358,6 +358,14 @@ impl Out {
                 node.kind(),
                 node.positional_path()
             ),
+        ));
+    }
+
+    #[cfg(any(feature = "xls", feature = "ods"))]
+    fn skip_sheet_format(&mut self, index: usize, what: &str) {
+        self.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped {what} on /sheet[{index}]"),
         ));
     }
 
@@ -390,6 +398,17 @@ impl Out {
         element: ElementKind,
         command: Command,
         exclude: &[&str],
+    ) -> Result<Props<'static>> {
+        self.props_from(node, element, command, exclude, None)
+    }
+
+    fn props_from<'a>(
+        &mut self,
+        node: &'a Node<'_>,
+        element: ElementKind,
+        command: Command,
+        exclude: &[&str],
+        format: Option<crate::node::Format<'a>>,
     ) -> Result<Props<'static>> {
         let mut props = Props::new();
         let index = match self.writable.iter().position(|(kind, _)| *kind == element) {
@@ -430,22 +449,16 @@ impl Out {
         let format = if let Some(ods) = node.as_ods()
             && element == ElementKind::Cell
         {
-            ods.dump_props(&mut self.omitted_cell_styles)?
+            Some(ods.dump_props(&mut self.omitted_cell_styles)?)
         } else {
-            node.view().format()?
+            format
         };
-        #[cfg(not(feature = "ods"))]
-        let format = node.view().format()?;
+        let format = match format {
+            Some(format) => format,
+            None => node.view().format()?,
+        };
         for prop in format {
             let key = prop.key();
-            // XLS reads both fields from the source font during dump,
-            // including the default font hidden from ordinary projection.
-            if self.format == FileFormat::Xls
-                && element == ElementKind::Cell
-                && matches!(key, "font.name" | "font.size")
-            {
-                continue;
-            }
             if exclude.contains(&key) {
                 continue;
             }
@@ -1724,8 +1737,10 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     // A source style name need not exist on a fresh workbook. A set per
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
-    if let Some(node) = sheet.as_ods() {
-        node.warn_omitted_sheet_properties(&mut out.warnings, index)?;
+    if let Some(node) = sheet.as_ods()
+        && let Some(skipped) = node.omitted_sheet_properties()?
+    {
+        out.skip_sheet_format(index, skipped);
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
@@ -1758,14 +1773,16 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             _ => out.skip(&child),
         }
     }
-    // Keep value-only writes consecutive. Each additional style assignment
-    // would force a separate package edit when this dump is replayed.
-    #[cfg(feature = "ods")]
+    // A formatting item per cell would split consecutive values into
+    // separate workbook commits and could exhaust the replay budget.
+    #[cfg(any(feature = "ods", feature = "xls"))]
     if std::mem::take(&mut out.omitted_cell_styles) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped extended ODS cell formatting on /sheet[{index}]"),
-        ));
+        let omitted = if out.format == FileFormat::Xls {
+            "XLS text rotation, reading order, diagonals and border colors"
+        } else {
+            "extended ODS cell formatting"
+        };
+        out.skip_sheet_format(index, omitted);
     }
     Ok(())
 }
@@ -1776,72 +1793,56 @@ fn last_step(node: &Node<'_>) -> String {
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
-/// A cell's type and formula, plus the built-in number format an XLS cell
-/// must carry explicitly when the dump writes values and formats separately.
-type CellContent = (Option<String>, Option<String>, Option<&'static str>);
+type CellProperties = (Option<String>, Option<String>, Props<'static>);
 
-fn cell_content(cell: &Node<'_>, separate: bool) -> Result<CellContent> {
+fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellProperties> {
+    // Writing display would set a hyperlink's display text. The cell value
+    // and format assignments already reproduce the formatted value.
+    const EXCLUDE: &[&str] = &[
+        "value", "formula", "type", "clear", "display", "link", "tooltip",
+    ];
+    #[cfg(feature = "xls")]
+    if let Some(node) = cell.as_xls() {
+        let source = node.dump_cell()?;
+        let (kind, formula, builtin) = source.dump_content();
+        let format = source.dump_format(&mut out.omitted_cell_styles);
+        let mut props =
+            out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
+        if let Some(code) = builtin {
+            props.push(crate::Key::wire("numberformat"), code);
+        }
+        source.dump_font(&mut props, &mut out.warnings, _path);
+        return Ok((kind, formula, props));
+    }
+    let (kind, formula) = cell_content(cell)?;
+    let props = out.props(cell, ElementKind::Cell, Command::Set, EXCLUDE)?;
+    Ok((kind, formula, props))
+}
+
+fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
     #[cfg(feature = "ods")]
     if let Some(node) = cell.as_ods() {
-        let (kind, formula) = node.dump_content();
-        return Ok((kind, formula, None));
+        return Ok(node.dump_content());
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        let (kind, formula) = node.dump_content()?;
-        return Ok((kind, formula, None));
+        return node.dump_content();
     }
     let mut kind = None;
     let mut formula = None;
-    #[cfg_attr(not(feature = "xls"), allow(unused_mut))]
-    let mut format = cell.view().format()?;
-    #[cfg(feature = "xls")]
-    let mut builtin = if separate {
-        crate::format::xls::builtin_format(&mut format)
-    } else {
-        None
-    };
-    #[cfg(not(feature = "xls"))]
-    let builtin = {
-        let _ = separate;
-        None
-    };
-    for prop in &mut format {
+    for prop in cell.view().format()? {
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),
-            // An explicit FORMAT owns its ID even if write admission later
-            // drops the code. Substituting the built-in could change its meaning.
-            #[cfg(feature = "xls")]
-            "numberformat" => builtin = None,
             _ => {},
         }
     }
-    Ok((kind, formula, builtin))
+    Ok((kind, formula))
 }
 
 fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
-    #[cfg_attr(not(feature = "xls"), allow(unused_variables))]
-    let (kind, formula, builtin) = cell_content(cell, separate)?;
-    // A cell reads `display` as its value formatted by its number format,
-    // which the value and format items already rebuild. Writing `display`
-    // sets a hyperlink's display text instead, so the dump never carries it.
-    let mut props = out.props(
-        cell,
-        ElementKind::Cell,
-        Command::Set,
-        &[
-            "value", "formula", "type", "clear", "display", "link", "tooltip",
-        ],
-    )?;
-    #[cfg(feature = "xls")]
-    if let Some(xls) = cell.as_xls() {
-        if let Some(code) = builtin {
-            props.push(crate::Key::wire("numberformat"), code);
-        }
-        xls.dump_font(&mut props, &mut out.warnings, &path)?;
-    }
+    let (kind, formula, mut props) = cell_properties(out, cell, &path)?;
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)

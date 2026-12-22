@@ -77,7 +77,7 @@ pub(crate) use node::Props;
 pub(crate) use spec::{
     ADDABLE, CELL_WRITE_TABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS, capability_props,
 };
-pub(crate) use style::{builtin_format, default_palette_color};
+pub(crate) use style::default_palette_color;
 pub(crate) use views::{Json as ViewJson, view_json, view_to};
 pub(crate) use write::WriteCommit;
 
@@ -97,6 +97,8 @@ pub(crate) struct XlsState {
     /// checked read. Warm unified reads clone this `Arc` under their outer
     /// source fence instead of repeating the package metadata probe.
     sheet_catalog: OnceLock<Arc<[litchi_xls::SheetMetadata]>>,
+    // Keep the source tables alive so cell projections can borrow resolved entries.
+    source_styles: OnceLock<(Arc<litchi_xls::Formatting>, Arc<litchi_xls::StyleTables>)>,
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
     links: links::Links,
@@ -110,6 +112,7 @@ impl XlsState {
             has_runs: package.has_rich_strings(),
             package,
             sheet_catalog: OnceLock::new(),
+            source_styles: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
             links: links::Links::default(),
         }
