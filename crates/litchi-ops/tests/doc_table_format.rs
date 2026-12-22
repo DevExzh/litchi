@@ -380,3 +380,27 @@ fn padding_noop_does_not_reorder_existing_properties() {
         .unwrap();
     assert_eq!(b.to_bytes().unwrap(), c.to_bytes().unwrap());
 }
+
+#[test]
+fn clearing_an_inherited_table_line_writes_a_cell_override_only_once() {
+    let file = open_bytes(document(2))
+        .unwrap()
+        .set(
+            "/body/tbl[1]",
+            Props::from_wire([("border.all", "single;12;112233")]),
+        )
+        .unwrap();
+    let clear = Props::from_wire([("border.right", "none")]);
+    let changed = file.set(CELL, clear.clone()).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    assert!(bytes != file.to_bytes().unwrap());
+    assert_eq!(
+        open_bytes(bytes.clone())
+            .unwrap()
+            .set(CELL, clear)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}

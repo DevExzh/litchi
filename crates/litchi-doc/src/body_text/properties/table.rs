@@ -325,6 +325,24 @@ fn same_value(
     }
 }
 
+fn inherits_border(tap: &TableProperties, body: &[u8], cell: u8, mut mask: u8) -> Result<bool> {
+    for s in records_of(body)?
+        .iter()
+        .filter(|s| s.opcode == op::SPRM_T_SET_BRC)
+    {
+        let v = s.operand_bytes();
+        if (v[0]..v[1]).contains(&cell) && v[7..] == [0xff; 4] {
+            mask &= !v[2];
+        }
+    }
+    Ok((mask & 1 != 0 && tap.border_top.is_some())
+        || (mask & 2 != 0 && tap.border_left.is_some())
+        || (mask & 4 != 0 && tap.border_bottom.is_some())
+        || (mask & 8 != 0 && tap.border_right.is_some())
+        || (mask & 5 != 0 && tap.border_horizontal.is_some())
+        || (mask & 10 != 0 && tap.border_vertical.is_some()))
+}
+
 fn format_row(
     mut body: Vec<u8>,
     column: Option<u8>,
@@ -493,7 +511,14 @@ fn format_row(
                     .enumerate()
                     .all(|(i, &b)| mask & (1 << i) == 0 || b == target)
                 {
-                    continue;
+                    // A missing cell border can inherit the table line. An
+                    // explicit nil Brc suppresses that line instead.
+                    if column.is_none()
+                        || target.is_some()
+                        || !inherits_border(&tap, &body, cell, mask)?
+                    {
+                        continue;
+                    }
                 }
                 let mut bytes = Vec::new();
                 if column.is_some() {
