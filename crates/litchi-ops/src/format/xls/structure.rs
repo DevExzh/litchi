@@ -115,6 +115,7 @@ pub(crate) fn add_sheet(
             .prepare(Operation::Add, value, |setter, value| match setter {
                 SheetSetter::Hidden
                 | SheetSetter::Visibility
+                | SheetSetter::Freeze
                 | SheetSetter::Zoom
                 | SheetSetter::Direction => Err(refusal(
                     Code::UnsupportedCapability,

@@ -2371,6 +2371,16 @@ fn paragraph_tabs_are_unique_sorted_and_clearable() {
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property_wire(), Some("tabs"));
+        let error = file
+            .add(
+                "/body",
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("tabs"), "720")
+                    .prop(Key::wire("TabStops"), "1440"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("tabs"));
         let cleared = file
             .batch(&commands, BatchMode::Atomic)
             .unwrap()

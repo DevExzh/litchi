@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Format existing RTF tables, rows and cells, including widths, padding, borders, cell fills and row heights.
+- RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
+- Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
@@ -21,8 +22,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
+- DOCX users can read theme and scheme names and change theme colours and Latin and East Asian fonts. Cached text colours remain unchanged.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
 - DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.
@@ -30,6 +33,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
+- XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
@@ -759,6 +763,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.

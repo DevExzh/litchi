@@ -84,9 +84,11 @@ impl StepPatch {
         }
     }
 
-    pub(crate) fn changed_graph(&self) -> bool {
-        matches!(self, Self::Native(patch, _) if patch.operations().iter().any(|op|
-            matches!(op, litchi_docx::document::Operation::ChangeGraph { .. })))
+    pub(crate) fn native(&self) -> Option<&litchi_docx::document::Patch> {
+        match self {
+            Self::Native(patch, _) => Some(patch),
+            Self::Main { .. } => None,
+        }
     }
 
     fn is_noop(&self) -> bool {
@@ -1673,18 +1675,23 @@ fn table_layout(
     Ok(Some(update))
 }
 
+pub(super) fn check_tab_aliases(props: &Props<'_>) -> Result<()> {
+    if props.len() > 1
+        && props.get(Key::wire("tabs")).is_some()
+        && props.get(Key::wire("tabstops")).is_some()
+    {
+        return Err(
+            Error::new(Code::InvalidValue, "use only one of tabs and tabstops")
+                .with_property_wire("tabs"),
+        );
+    }
+    Ok(())
+}
+
 fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<Assignment<'a>>> {
     match kind {
         TargetKind::Paragraph => {
-            if props.len() > 1
-                && props.get(Key::wire("tabs")).is_some()
-                && props.get(Key::wire("tabstops")).is_some()
-            {
-                return Err(
-                    Error::new(Code::InvalidValue, "use only one of tabs and tabstops")
-                        .with_property_wire("tabs"),
-                );
-            }
+            check_tab_aliases(props)?;
             admit_table(&PARAGRAPH_REGISTRY, kind, props)
         },
         TargetKind::Run => admit_table(&RUN_REGISTRY, kind, props),

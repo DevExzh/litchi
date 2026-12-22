@@ -292,6 +292,15 @@ pub enum Color {
 }
 
 impl Color {
+    /// The stored RGB value or the last computed colour of a system slot.
+    #[must_use]
+    pub const fn effective_rgb(&self) -> Option<Rgb> {
+        match self {
+            Self::Rgb(rgb) => Some(*rgb),
+            Self::System { last, .. } | Self::UnknownSystem { last, .. } => *last,
+        }
+    }
+
     /// # Errors
     ///
     /// Returns an error when input violates DrawingML constraints, exceeds a configured

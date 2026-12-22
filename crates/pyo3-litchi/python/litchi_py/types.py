@@ -450,6 +450,7 @@ class Constraint(TypedDict):
     max: NotRequired[Union[int, float]]
     minEmu: NotRequired[int]
     maxEmu: NotRequired[int]
+    maxChars: NotRequired[int]
     notEmpty: NotRequired[bool]
 
 
