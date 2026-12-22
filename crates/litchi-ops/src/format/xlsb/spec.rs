@@ -36,7 +36,7 @@ const fn workbook_setting(
         clear: false,
     }
 }
-const DATE: usize = workbook::WorkbookKey::Date1904 as usize;
+const DATE: usize = WorkbookKey::Date1904 as usize;
 const MODE: usize = workbook::WORKBOOK_PROPS.len() + 1;
 pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
     [
@@ -705,7 +705,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
         props[index] = prop;
         index += 1;
     }
-    let settings = crate::format::workbook::settings::TABLE.readable();
+    let settings = settings::TABLE.readable();
     let mut i = 0;
     while i < settings.len() {
         props[3 + i] = settings[i];

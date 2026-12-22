@@ -1810,10 +1810,12 @@ fn single_column_edits_split_spans_and_undo_exactly() {
     for eager in [false, true] {
         let original = reopen(&litchi_ops::open_bytes(bytes.clone()).unwrap(), eager);
         let column = "/Data/col[C]";
-        let assignments = props! { Key::wire("width") => 18.25, Key::wire("hidden") => false, Key::wire("group") => 2,
-        Key::wire("collapsed") => true, Key::wire("numfmt") => "0.0000%" };
+        let assignments = || {
+            props! { Key::wire("width") => 18.25, Key::wire("hidden") => false, Key::wire("group") => 2,
+            Key::wire("collapsed") => true, Key::wire("numfmt") => "0.0000%" }
+        };
         let commit = original
-            .edit(|edit| edit.set(column, &assignments))
+            .edit(|edit| edit.set(column, assignments()))
             .unwrap();
         let restored = commit.patch().inverse().apply(commit.file()).unwrap();
         assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
@@ -1831,7 +1833,7 @@ fn single_column_edits_split_spans_and_undo_exactly() {
             prop(&file, column, "numberformat").as_deref(),
             Some("0.0000%")
         );
-        let again = file.set(column, &assignments).unwrap();
+        let again = file.set(column, assignments()).unwrap();
         assert_eq!(again.to_bytes().unwrap(), file.to_bytes().unwrap());
         let fit = file
             .set(column, props! {Key::wire("autofit")=>true})
