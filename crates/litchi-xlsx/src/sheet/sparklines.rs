@@ -475,6 +475,31 @@ fn check_group_count(count: usize) -> SheetResult<()> {
     Ok(())
 }
 
+// The reader can project a wrapped child into a different parent. An edit
+// must know its physical position before deciding a property is absent.
+fn indirect_markup(stack: &[Context], namespace: ResolveResult<'_>, tag: QName<'_>) -> bool {
+    let ResolveResult::Bound(Namespace(uri)) = namespace else {
+        return false;
+    };
+    let inside = stack.starts_with(&[
+        Context::Worksheet,
+        Context::ExtensionList,
+        Context::SparklineExtension,
+    ]);
+    match uri {
+        SPARKLINE_NAMESPACE | EXCEL_MAIN_NAMESPACE if inside => true,
+        // A wrapper around the extension itself can also hide whole groups.
+        SPARKLINE_NAMESPACE => matches!(
+            tag.local_name().as_ref(),
+            b"sparklineGroups" | b"sparklineGroup" | b"sparkline"
+        ),
+        b"http://schemas.openxmlformats.org/markup-compatibility/2006" => {
+            inside && tag.local_name().as_ref() == b"AlternateContent"
+        },
+        _ => false,
+    }
+}
+
 fn conditional_markup() -> crate::Error {
     crate::Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -560,18 +585,7 @@ impl Parser {
             }
             let resolver = reader.resolver().clone();
             let (namespace, event) = resolver.resolve_event(event);
-            if spans.is_some()
-                && let Event::Start(tag) | Event::Empty(tag) = &event
-                && is_name(
-                    &namespace,
-                    tag.name(),
-                    b"AlternateContent",
-                    b"http://schemas.openxmlformats.org/markup-compatibility/2006",
-                )
-                && stack.contains(&Context::SparklineExtension)
-            {
-                return Err(conditional_markup());
-            }
+            let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(element) if stack.is_empty() => {
                     if closed_root
@@ -593,35 +607,25 @@ impl Parser {
                     }
                     closed_root = true;
                 },
-                Event::Start(element) => {
+                Event::Start(element) | Event::Empty(element) => {
                     let parent = *stack
                         .last()
                         .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
                     let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
                     if spans.is_some()
                         && context == Context::Other
-                        && matches!(
-                            element.local_name().as_ref(),
-                            b"sparklineGroups" | b"sparklineGroup" | b"sparkline"
-                        )
-                        && matches!(
-                            namespace,
-                            ResolveResult::Bound(Namespace(SPARKLINE_NAMESPACE))
-                        )
+                        && indirect_markup(&stack, namespace, element.name())
                     {
                         return Err(conditional_markup());
                     }
-                    stack.push(context);
-                },
-                Event::Empty(element) => {
-                    let parent = *stack
-                        .last()
-                        .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
-                    let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
-                    if let Some(out) = spans.as_deref_mut() {
-                        edit::record(out, context, at..end, end..end, &resolver);
+                    if empty {
+                        if let Some(out) = spans.as_deref_mut() {
+                            edit::record(out, context, at..end, end..end, &resolver);
+                        }
+                        parser.finish(context)?;
+                    } else {
+                        stack.push(context);
                     }
-                    parser.finish(context)?;
                 },
                 Event::Text(text) => {
                     if let Some(context) = sparkline_text_context(&stack) {

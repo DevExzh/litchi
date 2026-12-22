@@ -2039,10 +2039,14 @@ fn sparkline_xml(file: &File) -> String {
 }
 
 fn sparkline_sheet(inside: &str) -> File {
+    sparkline_sheet_with_root("", inside)
+}
+
+fn sparkline_sheet_with_root(attrs: &str, inside: &str) -> File {
     sparkline_file(&format!(
         r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
      xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
-     xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">
+     xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main" {attrs}>
      <sheetData/><extLst><ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}">
      <x14:sparklineGroups>{inside}</x14:sparklineGroups></ext></extLst></worksheet>"#
     ))
@@ -2117,6 +2121,61 @@ fn conditional_sparkline_colors_refuse_set_and_clear() {
             .unwrap_err();
         assert_eq!(err.code(), Code::UnsupportedCapability);
         assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn sparkline_process_content_preserves_reads_and_refuses_member_edits() {
+    use litchi_ops::{Key, PropValue};
+    let attrs = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:z="urn:wrapper" mc:Ignorable="z" mc:ProcessContent="z:wrap""#;
+    let path = "/Sheet1/sparkline[1]";
+    for (markup, key) in [
+        (
+            r#"<z:wrap><x14:colorSeries rgb="FF000001"/></z:wrap>"#,
+            "color",
+        ),
+        (
+            r#"<x14:colorSeries rgb="FF000001"/><z:wrap><xm:f>Sheet1!A1:C1</xm:f></z:wrap>"#,
+            "lowMarkerColor",
+        ),
+    ] {
+        let group = format!(
+            r#"<x14:sparklineGroup dateAxis="1">{markup}
+            <x14:sparklines><x14:sparkline><xm:f>Sheet1!A2:C2</xm:f><xm:sqref>D2</xm:sqref></x14:sparkline></x14:sparklines>
+            </x14:sparklineGroup>"#
+        );
+        let file = sparkline_sheet_with_root(attrs, &group);
+        let before = file.to_bytes().unwrap();
+        assert_eq!(prop(&file, path, "color").as_deref(), Some("#000001"));
+        assert!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("sparkline"))
+        );
+        let add = NewNode::wire("sparkline")
+            .prop(Key::wire("location"), "D3")
+            .prop(Key::wire("dataRange"), "A3:C3");
+        for err in [
+            file.set(path, props! {Key::wire(key) => "#112233"})
+                .unwrap_err(),
+            file.set(path, props! {Key::wire("color") => PropValue::Null})
+                .unwrap_err(),
+            file.add("/Sheet1", add).unwrap_err(),
+            file.remove(path).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+        let edited = file
+            .set("/Sheet1/A1", props! { Key::wire("value") => 9 })
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited, false), path, "color").as_deref(),
+            Some("#000001")
+        );
     }
 }
 
