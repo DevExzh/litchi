@@ -636,23 +636,7 @@ impl Package {
             drawable.into(),
             Role::Data,
         )?;
-        let route = super::metadata::unique_message_route(self).ok_or(Error::InvalidSource)?;
-        let metadata = self
-            .state
-            .components
-            .catalog()
-            .get_index(route.component_index)
-            .and_then(|c| c.archive().objects.get(route.object_index))
-            .and_then(|o| o.messages.get(route.message_index))
-            .ok_or(Error::InvalidSource)?;
-        let path = litchi_iwa_style::data_owner::data_member(&metadata.data, asset.get())
-            .map_err(|_| Error::InvalidSource)?
-            .ok_or(Refusal::NotMaterialized)?;
-        structure::exact_source(self)?
-            .package()
-            .iter()
-            .find(|entry| entry.name() == path)
-            .map(|entry| entry.data())
+        metadata::embedded_media(structure::exact_source(self)?, asset.get())?
             .ok_or_else(|| Refusal::NotMaterialized.into())
     }
 

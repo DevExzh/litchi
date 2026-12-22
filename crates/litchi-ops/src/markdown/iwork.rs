@@ -321,6 +321,7 @@ fn keynote(
             book.push(format_args!(" {title}"))?;
         }
         book.push("\n\n")?;
+        let images = std::cell::OnceCell::new();
         let mut image_index = 0;
         for item in slide.body_items() {
             match item {
@@ -349,9 +350,14 @@ fn keynote(
                 },
                 BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
                 BodyItem::Drawable(Kind::Image) => {
-                    let data = book
-                        .images
-                        .and_then(|_| package.slide_image_data(index, image_index).ok());
+                    let data = book.images.and_then(|_| {
+                        images
+                            .get_or_init(|| package.slide_body_images(index).ok())
+                            .as_ref()?
+                            .get(image_index)
+                            .copied()
+                            .flatten()
+                    });
                     image_index += 1;
                     book.picture("", data.unwrap_or_default(), "")?;
                 },

@@ -991,14 +991,8 @@ impl Package {
     /// Returns an error for an unknown image, absent data or invalid source graph.
     pub fn body_image_data(&self, image: impl Into<crate::ImageSelector>) -> Result<&[u8], Error> {
         let id = asset_identifier(self, DrawableSelector::from(image.into()), Asset::Data)?;
-        let metadata = objects::metadata(self)?.ok_or(Error::InvalidSource)?;
-        let path = objects::data_member(&metadata.payload, id)?.ok_or(Refusal::NotMaterialized)?;
-        self.state
-            .source
-            .package()
-            .iter()
-            .find(|entry| entry.name() == path)
-            .map(|entry| entry.data())
+        litchi_iwa_table::structure::metadata::embedded_media(&self.state.source, id)
+            .map_err(|_| Error::InvalidSource)?
             .ok_or_else(|| Refusal::NotMaterialized.into())
     }
 
