@@ -2968,6 +2968,45 @@ fn table_layout_ignores_neither_compatibility_branches_nor_fields() {
 }
 
 #[test]
+fn cell_formatting_after_a_page_field_is_reversible() {
+    let field = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let table = format!(
+        "<w:tbl><w:tr><w:tc>{field}</w:tc><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+    );
+    let bytes = bytes_with_xml(&XML.replace("<w:sectPr/>", &format!("{field}{table}")));
+    let commands = items(
+        r##"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"bold":true,"fill":"#112233","nowrap":true,"border.top":"single;8;FF0000","textDirection":"tbRl"}}]"##,
+    );
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(main_document_xml(&saved).matches(field).count(), 2);
+    for (key, value) in [
+        ("bold", "true"),
+        ("fill", "#112233"),
+        ("nowrap", "true"),
+        ("border.top", "single;8;FF0000;0"),
+        ("textDirection", "tbRl"),
+    ] {
+        assert_eq!(
+            layout_value(&saved, CELL_PATH, key).as_deref(),
+            Some(value),
+            "{key}"
+        );
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&saved)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
 fn table_layout_refuses_escaped_ordinals_inside_skipped_wrappers() {
     use litchi_ops::Key;
     let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/ma&#105;n";

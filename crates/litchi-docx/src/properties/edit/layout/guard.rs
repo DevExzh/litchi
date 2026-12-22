@@ -23,6 +23,8 @@ const ADDRESS: Unsupported =
 const SCOPE: Unsupported =
     Unsupported("the namespace bindings at the target could not be established");
 const MARKUP: Unsupported = Unsupported("the document markup could not be scanned safely");
+const FIELD: Unsupported =
+    Unsupported("a preceding field marker prevents establishing table ownership");
 const SCALAR_CONTENT: Unsupported = Unsupported("a layout property contains text or nested markup");
 
 pub(super) struct Target {
@@ -135,6 +137,69 @@ enum Site {
     Margins,
     Scalar,
     Skip,
+    Run,
+    Branch,
+    TextBox,
+}
+
+#[derive(PartialEq)]
+enum Field {
+    Instruction,
+    Result,
+    StoryBoundary,
+}
+
+// A field can span paragraphs. A text box has its own story, and a marker
+// in just one revision or compatibility branch cannot prove either balance.
+fn preceding_site(
+    fields: &mut Vec<Field>,
+    parent: Site,
+    tag: &BytesStart<'_>,
+    empty: bool,
+    resolver: &NamespaceResolver,
+    namespace: &[u8],
+) -> Result<Site> {
+    match tag.local_name().as_ref() {
+        b"fldChar" => {
+            if parent != Site::Run || !word(resolver.resolve_element(tag.name()).0, namespace) {
+                return Err(FIELD);
+            }
+            let mut kind = None;
+            for attr in tag.checked_attributes() {
+                let attr = attr.map_err(|_| FIELD)?;
+                if attr.key.local_name().as_ref() != b"fldCharType" {
+                    continue;
+                }
+                if kind.is_some() || !word(resolver.resolve_attribute(attr.key).0, namespace) {
+                    return Err(FIELD);
+                }
+                kind = Some(
+                    attr.decoded_and_normalized_value(
+                        quick_xml::XmlVersion::Explicit1_0,
+                        tag.decoder(),
+                    )
+                    .map_err(|_| FIELD)?,
+                );
+            }
+            match (kind.as_deref(), fields.last_mut()) {
+                (Some("begin"), _) => fields.push(Field::Instruction),
+                (Some("separate"), Some(part @ Field::Instruction)) => *part = Field::Result,
+                (Some("end"), Some(Field::Instruction | Field::Result)) => {
+                    fields.pop();
+                },
+                _ => return Err(FIELD),
+            }
+        },
+        _ if parent == Site::Branch => return Ok(Site::Branch),
+        b"ins" | b"del" | b"moveFrom" | b"moveTo" | b"AlternateContent" => return Ok(Site::Branch),
+        b"txbxContent" if !empty => {
+            fields.push(Field::StoryBoundary);
+            return Ok(Site::TextBox);
+        },
+        b"r" if word(resolver.resolve_element(tag.name()).0, namespace) => return Ok(Site::Run),
+        _ => {},
+    }
+    Ok(Site::Skip)
 }
 
 #[derive(Default)]
@@ -188,6 +253,7 @@ pub(super) fn resolve(
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut sites = vec![Site::Root];
+    let mut fields = Vec::new();
     let mut body_seen = false;
     let mut table_index = 0;
     let mut row_range = None;
@@ -208,6 +274,9 @@ pub(super) fn resolve(
             Event::Empty(tag) => (tag, true),
             Event::End(_) => {
                 sites.pop();
+                if parent == Site::TextBox && fields.pop() != Some(Field::StoryBoundary) {
+                    return Err(FIELD);
+                }
                 continue;
             },
             Event::Eof => break,
@@ -220,16 +289,22 @@ pub(super) fn resolve(
                 "the document exceeds the supported nesting depth",
             ));
         }
-        // A complex field can start in a previous paragraph and span a
-        // table. Without a single authoritative field story (including
-        // revision and compatibility branches), a prior marker leaves the
-        // owner ambiguous. Check skipped subtrees and aliases too.
-        if extended && at < range.start && tag.local_name().as_ref() == b"fldChar" {
-            return Err(Unsupported(
-                "a preceding field marker prevents establishing table ownership",
-            ));
-        }
-        if parent == Site::Skip {
+        let skipped = if extended && at < range.start {
+            preceding_site(
+                &mut fields,
+                parent,
+                &tag,
+                empty,
+                reader.resolver(),
+                namespace,
+            )?
+        } else {
+            Site::Skip
+        };
+        if matches!(
+            parent,
+            Site::Skip | Site::Run | Site::Branch | Site::TextBox
+        ) {
             // The visible row and cell scans descend into wrappers. A
             // namespace character reference can make a skipped descendant
             // count there but not in the raw ordinal scan. Check even when
@@ -243,7 +318,7 @@ pub(super) fn resolve(
                 return Err(ADDRESS);
             }
             if !empty {
-                sites.push(Site::Skip);
+                sites.push(skipped);
             }
             continue;
         }
@@ -392,8 +467,11 @@ pub(super) fn resolve(
                     Site::Skip
                 }
             },
-            _ => Site::Skip,
+            _ => skipped,
         };
+        if matches!(site, Site::Table | Site::Row | Site::Owner) && !fields.is_empty() {
+            return Err(FIELD);
+        }
         if site == Site::Owner {
             if at != range.start {
                 return Err(ADDRESS);
