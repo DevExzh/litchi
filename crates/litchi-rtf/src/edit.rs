@@ -232,6 +232,58 @@ impl Script {
     }
 }
 
+// Keep the patch at 16 bytes. The staged-byte limits charge the size of
+// each run update, including for edits that use no document resources.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RunFlags {
+    present: u8,
+    values: u8,
+}
+
+enum Flag {
+    Bold,
+    Italic,
+    Strike,
+    DoubleStrike,
+    Hidden,
+    AllCaps,
+    SmallCaps,
+    Outline,
+}
+
+impl RunFlags {
+    const fn set(&mut self, flag: Flag, value: bool) {
+        let bit = 1 << flag as u8;
+        self.present |= bit;
+        if value {
+            self.values |= bit;
+        } else {
+            self.values &= !bit;
+        }
+    }
+
+    const fn get(self, flag: Flag) -> Option<bool> {
+        let bit = 1 << flag as u8;
+        if self.present & bit == 0 {
+            None
+        } else {
+            Some(self.values & bit != 0)
+        }
+    }
+
+    fn only(self, mask: u8) -> Self {
+        Self {
+            present: self.present & mask,
+            values: self.values & mask,
+        }
+    }
+}
+
+// Store one-based table slots so an omitted reference takes no extra space.
+fn slot(index: u16) -> Option<NonZeroU16> {
+    index.checked_add(1).and_then(NonZeroU16::new)
+}
+
 /// An omission-preserving character-format delta for one ordinary body run.
 ///
 /// Every `None` facet keeps the value already stored by the selected run. The
@@ -272,35 +324,90 @@ impl Script {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunFormatPatch {
-    bold: Option<bool>,
-    italic: Option<bool>,
+    flags: RunFlags,
+    font: Option<NonZeroU16>,
+    color: Option<NonZeroU16>,
+    highlight: Option<NonZeroU16>,
     underline: Option<UnderlineStyle>,
     size: Option<NonZeroU16>,
-    strike: Option<bool>,
-    double_strike: Option<bool>,
-    hidden: Option<bool>,
-    all_caps: Option<bool>,
-    small_caps: Option<bool>,
-    outline: Option<bool>,
     script: Option<Script>,
     expansion: Option<CharacterExpansion>,
 }
 
+const _: () = assert!(size_of::<RunFormatPatch>() <= 16);
+
 impl RunFormatPatch {
+    /// Resolve this patch's primary font name against its source package.
+    #[must_use]
+    pub fn font_name(self, source: &Package) -> Option<&str> {
+        Some(source.fonts().resolve(self.font?.get() - 1)?.name())
+    }
+
+    /// Resolve this patch's foreground, including implicit automatic color
+    /// when the source has no palette.
+    #[must_use]
+    pub fn foreground(self, source: &Package) -> Option<crate::color::Value> {
+        let index = self.color?.get() - 1;
+        let palette = source.colors();
+        if index == 0 && palette.is_empty() {
+            Some(crate::color::Value::Automatic)
+        } else {
+            palette.resolve(index)
+        }
+    }
+
+    /// Resolve this patch's explicit highlight against its source package.
+    #[must_use]
+    pub fn highlight(self, source: &Package) -> Option<crate::color::Value> {
+        source.colors().resolve(self.highlight?.get() - 1)
+    }
+
+    /// Select an existing, unambiguous primary font name in the package being edited.
+    /// Returns `None` for a missing or ambiguous name or a slot above 65534.
+    #[must_use]
+    pub fn with_font(mut self, source: &Package, name: &str) -> Option<Self> {
+        let fonts = source.model().font_table();
+        let mut matches = fonts.fonts().iter().enumerate().filter(|(i, font)| {
+            font.name == name && u16::try_from(*i).is_ok_and(|id| fonts.is_defined(id))
+        });
+        self.font = Some(slot(u16::try_from(matches.next()?.0).ok()?)?);
+        matches.next().is_none().then_some(self)
+    }
+
+    /// Select a foreground color from the package being edited.
+    /// Returns `None` if no matching palette slot below 65535 exists.
+    #[must_use]
+    pub fn with_foreground(mut self, source: &Package, color: crate::color::Value) -> Option<Self> {
+        self.color = Some(Self::color_slot(source, color)?);
+        Some(self)
+    }
+
+    /// Select a highlight color from the package being edited.
+    /// Returns `None` if no matching palette slot below 65535 exists.
+    #[must_use]
+    pub fn with_highlight(mut self, source: &Package, color: crate::color::Value) -> Option<Self> {
+        self.highlight = Some(Self::color_slot(source, color)?);
+        Some(self)
+    }
+
+    fn color_slot(source: &Package, color: crate::color::Value) -> Option<NonZeroU16> {
+        let index = source.colors().iter().position(|v| v == color)?;
+        slot(u16::try_from(index).ok()?)
+    }
+
     /// Creates an empty patch whose omitted facets preserve the source run.
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            bold: None,
-            italic: None,
+            flags: RunFlags {
+                present: 0,
+                values: 0,
+            },
+            font: None,
+            color: None,
+            highlight: None,
             underline: None,
             size: None,
-            strike: None,
-            double_strike: None,
-            hidden: None,
-            all_caps: None,
-            small_caps: None,
-            outline: None,
             script: None,
             expansion: None,
         }
@@ -309,14 +416,14 @@ impl RunFormatPatch {
     /// Sets the bold facet.
     #[must_use]
     pub const fn with_bold(mut self, value: bool) -> Self {
-        self.bold = Some(value);
+        self.flags.set(Flag::Bold, value);
         self
     }
 
     /// Sets the italic facet.
     #[must_use]
     pub const fn with_italic(mut self, value: bool) -> Self {
-        self.italic = Some(value);
+        self.flags.set(Flag::Italic, value);
         self
     }
 
@@ -337,42 +444,42 @@ impl RunFormatPatch {
     /// Sets the single-strike facet.
     #[must_use]
     pub const fn with_strike(mut self, value: bool) -> Self {
-        self.strike = Some(value);
+        self.flags.set(Flag::Strike, value);
         self
     }
 
     /// Sets the double-strike facet.
     #[must_use]
     pub const fn with_double_strike(mut self, value: bool) -> Self {
-        self.double_strike = Some(value);
+        self.flags.set(Flag::DoubleStrike, value);
         self
     }
 
     /// Sets the hidden-text facet.
     #[must_use]
     pub const fn with_hidden(mut self, value: bool) -> Self {
-        self.hidden = Some(value);
+        self.flags.set(Flag::Hidden, value);
         self
     }
 
     /// Sets the all-capitals facet.
     #[must_use]
     pub const fn with_all_caps(mut self, value: bool) -> Self {
-        self.all_caps = Some(value);
+        self.flags.set(Flag::AllCaps, value);
         self
     }
 
     /// Sets the small-capitals facet.
     #[must_use]
     pub const fn with_small_caps(mut self, value: bool) -> Self {
-        self.small_caps = Some(value);
+        self.flags.set(Flag::SmallCaps, value);
         self
     }
 
     /// Sets the outline facet.
     #[must_use]
     pub const fn with_outline(mut self, value: bool) -> Self {
-        self.outline = Some(value);
+        self.flags.set(Flag::Outline, value);
         self
     }
 
@@ -419,16 +526,12 @@ impl RunFormatPatch {
     /// Returns whether this patch names no character facet.
     #[must_use]
     pub const fn is_empty(self) -> bool {
-        self.bold.is_none()
-            && self.italic.is_none()
+        self.flags.present == 0
+            && self.font.is_none()
+            && self.color.is_none()
+            && self.highlight.is_none()
             && self.underline.is_none()
             && self.size.is_none()
-            && self.strike.is_none()
-            && self.double_strike.is_none()
-            && self.hidden.is_none()
-            && self.all_caps.is_none()
-            && self.small_caps.is_none()
-            && self.outline.is_none()
             && self.script.is_none()
             && self.expansion.is_none()
     }
@@ -436,13 +539,13 @@ impl RunFormatPatch {
     /// Returns the requested bold value, if present.
     #[must_use]
     pub const fn bold(self) -> Option<bool> {
-        self.bold
+        self.flags.get(Flag::Bold)
     }
 
     /// Returns the requested italic value, if present.
     #[must_use]
     pub const fn italic(self) -> Option<bool> {
-        self.italic
+        self.flags.get(Flag::Italic)
     }
 
     /// Returns the requested underline style, if present.
@@ -460,123 +563,134 @@ impl RunFormatPatch {
     /// Returns the requested single-strike value, if present.
     #[must_use]
     pub const fn strike(self) -> Option<bool> {
-        self.strike
+        self.flags.get(Flag::Strike)
     }
 
     /// Returns the requested double-strike value, if present.
     #[must_use]
     pub const fn double_strike(self) -> Option<bool> {
-        self.double_strike
+        self.flags.get(Flag::DoubleStrike)
     }
 
     /// Returns the requested hidden-text value, if present.
     #[must_use]
     pub const fn hidden(self) -> Option<bool> {
-        self.hidden
+        self.flags.get(Flag::Hidden)
     }
 
     /// Returns the requested all-capitals value, if present.
     #[must_use]
     pub const fn all_caps(self) -> Option<bool> {
-        self.all_caps
+        self.flags.get(Flag::AllCaps)
     }
 
     /// Returns the requested small-capitals value, if present.
     #[must_use]
     pub const fn small_caps(self) -> Option<bool> {
-        self.small_caps
+        self.flags.get(Flag::SmallCaps)
     }
 
     /// Returns the requested outline value, if present.
     #[must_use]
     pub const fn outline(self) -> Option<bool> {
-        self.outline
+        self.flags.get(Flag::Outline)
+    }
+
+    /// Capture the writable local facets of a run for comparison within this package.
+    #[must_use]
+    pub fn from_run(run: crate::text::Run<'_>) -> Self {
+        Self::capture(run.format().raw())
+    }
+
+    /// Whether this request changes a snapshot obtained with [`Self::from_run`].
+    #[must_use]
+    pub fn changes(mut self, current: Self) -> bool {
+        if let (Some(new), Some(old)) = (self.script, current.script) {
+            self.script = Some(new.resolve(old));
+        }
+        !Self::changed_from(current, self).is_empty()
+    }
+
+    fn capture(formatting: &crate::types::Formatting) -> Self {
+        Self {
+            font: slot(formatting.font_ref),
+            color: slot(formatting.color_ref),
+            highlight: formatting.highlight_color.and_then(slot),
+            underline: Some(formatting.underline),
+            size: Some(formatting.font_size),
+            script: Some(Script::from_baseline(effective_baseline(formatting))),
+            ..Self::new()
+        }
+        .with_bold(formatting.bold)
+        .with_italic(formatting.italic)
+        .with_strike(formatting.strike)
+        .with_double_strike(formatting.double_strike)
+        .with_hidden(formatting.hidden)
+        .with_all_caps(formatting.all_caps)
+        .with_small_caps(formatting.smallcaps)
+        .with_outline(formatting.outline)
+        .with_expansion(formatting.character_positioning.expansion)
     }
 
     fn from_format(formatting: &crate::types::Formatting, requested: Self) -> Self {
+        let current = Self::capture(formatting);
         Self {
-            bold: requested.bold.map(|_| formatting.bold),
-            italic: requested.italic.map(|_| formatting.italic),
-            underline: requested.underline.map(|_| formatting.underline),
-            size: requested.size.map(|_| formatting.font_size),
-            strike: requested.strike.map(|_| formatting.strike),
-            double_strike: requested.double_strike.map(|_| formatting.double_strike),
-            hidden: requested.hidden.map(|_| formatting.hidden),
-            all_caps: requested.all_caps.map(|_| formatting.all_caps),
-            small_caps: requested.small_caps.map(|_| formatting.smallcaps),
-            outline: requested.outline.map(|_| formatting.outline),
-            script: requested
-                .script
-                .map(|_| Script::from_baseline(effective_baseline(formatting))),
-            expansion: requested
-                .expansion
-                .map(|_| formatting.character_positioning.expansion),
+            flags: current.flags.only(requested.flags.present),
+            font: requested.font.and(current.font),
+            color: requested.color.and(current.color),
+            highlight: requested.highlight.and(current.highlight),
+            underline: requested.underline.and(current.underline),
+            size: requested.size.and(current.size),
+            script: requested.script.and(current.script),
+            expansion: requested.expansion.and(current.expansion),
         }
     }
 
     fn all_from_format(formatting: &crate::types::Formatting, patch: Option<Self>) -> Self {
-        Self {
-            bold: Some(formatting.bold),
-            italic: Some(formatting.italic),
-            underline: Some(formatting.underline),
-            size: Some(formatting.font_size),
-            strike: Some(formatting.strike),
-            double_strike: Some(formatting.double_strike),
-            hidden: Some(formatting.hidden),
-            all_caps: Some(formatting.all_caps),
-            small_caps: Some(formatting.smallcaps),
-            outline: Some(formatting.outline),
-            script: patch
-                .and_then(Self::script)
-                .map(|_| Script::from_baseline(effective_baseline(formatting))),
-            expansion: patch
-                .and_then(Self::expansion)
-                .map(|_| formatting.character_positioning.expansion),
-        }
+        let mut requested = patch.unwrap_or_default();
+        requested.flags.present = u8::MAX;
+        requested.underline = Some(formatting.underline);
+        requested.size = Some(formatting.font_size);
+        Self::from_format(formatting, requested)
     }
 
     fn changed_from(before: Self, after: Self) -> Self {
         Self {
-            bold: (before.bold != after.bold).then_some(after.bold).flatten(),
-            italic: (before.italic != after.italic)
-                .then_some(after.italic)
-                .flatten(),
+            flags: after
+                .flags
+                .only((before.flags.values ^ after.flags.values) | !before.flags.present),
+            font: after.font.filter(|_| before.font != after.font),
+            color: after.color.filter(|_| before.color != after.color),
+            highlight: after
+                .highlight
+                .filter(|_| before.highlight != after.highlight),
             underline: (before.underline != after.underline)
                 .then_some(after.underline)
                 .flatten(),
             size: (before.size != after.size).then_some(after.size).flatten(),
-            strike: (before.strike != after.strike)
-                .then_some(after.strike)
-                .flatten(),
-            double_strike: (before.double_strike != after.double_strike)
-                .then_some(after.double_strike)
-                .flatten(),
-            hidden: (before.hidden != after.hidden)
-                .then_some(after.hidden)
-                .flatten(),
-            all_caps: (before.all_caps != after.all_caps)
-                .then_some(after.all_caps)
-                .flatten(),
-            small_caps: (before.small_caps != after.small_caps)
-                .then_some(after.small_caps)
-                .flatten(),
             script: (before.script != after.script)
                 .then_some(after.script)
                 .flatten(),
             expansion: (before.expansion != after.expansion)
                 .then_some(after.expansion)
                 .flatten(),
-            outline: (before.outline != after.outline)
-                .then_some(after.outline)
-                .flatten(),
         }
     }
 
     fn apply_to(self, formatting: &mut crate::types::Formatting) {
-        if let Some(value) = self.bold {
+        if let Some(value) = self.font {
+            formatting.font_ref = value.get() - 1;
+        }
+        if let Some(value) = self.color {
+            formatting.color_ref = value.get() - 1;
+        }
+        if let Some(value) = self.highlight {
+            formatting.highlight_color = Some(value.get() - 1);
+        }
+        if let Some(value) = self.bold() {
             formatting.bold = value;
         }
-        if let Some(value) = self.italic {
+        if let Some(value) = self.italic() {
             formatting.italic = value;
         }
         if let Some(value) = self.underline {
@@ -585,19 +699,19 @@ impl RunFormatPatch {
         if let Some(value) = self.size {
             formatting.font_size = value;
         }
-        if let Some(value) = self.strike {
+        if let Some(value) = self.strike() {
             formatting.strike = value;
         }
-        if let Some(value) = self.double_strike {
+        if let Some(value) = self.double_strike() {
             formatting.double_strike = value;
         }
-        if let Some(value) = self.hidden {
+        if let Some(value) = self.hidden() {
             formatting.hidden = value;
         }
-        if let Some(value) = self.all_caps {
+        if let Some(value) = self.all_caps() {
             formatting.all_caps = value;
         }
-        if let Some(value) = self.small_caps {
+        if let Some(value) = self.small_caps() {
             formatting.smallcaps = value;
         }
         if let Some(script) = self.script {
@@ -612,7 +726,7 @@ impl RunFormatPatch {
                 CharacterExpansion::QuarterPoints(n) | CharacterExpansion::Twips(n) => i32::from(n),
             };
         }
-        if let Some(value) = self.outline {
+        if let Some(value) = self.outline() {
             formatting.outline = value;
         }
     }
@@ -6627,8 +6741,21 @@ fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit,
             })?;
         source_run_index = source_run_index.saturating_add(1);
         let changed = RunFormatPatch::changed_from(*before, *after);
+        if changed.font.is_some() || changed.color.is_some() || changed.highlight.is_some() {
+            // A group restores even an omitted highlight and an implicit
+            // foreground, neither of which a zero-valued control can express.
+            let mut prefix = BoundedVec::new(edit.source.limits().max_input_bytes());
+            prefix.append(b"{")?;
+            prefix.append(&encoded_run_format_controls(changed, edit.source.limits())?)?;
+            replacements.push((
+                source_run.source.start..source_run.source.start,
+                prefix.into_inner(),
+            ));
+            replacements.push((source_run.source.end..source_run.source.end, vec![b'}']));
+            continue;
+        }
         let restore = RunFormatPatch::changed_from(*after, *before);
-        let target_bold = after.bold.unwrap_or(source_run.bold);
+        let target_bold = after.bold().unwrap_or(source_run.bold);
         replacements.push((
             source_run.source.start..source_run.source.start,
             encoded_run_format_boundary_controls(source_run.bold, changed, edit.source.limits())?,
@@ -6884,7 +7011,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
             replacements.push((
                 source_run.source.end..source_run.source.end,
                 encoded_run_format_boundary_controls(
-                    after.bold.unwrap_or(source_run.bold),
+                    after.bold().unwrap_or(source_run.bold),
                     RunFormatPatch::changed_from(*after, *before),
                     edit.source.limits(),
                 )?,
@@ -7280,10 +7407,20 @@ fn encoded_run_format_controls(
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    if let Some(value) = patch.bold {
+    for (word, value) in [
+        ("f", patch.font),
+        ("cf", patch.color),
+        ("highlight", patch.highlight),
+    ] {
+        if let Some(slot) = value {
+            write!(output, "\\{word}{} ", slot.get() - 1)
+                .map_err(|error| output.map_io_error(error))?;
+        }
+    }
+    if let Some(value) = patch.bold() {
         write_bold(&mut output, value)?;
     }
-    if let Some(value) = patch.italic {
+    if let Some(value) = patch.italic() {
         write_italic(&mut output, value)?;
     }
     if let Some(value) = patch.underline {
@@ -7292,19 +7429,19 @@ fn encoded_run_format_controls(
     if let Some(value) = patch.size {
         write_font_size(&mut output, value)?;
     }
-    if let Some(value) = patch.strike {
+    if let Some(value) = patch.strike() {
         write_strike(&mut output, value)?;
     }
-    if let Some(value) = patch.double_strike {
+    if let Some(value) = patch.double_strike() {
         write_double_strike(&mut output, value)?;
     }
-    if let Some(value) = patch.hidden {
+    if let Some(value) = patch.hidden() {
         write_hidden(&mut output, value)?;
     }
-    if let Some(value) = patch.all_caps {
+    if let Some(value) = patch.all_caps() {
         write_all_caps(&mut output, value)?;
     }
-    if let Some(value) = patch.small_caps {
+    if let Some(value) = patch.small_caps() {
         write_small_caps(&mut output, value)?;
     }
     if let Some(value) = patch.script {
@@ -7313,7 +7450,7 @@ fn encoded_run_format_controls(
     if let Some(value) = patch.expansion {
         write_expansion(&mut output, normalize_character_expansion(value)?)?;
     }
-    if let Some(value) = patch.outline {
+    if let Some(value) = patch.outline() {
         write_outline(&mut output, value)?;
     }
     Ok(output.into_inner())
@@ -15497,10 +15634,9 @@ impl Patch {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
         if self.changes.len() == 0 && !self.is_noop() {
-            // An information-group edit changes the source without a body
-            // change the durable vocabulary describes.
+            // Source-bound header edits have no durable body operation.
             return Err(litchi_core::patch::PatchError::InvalidText {
-                field: "RTF information-group patches are source-bound",
+                field: "RTF information-group and stylesheet edits are source-bound",
             });
         }
         if self

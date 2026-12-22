@@ -117,6 +117,7 @@ pub(super) fn assign(
     let mut seen = shared::Assigned::default();
     for (key, value) in props.iter() {
         let i = shared::axis::lookup(CHART_PROPS, &ORDER, key.as_str())
+            .or_else(|| shared::extra_alias(key.as_str()).map(|i| BASE.len() + i))
             .filter(|i| CHART_PROPS[*i].access.set)
             .ok_or_else(|| {
                 Error::new(Code::UnsupportedProperty, "unsupported chart property")

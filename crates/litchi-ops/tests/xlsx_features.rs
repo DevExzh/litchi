@@ -1646,22 +1646,20 @@ fn pivot_definition(file: &File, index: u32) -> String {
 fn pivot_subtotal_items_match_the_field_and_count() {
     use litchi_ops::Key;
     let path = "/Sheet2/pivottable[1]";
-    for (input, mode, on) in [
+    for (input, on) in [
         (
             include_bytes!("../../../test-data/ooxml/xlsx/Pivot1_Row.xlsx").as_slice(),
-            "on",
             true,
         ),
         (
             include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row_Grand_Subtotals.xlsx")
                 .as_slice(),
-            "off",
             false,
         ),
     ] {
         let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
         let updated = file
-            .set(path, props! {Key::wire("subtotals") => mode})
+            .set(path, props! {Key::wire("defaultSubtotal") => on})
             .unwrap();
         let xml = pivot_definition(&updated, 1);
         let fields: Vec<_> = xml.split("<pivotField axis=\"axisRow\"").skip(1).collect();
@@ -1685,7 +1683,7 @@ fn pivot_subtotal_items_match_the_field_and_count() {
             Some("true")
         );
         let repeated = updated
-            .set(path, props! {Key::wire("subtotals") => mode})
+            .set(path, props! {Key::wire("defaultSubtotal") => on})
             .unwrap();
         assert_eq!(updated.to_bytes().unwrap(), repeated.to_bytes().unwrap());
     }
@@ -1706,6 +1704,8 @@ fn pivot_equal_values_do_not_rewrite_or_request_refresh() {
                 Key::wire("colGrandTotals") => true,
                 Key::wire("blankRows") => false,
                 Key::wire("layout") => "tabular",
+                Key::wire("subtotals") => "off",
+                Key::wire("repeatLabels") => false,
                 Key::wire("showRowHeaders") => true
             },
         )
@@ -1761,15 +1761,75 @@ fn pivot_blank_rows_follow_axis_order_and_layout_clears_classic_drop_zones() {
         file.set(path, props! {Key::wire("blankRows") => true})
             .is_err()
     );
+    let same = file
+        .set(path, props! {Key::wire("blankRows") => false})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), columns.as_slice());
     let classic =
         include_bytes!("../../../test-data/poi/test-data/spreadsheet/WithChartSheet.xlsx");
     let file = litchi_ops::open_bytes(classic.to_vec()).unwrap();
     let path = "/sheet[5]/pivottable[1]";
+    assert_eq!(prop(&file, path, "layout").as_deref(), Some("classic"));
+    let same = file
+        .set(path, props! {Key::wire("layout") => "classic"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), classic.as_slice());
     for layout in ["compact", "outline", "tabular"] {
         let changed = file
             .set(path, props! {Key::wire("layout")=>layout})
             .unwrap();
         assert_eq!(prop(&changed, path, "layout").as_deref(), Some(layout));
         assert!(pivot_definition(&changed, 4).contains(r#"gridDropZones="0""#));
+    }
+}
+
+#[test]
+fn pivot_outer_subtotals_and_repeated_labels_survive_refresh_requests() {
+    use litchi_ops::Key;
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row_Grand_Subtotals.xlsx");
+    let path = "/Sheet2/pivottable[1]";
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let original = pivot_definition(&file, 1);
+    let inner = original
+        .split_once("</pivotField>")
+        .unwrap()
+        .0
+        .split_once("<pivotFields")
+        .unwrap()
+        .1;
+    for eager in [true, false] {
+        let updated = reopen(&file, eager)
+            .set(
+                path,
+                props! {
+                    Key::wire("subtotals") => "off",
+                    Key::wire("repeatLabels") => true,
+                    Key::wire("layout") => "classic"
+                },
+            )
+            .unwrap();
+        let xml = pivot_definition(&updated, 1);
+        assert!(xml.contains(inner));
+        assert_eq!(xml.matches("fillDownLabels=").count(), 1);
+        let saved = reopen(&updated, eager);
+        for (key, value) in [
+            ("subtotals", "off"),
+            ("repeatLabels", "true"),
+            ("layout", "classic"),
+            ("refreshOnLoad", "true"),
+        ] {
+            assert_eq!(prop(&saved, path, key).as_deref(), Some(value));
+        }
+        let same = saved
+            .set(path, props! {Key::wire("repeatLabels") => true})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), saved.to_bytes().unwrap());
+        let off = saved
+            .set(path, props! {Key::wire("repeatLabels") => false})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&off, eager), path, "repeatLabels").as_deref(),
+            Some("false")
+        );
     }
 }

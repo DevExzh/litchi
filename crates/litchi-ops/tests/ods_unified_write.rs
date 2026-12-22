@@ -1083,3 +1083,171 @@ fn named_styles_are_preserved_as_parents() {
         assert_eq!(lineage[lineage.len() - 2], expected);
     }
 }
+
+#[test]
+fn layout_preserves_shared_styles_and_splits_only_the_target_run() {
+    use litchi_ops::Key;
+    let xml = concat!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+        r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:automatic-styles>"#,
+        r#"<style:style style:name="Col" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"<style:style style:name="Row" style:family="table-cell"><style:text-properties fo:font-style="italic"/></style:style>"#,
+        r#"<style:style style:name="r" style:family="table-row"><style:table-row-properties style:row-height="12pt" fo:break-before="page"/></style:style>"#,
+        r#"</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S">"#,
+        r#"<table:table-column table:number-columns-repeated="5"/><table:table-row table:number-rows-repeated="5" table:style-name="r"><table:table-cell office:value-type="float" office:value="7"/></table:table-row>"#,
+        r#"</table:table></office:spreadsheet></office:body></office:document-content>"#,
+    );
+    let package = litchi_ods::Builder::new().content_xml(xml).build().unwrap();
+    let file = litchi_ops::open_bytes(package.as_bytes().to_vec())
+        .must()
+        .set(
+            "/S/row[3]",
+            props! {
+                Key::wire("height") => "24pt",
+                Key::wire("hidden") => true,
+                Key::wire("style") => "Row",
+            },
+        )
+        .must()
+        .set(
+            "/S/col[C]",
+            props! {
+                Key::wire("width") => "72pt",
+                Key::wire("hidden") => true,
+                Key::wire("style") => "Col",
+            },
+        )
+        .must()
+        .set("/S/row[4]", props! { Key::wire("height") => "24pt" })
+        .must();
+    let file = reopen(&file);
+    assert_eq!(file.query("row[hidden=true]").must().count(), 1);
+    assert_eq!(file.query("row[height>15]").must().count(), 2);
+    assert!(
+        file.set("/S/col[B]", props! {Key::wire("style") => "Missing"})
+            .is_err()
+    );
+    let row = &json(&file, "/S/row[3]")["format"];
+    assert_eq!(row["height"], "24pt");
+    assert_eq!(row["hidden"], true);
+    assert_eq!(json(&file, "/S/row[5]")["format"]["height"], "12pt");
+    assert_eq!(json(&file, "/S/col[C]")["format"]["width"], "72pt");
+    assert_eq!(json(&file, "/S/col[C]")["format"]["hidden"], true);
+    assert!(json(&file, "/S/col[D]")["format"]["width"].is_null());
+    assert_eq!(json(&file, "/S/C3")["format"]["font.italic"], true);
+    assert_eq!(json(&file, "/S/C4")["format"]["font.bold"], true);
+    let book = litchi_ods::Package::from_bytes(&file.to_bytes().must())
+        .unwrap()
+        .workbook()
+        .unwrap();
+    assert_eq!(
+        book.content_xml()
+            .matches("fo:break-before=\"page\"")
+            .count(),
+        2
+    );
+    assert_eq!(book.content_xml().matches("office:value=\"7\"").count(), 4);
+}
+
+#[test]
+fn sheet_layout_and_calc_view_round_trip() {
+    use litchi_ops::Key;
+    let base = open_bytes("odf/corpus/calc-two-sheets.ods");
+    let file = base
+        .set(
+            "/sheet1",
+            props! {
+                Key::wire("tabColor") => "#5588CC",
+                Key::wire("direction") => "rtl",
+                Key::wire("hidden") => true,
+                Key::wire("printArea") => "A1:D4 E3:F6",
+                Key::wire("zoom") => 125,
+                Key::wire("freeze") => "C3",
+                Key::wire("gridlines") => false,
+            },
+        )
+        .must();
+    let file = reopen(&file);
+    let sheet = &json(&file, "/sheet1")["format"];
+    assert_eq!(sheet["tabColor"], "#5588CC");
+    assert_eq!(sheet["direction"], "rtl");
+    assert_eq!(sheet["visibility"], "hidden");
+    assert_eq!(sheet["zoom"], 125);
+    assert_eq!(sheet["freeze"], "C3");
+    assert_eq!(sheet["gridlines"], false);
+    assert_eq!(sheet["printArea"], "A1:D4 E3:F6");
+    assert_eq!(json(&file, "/sheet[2]"), json(&base, "/sheet[2]"));
+    let file = reopen(
+        &file
+            .set(
+                "/sheet1",
+                props! {
+                    Key::wire("freeze") => "none",
+                    Key::wire("hidden") => false,
+                    Key::wire("printArea") => "none",
+                    Key::wire("protect") => true,
+                },
+            )
+            .must(),
+    );
+    let sheet = &json(&file, "/sheet1")["format"];
+    assert!(sheet["freeze"].is_null());
+    assert!(sheet["printArea"].is_null());
+    assert_eq!(sheet["protect"], true);
+    assert!(
+        file.set("/sheet1/A1", props! { Key::wire("value") => "no" })
+            .is_err()
+    );
+}
+
+#[test]
+fn added_lines_and_new_views_are_addressed_by_logical_position() {
+    use litchi_ops::Key;
+    let base = litchi_ops::create(FileFormat::Ods).must();
+    for (path, key) in [("/Sheet1/col[C]", "width"), ("/Sheet1/row[3]", "height")] {
+        let edited = base.set(path, props! {Key::wire(key) => "18pt"}).must();
+        assert_eq!(json(&reopen(&edited), path)["format"][key], "18pt");
+    }
+    let row = base
+        .add(
+            "/Sheet1",
+            NewNode::wire("row")
+                .prop(Key::wire("height"), "18pt")
+                .prop(Key::wire("hidden"), true),
+        )
+        .must();
+    let path = row.path.to_string();
+    let file = row
+        .file
+        .add(
+            "/",
+            NewNode::wire("sheet")
+                .prop(Key::wire("name"), "North & West")
+                .prop(Key::wire("hidden"), true)
+                .prop(Key::wire("tabColor"), "#112233"),
+        )
+        .must()
+        .file
+        .set(
+            "/sheet[2]",
+            props! {Key::wire("freeze") => "B2", Key::wire("zoom") => 175},
+        )
+        .must()
+        .set("/Sheet1/col[D]", props! {Key::wire("autofit") => true})
+        .must();
+    let file = reopen(&file);
+    assert_eq!(json(&file, &path)["format"]["height"], "18pt");
+    assert_eq!(json(&file, "/sheet[2]")["format"]["tabColor"], "#112233");
+    assert_eq!(json(&file, "/sheet[2]")["format"]["freeze"], "B2");
+    assert_eq!(json(&file, "/sheet[2]")["format"]["zoom"], 175);
+    assert!(json(&file, "/Sheet1")["format"]["freeze"].is_null());
+    assert_eq!(json(&file, "/Sheet1/col[D]")["format"]["autofit"], true);
+    assert!(json(&file, "/Sheet1/col[C]")["format"]["autofit"].is_null());
+    for (key, value) in [("freeze", "XFE1"), ("printArea", "A1:bad"), ("zoom", "401")] {
+        assert!(
+            file.set("/Sheet1", props! {Key::wire(key) => value})
+                .is_err()
+        );
+    }
+}
