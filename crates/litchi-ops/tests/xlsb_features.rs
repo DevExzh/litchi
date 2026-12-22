@@ -1849,13 +1849,36 @@ fn sparse_row_and_column_layout_reopens_and_rows_replay() {
     let row = "/Sheet1/row[3]";
     let col = "/Sheet1/col[XFD]";
     let file = workbook()
-        .set("/Sheet1/A5",props!{Key::wire("value")=>"untouched"}).unwrap()
-        .set(col,props!{Key::wire("hidden")=>true,Key::wire("width")=>14}).unwrap()
-        .set(row,props!{Key::wire("height")=>"23.5pt",Key::wire("outline")=>7,Key::wire("hidden")=>true,Key::wire("collapsed")=>true}).unwrap();
+        .set("/Sheet1/A5", props! {Key::wire("value")=>"untouched"})
+        .unwrap()
+        .set(
+            col,
+            props! {Key::wire("hidden")=>true,Key::wire("width")=>14},
+        )
+        .unwrap()
+        .set(
+            row,
+            props! {
+                Key::wire("height") => "23.5pt",
+                Key::wire("outline") => 7,
+                Key::wire("hidden") => true,
+                Key::wire("collapsed") => true
+            },
+        )
+        .unwrap();
     let file = reopen(&file, false);
     assert_eq!(prop(&file, col, "width").as_deref(), Some("14"));
     assert_eq!(prop(&file, row, "outlineLevel").as_deref(), Some("7"));
-    assert_eq!(prop(&file, row, "height").as_deref(), Some("23.5pt"));
+    let height = file
+        .get(row)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|prop| prop.key() == "height")
+        .unwrap()
+        .to_string();
+    assert_eq!(height, "23.5pt");
     assert_eq!(prop(&file, row, "collapsed").as_deref(), Some("true"));
     assert!(file.text().unwrap().contains("untouched"));
     let dump = file.dump().unwrap();
@@ -1879,4 +1902,55 @@ fn sparse_row_and_column_layout_reopens_and_rows_replay() {
     );
     assert!(file.set(col, props! {Key::wire("outline")=>8}).is_err());
     assert!(file.set(col, props! {Key::wire("width")=>256}).is_err());
+}
+
+#[test]
+fn workbook_date_and_calculation_edits_keep_other_settings() {
+    use litchi_ops::Key;
+    let original = workbook();
+    let edit = original
+        .edit(|tx| {
+            tx.set(
+                "/",
+                props! {
+                    Key::wire("workbook.date1904") => true,
+                    Key::wire("calc.mode") => "manual",
+                    Key::wire("calc.iterate") => true,
+                    Key::wire("calc.iterateCount") => 200,
+                    Key::wire("calc.iterateDelta") => 0.025,
+                    Key::wire("calc.fullPrecision") => false
+                },
+            )
+        })
+        .unwrap();
+    let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
+    for eager in [false, true] {
+        let file = reopen(edit.file(), eager);
+        for (key, value) in [
+            ("workbook.date1904", "true"),
+            ("calc.mode", "manual"),
+            ("calc.iterate", "true"),
+            ("calc.iterateCount", "200"),
+            ("calc.iterateDelta", "0.025"),
+            ("calc.fullPrecision", "false"),
+        ] {
+            assert_eq!(prop(&file, "/", key).as_deref(), Some(value), "{key}");
+        }
+        let later = file
+            .set("/", props! {Key::wire("calcmode")=>"autoExceptTables"})
+            .unwrap();
+        assert_eq!(
+            prop(&later, "/", "calc.mode").as_deref(),
+            Some("autoExceptTables")
+        );
+        assert_eq!(
+            prop(&later, "/", "calc.iterateCount").as_deref(),
+            Some("200")
+        );
+        assert!(
+            file.set("/", props! {Key::wire("calc.iterateCount")=>0})
+                .is_err()
+        );
+    }
 }

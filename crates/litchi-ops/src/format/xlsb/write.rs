@@ -456,6 +456,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
     let result = (|| {
+        if let Some(commit) = file.try_set_workbook(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = file.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }

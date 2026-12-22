@@ -11,7 +11,7 @@ static CALC_MODE: Tokens = Tokens::new(
     &[],
 );
 pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); spec::WORKBOOK_PROPS.len() + 2];
+    let mut props = [PropSpec::new("", ValueType::Text); spec::WORKBOOK_PROPS.len() + 6];
     let mut i = 0;
     while i < spec::WORKBOOK_PROPS.len() {
         props[i] = spec::WORKBOOK_PROPS[i];
@@ -19,6 +19,10 @@ pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
     }
     props[i] = PropSpec::new("firstSheet", ValueType::Int);
     props[i + 1] = PropSpec::new("calc.mode", ValueType::Token(&CALC_MODE));
+    props[i + 2] = PropSpec::new("calc.iterate", ValueType::Bool);
+    props[i + 3] = PropSpec::new("calc.iterateCount", ValueType::Int);
+    props[i + 4] = PropSpec::new("calc.iterateDelta", ValueType::Number);
+    props[i + 5] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
     props
 };
 pub(crate) const SHEET: &[PropSpec] = &[

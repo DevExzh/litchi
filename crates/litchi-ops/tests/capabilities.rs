@@ -2366,6 +2366,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 property.set(),
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
                     || sheet_setting
+                    || (element.name() == "workbook"
+                        && (name == "workbook.date1904" || name.starts_with("calc.")))
                     || (dimension && !matches!(name, "customWidth" | "customHeight"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
                     || (element.name() == "namedrange" && name == "ref")

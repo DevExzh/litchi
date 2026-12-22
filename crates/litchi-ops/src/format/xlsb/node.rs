@@ -1146,7 +1146,7 @@ pub(crate) enum Props<'a> {
         date_1904: bool,
         active_tab: Option<usize>,
         first_sheet: Option<usize>,
-        calculation_mode: Option<xlsb::calc::Mode>,
+        calculation: Option<&'a xlsb::calc::Props>,
     },
     Sheet {
         settings: Box<super::spec::print::Settings>,
@@ -1205,12 +1205,21 @@ impl<'a> Props<'a> {
                 date_1904,
                 active_tab,
                 first_sheet,
-                calculation_mode,
+                calculation,
             } => match WORKBOOK_PROPS.get(index)?.name {
                 "firstSheet" => first_sheet
                     .and_then(|index| i64::try_from(index).ok())
                     .map(Value::Int),
-                "calc.mode" => calculation_mode.map(|mode| {
+                "calc.iterate" => {
+                    calculation.map(|c| Value::Bool(c.has(xlsb::calc::Opts::ITERATE)))
+                },
+                "calc.iterateCount" => calculation.map(|c| Value::Int(c.iters().into())),
+                "calc.iterateDelta" => calculation.and_then(|c| Value::number(c.delta().get())),
+                "calc.fullPrecision" => {
+                    calculation.map(|c| Value::Bool(c.has(xlsb::calc::Opts::FULL_PRECISION)))
+                },
+                "calc.mode" => calculation.map(|c| {
+                    let mode = c.mode();
                     Value::Token(match mode {
                         xlsb::calc::Mode::Auto => "auto",
                         xlsb::calc::Mode::Manual => "manual",
@@ -1361,7 +1370,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
     use crate::format::workbook::settings::wants;
     // The enclosing property read fences this snapshot. A request for one
     // setting need not observe the source for unrelated settings.
-    let (date_1904, active_tab, first_sheet, calculation_mode) = match &file.0.owner {
+    let (date_1904, active_tab, first_sheet, calculation) = match &file.0.owner {
         XlsbOwner::Source(source) => {
             let book = source.workbook();
             (
@@ -1376,8 +1385,8 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 } else {
                     None
                 },
-                if wants(requested, "calc.mode") {
-                    Some(book.calculation_mode()?)
+                if requested.is_none_or(|key| key.starts_with("calc.")) {
+                    Some(book.calculation()?)
                 } else {
                     None
                 },
@@ -1389,7 +1398,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 book.is_1904_date_system(),
                 book.active_catalog_position(),
                 book.first_catalog_position(),
-                Some(book.calc().mode()),
+                Some(book.calc()),
             )
         },
     };
@@ -1398,7 +1407,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
         date_1904,
         active_tab,
         first_sheet,
-        calculation_mode,
+        calculation,
     })
 }
 

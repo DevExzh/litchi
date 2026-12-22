@@ -3356,6 +3356,7 @@ impl Element {
                     "cell"
                         | "col"
                         | "row"
+                        | "workbook"
                         | "range"
                         | "sheet"
                         | "namedrange"

@@ -128,7 +128,7 @@
       "element": "workbook",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -212,7 +212,7 @@
         "workbook.date1904": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "activeTab": {
@@ -283,7 +283,31 @@
             "autoExceptTables"
           ],
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterate": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateCount": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateDelta": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.fullPrecision": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         }
       }

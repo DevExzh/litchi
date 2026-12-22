@@ -36,7 +36,7 @@ pub(crate) use workbook::{
 };
 
 static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
-pub(super) const DIRECT_PROPERTIES: usize = EXCEL_PROPS.len() + 12;
+pub(super) const DIRECT_PROPERTIES: usize = EXCEL_PROPS.len() + 8;
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
     let mut i = 0;
@@ -44,19 +44,15 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
         props[i] = EXCEL_PROPS[i];
         i += 1;
     }
-    props[i] = PropSpec::new("calc.iterate", ValueType::Bool);
-    props[i + 1] = PropSpec::new("calc.iterateCount", ValueType::Int);
-    props[i + 2] = PropSpec::new("calc.iterateDelta", ValueType::Number);
-    props[i + 3] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
     let color = ValueType::Color(ColorContext::Drawing);
-    props[i + 4] = PropSpec::new("theme.color.accent1", color);
-    props[i + 5] = PropSpec::new("theme.color.accent2", color);
-    props[i + 6] = PropSpec::new("theme.color.accent3", color);
-    props[i + 7] = PropSpec::new("theme.color.accent4", color);
-    props[i + 8] = PropSpec::new("theme.color.accent5", color);
-    props[i + 9] = PropSpec::new("theme.color.accent6", color);
-    props[i + 10] = PropSpec::new("theme.color.hlink", color);
-    props[i + 11] = PropSpec::new("theme.color.folHlink", color);
+    props[i] = PropSpec::new("theme.color.accent1", color);
+    props[i + 1] = PropSpec::new("theme.color.accent2", color);
+    props[i + 2] = PropSpec::new("theme.color.accent3", color);
+    props[i + 3] = PropSpec::new("theme.color.accent4", color);
+    props[i + 4] = PropSpec::new("theme.color.accent5", color);
+    props[i + 5] = PropSpec::new("theme.color.accent6", color);
+    props[i + 6] = PropSpec::new("theme.color.hlink", color);
+    props[i + 7] = PropSpec::new("theme.color.folHlink", color);
     let i = DIRECT_PROPERTIES;
     props[i] = PropSpec::new("calc.fullCalcOnLoad", ValueType::Bool);
     props[i + 1] = PropSpec::new("calc.refMode", ValueType::Text);

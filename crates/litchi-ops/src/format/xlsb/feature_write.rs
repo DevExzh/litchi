@@ -575,6 +575,64 @@ impl Xlsb {
             .map(Some)
     }
 
+    pub(super) fn try_set_workbook(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        use super::spec::{BookSetting, WORKBOOK_TABLE};
+        use xlsb::calc::{Delta, Mode};
+        if !target.path().is_some_and(|path| path.path().is_root())
+            || props.is_empty()
+            || !props
+                .iter()
+                .all(|(key, _)| WORKBOOK_TABLE.lookup(key.as_str()).is_some())
+        {
+            return Ok(None);
+        }
+        super::write::check_layout_limits(0, limits)?;
+        let base = self.editor_for_write()?;
+        let previous = super::projection(&base)?.calc();
+        let mut calculation = previous.clone();
+        let mut date = None;
+        for (setter, key, value) in admit(&WORKBOOK_TABLE, Operation::Set, props)? {
+            match (setter, value) {
+                (BookSetting::Date1904, Arg::Bool(on)) => date = Some(on),
+                (BookSetting::Mode, Arg::Text(mode)) => {
+                    calculation.set_mode(match mode.as_str() {
+                        "auto" => Mode::Auto,
+                        "manual" => Mode::Manual,
+                        "autoExceptTables" => Mode::AutoNoTables,
+                        _ => return Err(invalid(key, "invalid calculation mode")),
+                    });
+                },
+                (BookSetting::Switch(flag), Arg::Bool(on)) => {
+                    calculation
+                        .set_opt(flag, on)
+                        .map_err(|_| invalid(key, "invalid calculation option"))?;
+                },
+                (BookSetting::Count, Arg::Int(n)) => {
+                    calculation.set_iters(n as u32);
+                },
+                (BookSetting::Delta, Arg::Number(n)) => {
+                    calculation.set_delta(
+                        Delta::new(n).map_err(|_| invalid(key, "invalid iteration delta"))?,
+                    );
+                },
+                _ => return Err(invalid(key, "invalid workbook setting")),
+            }
+        }
+        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
+            settings,
+            limits.max_snapshot_bytes()
+        ))?;
+        let changed = &calculation != previous;
+        edit.set_workbook_settings(date, changed.then_some(&calculation))?;
+        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+            .map(Some)
+    }
+
     pub(super) fn try_set_dimension(
         &self,
         target: &TargetArg<'_>,

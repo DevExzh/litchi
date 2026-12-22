@@ -13,7 +13,91 @@ use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, che
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
-pub(crate) use crate::format::workbook::settings::WORKBOOK_PROPS;
+use crate::format::workbook::settings;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BookSetting {
+    Date1904,
+    Mode,
+    Switch(litchi_xlsb::calc::Opts),
+    Count,
+    Delta,
+}
+
+const fn workbook_setting(
+    index: usize,
+    setter: BookSetting,
+    constraint: Constraint,
+) -> Entry<BookSetting> {
+    Entry {
+        spec: settings::WORKBOOK_PROPS[index],
+        access: Access::Set(setter),
+        constraint,
+        clear: false,
+    }
+}
+const DATE: usize = workbook::WorkbookKey::Date1904 as usize;
+const MODE: usize = workbook::WORKBOOK_PROPS.len() + 1;
+pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
+    [
+        workbook_setting(DATE, BookSetting::Date1904, Constraint::None),
+        workbook_setting(MODE, BookSetting::Mode, Constraint::None),
+        workbook_setting(
+            MODE + 1,
+            BookSetting::Switch(litchi_xlsb::calc::Opts::ITERATE),
+            Constraint::None,
+        ),
+        workbook_setting(
+            MODE + 2,
+            BookSetting::Count,
+            Constraint::Int { min: 1, max: 32767 },
+        ),
+        workbook_setting(
+            MODE + 3,
+            BookSetting::Delta,
+            Constraint::Number {
+                min: 0.0,
+                max: f64::MAX,
+            },
+        ),
+        workbook_setting(
+            MODE + 4,
+            BookSetting::Switch(litchi_xlsb::calc::Opts::FULL_PRECISION),
+            Constraint::None,
+        ),
+    ],
+    [
+        Alias {
+            name: "date1904",
+            entry: 0,
+        },
+        Alias {
+            name: "calcmode",
+            entry: 1,
+        },
+        Alias {
+            name: "iterate",
+            entry: 2,
+        },
+    ],
+);
+
+pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("", ValueType::Text); settings::WORKBOOK_PROPS.len()];
+    let mut i = 0;
+    while i < MODE {
+        props[i] = settings::WORKBOOK_PROPS[i];
+        i += 1;
+    }
+    let setters = WORKBOOK_TABLE.readable();
+    props[DATE] = setters[0];
+    while i < props.len() {
+        props[i] = setters[i - MODE + 1];
+        i += 1;
+    }
+    props
+};
+
 pub(crate) use workbook::{
     ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
