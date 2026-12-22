@@ -206,7 +206,7 @@ fn invalid_layout_values_are_typed_and_atomic() {
         ),
         (
             "/Data/col[A]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 1 })
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 8 })
                 .unwrap(),
         ),
     ] {
@@ -266,5 +266,86 @@ fn layout_path_writes_publish_the_native_edit_bytes() {
             "eager={eager}"
         );
         assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn outline_markers_clear_independently_and_replay_without_cells() {
+    use litchi_ops::{BatchMode, FileFormat, Key, PropValue, create};
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let mut file = owner
+            .set(
+                "/Data/row[9]",
+                props! { Key::wire("outline") => 0, Key::wire("collapsed") => false },
+            )
+            .unwrap();
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        for path in ["/Data/row[9]", "/Data/col[C]"] {
+            let commit = file
+                .edit(|tx| {
+                    tx.set(
+                        path,
+                        props! {
+                            Key::wire("group") => 3,
+                            Key::wire("collapsed") => true,
+                            Key::wire("hidden") => true
+                        },
+                    )?;
+                    Ok::<_, litchi_ops::Error>(())
+                })
+                .unwrap();
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            file = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+            let same = file
+                .set(path, props! { Key::wire("outlineLevel") => 3 })
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+            let cleared = file
+                .set(path, props! { Key::wire("outline") => PropValue::Null })
+                .unwrap();
+            assert_eq!(property(&cleared, path, "outlineLevel"), None);
+            assert_eq!(
+                property(&cleared, path, "collapsed").as_deref(),
+                Some("true")
+            );
+            let shown = cleared
+                .set(path, props! { Key::wire("collapsed") => PropValue::Null })
+                .unwrap();
+            assert_eq!(property(&shown, path, "collapsed"), None);
+            assert_eq!(property(&shown, path, "hidden").as_deref(), Some("true"));
+            assert_eq!(
+                file.set(
+                    path,
+                    props! {Key::wire("outline") => 3, Key::wire("outlineLevel") => 4}
+                )
+                .unwrap_err()
+                .code(),
+                Code::InvalidArgument
+            );
+        }
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for path in ["/Data/row[9]", "/Data/col[C]"] {
+            for book in [&file, replay.file()] {
+                assert_eq!(property(book, path, "outlineLevel").as_deref(), Some("3"));
+                assert_eq!(property(book, path, "collapsed").as_deref(), Some("true"));
+                assert_eq!(property(book, path, "hidden").as_deref(), Some("true"));
+            }
+        }
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }

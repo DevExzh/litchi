@@ -1615,11 +1615,17 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped ODS row and column layout on /sheet[{index}]"),
         ));
     }
+    // XLS row and column outlines can exist without cells. Emit layout
+    // before the cell run so the batch can group consecutive scalar writes.
+    #[cfg(feature = "xls")]
+    if let Some(node) = sheet.as_xls() {
+        node.dump_layout(index, &mut |path, props| out.set(path, props))?;
+    }
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
             ElementKind::Row => {
-                if out.format != FileFormat::Ods {
+                if !matches!(out.format, FileFormat::Ods | FileFormat::Xls) {
                     let row_path = format!("/sheet[{index}]/{}", last_step(&child));
                     let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
                     out.set(&row_path, props);

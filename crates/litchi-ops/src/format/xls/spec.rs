@@ -481,66 +481,81 @@ static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
 /// projection (a source-backed workbook materializes it on first use).
 pub(crate) use workbook::{COLUMN_PROPS, ROW_PROPS};
 
-/// Row assignments: height (points, written as twips) and hidden.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowSetter {
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LayoutSetter {
     Height,
-    Hidden,
-}
-
-pub(crate) const ROW_WRITE_TABLE: Table<RowSetter, 2, 0> = Table::new(
-    [
-        Entry {
-            spec: ROW_PROPS[0],
-            access: Access::Set(RowSetter::Height),
-            constraint: Constraint::Length {
-                min: crate::value::Length::from_points(0),
-                max: crate::value::Length::from_points(409),
-            },
-            clear: false,
-        },
-        Entry {
-            spec: ROW_PROPS[1],
-            access: Access::Set(RowSetter::Hidden),
-            constraint: Constraint::None,
-            clear: false,
-        },
-    ],
-    [],
-);
-
-pub(crate) const ROW_WRITE_PROPS: &[PropSpec] = &ROW_WRITE_TABLE.readable();
-
-/// Column assignments: width (characters, written as 1/256 character) and
-/// hidden.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ColumnSetter {
     Width,
     Hidden,
+    Outline,
+    Collapsed,
 }
 
-pub(crate) const COLUMN_WRITE_TABLE: Table<ColumnSetter, 2, 0> = Table::new(
-    [
-        Entry {
-            spec: COLUMN_PROPS[0],
-            access: Access::Set(ColumnSetter::Width),
-            constraint: Constraint::Number {
-                min: 0.0,
-                max: 255.0,
-            },
-            clear: false,
-        },
-        Entry {
-            spec: COLUMN_PROPS[1],
-            access: Access::Set(ColumnSetter::Hidden),
-            constraint: Constraint::None,
-            clear: false,
-        },
-    ],
-    [],
-);
+type LayoutTable = Table<LayoutSetter, 4, 2>;
 
-pub(crate) const COLUMN_WRITE_PROPS: &[PropSpec] = &COLUMN_WRITE_TABLE.readable();
+const fn layout_table(size: Entry<LayoutSetter>) -> LayoutTable {
+    Table::new(
+        [
+            size,
+            Entry {
+                spec: PropSpec::new("hidden", ValueType::Bool),
+                access: Access::Set(LayoutSetter::Hidden),
+                constraint: Constraint::None,
+                clear: false,
+            },
+            Entry {
+                spec: write_only("outline", ValueType::Int),
+                access: Access::Set(LayoutSetter::Outline),
+                constraint: Constraint::Int { min: 0, max: 7 },
+                clear: true,
+            },
+            Entry {
+                spec: PropSpec::new("collapsed", ValueType::Bool),
+                access: Access::Set(LayoutSetter::Collapsed),
+                constraint: Constraint::None,
+                clear: true,
+            },
+        ],
+        [
+            Alias {
+                name: "group",
+                entry: 2,
+            },
+            Alias {
+                name: "outlinelevel",
+                entry: 2,
+            },
+        ],
+    )
+}
+
+pub(crate) static ROW_WRITE_TABLE: LayoutTable = layout_table(Entry {
+    spec: ROW_PROPS[0],
+    access: Access::Set(LayoutSetter::Height),
+    constraint: Constraint::Length {
+        min: crate::value::Length::from_points(0),
+        max: crate::value::Length::from_points(409),
+    },
+    clear: false,
+});
+
+pub(crate) static COLUMN_WRITE_TABLE: LayoutTable = layout_table(Entry {
+    spec: COLUMN_PROPS[0],
+    access: Access::Set(LayoutSetter::Width),
+    constraint: Constraint::Number {
+        min: 0.0,
+        max: 255.0,
+    },
+    clear: false,
+});
+
+// Like XLSX, read outlineLevel and accept both outlineLevel and outline.
+const fn layout_props(read: &[PropSpec], table: &LayoutTable, level: usize) -> [PropSpec; 6] {
+    let write = table.readable();
+    let mut props: [PropSpec; 5] = merged(read, &write);
+    props[level].access.set = true;
+    props[level].admission = write[2].admission;
+    [props[0], props[1], props[2], props[3], props[4], write[2]]
+}
 
 /// A read table with the set and add flags of a write table merged in.
 const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropSpec; N] {
@@ -595,8 +610,13 @@ pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
 );
 static NAME_CAPABILITIES: [PropSpec; 5] = merged(NAMED_RANGE_PROPS, &NAME_TABLE.readable());
 
-static ROW_CAPABILITY_PROPS: [PropSpec; 5] = merged(ROW_PROPS, ROW_WRITE_PROPS);
-static COLUMN_CAPABILITY_PROPS: [PropSpec; 5] = merged(COLUMN_PROPS, COLUMN_WRITE_PROPS);
+static ROW_CAPABILITY_PROPS: [PropSpec; 6] =
+    layout_props(ROW_PROPS, &ROW_WRITE_TABLE, RowKey::OutlineLevel as usize);
+static COLUMN_CAPABILITY_PROPS: [PropSpec; 6] = layout_props(
+    COLUMN_PROPS,
+    &COLUMN_WRITE_TABLE,
+    ColumnKey::OutlineLevel as usize,
+);
 
 /// The capability projection of one element's properties, when it differs
 /// from the read table.
@@ -943,9 +963,9 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "set",
         "row",
-        "outline-and-defaults",
-        "XLS outline and default-layout setters",
-        "row height and hidden and column width and hidden are written; outline level, collapsed state, clearing a custom size and worksheet default sizes are read-only",
+        "layout-defaults",
+        "XLS default-layout setters",
+        "clearing a custom size and setting worksheet default sizes are unsupported",
     ),
     operation_gap(
         "add",
