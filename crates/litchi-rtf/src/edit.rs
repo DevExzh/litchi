@@ -36,6 +36,7 @@ mod marks;
 mod picture_payload;
 mod producer_paragraphs;
 mod resources;
+mod table;
 pub use resources::RunTables;
 mod transfer;
 pub use composition::{
@@ -46,6 +47,7 @@ pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
+pub use table::{TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].

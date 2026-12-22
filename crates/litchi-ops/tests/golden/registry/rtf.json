@@ -687,7 +687,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -715,6 +715,90 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "indent": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "twip",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colWidths": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cellSpacing": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -734,7 +818,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -754,18 +838,42 @@
         "header": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "twip",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "height.exact": {
+          "type": "length",
+          "unit": "twip",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cellSpacing": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "height.rule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
           "add": false,
           "set": false,
           "get": true
@@ -809,7 +917,7 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "valign": {
@@ -820,7 +928,7 @@
             "bottom"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vmerge": {
@@ -842,6 +950,116 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "nowrap": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "fitText": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tcFitText": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "hideMark": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "lrTb",
+            "tbRl",
+            "btLr",
+            "lrTbV",
+            "tbRlV"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.tl2br": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.tr2bl": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2413,7 +2631,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only"
+      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions"
     },
     {
       "subject": "operation",
@@ -2440,7 +2658,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table and row properties are read-only"
+      "reason": "table formatting requires explicit row definitions without merges or nested tables"
     },
     {
       "subject": "operation",

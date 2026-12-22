@@ -65,6 +65,8 @@ struct Frame<'c> {
     /// instruction and how many pieces its parent held at its separator:
     /// an empty result shows what the instruction draws.
     drawn: Option<(String, usize)>,
+    /// Position of the picture in this EMBED field's equation result.
+    equation_preview: Option<u32>,
 }
 
 impl<'d> DocContext<'d> {
@@ -240,7 +242,17 @@ impl<'d> DocContext<'d> {
         let mut deferred_notes = Vec::new();
 
         for (index, run) in runs.iter().enumerate() {
-            if run.has_mtef_equation() {
+            if let Some(latex) = run.mtef_equation_latex() {
+                // The separator names the OLE storage. The following picture
+                // character is its result, and both belong to this field.
+                if self.images.export.is_some_and(|e| e.omit_preview(latex))
+                    && run.text()? == "\u{14}"
+                    && let Some(frame) = stack.last_mut()
+                    && frame.instruction
+                    && super::inline::field_keyword(&held_text(&frame.held)) == "EMBED"
+                {
+                    frame.equation_preview = run.cp_range().map(litchi_doc::CpRange::end);
+                }
                 sink(&mut stack, &mut output).push((index, Held::Piece(Piece::Run)));
                 continue;
             }
@@ -296,6 +308,7 @@ impl<'d> DocContext<'d> {
                             opened: false,
                             held: Vec::new(),
                             drawn: None,
+                            equation_preview: None,
                         });
                     },
                     '\u{14}' => {
@@ -365,6 +378,13 @@ impl<'d> DocContext<'d> {
                                 ));
                             }
                             inline_pictures += 1;
+                            if here.is_some()
+                                && stack
+                                    .last()
+                                    .is_some_and(|frame| frame.equation_preview == here)
+                            {
+                                continue;
+                            }
                             sink(&mut stack, &mut output).push((index, Held::Picture(*image)));
                         }
                     },
