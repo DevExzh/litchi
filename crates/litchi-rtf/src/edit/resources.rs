@@ -38,7 +38,7 @@ impl RunTables {
         }
     }
 
-    fn layout(&mut self) -> Result<&header::InfoLayout, Error> {
+    fn layout(&mut self) -> Result<&mut header::InfoLayout, Error> {
         if self.layout.is_none() {
             let bytes = self
                 .source
@@ -47,7 +47,7 @@ impl RunTables {
             self.layout = Some(header::layout(bytes)?);
         }
         self.layout
-            .as_ref()
+            .as_mut()
             .ok_or(Error::Internal("missing RTF header"))
     }
 
@@ -63,7 +63,8 @@ impl RunTables {
 
     /// Whether a name can be written as the primary name of a new RTF font.
     pub fn can_append_font(name: &str) -> bool {
-        name.trim() == name
+        !name.is_empty()
+            && name.trim() == name
             && name.len() <= 4096
             && !name.contains(';')
             && !name.chars().any(char::is_control)
@@ -102,20 +103,24 @@ impl RunTables {
         if let Some(id) = RunFormatPatch::color_slot(&self.source, paint) {
             return Ok(id);
         }
-        let n = self.source.colors().len();
         if self.palette.is_empty() {
-            if n == 0 {
-                // Preserve the implicit foreground of every unedited run.
-                self.palette.push(b';');
-                self.colors.insert(Value::Automatic, index(0)?);
-            } else if self.source.model().color_table().has_unterminated_entry() {
-                self.palette.push(b';');
+            let n = self.source.colors().len();
+            let next = self.layout()?.next_color.max(n);
+            self.layout()?.next_color = next;
+            // An omitted definition denotes the consumer's automatic color.
+            // Terminate a lenient trailing RGB entry before adding empty ones.
+            let end = usize::from(self.source.model().color_table().has_unterminated_entry());
+            self.palette.resize(next - n + end, b';');
+            if next > n {
+                self.colors.insert(Value::Automatic, index(n)?);
             }
         }
         if let Some(&id) = self.colors.get(&paint) {
             return Ok(id);
         }
-        let id = index(n + self.colors.len())?;
+        let layout = self.layout()?;
+        let id = index(layout.next_color)?;
+        layout.next_color += 1;
         if let Value::Rgb(color) = paint {
             let [r, g, b] = color.rgb();
             let _ = write!(self.palette, "\\red{r}\\green{g}\\blue{b}");
@@ -213,6 +218,7 @@ impl RunTables {
         let output = super::splice_body_ranges(bytes, &inserts, source.limits())?;
         let next = Package::from_bytes_with_options(&output, source.options())?;
         if !super::same_source_runs(source, &next)
+            || !same_resources(source, &next)
             || !self.fonts.iter().all(|(name, id)| {
                 next.fonts()
                     .resolve(id.get() - 1)
@@ -258,4 +264,42 @@ impl RunTables {
         result.patch.before = before;
         Ok(result)
     }
+}
+
+// Raw run equality alone cannot detect a previously dangling reference
+// resolving to a new font or RGB color. Missing colors are automatic.
+fn same_resources(before: &Package, after: &Package) -> bool {
+    for run in before.body().runs() {
+        let raw = run.format().raw();
+        for id in [Some(raw.font_ref), raw.associated.font_ref]
+            .into_iter()
+            .flatten()
+        {
+            if before.fonts().resolve(id).map(|f| f.name())
+                != after.fonts().resolve(id).map(|f| f.name())
+            {
+                return false;
+            }
+        }
+        for id in [
+            Some(raw.color_ref),
+            raw.background_color,
+            raw.highlight_color,
+            raw.underline_color,
+            raw.associated.color_ref,
+            raw.character_border.map(|b| b.color_ref),
+            raw.character_shading.and_then(|s| s.foreground_color),
+            raw.character_shading.and_then(|s| s.background_color),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if before.colors().resolve(id).and_then(Value::color)
+                != after.colors().resolve(id).and_then(Value::color)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }

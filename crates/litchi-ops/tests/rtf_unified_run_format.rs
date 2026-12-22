@@ -977,3 +977,6 @@ fn only_final_assignments_reserve_resource_slots() {
         raw
     );
 }
+
+#[path = "rtf_unified_run_format/resources.rs"]
+mod resources;

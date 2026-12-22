@@ -11,6 +11,7 @@ enum Item {
     /// A control word; `word` indexes its letters.
     Word {
         word: (usize, usize),
+        index: Option<u16>,
     },
     /// Text, a control symbol, or a `\bin` payload.
     Other,
@@ -96,7 +97,10 @@ impl Scanner<'_> {
                 .min(self.bytes.len());
             return Item::Other;
         }
-        Item::Word { word }
+        Item::Word {
+            word,
+            index: parameter.and_then(|n| u16::try_from(n).ok()),
+        }
     }
 }
 
@@ -107,6 +111,7 @@ pub(super) struct InfoLayout {
     pub(super) font_at: usize,
     pub(super) color_at: usize,
     pub(super) next_font: usize,
+    pub(super) next_color: usize,
     /// The `\info` group, `{` through `}`, when the root has one.
     pub(super) group: Option<Range<usize>>,
     /// The members: their control word and full byte range (a group, or a
@@ -196,6 +201,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     let mut font_at = insertion;
     // Slot zero is also the implicit font when there is no table.
     let mut next_font = 1;
+    let mut next_color = 1;
     let mut extending = true;
     let mut seen_table = false;
     let mut depth = 1usize;
@@ -257,16 +263,40 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     break;
                 }
             },
-            Item::Word { word } => {
+            Item::Word { word, index } => {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
-                // Include flat font tables and references to undefined fonts.
-                if matches!(name, b"f" | b"deff" | b"af" | b"adeff")
-                    && (depth == 1 || !starred)
-                    && let Some(parameter) = bytes.get(word.1..range.end)
-                    && let Ok(digits) = std::str::from_utf8(parameter)
-                    && let Ok(id) = digits.trim_end().parse::<u16>()
-                {
-                    next_font = next_font.max(usize::from(id) + 1);
+                // Even unresolved references in styles and starred destinations
+                // must keep their meaning when a table grows.
+                if let Some(id) = index {
+                    let next = usize::from(id) + 1;
+                    if matches!(
+                        name,
+                        b"f" | b"deff"
+                            | b"af"
+                            | b"adeff"
+                            | b"pnf"
+                            | b"mmathFont"
+                            | b"stshfbi"
+                            | b"stshfdbch"
+                            | b"stshfhich"
+                            | b"stshfloch"
+                    ) {
+                        next_font = next_font.max(next);
+                    } else if matches!(
+                        name,
+                        b"cf" | b"cb" | b"acf" | b"acb" | b"highlight" | b"ulc" | b"aulc" | b"pncf"
+                    ) || name.ends_with(b"brdrcf")
+                        || name
+                            .strip_suffix(b"raw")
+                            .unwrap_or(name)
+                            .ends_with(b"cfpat")
+                        || name
+                            .strip_suffix(b"raw")
+                            .unwrap_or(name)
+                            .ends_with(b"cbpat")
+                    {
+                        next_color = next_color.max(next);
+                    }
                 }
                 if depth == 2 && group_start.is_some() && keyword.is_none() {
                     if name == b"info" && info.is_none() {
@@ -317,6 +347,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         color_end,
         font_at,
         next_font,
+        next_color,
         color_at: file_end
             .or_else(|| font_end.map(|end| end + 1))
             .unwrap_or(font_at),
