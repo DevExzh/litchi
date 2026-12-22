@@ -154,7 +154,7 @@ pub(crate) fn parse_axis_title<R: BufRead>(
             "chart axis contains duplicate titles".into(),
         ));
     }
-    let title = parse_title(reader)?;
+    let title = parse_title(reader, None)?;
     common.title = Some(title.text);
     common.title_layout = title.layout;
     common.title_overlay = title.overlay;

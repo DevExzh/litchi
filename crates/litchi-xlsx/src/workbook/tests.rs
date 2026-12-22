@@ -158,6 +158,26 @@ fn same_content_leaves_shared_deferred_parts_unread() {
 }
 
 #[test]
+fn same_content_stops_before_later_unshared_parts() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+    let source = Package::from_bytes(bytes).unwrap();
+    let mut other = Package::from_bytes(bytes).unwrap().into_plain_opc();
+    let app = other
+        .get_part_mut(&PackURI::new("/docProps/app.xml").unwrap())
+        .unwrap();
+    let mut changed = app.blob().to_vec();
+    changed.push(b'\n');
+    app.set_blob(changed);
+    let target = Package::from_opc(other).unwrap();
+    let theme = PackURI::new("/xl/theme/theme1.xml").unwrap();
+    let left = source.opc().part_metadata(&theme).unwrap();
+    let right = target.opc().part_metadata(&theme).unwrap();
+    assert!(!left.shares_payload_with(&right));
+    assert!(!source.same_content(&target).unwrap());
+    assert!(!left.payload_is_decoded() && !right.payload_is_decoded());
+}
+
+#[test]
 fn same_content_uses_shared_source_proof_for_opaque_members() {
     let source =
         Package::from_bytes(&workbook_with_opaque_member()).expect("workbook with opaque member");

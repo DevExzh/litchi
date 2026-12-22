@@ -1819,6 +1819,12 @@ fn add_table(
         }
     }
     let (rows, columns, cells) = request.shape()?;
+    if request.name.as_deref() == Some("") {
+        return Err(
+            refusal(Code::InvalidValue, "a Pages table name cannot be empty")
+                .with_property_wire("name"),
+        );
+    }
     let positions = paragraph_positions(file);
     let global = |path: &PathArg<'_>| -> Result<usize> {
         let anchor = paragraph_at(file, path)?;

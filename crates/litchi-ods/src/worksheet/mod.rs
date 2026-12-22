@@ -16,6 +16,6 @@ pub(crate) mod transaction;
 pub(crate) mod validation;
 
 pub use crate::model::hyperlink::{Actuate, Link, Show};
-pub use codec::display_sheets;
+pub use codec::{LayoutIndex, display_sheets};
 pub use model::{Cell, CellValue, CellView, Merge, Row, Sheet};
 pub use snapshot::{CellChange, Edit, MAX_CELL_CHANGES, Selector, Snapshot};
