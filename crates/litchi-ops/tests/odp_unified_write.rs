@@ -1305,26 +1305,103 @@ fn table_resize_counts_repetitions_and_checks_the_frame() {
         r#"<t:table-row t:number-rows-repeated="2">"#,
     );
     let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
-    let commit=file.edit(|tx|{
-        tx.set(TABLE,props!{Key::wire("rowHeight")=>"4cm",Key::wire("colWidths")=>"3cm,30mm", Key::wire("width")=>"60mm"})?;
-        Ok(())
-    }).unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                TABLE,
+                props! {
+                    Key::wire("rowHeight") => "4cm", Key::wire("colWidths") => "3cm,30mm",
+                    Key::wire("width") => "60mm"
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
     let saved = reopen(commit.file());
     assert_eq!(prop(&saved, TABLE, "width").as_deref(), Some("6cm"));
     assert_eq!(prop(&saved, TABLE, "height").as_deref(), Some("8cm"));
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
-    for (key, value, extent, size) in [
-        ("rowHeight", "4cm", "height", "4cm"),
-        ("colWidths", "3cm,3cm", "width", "12cm"),
+    // Each repeated declaration covers two grid positions, so the
+    // permitted difference is 2 * 360 + 1 EMU on either axis.
+    for (key, value, extent, near, far) in [
+        ("rowHeight", "4cm", "height", "2880721emu", "2880722emu"),
+        ("colWidths", "3cm,3cm", "width", "2159279emu", "2159278emu"),
     ] {
-        let err = file
+        let grid = (Key::wire(key), value);
+        let accepted = file
+            .set(TABLE, [grid.clone(), (Key::wire(extent), near)])
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&accepted), TABLE, extent).as_deref(),
+            Some(near)
+        );
+        let conflict = (Key::wire(extent), far);
+        for props in [[grid.clone(), conflict.clone()], [conflict, grid]] {
+            let err = file.set(TABLE, props).unwrap_err();
+            assert!(err.message().contains("conflict"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn libreoffice_reports_round_trip_and_copy_with_the_requested_width() {
+    use litchi_ops::Key;
+    let source = open("odf/odp/cellspan.odp");
+    let mut reported = props::Props::new();
+    for property in source.get(TABLE).unwrap().view().format().unwrap() {
+        if !matches!(property.key(), "rows" | "cols") {
+            reported.push(Key::wire(property.key().to_owned()), property.to_string());
+        }
+    }
+    let same = source.set(TABLE, reported).unwrap();
+    assert!(same.to_bytes().unwrap() == source.to_bytes().unwrap());
+
+    let target = source
+        .set(
+            TABLE,
+            props! { Key::wire("colWidths") => "2cm,2cm,2cm,2cm" },
+        )
+        .unwrap();
+    let width = prop(&source, TABLE, "width").unwrap();
+    let columns = prop(&source, TABLE, "colWidths").unwrap();
+    let copied = reopen(
+        &target
             .set(
                 TABLE,
-                props! {Key::wire(extent)=>size,Key::wire(key)=>value},
+                props! {
+                    Key::wire("width") => width.as_str(), Key::wire("colWidths") => columns.as_str()
+                },
             )
+            .unwrap(),
+    );
+    assert_eq!(prop(&copied, TABLE, "width"), Some(width));
+    assert_eq!(prop(&copied, TABLE, "colWidths"), Some(columns));
+}
+
+#[test]
+fn stored_row_height_supplies_missing_frame_height_and_rejects_bad_counts() {
+    use litchi_ops::Key;
+    let xml = FLAT_TABLE.replace(r#" svg:height="4cm""#, "")
+        .replace("<t:table-row>", r#"<t:table-row t:style-name="row" t:number-rows-repeated="2">"#)
+        .replace("</office:automatic-styles>", concat!(
+            r#"<s:style s:name="row" s:family="table-row"><s:table-row-properties s:row-height="2cm"/></s:style>"#,
+            "</office:automatic-styles>"
+        ));
+    let set = |xml: String| {
+        litchi_ops::open_bytes(xml.into_bytes())
+            .unwrap()
+            .set(TABLE, props! { Key::wire("rowHeight") => "2cm" })
+    };
+    let saved = reopen(&set(xml.clone()).unwrap());
+    assert_eq!(prop(&saved, TABLE, "height").as_deref(), Some("4cm"));
+    for bad in ["0", "-1", "x"] {
+        let err = set(xml.replace(r#"rows-repeated="2""#, &format!(r#"rows-repeated="{bad}""#)))
             .unwrap_err();
-        assert!(err.message().contains("conflict"), "{err}");
+        assert!(
+            err.message().contains("table:number-rows-repeated"),
+            "{err}"
+        );
     }
 }
 

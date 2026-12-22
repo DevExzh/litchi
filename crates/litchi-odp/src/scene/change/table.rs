@@ -3,7 +3,9 @@ use super::{
     Attribute, Change, Fragment, ObjectRef, Planner, Range, Result, escape_attribute,
     fresh_style_name, invalid, missing, unsupported,
 };
-use crate::scene::{AutomaticStyles, Cell, Object, Row, TableAttribute as Attr, parts};
+use crate::scene::{
+    AutomaticStyles, Cell, CommonStyles, Object, Row, TableAttribute as Attr, parts,
+};
 
 impl<'a> Planner<'a> {
     pub(super) fn table_cell(
@@ -106,6 +108,7 @@ impl<'a> Planner<'a> {
         // family, parent and overrides determine the copy.
         let first = taken.len();
         let mut copies = Vec::new();
+        let local = CommonStyles::default();
         for change in std::mem::take(&mut self.tables) {
             let Change::SetTableProperties { target, properties } = change else {
                 unreachable!("only table properties are deferred here")
@@ -148,7 +151,9 @@ impl<'a> Planner<'a> {
             if let Some((row, col)) = target.cell {
                 let (row, cell) = self.table_cell(&target.object, row, col)?;
                 let tag = start(cell.range())?;
-                let current = self.scene.cell_properties(xml, styles, cell);
+                let current = self
+                    .scene
+                    .cell_properties_with_common(xml, styles, &local, cell);
                 if current.as_ref().is_some_and(|c| {
                     properties
                         .iter()
@@ -228,6 +233,7 @@ impl<'a> Planner<'a> {
                             )
                         };
                         let mut total = 0u32;
+                        let mut positions = 0u32;
                         let mut resized = false;
                         let mut resize = |tag: Range<usize>,
                                           size: &str,
@@ -238,14 +244,16 @@ impl<'a> Planner<'a> {
                             total = emu
                                 .checked_mul(repeat)
                                 .and_then(|n| total.checked_add(n))
-                                .filter(|&n| repeat > 0 && n <= i32::MAX as u32)
+                                .filter(|&n| n <= i32::MAX as u32)
                                 .ok_or_else(|| {
                                     invalid("ODP table dimensions exceed the frame range")
                                 })?;
+                            // Every position contributes at least one EMU to the checked total.
+                            positions += repeat;
                             let parent = attr(&tag, "style-name");
                             if let Some(current) = parent
                                 .as_deref()
-                                .and_then(|name| self.scene.dimension(xml, styles, name, *key))
+                                .and_then(|name| parts::dimension(xml, styles, name, *key))
                                 && parts::table_length(&current) == Some(emu)
                             {
                                 return Ok(());
@@ -285,9 +293,18 @@ impl<'a> Planner<'a> {
                                 return Err(unsupported("this ODP table has no rows to resize"));
                             }
                             for row in table.rows() {
+                                if row.repeat() == 0 {
+                                    return Err(invalid(
+                                        "ODP table:number-rows-repeated must be a positive 32-bit integer",
+                                    ));
+                                }
                                 resize(start(row.range())?, value, row.repeat())?;
                             }
                         }
+                        // Impress rounds each size independently to 0.001 cm
+                        // (360 EMU). Allow one more EMU for frame conversion.
+                        let tolerance = 360 * u64::from(positions) + 1;
+                        let mut explicit = false;
                         for request in requests {
                             if let Change::SetAttribute {
                                 object,
@@ -296,16 +313,23 @@ impl<'a> Planner<'a> {
                             } = request
                                 && *attribute == axis
                                 && object == &target.object
-                                && value.as_deref().and_then(parts::table_length) != Some(total)
                             {
-                                return Err(invalid(
-                                    "ODP frame extent conflicts with the requested table dimensions",
-                                ));
+                                let requested = value.as_deref().and_then(parts::table_length);
+                                if requested
+                                    .is_none_or(|n| u64::from(n.abs_diff(total)) > tolerance)
+                                {
+                                    return Err(invalid(
+                                        "ODP frame extent conflicts with the requested table dimensions",
+                                    ));
+                                }
+                                explicit = true;
                             }
                         }
-                        // Impress fits the grid to this frame. Preserve producer rounding
-                        // when the grid itself was already the requested size.
-                        if resized && old.and_then(parts::table_length) != Some(total) {
+                        // An explicit extent was already staged by SetAttribute.
+                        if !explicit
+                            && (resized || old.is_none())
+                            && old.and_then(parts::table_length) != Some(total)
+                        {
                             let mut length = format!("{:.6}", f64::from(total) / 360_000.);
                             length
                                 .truncate(length.trim_end_matches('0').trim_end_matches('.').len());

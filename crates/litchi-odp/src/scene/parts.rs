@@ -143,20 +143,12 @@ impl TableColumn {
     /// `style:column-width` of the column's automatic style, as written.
     #[must_use]
     pub fn width<'a>(&self, xml: &'a str, styles: &AutomaticStyles) -> Option<Cow<'a, str>> {
-        let style = styles.get("table-column", self.style_name.as_deref()?)?;
-        let declaration = xml.get(style.range())?;
-        let mut reader = reader(declaration);
-        loop {
-            match reader.read_event().ok()? {
-                Event::Start(tag) | Event::Empty(tag)
-                    if local(tag.name().as_ref()) == b"table-column-properties" =>
-                {
-                    return attribute(&tag, b"column-width").map(Cow::Owned);
-                },
-                Event::Eof => return None,
-                _ => {},
-            }
-        }
+        dimension(
+            xml,
+            styles,
+            self.style_name()?,
+            super::TableAttribute::ColumnWidth,
+        )
     }
 }
 
@@ -942,32 +934,40 @@ impl super::Scene {
             self.prefixes.style.as_ref()?
         };
         let kind = kind.strip_prefix("loext:").unwrap_or(kind);
-        let base = body.start;
-        let mut reader = Reader::from_str(xml.get(body)?);
-        let mut depth = 0usize;
-        loop {
-            let start = base + usize::try_from(reader.buffer_position()).ok()?;
-            match reader.read_event().ok()? {
-                Event::Start(tag) | Event::Empty(tag)
-                    if depth == 0
-                        && tag
-                            .name()
-                            .as_ref()
-                            .strip_prefix(prefix.as_bytes())
-                            .and_then(|name| name.strip_prefix(b":"))
-                            == Some(kind.as_bytes()) =>
-                {
-                    return Some(start..base + usize::try_from(reader.buffer_position()).ok()?);
-                },
-                Event::Start(_) => depth += 1,
-                Event::End(_) => depth = depth.checked_sub(1)?,
-                Event::Eof => return None,
-                _ => {},
-            }
-        }
+        find_properties(xml, body, prefix, kind)
     }
 }
 
+fn find_properties(
+    xml: &str,
+    body: Range<usize>,
+    prefix: &str,
+    kind: &str,
+) -> Option<Range<usize>> {
+    let base = body.start;
+    let mut reader = Reader::from_str(xml.get(body)?);
+    let mut depth = 0usize;
+    loop {
+        let start = base + usize::try_from(reader.buffer_position()).ok()?;
+        match reader.read_event().ok()? {
+            Event::Start(tag) | Event::Empty(tag)
+                if depth == 0
+                    && tag
+                        .name()
+                        .as_ref()
+                        .strip_prefix(prefix.as_bytes())
+                        .and_then(|name| name.strip_prefix(b":"))
+                        == Some(kind.as_bytes()) =>
+            {
+                return Some(start..base + usize::try_from(reader.buffer_position()).ok()?);
+            },
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.checked_sub(1)?,
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}
 /// A table cell's direct formatting, borrowed from its automatic style.
 #[derive(Debug)]
 pub struct CellProperties<'a> {
@@ -1044,17 +1044,6 @@ pub(super) fn start_tag(xml: &str, range: Range<usize>) -> Option<Range<usize>> 
 }
 
 impl super::Scene {
-    /// The cell's automatic style, without template defaults.
-    #[must_use]
-    pub fn cell_properties<'a>(
-        &'a self,
-        xml: &'a str,
-        styles: &AutomaticStyles,
-        cell: &super::Cell,
-    ) -> Option<CellProperties<'a>> {
-        self.cell_properties_with_common(xml, styles, &super::CommonStyles::default(), cell)
-    }
-
     /// Direct cell overrides and the solid fill inherited from named parents.
     #[must_use]
     pub fn cell_properties_with_common<'a>(
@@ -1081,23 +1070,6 @@ impl super::Scene {
         })
     }
 
-    pub(super) fn dimension<'a>(
-        &self,
-        xml: &'a str,
-        styles: &AutomaticStyles,
-        name: &str,
-        key: super::TableAttribute,
-    ) -> Option<Cow<'a, str>> {
-        let (family, kind) = if key == super::TableAttribute::ColumnWidth {
-            ("table-column", "table-column-properties")
-        } else {
-            ("table-row", "table-row-properties")
-        };
-        let base = styles.get(family, name)?;
-        let tag = self.properties_tag(xml, base.start_tag.end..base.range.end, kind)?;
-        property_value(xml.get(tag)?, self.prefixes.style.as_deref()?, key.as_str())
-    }
-
     /// Explicit template switches and dimensions. Mixed row heights have no single value.
     #[must_use]
     pub fn table_property(
@@ -1119,7 +1091,7 @@ impl super::Scene {
                     if !widths.is_empty() {
                         widths.push(',');
                     }
-                    widths.push_str(&self.dimension(xml, styles, column.style_name()?, key)?);
+                    widths.push_str(&column.width(xml, styles)?);
                 }
                 (!widths.is_empty()).then_some(widths)
             },
@@ -1131,7 +1103,7 @@ impl super::Scene {
                         prefix,
                         "style-name",
                     )?;
-                    let value = self.dimension(xml, styles, &name, key)?;
+                    let value = dimension(xml, styles, &name, key)?;
                     if height
                         .as_deref()
                         .is_some_and(|h| table_length(h) != table_length(&value))
@@ -1149,6 +1121,28 @@ impl super::Scene {
             ),
         }
     }
+}
+
+pub(super) fn dimension<'a>(
+    xml: &'a str,
+    styles: &AutomaticStyles,
+    name: &str,
+    key: super::TableAttribute,
+) -> Option<Cow<'a, str>> {
+    let (family, kind) = if key == super::TableAttribute::ColumnWidth {
+        ("table-column", "table-column-properties")
+    } else {
+        ("table-row", "table-row-properties")
+    };
+    let base = styles.get(family, name)?;
+    // Indexed style elements use the root's style namespace prefix.
+    let prefix = xml
+        .get(base.start_tag.clone())?
+        .strip_prefix('<')?
+        .split_once(':')?
+        .0;
+    let tag = find_properties(xml, base.start_tag.end..base.range.end, prefix, kind)?;
+    property_value(xml.get(tag)?, prefix, key.as_str())
 }
 
 // Compare physical lengths in EMUs so centimetre and point spellings agree.
