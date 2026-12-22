@@ -49,7 +49,7 @@ const TEXT_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// [`Error::SourceChanged`] when the source no longer identifies the same
 /// snapshot.
 pub struct SourceBackedDocument {
-    package: SourceBackedPackage,
+    pub(super) package: SourceBackedPackage,
     source: Arc<dyn ReadAt>,
     source_version: SourceVersion,
     content: Content,

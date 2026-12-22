@@ -3109,6 +3109,40 @@ impl Package {
         Ok(list)
     }
 
+    /// Borrow images in slide body order. Missing or unmaterialized images
+    /// retain their position so later pictures stay at their own anchors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide, invalid drawable inventory or missing source.
+    pub fn slide_body_images(&self, slide: usize) -> Result<Vec<Option<&[u8]>>, Error> {
+        use litchi_iwa_table::structure::{metadata, references};
+        // TSD.ImageArchive.data
+        const IMAGE_DATA: u32 = 11;
+        let PhysicalSource::Package(catalog) = &self.state.source else {
+            return Err(Error::InvalidSource);
+        };
+        let selected = select_slide(self, slide.into())?;
+        let inventory = read_inventory(self, selected.identifier, read_limits(self)?)?;
+        let mut images = Vec::new();
+        for item in inventory.items {
+            if item.kind != Kind::Image {
+                continue;
+            }
+            images.push((|| {
+                let object = self.object(item.identifier)?;
+                let payload = &object.messages.get(item.message_index)?.data;
+                let records = references::records(payload, &[IMAGE_DATA]).ok()?;
+                let [reference] = records.as_slice() else {
+                    return None;
+                };
+                let data = references::reference_identifier(reference).ok()?;
+                metadata::embedded_media(catalog, data).ok()?
+            })());
+        }
+        Ok(images)
+    }
+
     fn text_storage_of(
         &self,
         slide: SlideSelector<'_>,
