@@ -1766,7 +1766,11 @@ impl<'a> Planner<'a> {
                 out.push_str(&properties_tag(style, kind, attrs));
             } else {
                 let raw = &self.xml[tag.clone()];
-                out.push_str(&StartTag::parse(raw)?.write(attrs, raw.ends_with("/>"), false));
+                let mut properties = StartTag::parse(raw)?;
+                if kind == "text-properties" {
+                    properties.order_text_changes(attrs);
+                }
+                out.push_str(&properties.write(attrs, raw.ends_with("/>"), false));
             }
             cursor = tag.end;
         }

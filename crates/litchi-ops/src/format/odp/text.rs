@@ -166,11 +166,18 @@ pub(super) fn stage(
             put(Attr::StrikeType, s);
         },
         (Attr::Transform, Scalar::Token(s)) => {
-            put(attr, if s == "all" { "uppercase" } else { "none" });
-            put(
-                Attr::Variant,
-                if s == "small" { "small-caps" } else { "normal" },
-            );
+            // Impress maps both attributes to one case setting. Apply
+            // the reset first so the selected capitalization wins.
+            if s == "all" {
+                put(Attr::Variant, "normal");
+                put(attr, "uppercase");
+            } else {
+                put(attr, "none");
+                put(
+                    Attr::Variant,
+                    if s == "small" { "small-caps" } else { "normal" },
+                );
+            }
         },
         (Attr::Position, _) => {
             let pos = match value {
