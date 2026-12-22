@@ -1310,3 +1310,27 @@ fn chart_anchor_reaches_the_last_row_and_column() {
         assert_eq!(error.property_wire(), Some("anchor"));
     }
 }
+
+#[test]
+fn spreadsheet_dump_warns_once_per_sheet_with_charts() {
+    let book = ok(workbook().add("/Sheet1", column())).file;
+    let book = ok(book.add("/Sheet1", column())).file;
+    let warnings = |book: &File| {
+        book.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("skipped charts on /sheet["))
+            .count()
+    };
+    assert_eq!(warnings(&book), 1);
+    #[cfg(feature = "xlsb")]
+    {
+        let book = litchi_ops::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-data/microsoft-office/excel/excel-chart-families.xlsb"
+        ))
+        .unwrap();
+        assert_eq!(warnings(&book), 17);
+    }
+}

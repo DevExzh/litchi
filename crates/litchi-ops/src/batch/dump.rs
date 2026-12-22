@@ -70,8 +70,8 @@ impl Dump {
         self.items
     }
 
-    /// What the dump skipped, one `unsupported_element` error per node:
-    /// its message names the element kind and its positional path.
+    /// What the dump skipped, including the element kind and positional path.
+    /// XLSX and XLSB report omitted charts once per sheet.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -1492,6 +1492,24 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             )?;
             if !settings.is_empty() {
                 sheet_settings.push((path, settings));
+            }
+        }
+    }
+    // Chart frames are omitted from the grid walk. Check the first frame
+    // per sheet separately, without requiring chart data to be readable.
+    if matches!(format, FileFormat::Xlsx | FileFormat::Xlsb)
+        && let Ok(charts) = file.query("chart")
+    {
+        for chart in charts.flatten() {
+            if let Some(sheet) = chart
+                .positional_path()
+                .to_string()
+                .strip_suffix("/chart[1]")
+            {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped charts on {sheet}"),
+                ));
             }
         }
     }
