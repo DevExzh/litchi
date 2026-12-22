@@ -107,7 +107,7 @@ pub fn decode_storage_text(
 mod tests {
     use super::*;
     use crate::tswp;
-    use prost::Message as _;
+    use buffa::Message as _;
     use std::mem::size_of;
 
     fn string_field(payload: &[u8]) -> Vec<u8> {
@@ -215,10 +215,11 @@ mod tests {
     }
 
     #[test]
-    fn repeated_unicode_and_empty_fragments_match_prost_and_borrow_source() {
+    fn repeated_unicode_and_empty_fragments_match_native_and_borrow_source() {
         let expected_fragments = ["", "é", "東京", "👩‍🚀", "", "e\u{301}"];
         let source = canonical_source(&expected_fragments);
-        let native = tswp::StorageArchive::decode(source.as_slice()).expect("native decode");
+        let native =
+            tswp::StorageArchive::decode_from_slice(source.as_slice()).expect("native decode");
         let view = decode_storage_text(
             &source,
             options(&source, 0, expected_fragments.len() * size_of::<&str>(), 1),

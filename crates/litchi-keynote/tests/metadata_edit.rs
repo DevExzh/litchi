@@ -96,9 +96,9 @@ fn missing_properties_are_created_only_on_change() -> Result<(), Box<dyn std::er
 #[test]
 fn show_title_takes_precedence_over_properties() -> Result<(), Box<dyn std::error::Error>> {
     use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tswp;
     use litchi_keynote::metadata::Refusal;
-    use prost::Message as _;
 
     let limits = Limits::default();
     let catalog = Catalog::from_bytes(SOURCE, limits)?;

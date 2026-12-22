@@ -17,13 +17,13 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsch, tsd, tsk, tsp, tss};
 use litchi_keynote::{
     Axis, ChartSelector, Package, Position, SemanticLimits, SlideSelector,
     chart::axis_title::Error as ChartAxisTitleError,
     chart::axis_title::LimitKind as ChartAxisTitleLimitKind,
 };
-use prost::Message as _;
 
 pub(crate) const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 pub(crate) const METADATA_MEMBER: &str = "Index/Metadata.iwa";
@@ -946,7 +946,7 @@ pub(crate) fn with_metadata(
         .iter_mut()
         .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("missing metadata message"))?;
-    let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     rewrite(&mut metadata);
     message.data = metadata.encode_to_vec();
     replace_metadata_stream(source, archive)
@@ -1078,7 +1078,7 @@ pub(crate) fn with_chart_axis_variant(
     let mut chart_payload = chart_extension.payload().to_vec();
     match variant {
         ChartAxisVariant::MissingCategory => {
-            let chart = tsch::ChartArchive::decode(chart_payload.as_slice())?;
+            let chart = tsch::ChartArchive::decode_from_slice(chart_payload.as_slice())?;
             chart_payload = tsch::ChartArchive {
                 category_axis_styles: Vec::new(),
                 category_axis_nonstyles: Vec::new(),
@@ -1087,7 +1087,7 @@ pub(crate) fn with_chart_axis_variant(
             .encode_to_vec();
         },
         ChartAxisVariant::MissingValue => {
-            let chart = tsch::ChartArchive::decode(chart_payload.as_slice())?;
+            let chart = tsch::ChartArchive::decode_from_slice(chart_payload.as_slice())?;
             chart_payload = tsch::ChartArchive {
                 value_axis_styles: Vec::new(),
                 value_axis_nonstyles: Vec::new(),

@@ -3,6 +3,7 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog, package::EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp, tswp};
 use litchi_keynote::{
     OpenOptions, Package, Position, SlideSelector, SourceLimits, TextPosition, TextSpan,
@@ -10,7 +11,6 @@ use litchi_keynote::{
     slide::notes::Error as SlideNotesError, slide::notes::LimitKind as SlideNotesLimitKind,
     slide::notes::Patch as SlideNotesPatch,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const FIRST_SLIDE: u64 = 4;
@@ -44,7 +44,11 @@ fn reference(identifier: u64) -> tsp::Reference {
     }
 }
 
-fn object(identifier: u64, type_: u32, value: &impl prost::Message) -> TestResult<ArchiveObject> {
+fn object(
+    identifier: u64,
+    type_: u32,
+    value: &impl litchi_iwa_protos::Message,
+) -> TestResult<ArchiveObject> {
     Ok(ArchiveObject::new(
         identifier,
         vec![RawMessage {
@@ -298,7 +302,7 @@ fn with_movie_drawable(
             .iter()
             .position(|message| message.type_ == 5)
             .ok_or_else(|| io::Error::other("missing synthetic slide message"))?;
-        let mut value = kn::SlideArchive::decode(slide.messages[index].data.as_slice())?;
+        let mut value = kn::SlideArchive::decode_from_slice(slide.messages[index].data.as_slice())?;
         value.owned_drawables.push(reference(drawable_identifier));
         slide.replace_message_preserving_header(
             index,
@@ -800,7 +804,7 @@ fn duplicate_names_missing_graph_and_malformed_references_fail_closed() -> TestR
         let object = archive
             .object_mut(SECOND_SLIDE)
             .ok_or_else(|| io::Error::other("missing second slide"))?;
-        let mut value = kn::SlideArchive::decode(object.messages[0].data.as_slice())?;
+        let mut value = kn::SlideArchive::decode_from_slice(object.messages[0].data.as_slice())?;
         value.name = Some("Agenda".to_owned());
         object.replace_message(
             0,
@@ -1072,7 +1076,8 @@ fn metadata_and_payload_ownership_aliases_fail_closed() -> TestResult<()> {
             .iter()
             .position(|message| message.type_ == 5)
             .ok_or_else(|| io::Error::other("missing second slide message"))?;
-        let mut value = kn::SlideArchive::decode(object.messages[index].data.as_slice())?;
+        let mut value =
+            kn::SlideArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         value.note = Some(reference(NOTE_OBJECT));
         object.replace_message_preserving_header(
             index,

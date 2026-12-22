@@ -11,9 +11,9 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsp, tss, tst};
 use litchi_numbers::{Appearance, Banding, GridlineVisibility, Gridlines, Package, RowSizing};
-use prost::Message as _;
 
 use litchi_numbers::table::appearance::transaction::{Error, Path};
 
@@ -360,7 +360,7 @@ fn metadata_components(
         .filter(|field| field.number() == field_number)
         .map(|field| {
             let raw = field.payload().to_owned();
-            let component = tsp::ComponentInfo::decode(raw.as_slice())
+            let component = tsp::ComponentInfo::decode_from_slice(raw.as_slice())
                 .map_err(|error| io::Error::other(error.to_string()))?;
             Ok((component, raw))
         })
@@ -382,7 +382,7 @@ fn find_metadata_component(
 }
 
 fn metadata_root(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_payload_from_bytes(source)?.as_slice(),
     )?)
 }
@@ -554,7 +554,7 @@ where
     F: FnOnce(&mut tsp::PackageMetadata),
 {
     rewrite_object_message(source, METADATA_MEMBER, METADATA_OBJECT_ID, |message| {
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata);
         message.data = metadata.encode_to_vec();
         Ok(())
@@ -948,8 +948,10 @@ fn metadata_transition_assertions(source: &[u8], target: &[u8]) -> TestResult {
         .ok_or_else(|| io::Error::other("target stylesheet payload is missing"))?
         .1
         .clone();
-    let source_registry = tss::StylesheetArchive::decode(source_stylesheet_payload.as_slice())?;
-    let target_registry = tss::StylesheetArchive::decode(target_stylesheet_payload.as_slice())?;
+    let source_registry =
+        tss::StylesheetArchive::decode_from_slice(source_stylesheet_payload.as_slice())?;
+    let target_registry =
+        tss::StylesheetArchive::decode_from_slice(target_stylesheet_payload.as_slice())?;
     assert_eq!(
         source_registry.identifier_to_style_map,
         target_registry.identifier_to_style_map
@@ -1136,7 +1138,7 @@ fn rewrite_document_table_info(source: &[u8], locked: bool) -> TestResult<Vec<u8
     let info = archive
         .object_mut(FIRST_INFO_ID)
         .ok_or_else(|| io::Error::other("first table info is missing"))?;
-    let mut decoded = tst::TableInfoArchive::decode(info.messages[0].data.as_slice())?;
+    let mut decoded = tst::TableInfoArchive::decode_from_slice(info.messages[0].data.as_slice())?;
     decoded.super_.locked = Some(locked);
     info.replace_message_preserving_header(
         0,
@@ -1360,7 +1362,7 @@ fn duplicate_edges_missing_stylesheet_and_inheritance_cycle_fail_closed() -> Tes
     let missing_stylesheet =
         rewrite_object_message(&source, STYLESHEET_MEMBER, PARENT_STYLE_ID, |message| {
             let sanitized = without_wire_fields(&message.data, &[90, 91])?;
-            let mut style = tst::TableStyleArchive::decode(sanitized.as_slice())?;
+            let mut style = tst::TableStyleArchive::decode_from_slice(sanitized.as_slice())?;
             style.super_.stylesheet = None;
             message.data = style.encode_to_vec();
             Ok(())
@@ -1370,7 +1372,7 @@ fn duplicate_edges_missing_stylesheet_and_inheritance_cycle_fail_closed() -> Tes
     let inheritance_cycle =
         rewrite_object_message(&source, STYLESHEET_MEMBER, PARENT_STYLE_ID, |message| {
             let sanitized = without_wire_fields(&message.data, &[90, 91])?;
-            let mut style = tst::TableStyleArchive::decode(sanitized.as_slice())?;
+            let mut style = tst::TableStyleArchive::decode_from_slice(sanitized.as_slice())?;
             style.super_.parent = Some(reference(PARENT_STYLE_ID));
             message.data = style.encode_to_vec();
             Ok(())
@@ -1386,7 +1388,7 @@ fn duplicate_edges_missing_stylesheet_and_inheritance_cycle_fail_closed() -> Tes
     let style_with_foreign_stylesheet =
         rewrite_object_message(&source, STYLESHEET_MEMBER, PARENT_STYLE_ID, |message| {
             let sanitized = without_wire_fields(&message.data, &[90])?;
-            let mut style = tst::TableStyleArchive::decode(sanitized.as_slice())?;
+            let mut style = tst::TableStyleArchive::decode_from_slice(sanitized.as_slice())?;
             style.super_.stylesheet = Some(reference(SIDECARS_ID));
             message.data = style.encode_to_vec();
             Ok(())
@@ -1413,7 +1415,8 @@ fn duplicate_edges_missing_stylesheet_and_inheritance_cycle_fail_closed() -> Tes
 
     let duplicate_stylesheet_style =
         rewrite_object_message(&source, STYLESHEET_MEMBER, STYLESHEET_ID, |message| {
-            let mut stylesheet = tss::StylesheetArchive::decode(message.data.as_slice())?;
+            let mut stylesheet =
+                tss::StylesheetArchive::decode_from_slice(message.data.as_slice())?;
             stylesheet.styles.push(reference(PARENT_STYLE_ID));
             message.data = stylesheet.encode_to_vec();
             Ok(())
@@ -1425,7 +1428,8 @@ fn duplicate_edges_missing_stylesheet_and_inheritance_cycle_fail_closed() -> Tes
 
     let duplicate_parent_registry =
         rewrite_object_message(&source, STYLESHEET_MEMBER, STYLESHEET_ID, |message| {
-            let mut stylesheet = tss::StylesheetArchive::decode(message.data.as_slice())?;
+            let mut stylesheet =
+                tss::StylesheetArchive::decode_from_slice(message.data.as_slice())?;
             let entry = stylesheet
                 .parent_to_children_style_map
                 .first()

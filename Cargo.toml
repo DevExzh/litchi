@@ -162,8 +162,6 @@ p256          = { version = "0.14.0", features = ["ecdsa", "pem", "pkcs8"] }
 pbkdf2        = "0.13.0"
 phf           = { version = "0.14.0", features = ["macros"] }
 plist         = "1.10.4"
-prost         = { version = "0.14.6", features = ["derive"] }
-prost-build   = "0.14.6"
 quick-xml     = "0.41.0"
 rand          = { version = "0.10.4", default-features = false, features = ["sys_rng"] }
 rayon         = "1.12.0"

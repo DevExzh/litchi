@@ -473,7 +473,7 @@ impl Error {
     }
 
     #[cfg(test)]
-    fn protobuf(_error: prost::DecodeError) -> Self {
+    fn protobuf(_error: litchi_iwa_protos::DecodeError) -> Self {
         Self::MalformedPayload {
             path: SemanticPath::StructuredTables,
         }
@@ -2408,8 +2408,8 @@ mod tests {
     use super::*;
     use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into};
     use litchi_iwa_core::{ArchiveObject, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{kn, tn, tp, tsa, tsce, tsk, tst};
-    use prost::Message;
     use std::io::Write;
 
     #[test]

@@ -7,11 +7,11 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field, patch_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsce, tsd, tsp, tst};
 use litchi_numbers::{
     MAX_MATERIALIZED_CELLS, Package, SheetSelector, TableSelector, cell::Value, names,
 };
-use prost::Message as _;
 
 const DOCUMENT: &str = "Index/Document.iwa";
 const VIEW_STATE: &str = "Index/ViewState.iwa";
@@ -429,7 +429,8 @@ fn calculation_engine_package(source: &[u8], volatile: bool) -> TestResult<Vec<u
             let root = archive
                 .object_mut(1)
                 .ok_or_else(|| io::Error::other("Numbers root is missing"))?;
-            let mut document = tn::DocumentArchive::decode(root.messages[0].data.as_slice())?;
+            let mut document =
+                tn::DocumentArchive::decode_from_slice(root.messages[0].data.as_slice())?;
             document.calculation_engine = Some(reference(CALCULATION_ENGINE));
             root.replace_message_preserving_header(
                 0,
@@ -502,7 +503,8 @@ fn malformed_calculation_engine_package(source: &[u8]) -> TestResult<Vec<u8>> {
             let root = archive
                 .object_mut(1)
                 .ok_or_else(|| io::Error::other("Numbers root is missing"))?;
-            let mut document = tn::DocumentArchive::decode(root.messages[0].data.as_slice())?;
+            let mut document =
+                tn::DocumentArchive::decode_from_slice(root.messages[0].data.as_slice())?;
             document.calculation_engine = Some(reference(CALCULATION_ENGINE));
             root.replace_message_preserving_header(
                 0,
@@ -574,7 +576,7 @@ fn form_first_sheet(source: &[u8]) -> TestResult<Vec<u8>> {
             RawMessage {
                 type_: 3,
                 data: tn::FormBasedSheetArchive {
-                    super_: tn::SheetArchive::decode(original.as_slice())?,
+                    super_: tn::SheetArchive::decode_from_slice(original.as_slice())?,
                     ..Default::default()
                 }
                 .encode_to_vec(),
@@ -675,7 +677,7 @@ fn empty_first_sheet(source: &[u8]) -> TestResult<Vec<u8>> {
         let sheet = archive
             .object_mut(FIRST_SHEET)
             .ok_or_else(|| io::Error::other("selected sheet is missing"))?;
-        let mut decoded = tn::SheetArchive::decode(sheet.messages[0].data.as_slice())?;
+        let mut decoded = tn::SheetArchive::decode_from_slice(sheet.messages[0].data.as_slice())?;
         decoded.drawable_infos.clear();
         sheet.replace_message_preserving_header(
             0,
@@ -713,7 +715,7 @@ fn mismatched_selected_message_info(source: &[u8], identifier: u64) -> TestResul
         .checked_add(usize::try_from(header_length)?)
         .ok_or_else(|| io::Error::other("header length overflow"))?;
     assert_eq!(header_end, data_offset);
-    let mut header = tsp::ArchiveInfo::decode(&stream[header_start..header_end])?;
+    let mut header = tsp::ArchiveInfo::decode_from_slice(&stream[header_start..header_end])?;
     header.message_infos[0].r#type = 99_999;
     let header = header.encode_to_vec();
     let mut rewritten = Vec::with_capacity(stream.len() + header.len());
@@ -1343,7 +1345,7 @@ fn split_components_and_every_preview_cardinality_publish_once() -> TestResult {
 fn changed_names_advance_metadata_tokens_and_inverse_restores_exact_source() -> TestResult {
     let source = split_components(&package_bytes(false, false, 1)?)?;
     let source_payload = metadata_payload_from_bytes(&source)?;
-    let source_metadata = tsp::PackageMetadata::decode(source_payload.as_slice())?;
+    let source_metadata = tsp::PackageMetadata::decode_from_slice(source_payload.as_slice())?;
     let source_components = metadata_component_payloads(&source)?;
     let package = Package::from_bytes(&source)?;
     let commit = package
@@ -1354,7 +1356,7 @@ fn changed_names_advance_metadata_tokens_and_inverse_restores_exact_source() -> 
 
     let target_bytes = bytes(commit.package())?;
     let target_payload = metadata_payload_from_bytes(&target_bytes)?;
-    let target_metadata = tsp::PackageMetadata::decode(target_payload.as_slice())?;
+    let target_metadata = tsp::PackageMetadata::decode_from_slice(target_payload.as_slice())?;
     assert_eq!(
         target_metadata.last_object_identifier,
         source_metadata.last_object_identifier
@@ -1433,8 +1435,9 @@ fn metadata_absent_selected_token_is_added_and_inverse_is_exact() -> TestResult 
         .rename_sheet("Alpha", "Absent token")?
         .commit()?;
     let target_bytes = bytes(commit.package())?;
-    let target =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(&target_bytes)?.as_slice())?;
+    let target = tsp::PackageMetadata::decode_from_slice(
+        metadata_payload_from_bytes(&target_bytes)?.as_slice(),
+    )?;
     assert_eq!(target.save_token, Some(11));
     assert_eq!(
         target

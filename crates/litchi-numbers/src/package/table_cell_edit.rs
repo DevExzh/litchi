@@ -6679,8 +6679,8 @@ mod tests {
 
     use litchi_iwa_common::wire::{WireView, patch_nested_varint_field, patch_varint_field};
     use litchi_iwa_core::{ArchiveObject, RawMessage};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{tsce, tsp, tst, tswp};
-    use prost::Message as _;
 
     use crate::{
         Package,
@@ -6902,7 +6902,7 @@ mod tests {
         .expect("raw-preserving column-count seed patch");
 
         let tile_route = target.storage.tiles.first().expect("basic has tile zero");
-        let mut tile = tst::Tile::decode(
+        let mut tile = tst::Tile::decode_from_slice(
             super::message_payload(&source, tile_route.message, Path::Package)
                 .expect("source tile payload"),
         )
@@ -6937,7 +6937,7 @@ mod tests {
         let tile_payload = tile.encode_to_vec();
 
         let header_route = target.storage.column_headers;
-        let mut headers = tst::HeaderStorageBucket::decode(
+        let mut headers = tst::HeaderStorageBucket::decode_from_slice(
             super::message_payload(&source, header_route, Path::Package)
                 .expect("source column-header payload"),
         )
@@ -7136,7 +7136,7 @@ mod tests {
         c2.set_formula_reference(2);
         let mut a3 = BncCell::minimal();
         a3.set_number(203.0).expect("finite test number");
-        let mut tile = tst::Tile::decode(
+        let mut tile = tst::Tile::decode_from_slice(
             super::message_payload(&source, tile_route.message, Path::Package)
                 .expect("source tile payload"),
         )
@@ -7212,7 +7212,7 @@ mod tests {
             .selected_formula_owner
             .expect("basic has selected formula owner")
             .message;
-        let mut owner = tsce::FormulaOwnerDependenciesArchive::decode(
+        let mut owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
             super::message_payload(&source, owner_route, Path::Package).expect("owner payload"),
         )
         .expect("owner decodes");
@@ -7245,7 +7245,7 @@ mod tests {
         owner.tiled_cell_dependencies = Some(tsce::CellDependenciesTiledArchive::default());
         let owner_payload = owner.encode_to_vec();
         let engine_route = target.dependencies.engine.expect("basic has engine");
-        let mut engine = tsce::CalculationEngineArchive::decode(
+        let mut engine = tsce::CalculationEngineArchive::decode_from_slice(
             super::message_payload(&source, engine_route, Path::Package).expect("engine payload"),
         )
         .expect("engine decodes");
@@ -7302,7 +7302,7 @@ mod tests {
             .tiles
             .first()
             .expect("wide source has tile zero");
-        let mut tile = tst::Tile::decode(
+        let mut tile = tst::Tile::decode_from_slice(
             super::message_payload(&source, tile_route.message, Path::Package)
                 .expect("wide tile payload"),
         )
@@ -7390,7 +7390,7 @@ mod tests {
             .selected_formula_owner
             .expect("wide source has selected formula owner")
             .message;
-        let mut owner = tsce::FormulaOwnerDependenciesArchive::decode(
+        let mut owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
             super::message_payload(&source, owner_route, Path::Package)
                 .expect("formula owner payload"),
         )
@@ -7507,7 +7507,7 @@ mod tests {
         let style_identifier = first_identifier + 2;
 
         let list_route = rich_list.message;
-        let mut list = tst::TableDataList::decode(
+        let mut list = tst::TableDataList::decode_from_slice(
             super::message_payload(&source, list_route, Path::Package)
                 .expect("source rich-list payload"),
         )
@@ -7552,7 +7552,7 @@ mod tests {
         };
 
         let tile_route = target.storage.tiles.first().expect("basic has tile zero");
-        let mut tile = tst::Tile::decode(
+        let mut tile = tst::Tile::decode_from_slice(
             super::message_payload(&source, tile_route.message, Path::Package)
                 .expect("source tile payload"),
         )
@@ -7711,8 +7711,8 @@ mod tests {
             .first()
             .expect("rich storage has one message");
         assert_eq!(message.type_, 2_001);
-        let storage =
-            tswp::StorageArchive::decode(message.data.as_slice()).expect("rich storage decodes");
+        let storage = tswp::StorageArchive::decode_from_slice(message.data.as_slice())
+            .expect("rich storage decodes");
         (
             storage.text.concat(),
             object.archive_info.message_infos[0]
@@ -7737,7 +7737,7 @@ mod tests {
             .expect("formula tile route");
         let payload = super::message_payload(package, route.message, Path::Package)
             .expect("formula tile payload");
-        let tile = tst::Tile::decode(payload).expect("formula tile decodes");
+        let tile = tst::Tile::decode_from_slice(payload).expect("formula tile decodes");
         let local_row = position.row() % target.storage.tile_size;
         let row = tile
             .row_infos
@@ -8365,7 +8365,8 @@ mod tests {
             .expect("row-header bucket exists");
         let payload = super::message_payload(package, route, Path::Package)
             .expect("row-header bucket payload exists");
-        let bucket = tst::HeaderStorageBucket::decode(payload).expect("row-header bucket decodes");
+        let bucket = tst::HeaderStorageBucket::decode_from_slice(payload)
+            .expect("row-header bucket decodes");
         bucket
             .headers
             .iter()
@@ -8379,8 +8380,8 @@ mod tests {
                 .expect("column-header target resolves");
         let payload = super::message_payload(package, target.storage.column_headers, Path::Package)
             .expect("column-header bucket payload exists");
-        let bucket =
-            tst::HeaderStorageBucket::decode(payload).expect("column-header bucket decodes");
+        let bucket = tst::HeaderStorageBucket::decode_from_slice(payload)
+            .expect("column-header bucket decodes");
         bucket
             .headers
             .iter()
@@ -8453,7 +8454,7 @@ mod tests {
             ));
         }
         let (target, _) = super::resolve::resolve_changed_target(result, 0, 0, &[At::new(1, 1)])?;
-        let tile = tst::Tile::decode(super::message_payload(
+        let tile = tst::Tile::decode_from_slice(super::message_payload(
             result,
             target.storage.tiles[0].message,
             Path::Package,

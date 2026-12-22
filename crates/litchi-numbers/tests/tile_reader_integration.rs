@@ -2,11 +2,11 @@ use std::error::Error as StdError;
 
 use litchi_iwa_archive::Limits as ArchiveLimits;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsp, tst};
 use litchi_numbers::cell::Value;
 use litchi_numbers::{Package, Workbook};
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 

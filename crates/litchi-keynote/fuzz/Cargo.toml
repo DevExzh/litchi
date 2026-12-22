@@ -194,7 +194,6 @@ litchi-iwa-common = { path = "../../litchi-iwa-common" }
 litchi-iwa-core = { path = "../../litchi-iwa-core" }
 litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
 litchi-keynote = { path = ".." }
-prost = "0.14.6"
 
 [profile.release]
 debug = 1

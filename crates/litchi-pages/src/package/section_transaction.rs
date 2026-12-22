@@ -1575,8 +1575,8 @@ mod tests {
     use litchi_core::Position;
     use litchi_iwa_archive::{Limits, package};
     use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{tp, tsp, tswp};
-    use prost::Message as _;
 
     const DOCUMENT: u64 = 1;
     const BODY: u64 = 2;

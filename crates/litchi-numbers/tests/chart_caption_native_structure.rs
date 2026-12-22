@@ -11,11 +11,11 @@ use std::collections::{HashMap, HashSet};
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::iwa::{Archive, SnappyStream};
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::tsp;
 use litchi_numbers::Package;
 use litchi_numbers::sheet::drawable::caption::Label;
 use litchi_numbers::sheet::drawable::{DrawableSelector, Kind};
-use prost::Message;
 
 const NATIVE_CHART: &[u8] =
     include_bytes!("../../../test-data/iwork/numbers/chart-data-native.numbers");
@@ -44,7 +44,7 @@ fn unlisted_references(bytes: &[u8]) -> TestResult<Vec<(u64, u64)>> {
         .flat_map(|object| &object.messages)
         .find(|message| message.type_ == PACKAGE_METADATA)
         .ok_or("no package metadata")?;
-    let metadata = tsp::PackageMetadata::decode(metadata.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata.data.as_slice())?;
     let mut components = HashMap::new();
     let mut roots = HashSet::new();
     for component in &metadata.components {

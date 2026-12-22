@@ -9,10 +9,10 @@ use std::io;
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_core::{Archive, ArchiveInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_numbers::cell::Value;
 use litchi_numbers::{ImageSelector, Package, SheetSelector, Table, table::relocation::Path};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -99,7 +99,7 @@ fn image_archive(source: &[u8]) -> TestResult<ImageArchiveSnapshot> {
                 if message.type_ != IMAGE_MESSAGE_TYPE {
                     continue;
                 }
-                let image = match tsd::ImageArchive::decode(message.data.as_slice()) {
+                let image = match tsd::ImageArchive::decode_from_slice(message.data.as_slice()) {
                     Ok(image) => image,
                     Err(_) => continue,
                 };

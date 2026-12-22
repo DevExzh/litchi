@@ -13,11 +13,11 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::append_length_delimited_field;
 use litchi_iwa_core::{Archive, FieldInfo, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsce, tsp};
 use litchi_pages::{
     BodyTableSelector, Package, table::name::transaction::Error as BodyTableNameError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -87,7 +87,7 @@ fn rewrite_root(
             .iter_mut()
             .find(|message| message.type_ == ROOT_MESSAGE_TYPE)
             .ok_or("missing document root message")?;
-        let mut decoded = tp::DocumentArchive::decode(message.data.as_slice())?;
+        let mut decoded = tp::DocumentArchive::decode_from_slice(message.data.as_slice())?;
         mutate(&mut decoded)?;
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -107,7 +107,8 @@ fn rewrite_engine(
             .iter_mut()
             .find(|message| message.type_ == CALCULATION_ENGINE_MESSAGE_TYPE)
             .ok_or("missing calculation-engine message")?;
-        let mut decoded = tsce::CalculationEngineArchive::decode(message.data.as_slice())?;
+        let mut decoded =
+            tsce::CalculationEngineArchive::decode_from_slice(message.data.as_slice())?;
         mutate(&mut decoded)?;
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -127,7 +128,8 @@ fn rewrite_formula_owner(
             .iter_mut()
             .find(|message| message.type_ == FORMULA_OWNER_MESSAGE_TYPE)
             .ok_or("missing formula-owner message")?;
-        let mut decoded = tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+        let mut decoded =
+            tsce::FormulaOwnerDependenciesArchive::decode_from_slice(message.data.as_slice())?;
         mutate(&mut decoded)?;
         message.data = decoded.encode_to_vec();
         Ok(())

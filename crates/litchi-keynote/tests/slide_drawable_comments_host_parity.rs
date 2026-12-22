@@ -19,9 +19,9 @@ use litchi_iwa_common::wire::{
     transform_length_delimited_field,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp};
 use litchi_keynote::{DrawableKind, DrawableSelector, Package, SlideSelector};
-use prost::Message as _;
 
 #[path = "support/drawable_comment_fixtures.rs"]
 mod cross_component_fixtures;
@@ -165,7 +165,7 @@ fn first_slide(source: &[u8]) -> TestResult<(String, u64, Vec<u64>)> {
             else {
                 continue;
             };
-            let slide = kn::SlideArchive::decode(message.data.as_slice())?;
+            let slide = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
             if !slide.owned_drawables.is_empty() {
                 return Ok((
                     component_name,
@@ -390,7 +390,7 @@ fn comment_identifier(payload: &[u8], path: &[u32]) -> TestResult<Option<u64>> {
     if fields.len() != 1 || fields[0].wire_type() != 0 {
         return Err(io::Error::other("comment reference is malformed").into());
     }
-    let reference = tsp::Reference::decode(current)?;
+    let reference = tsp::Reference::decode_from_slice(current)?;
     if reference.identifier == 0 {
         return Err(io::Error::other("comment reference has zero identifier").into());
     }
@@ -517,7 +517,7 @@ fn comment_object(
         .object(identifier)
         .ok_or_else(|| io::Error::other("comment object disappeared"))?;
     let (message_index, message) = unique_message(object, COMMENT_STORAGE_MESSAGE_TYPE)?;
-    let comment = tsd::CommentStorageArchive::decode(message)?;
+    let comment = tsd::CommentStorageArchive::decode_from_slice(message)?;
     Ok((component_name, archive, message_index, comment))
 }
 
@@ -653,7 +653,7 @@ fn comment_signatures(source: &[u8]) -> TestResult<BTreeMap<u64, CommentSignatur
             else {
                 continue;
             };
-            let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+            let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
             signatures.insert(
                 identifier,
                 CommentSignature {
@@ -749,7 +749,7 @@ fn annotation_author_state(
                             if field.number() != 1 || field.wire_type() != 2 {
                                 continue;
                             }
-                            let reference = tsp::Reference::decode(field.payload())?;
+                            let reference = tsp::Reference::decode_from_slice(field.payload())?;
                             if reference.identifier == 0 {
                                 return Err(io::Error::other(
                                     "author storage contains a zero identifier",
@@ -789,7 +789,7 @@ fn native_watermark(source: &[u8]) -> TestResult<u64> {
         .flat_map(|object| &object.messages)
         .find(|message| message.type_ == PACKAGE_METADATA_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("missing native package metadata"))?;
-    Ok(tsp::PackageMetadata::decode(message.data.as_slice())?.last_object_identifier)
+    Ok(tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?.last_object_identifier)
 }
 
 fn shared_root_fixture() -> TestResult<SharedGraphFixture> {
@@ -1342,7 +1342,7 @@ fn reference_at_path(payload: &[u8], path: &[u32]) -> TestResult<Option<u64>> {
         }
         current = fields[0].payload();
     }
-    let reference = tsp::Reference::decode(current)?;
+    let reference = tsp::Reference::decode_from_slice(current)?;
     (reference.identifier != 0)
         .then_some(reference.identifier)
         .map(Some)

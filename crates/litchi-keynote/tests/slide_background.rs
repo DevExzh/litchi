@@ -17,9 +17,9 @@ use litchi_iwa_common::{
 use litchi_iwa_core::{
     Archive, ArchiveObject, FieldInfo, FieldType, MessageInfo, RawMessage, SnappyStream,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tss};
 use litchi_keynote::{Background, OpenOptions, Package, Position, SlideSelector, SourceLimits};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const STYLESHEET_MEMBER: &str = "Index/DocumentStylesheet.iwa";
@@ -561,7 +561,7 @@ fn message_payload(
 }
 
 fn package_metadata(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         message_payload(
             package,
             METADATA_MEMBER,
@@ -739,7 +739,7 @@ fn selector_missing_and_ambiguous_fail_without_mutating_source() -> TestResult<(
     let second = archive
         .object_mut(SECOND_SLIDE_ID)
         .ok_or_else(|| io::Error::other("missing second slide"))?;
-    let mut slide = kn::SlideArchive::decode(second.messages[0].data.as_slice())?;
+    let mut slide = kn::SlideArchive::decode_from_slice(second.messages[0].data.as_slice())?;
     slide.name = Some("Alpha".to_owned());
     second.messages[0].data = slide.encode_to_vec();
     stream = archive.to_bytes(Default::default())?;
@@ -888,7 +888,7 @@ fn unknown_style_and_fill_fields_survive_a_background_rewrite() -> TestResult<()
         FIRST_SLIDE_ID,
         SLIDE_MESSAGE_TYPE,
     )?;
-    let rewritten_slide = kn::SlideArchive::decode(rewritten_slide.as_slice())?;
+    let rewritten_slide = kn::SlideArchive::decode_from_slice(rewritten_slide.as_slice())?;
     let style = message_payload(
         &exact_bytes(commit.package())?,
         STYLESHEET_MEMBER,
@@ -934,7 +934,7 @@ fn package_metadata_registers_new_style_and_inverse_restores_it() -> TestResult<
         .set_solid(green_color())?
         .commit()?;
     let changed = exact_bytes(commit.package())?;
-    let rewritten_slide = kn::SlideArchive::decode(
+    let rewritten_slide = kn::SlideArchive::decode_from_slice(
         message_payload(
             &changed,
             FIRST_SLIDE_MEMBER,
@@ -1205,7 +1205,7 @@ fn non_selected_stylesheet_owner_prevents_style_culling() -> TestResult<()> {
         .set(green())?
         .commit()?;
     let changed = exact_bytes(commit.package())?;
-    let rewritten_slide = kn::SlideArchive::decode(
+    let rewritten_slide = kn::SlideArchive::decode_from_slice(
         message_payload(
             &changed,
             SECOND_SLIDE_MEMBER,
@@ -1420,7 +1420,7 @@ fn sparse_versioned_stylesheet_metadata_allows_cow_and_stays_unchanged() -> Test
     let stylesheet = archive
         .object_mut(STYLESHEET_ID)
         .ok_or_else(|| io::Error::other("missing stylesheet"))?;
-    let mut payload = tss::StylesheetArchive::decode(&*stylesheet.messages[0].data)?;
+    let mut payload = tss::StylesheetArchive::decode_from_slice(&stylesheet.messages[0].data)?;
     payload.styles_for_12_1 = Some(tss::stylesheet_archive::VersionedStyles {
         styles: vec![reference(VARIATION_STYLE_ID)],
         ..tss::stylesheet_archive::VersionedStyles::default()
@@ -1490,7 +1490,7 @@ fn sparse_versioned_stylesheet_metadata_allows_cow_and_stays_unchanged() -> Test
         source_fields
     );
 
-    let rewritten_slide = kn::SlideArchive::decode(
+    let rewritten_slide = kn::SlideArchive::decode_from_slice(
         message_payload(
             &changed,
             FIRST_SLIDE_MEMBER,
@@ -1547,7 +1547,7 @@ fn unknown_style_child_entry_prevents_cull_and_survives_cow_insertion() -> TestR
     assert_eq!(commit.package().slide_background(0usize)?, white());
 
     let changed = exact_bytes(commit.package())?;
-    let rewritten_slide = kn::SlideArchive::decode(
+    let rewritten_slide = kn::SlideArchive::decode_from_slice(
         message_payload(
             &changed,
             SECOND_SLIDE_MEMBER,
@@ -1583,7 +1583,7 @@ fn unknown_style_child_entry_prevents_cull_and_survives_cow_insertion() -> TestR
         let child_ids = child_view
             .fields()
             .filter(|field| field.number() == 2)
-            .map(|field| Ok(tsp::Reference::decode(field.payload())?.identifier))
+            .map(|field| Ok(tsp::Reference::decode_from_slice(field.payload())?.identifier))
             .collect::<TestResult<Vec<_>>>()?;
         replacement_entry_found |= child_ids.contains(&rewritten_slide.style.identifier);
     }
@@ -1662,7 +1662,7 @@ fn unknown_stylesheet_reference_fields_prevent_cull_and_survive_reset() -> TestR
     let mut rewritten = Vec::new();
     for field in view.fields() {
         if field.number() == 1
-            && tsp::Reference::decode(field.payload())?.identifier == VARIATION_STYLE_ID
+            && tsp::Reference::decode_from_slice(field.payload())?.identifier == VARIATION_STYLE_ID
         {
             let mut reference_payload = field.payload().to_vec();
             append_unknown(&mut reference_payload, UNKNOWN_STYLE_FIELD, 73)?;
@@ -1735,7 +1735,8 @@ fn stylesheet_cull_flag_is_authoritative() -> TestResult<()> {
     let stylesheet = archive
         .object_mut(STYLESHEET_ID)
         .ok_or_else(|| io::Error::other("missing stylesheet"))?;
-    let mut stylesheet_payload = tss::StylesheetArchive::decode(&*stylesheet.messages[0].data)?;
+    let mut stylesheet_payload =
+        tss::StylesheetArchive::decode_from_slice(&stylesheet.messages[0].data)?;
     stylesheet_payload.can_cull_styles = Some(false);
     stylesheet.messages[0].data = stylesheet_payload.encode_to_vec();
     let stream = archive.to_bytes(Default::default())?;
@@ -1753,7 +1754,7 @@ fn stylesheet_cull_flag_is_authoritative() -> TestResult<()> {
         .edit_slide_background(0usize)?
         .set_solid(green_color())?
         .commit()?;
-    let first_slide = kn::SlideArchive::decode(
+    let first_slide = kn::SlideArchive::decode_from_slice(
         message_payload(
             &exact_bytes(first.package())?,
             FIRST_SLIDE_MEMBER,

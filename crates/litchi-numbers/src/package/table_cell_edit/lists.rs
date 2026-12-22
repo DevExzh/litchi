@@ -2264,7 +2264,7 @@ fn append_length(output: &mut Vec<u8>, number: u32, payload: &[u8]) -> Result<()
 mod tests {
     use core::mem::size_of;
 
-    use prost::Message;
+    use litchi_iwa_protos::Message;
 
     use super::{
         Failure, ListLimits, StringAssignment, StringRequest, output_allocations,
@@ -2608,7 +2608,7 @@ mod tests {
         let requirements = prepared.execution_requirements();
         let output = prepared.execute(requirements.exact_limits()).unwrap();
         assert_eq!(output_allocations(), before + 1);
-        let decoded = tst::TableDataList::decode(output.payload()).unwrap();
+        let decoded = tst::TableDataList::decode_from_slice(output.payload()).unwrap();
         assert_eq!(decoded.next_list_id, 10);
         assert_eq!(decoded.entries.len(), 2);
     }
