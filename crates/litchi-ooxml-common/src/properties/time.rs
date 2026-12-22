@@ -461,15 +461,15 @@ mod tests {
     }
 
     #[test]
-    fn instants_outside_the_xml_grammar_are_stored_as_read() {
-        for text in [
-            "2016-12-31T23:59:60Z",
-            "9999-12-31T23:59:59Z",
-            "+10000-01-01T09:59:59Z",
+    fn instants_outside_the_xml_grammar_are_stored() {
+        for (text, stored) in [
+            ("2016-12-31T23:59:60Z", "2016-12-31T23:59:60Z"),
+            ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z"),
+            ("9999-12-31T23:59:59-10:00", "+10000-01-01T09:59:59Z"),
         ] {
             let stamp = Timestamp::parse(text).unwrap();
-            assert_eq!(W3c::from_timestamp(stamp).unwrap().as_str(), text);
-            assert_eq!(DateTime::from_timestamp(stamp).unwrap().as_str(), text);
+            assert_eq!(W3c::from_timestamp(stamp).unwrap().as_str(), stored);
+            assert_eq!(DateTime::from_timestamp(stamp).unwrap().as_str(), stored);
         }
         for text in ["2016-12-31T23:59:60", "+10000-01-01T00:00:00"] {
             let stamp = Timestamp::parse(text).unwrap();
