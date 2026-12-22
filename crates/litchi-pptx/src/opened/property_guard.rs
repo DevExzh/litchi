@@ -20,6 +20,9 @@ pub(super) enum Namespace {
 }
 
 use Namespace::{Drawing, Presentation};
+#[path = "property_guard/shape.rs"]
+mod shape;
+use shape::edited_slot;
 
 /// Resolve each node under its own declarations, including default bindings
 /// and undeclarations, in the lexical scope inherited from the document.
@@ -929,7 +932,8 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
         b"gsLst" => name == b"gs",
         b"path" => name == b"fillToRect",
         b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
-        b"solidFill" | b"highlight" | b"gs" | b"fgClr" | b"bgClr" => color(name),
+        b"glow" | b"innerShdw" | b"outerShdw" | b"solidFill" | b"highlight" | b"gs" | b"fgClr"
+        | b"bgClr" => color(name),
         b"lnSpc" | b"spcBef" | b"spcAft" => matches!(name, b"spcPct" | b"spcPts"),
         b"prstGeom" => name == b"avLst",
         b"avLst" => name == b"gd",
@@ -978,7 +982,7 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"font" => matches!(key, b"script" | b"typeface"),
         b"comp" | b"gamma" | b"gray" | b"inv" | b"invGamma" => false,
         n if litchi_drawingml::color::is_transform_name(n) => key == b"val",
-        _ => false,
+        _ => shape::effect_attribute(name, key),
     }
 }
 
@@ -1004,7 +1008,7 @@ pub(super) fn change(
     fn assigned_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]> {
         match (parent, name) {
             (b"pPr", b"tabLst" | b"defRPr") => Some(name),
-            _ => slot(parent, name, Drawing),
+            _ => edited_slot(parent, name),
         }
     }
     let previous = old

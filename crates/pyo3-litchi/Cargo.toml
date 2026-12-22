@@ -18,7 +18,7 @@ doctest = false
 
 # The main litchi library. `legacy` is doc, ppt and xls; `iwork` turns on the
 # unified Pages, Keynote and Numbers handles.
-litchi = { path = "../litchi", default-features = false, features = [
+litchi = { path = "../litchi", version = "0.1.0", default-features = false, features = [
     "legacy",
     "ooxml",
     "odf",

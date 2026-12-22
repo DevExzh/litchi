@@ -77,8 +77,8 @@ fn serial_date(text: &str, date1904: bool) -> f64 {
     } else {
         format!("{text}T00:00:00")
     };
-    let stamp = Timestamp::parse(&text).unwrap().naive().and_utc();
-    let unix_seconds = stamp.timestamp() as f64 + f64::from(stamp.timestamp_subsec_nanos()) / 1e9;
+    let stamp = Timestamp::parse(&text).unwrap().clock();
+    let unix_seconds = stamp.unix_seconds().unwrap() as f64 + f64::from(stamp.nanosecond) / 1e9;
     let days = unix_seconds / 86_400. + if date1904 { 24_107. } else { 25_569. };
     if !date1904 && days < 61. {
         days - 1.

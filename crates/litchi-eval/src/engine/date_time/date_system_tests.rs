@@ -153,3 +153,37 @@ fn formatted_clock_and_date_text_can_feed_other_formulas() {
         }
     }
 }
+
+#[test]
+fn month_ends_and_weekday_conventions() {
+    let engine = TestEngine::new();
+    for (formula, expected) in [
+        ("EDATE(DATE(2024,1,31),1)", 45351.0),
+        ("EOMONTH(DATE(2024,3,31),-1)", 45351.0),
+        ("DATEDIF(DATE(2024,1,31),DATE(2024,2,29),\"m\")", 1.0),
+        ("YEARFRAC(DATE(2024,1,31),DATE(2024,2,29),2)", 29.0 / 360.0),
+        ("WEEKDAY(45351,3)", 3.0),
+        ("WORKDAY(45352,1)", 45355.0),
+        ("NETWORKDAYS(45355,45352)", -2.0),
+        ("EOMONTH(2958465,0)", 2958465.0),
+    ] {
+        assert_eq!(value(&engine, formula), expected, "{formula}");
+    }
+}
+
+#[test]
+fn date_text_and_serial_arithmetic_keep_their_original_ranges() {
+    let engine = TestEngine::new();
+    for (formula, expected) in [
+        ("DATEVALUE(\"29-fEb-2024\")", 45351.0),
+        ("DATEVALUE(\"29 FEB 2024\")", 45351.0),
+        ("DATEVALUE(\"2/29/2024\")", 45351.0),
+        ("TIMEVALUE(\"3:4pm\")", 54240.0 / 86400.0),
+        ("TIMEVALUE(\"23:59:60\")", 86399.0 / 86400.0),
+        ("DATEVALUE(\"+10000-01-01\")", 2958466.0),
+        ("EDATE(2958465,1)", 2958496.0),
+        ("DATE(9999,13,0)", 2958465.0),
+    ] {
+        assert_eq!(value(&engine, formula), expected, "{formula}");
+    }
+}

@@ -19,7 +19,7 @@ vba-inspection = ["dep:litchi-vba"]
 
 [dependencies]
 caseless = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
 litchi-crypto = { workspace = true, optional = true }
 litchi-opc = { workspace = true }

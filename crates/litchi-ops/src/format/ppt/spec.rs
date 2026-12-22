@@ -166,6 +166,10 @@ impl ElementKind for Kind {
         self.name()
     }
 
+    fn public_identity(self, key: &str) -> bool {
+        matches!(self, Self::Connector | Self::Picture) && key.eq_ignore_ascii_case("id")
+    }
+
     fn ordinal(self) -> u8 {
         self as u8
     }
@@ -190,6 +194,7 @@ pub(super) enum DimensionSetter {
     Metadata,
     Preference,
     PhotoAlbum,
+    Scheme(usize),
     SlideSize,
     NotesWidth,
     NotesHeight,
@@ -308,7 +313,14 @@ pub(super) static SLIDE_SIZE: Tokens = Tokens::new(
     ],
     &[("16:9", 7), ("4:3", 0)],
 );
-pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 37, 0> =
+const fn scheme_color(name: &'static str, index: usize) -> crate::registry::Entry<DimensionSetter> {
+    root_property(
+        name,
+        ValueType::Color(ColorContext::Drawing),
+        DimensionSetter::Scheme(index),
+    )
+}
+pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 53, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
@@ -424,13 +436,40 @@ pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 37
                 ValueType::Bool,
                 DimensionSetter::Preference,
             ),
+            scheme_color("theme.color.dk1", 0),
+            scheme_color("theme.color.lt1", 1),
+            scheme_color("theme.color.dk2", 2),
+            scheme_color("theme.color.lt2", 3),
+            scheme_color("theme.color.accent1", 4),
+            scheme_color("theme.color.accent2", 5),
+            scheme_color("theme.color.accent3", 6),
+            scheme_color("theme.color.accent4", 7),
+            scheme_color("theme.color.accent5", 8),
+            scheme_color("theme.color.accent6", 9),
+            scheme_color("theme.color.hlink", 10),
+            scheme_color("theme.color.folHlink", 11),
+            crate::registry::Entry::read(PropSpec::new("theme.font.major.latin", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("theme.font.minor.latin", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new(
+                "theme.font.major.eastAsia",
+                ValueType::Text,
+            )),
+            crate::registry::Entry::read(PropSpec::new(
+                "theme.font.minor.eastAsia",
+                ValueType::Text,
+            )),
         ],
         [],
     );
-const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
+static PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
+/// Colors in DrawingML order followed by the four script-specific typefaces.
+pub(super) const ROOT_THEME_START: usize =
+    PRESENTATION_PROPS.len() - litchi_ppt::theme::COLOR_SLOTS.len() - 4;
+pub(super) static ROOT_THEME: &[PropSpec] = PRESENTATION_PROPS.split_at(ROOT_THEME_START).1;
 
 static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
     PropSpec::new("slideNumber", ValueType::Int),
     raw("slideId", ValueType::Int),
     raw("persistId", ValueType::Int),
@@ -558,7 +597,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -616,8 +655,19 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
+static CONNECTOR_PRESETS: Tokens = Tokens::new(
+    "connector preset",
+    &["straightConnector1", "bentConnector3", "curvedConnector3"],
+    &[("curve", 2), ("curved", 2), ("elbow", 1), ("straight", 0)],
+);
+
 const CONNECTOR_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
+    PropSpec::new("shape", ValueType::Token(&CONNECTOR_PRESETS)),
+    PropSpec::new("startShape", ValueType::Int),
+    PropSpec::new("startIdx", ValueType::Int),
+    PropSpec::new("endShape", ValueType::Int),
+    PropSpec::new("endIdx", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -769,21 +819,20 @@ pub(crate) const EQUATION_PROPS: &[PropSpec] = &[
     PropSpec::new("error", ValueType::Text),
 ];
 
-/// The presentation theme: the `PowerPoint` 2007 theme part a
-/// `RoundTripThemeAtom` carries, read with the PPTX theme vocabulary.
-pub(crate) const THEME_PROPS: &[PropSpec] = &[
-    PropSpec::new("dk1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("lt1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("dk2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("lt2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent3", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent4", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent5", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent6", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("hyperlink", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("followedhyperlink", ValueType::Color(ColorContext::Drawing)),
+/// These aliases use the same slot order as the presentation theme properties.
+pub(super) static THEME_PROPS: &[PropSpec] = &[
+    scheme_color("dk1", 0).readable(),
+    scheme_color("lt1", 1).readable(),
+    scheme_color("dk2", 2).readable(),
+    scheme_color("lt2", 3).readable(),
+    scheme_color("accent1", 4).readable(),
+    scheme_color("accent2", 5).readable(),
+    scheme_color("accent3", 6).readable(),
+    scheme_color("accent4", 7).readable(),
+    scheme_color("accent5", 8).readable(),
+    scheme_color("accent6", 9).readable(),
+    scheme_color("hyperlink", 10).readable(),
+    scheme_color("followedhyperlink", 11).readable(),
     PropSpec::new("headingFont", ValueType::Text),
     PropSpec::new("bodyFont", ValueType::Text),
     PropSpec::new("headingFont.ea", ValueType::Text),
@@ -1049,7 +1098,12 @@ static MODEL3D_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "3D models are PowerPoint 2019 OOXML objects; the legacy binary format has no 3D-model record",
 );
-const MASTER_PROPS: &[PropSpec] = &[
+static MASTER_PROPS: &[PropSpec] = &[
+    {
+        let mut bg = PropSpec::new("background", ValueType::Text);
+        bg.access.set = true;
+        bg
+    },
     PropSpec::new("masterId", ValueType::Int),
     PropSpec::new("masterType", ValueType::Text),
     PropSpec::new("parentMasterId", ValueType::Int),
@@ -1544,6 +1598,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Name,
     Title,
     Background,
     DuplicateFrom,
@@ -1701,7 +1756,11 @@ const fn shape_write_entries<const N: usize>(
             None
         };
         if let Some(setter) = setter {
-            entries[index].access = WriteAccess::Set(setter);
+            entries[index].access = if matches!(kind, Kind::Connector) {
+                WriteAccess::SetAndAdd(setter)
+            } else {
+                WriteAccess::Set(setter)
+            };
             entries[index].constraint = drawing_constraint(readable[index].name);
             if matches!(setter, ShapeSetter::Order) {
                 entries[index].constraint = Constraint::Int {
@@ -1714,6 +1773,8 @@ const fn shape_write_entries<const N: usize>(
                     max: crate::value::Length::from_emu(i64::MAX),
                 };
             }
+        } else if matches!(kind, Kind::Connector) && same_name(readable[index].name, "shape") {
+            entries[index].access = WriteAccess::Add(ShapeSetter::Drawing);
         }
         index += 1;
     }
@@ -1859,7 +1920,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     let mut index = 0;
     while index < SLIDE_PROPS.len() {
         entries[index] = Entry::read(SLIDE_PROPS[index]);
-        if same_name(SLIDE_PROPS[index].name, "hidden") {
+        if same_name(SLIDE_PROPS[index].name, "name") {
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Name);
+        } else if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
             entries[index].access = WriteAccess::Set(SlideSetter::Title);

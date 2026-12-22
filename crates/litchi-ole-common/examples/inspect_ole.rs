@@ -149,20 +149,27 @@ fn print_metadata(meta: &Metadata) {
     row("Manager:", meta.manager.as_deref());
     row("Company:", meta.company.as_deref());
 
-    if let Some(t) = meta.create_time {
-        println!("  {:<22} {t}", "Created:");
-        printed = true;
-    }
-    if let Some(t) = meta.last_saved_time {
-        println!("  {:<22} {t}", "Last saved:");
-        printed = true;
-    }
-    if let Some(t) = meta.last_printed_time {
-        println!("  {:<22} {t}", "Last printed:");
-        printed = true;
+    for (label, time) in [
+        ("Created:", meta.create_time),
+        ("Last saved:", meta.last_saved_time),
+        ("Last printed:", meta.last_printed_time),
+    ] {
+        if let Some(instant) = time {
+            let clock = litchi_core::metadata::Timestamp::Utc(instant).clock();
+            println!("  {label:<22} {} UTC", clock.to_string().replace('T', " "));
+            printed = true;
+        }
     }
     if let Some(d) = meta.edit_time {
-        println!("  {:<22} {d}", "Edit time:");
+        let duration = if d.is_zero() {
+            "P0D".to_owned()
+        } else if d.subsec_nanos() == 0 {
+            format!("PT{}S", d.as_secs())
+        } else {
+            let fraction = format!("{:09}", d.subsec_nanos());
+            format!("PT{}.{}S", d.as_secs(), fraction.trim_end_matches('0'))
+        };
+        println!("  {:<22} {duration}", "Edit time:");
         printed = true;
     }
     if let Some(p) = meta.num_pages {

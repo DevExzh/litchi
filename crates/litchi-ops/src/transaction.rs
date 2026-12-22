@@ -18,8 +18,16 @@ mod limits;
 mod merge;
 mod options;
 mod refresh;
+mod steps;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use options::EditOptions;
+#[allow(unused_imports, reason = "a build without formats has no edits")]
+use steps::Leaf;
+#[cfg(feature = "pptx")]
+use steps::PptxLeaf;
+#[cfg(feature = "xlsx")]
+use steps::XlsxLeaf;
+use steps::{Step, Steps};
 
 /// Content-free facts about a complete explicit transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +49,7 @@ impl Diagnostics {
     pub const fn operations(self) -> usize {
         self.operations
     }
-    /// Number of retained native commits. Compatible formatting calls can
+    /// Number of native commits. Compatible formatting calls can
     /// share one commit without changing their operation count.
     #[must_use]
     pub const fn commits(self) -> usize {
@@ -52,7 +60,7 @@ impl Diagnostics {
     pub const fn leaf_operations(self) -> usize {
         self.leaf_operations
     }
-    /// Conservative retained native snapshot charge, including repeated shared snapshots.
+    /// Cumulative native snapshot charge, including shared snapshots.
     #[must_use]
     pub const fn snapshot_bytes(self) -> usize {
         self.snapshot_bytes
@@ -151,69 +159,14 @@ pub struct Patch {
 struct History {
     source: File,
     target: File,
-    steps: Vec<Step>,
+    steps: usize,
     changed: bool,
-}
-struct Step {
-    before: File,
-    after: File,
-    leaf: Leaf,
-    leaf_operations: usize,
-    snapshot_bytes: usize,
-}
-enum Leaf {
-    #[cfg(feature = "doc")]
-    Doc(Box<crate::format::doc::StepPatch>),
-    #[cfg(feature = "xlsb")]
-    Xlsb(Box<crate::format::xlsb::write::Patch>),
-    #[cfg(feature = "xls")]
-    Xls(Box<crate::format::xls::write::StepPatch>),
-    #[cfg(feature = "ppt")]
-    Ppt(Box<crate::format::ppt::write::StepPatch>),
-    // The two-endpoint variants are boxed whole, so `Leaf` stays one
-    // pointer wide in every feature combination.
-    #[cfg(feature = "pptx")]
-    Pptx(Box<PptxLeaf>),
-    #[cfg(feature = "docx")]
-    Docx(Box<crate::format::docx::write::StepPatch>),
-    #[cfg(feature = "rtf")]
-    Rtf(Box<litchi_rtf::edit::Patch>),
-    #[cfg(feature = "odt")]
-    Odt(Box<crate::format::odt::write::Patch>),
-    #[cfg(feature = "ods")]
-    Ods(Box<crate::format::ods::write::Patch>),
-    #[cfg(feature = "odp")]
-    Odp(Box<crate::format::odp::write::Patch>),
-    #[cfg(odf_objects)]
-    Object(Box<crate::format::odf_tree::write::Patch>),
-    #[cfg(iwork_adapter)]
-    Iwork(Box<crate::format::iwork::write::Patch>),
-    #[cfg(feature = "xlsx")]
-    Xlsx(Box<XlsxLeaf>),
-}
-
-// Every variant is one box: a discriminant and a pointer.
-const _: () = assert!(size_of::<Leaf>() <= 16);
-#[cfg(feature = "pptx")]
-struct PptxLeaf {
-    source: crate::format::pptx::Editable,
-    target: crate::format::pptx::Editable,
-    _proof: crate::format::pptx::write::Proof,
-}
-#[cfg(feature = "xlsx")]
-struct XlsxLeaf {
-    check_settings_ownership: bool,
-    source: litchi_xlsx::Package,
-    target: litchi_xlsx::Package,
-    // Retain the complete native proof even though process-local replay
-    // reuses a validated endpoint after a content proof for reopened copies.
-    _patch: litchi_xlsx::workbook::Patch,
 }
 impl fmt::Debug for Patch {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Patch")
-            .field("steps", &self.inner.steps.len())
+            .field("steps", &self.inner.steps)
             .field("inverse", &self.inverse)
             .finish_non_exhaustive()
     }
@@ -294,20 +247,9 @@ impl Patch {
             check_source
         };
         check(&self.inner.source)?;
-        // Replay returns a validated transaction endpoint. Check every
-        // intermediate source guard, including a source promoted to
-        // an eager unsigned owner; the last endpoint alone is insufficient.
-        if self.inverse {
-            for step in self.inner.steps.iter().rev() {
-                check(&step.after)?;
-                check(&step.before)?;
-            }
-        } else {
-            for step in &self.inner.steps {
-                check(&step.before)?;
-                check(&step.after)?;
-            }
-        }
+        // A transaction only edits its own source. A promotion to an eager
+        // owner may drop the physical source guard, so always check the
+        // original handle even when returning the promoted endpoint.
         check(&self.inner.target)
     }
 }
@@ -588,7 +530,7 @@ fn published(
 /// `Idle` when the point is taken and is reset with it.
 struct Savepoint {
     current: File,
-    steps: usize,
+    steps: Steps,
     snapshot_bytes: usize,
     operations: usize,
 }
@@ -611,7 +553,7 @@ pub struct Edit {
     #[cfg(feature = "docx")]
     pub(crate) wire_item: Option<usize>,
     current: File,
-    steps: Vec<Step>,
+    steps: Steps,
     limits: SemanticLimits,
     failure: Option<crate::Error>,
     snapshot_bytes: usize,
@@ -737,7 +679,7 @@ impl File {
                 wire_item: None,
                 #[cfg(feature = "doc")]
                 doc_replay: false,
-                steps: Vec::new(),
+                steps: Steps::default(),
                 limits,
                 failure: None,
                 snapshot_bytes: 0,
@@ -763,16 +705,13 @@ impl File {
             if let Some(Step {
                 leaf: Leaf::Xlsx(last),
                 ..
-            }) = edit.steps.last()
-                && edit
-                    .steps
-                    .iter()
-                    .any(|step| matches!(&step.leaf, Leaf::Xlsx(x) if x.check_settings_ownership))
+            }) = &edit.steps.last
+                && last.check_settings_ownership
             {
                 // Later commands can create metadata parts or alter links.
                 last.target.validate_settings_ownership()?;
             }
-            let changed = changed(&edit.steps)?;
+            let changed = edit.steps.changed()?;
             if changed && self.is_signed() {
                 return Err(crate::Error::signed(self.format().ok_or_else(pending)?));
             }
@@ -789,23 +728,20 @@ impl File {
                     })?;
             }
             // Canonical no-op collapse: public replay uses these endpoints,
-            // never the last step owner. Keep steps only as guarded history.
+            // including when a sequence of edits cancels out.
             let file = if changed { edit.current } else { self.clone() };
             let diagnostics = Diagnostics {
                 changed,
                 operations: edit.operations,
-                commits: edit.steps.len(),
-                leaf_operations: edit
-                    .steps
-                    .iter()
-                    .fold(0usize, |sum, step| sum.saturating_add(step.leaf_operations)),
+                commits: edit.steps.count,
+                leaf_operations: edit.steps.leaf_operations,
                 snapshot_bytes: edit.snapshot_bytes,
             };
             let patch = Patch {
                 inner: Arc::new(History {
                     source: self.clone(),
                     target: file.clone(),
-                    steps: edit.steps,
+                    steps: edit.steps.count,
                     changed,
                 }),
                 inverse: false,
@@ -861,8 +797,6 @@ impl Edit {
     }
     /// Set properties atomically within this transaction.
     /// Consecutive direct paragraph/run formatting sets share a native edit.
-    /// XLS assignments use one isolated native edit per call and retain its
-    /// exact reversible patch in the transaction history.
     /// Distinct direct XLSX cell payload assignments also share a native edit.
     /// Distinct direct XLSB cell scalar assignments also share a native edit.
     /// Distinct direct XLS scalar sets, clears and removals share one native
@@ -1074,6 +1008,23 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "odt")]
+        if matches!(self.current, File::Odt(_))
+            && self.supports_coalesced_add()
+            && self.operations < self.limits.max_operations()
+        {
+            self.check()?;
+            let index = self.operations;
+            return (|| {
+                let parent = self.admit_argument(_parent.into_path())?;
+                let node = self.admit_argument(_node.into_node())?;
+                match self.append_odt(&parent, &node, index)? {
+                    Some(path) => Ok(path),
+                    None => self.add_command(parent, node),
+                }
+            })()
+            .map_err(|error| self.poison(error, index));
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             return self.add_docx(_parent, _node, false, self.operations);
@@ -1416,6 +1367,14 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "odt")]
+        if let File::Odt(handle) = &self.current
+            && !handle.is_flat()
+        {
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            return self.append_odt(&parent, &node, _item);
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             use crate::format::doc::write::Appends;
@@ -1478,8 +1437,50 @@ impl Edit {
         Ok(None)
     }
 
+    #[cfg(feature = "odt")]
+    fn append_odt(
+        &mut self,
+        parent: &crate::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        let path = if let RunState::Odt(run) = &mut self.pending
+            && run.has_appends()
+        {
+            run.append(parent, node, index)?
+        } else {
+            self.flush_pending()?;
+            let File::Odt(handle) = &self.current else {
+                return Err(pending());
+            };
+            let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
+            let path = run.append(parent, node, index)?;
+            if path.is_some() {
+                self.begin(RunState::Odt(run));
+            }
+            path
+        };
+        self.operations += usize::from(path.is_some());
+        Ok(path)
+    }
+
+    pub(crate) fn appending_odt(&self) -> bool {
+        #[cfg(feature = "odt")]
+        if let RunState::Odt(run) = &self.pending {
+            return run.has_appends();
+        }
+        false
+    }
+
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "odt")]
+        if let File::Odt(handle) = &self.current
+            && !handle.is_flat()
+            && self.limits == SemanticLimits::default()
+        {
+            return true;
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             return true;
@@ -2595,19 +2596,31 @@ impl Edit {
             self.operations += 1;
             return Ok(Some(true));
         }
+        // Closure edits cannot look ahead to distinguish a single
+        // paragraph format from a group of sets sharing one style.
+        #[cfg(feature = "odt")]
+        if _spelling.is_none() && self.appending_odt() {
+            self.flush_pending()?;
+        }
         #[cfg(feature = "odt")]
         if let Some(handle) = self.current.odt_family().cloned() {
             // A run plans every set against its base handle (the current
             // candidate until the run is flushed). A set the run cannot plan
             // runs on its own after the run is published.
-            let plan = match crate::format::odt::write::plan(&handle, _target, _props) {
-                Ok(Some(plan)) => plan,
-                Ok(None) => return Ok(None),
-                Err(_) => {
-                    // Resolve and report against the published candidate.
-                    self.flush_pending()?;
-                    return Ok(None);
-                },
+            let mut planned = crate::format::odt::write::plan(&handle, _target, _props);
+            if let RunState::Odt(run) = &self.pending
+                && match &planned {
+                    Ok(Some(plan)) => run.requires_barrier(plan),
+                    _ => run.has_appends(),
+                }
+            {
+                self.flush_pending()?;
+                let handle = self.current.odt_family().ok_or_else(pending)?;
+                planned = crate::format::odt::write::plan(handle, _target, _props);
+            }
+            let Ok(Some(plan)) = planned else {
+                self.flush_pending()?;
+                return Ok(None);
             };
             if self.operations >= self.limits.max_operations() {
                 return Err(Error::Limit {
@@ -2617,19 +2630,6 @@ impl Edit {
                 }
                 .into());
             }
-            let plan = if matches!(&self.pending, RunState::Odt(run) if run.requires_barrier(&plan))
-            {
-                self.flush_pending()?;
-                let Some(handle) = self.current.odt_family().cloned() else {
-                    return Err(pending());
-                };
-                match crate::format::odt::write::plan(&handle, _target, _props) {
-                    Ok(Some(plan)) => plan,
-                    Ok(None) | Err(_) => return Ok(None),
-                }
-            } else {
-                plan
-            };
             let staged = match &mut self.pending {
                 RunState::Odt(run) => run.stage(plan, _index),
                 _ => {
@@ -3343,9 +3343,6 @@ impl Edit {
             }
             .into());
         }
-        self.steps
-            .try_reserve(1)
-            .map_err(|source| Error::Allocation { source })?;
         self.reported
             .try_reserve(reported.len())
             .map_err(|source| Error::Allocation { source })?;
@@ -3358,10 +3355,10 @@ impl Edit {
 
     /// The rollback point of an isolated command. The pending run is `Idle`:
     /// the caller has just published it.
-    fn savepoint(&self) -> Savepoint {
+    fn savepoint(&mut self) -> Savepoint {
         Savepoint {
             current: self.current.clone(),
-            steps: self.steps.len(),
+            steps: std::mem::take(&mut self.steps),
             snapshot_bytes: self.snapshot_bytes,
             operations: self.operations,
         }
@@ -3378,7 +3375,7 @@ impl Edit {
         } = savepoint;
         self.pending = RunState::Idle;
         self.current = current;
-        self.steps.truncate(steps);
+        self.steps = steps;
         self.snapshot_bytes = snapshot_bytes;
         self.operations = operations;
     }
@@ -3391,14 +3388,14 @@ impl Edit {
     ) -> Result<(T, bool)> {
         self.check()?;
         self.flush_pending()?;
-        let savepoint = self.savepoint();
+        let mut savepoint = self.savepoint();
         #[cfg(feature = "docx")]
         let story_first = self.story_first;
         let reported = self.reported.len();
         let result = operation(self).and_then(|value| {
             self.check()?;
             self.flush_pending()?;
-            Ok((value, changed(&self.steps[savepoint.steps..])?))
+            Ok((value, self.steps.changed()?))
         });
         // The isolated command's change is its steps'.
         self.reported.truncate(reported);
@@ -3412,6 +3409,9 @@ impl Edit {
             {
                 self.story_first = story_first;
             }
+        } else {
+            savepoint.steps.append(std::mem::take(&mut self.steps));
+            self.steps = savepoint.steps;
         }
         result
     }
@@ -3757,7 +3757,7 @@ impl Edit {
     fn check(&self) -> Result<()> {
         self.failure.clone().map_or(Ok(()), Err)
     }
-    /// Retain a successful native step and its immutable candidate.
+    /// Advance the candidate and fold a successful native commit into the comparison.
     fn retain_step(&mut self, step: Step) {
         #[cfg(feature = "docx")]
         if let File::Docx(file) = &step.after
@@ -3811,9 +3811,6 @@ impl Edit {
                 }
                 .into());
             }
-            self.steps
-                .try_reserve(steps.len())
-                .map_err(|source| Error::Allocation { source })?;
             for step in steps {
                 self.retain_step(step);
             }
@@ -3850,7 +3847,7 @@ fn wrap<T>(
         Step {
             before: File::Docx(before.clone()),
             after: File::Docx(after),
-            leaf: Leaf::Docx(Box::new(main)),
+            leaf: Leaf::Docx(Box::new(main.into_changes())),
             leaf_operations,
             snapshot_bytes,
         },
@@ -3966,7 +3963,7 @@ fn wrap_xlsx<T>(
     let check_settings_ownership = commit.check_settings_ownership;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
-    let (after, source, target, patch) = commit.into_parts();
+    let (after, source, target, _) = commit.into_parts();
     Ok((
         Step {
             before: File::Xlsx(before.clone()),
@@ -3975,7 +3972,6 @@ fn wrap_xlsx<T>(
                 check_settings_ownership,
                 source,
                 target,
-                _patch: patch,
             })),
             leaf_operations,
             snapshot_bytes,
@@ -3998,7 +3994,6 @@ fn wrap_pptx<T>(
             leaf: Leaf::Pptx(Box::new(PptxLeaf {
                 source: commit.source,
                 target: commit.target,
-                _proof: commit.proof,
             })),
             leaf_operations: commit.operations,
             snapshot_bytes,
@@ -4024,7 +4019,9 @@ fn wrap_rtf<T>(
         Step {
             before: File::Rtf(before),
             after: File::Rtf(after),
-            leaf: Leaf::Rtf(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4049,7 +4046,9 @@ fn wrap_ods<T>(
         Step {
             before: File::Ods(before),
             after: File::Ods(after),
-            leaf: Leaf::Ods(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4074,7 +4073,9 @@ fn wrap_object<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Object(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4099,7 +4100,9 @@ fn wrap_iwork<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Iwork(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4124,7 +4127,9 @@ fn wrap_odt<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Odt(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4149,155 +4154,14 @@ fn wrap_odp<T>(
         Step {
             before: File::Odp(before),
             after: File::Odp(after),
-            leaf: Leaf::Odp(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
         value,
     ))
-}
-
-fn changed(steps: &[Step]) -> Result<bool> {
-    let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
-        return Ok(false);
-    };
-    #[cfg(feature = "ods")]
-    if let (File::Ods(before), File::Ods(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Ods(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    #[cfg(feature = "odp")]
-    if let (File::Odp(before), File::Odp(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Odp(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    #[cfg(feature = "rtf")]
-    if let (File::Rtf(before), File::Rtf(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Rtf(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    #[cfg(odf_objects)]
-    if let (Some(before), Some(after)) = (first.before.odf_tree(), last.after.odf_tree()) {
-        if let [
-            Step {
-                leaf: Leaf::Object(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after));
-    }
-    #[cfg(iwork_adapter)]
-    if let (Some(before), Some(after)) = (first.before.iwork(), last.after.iwork()) {
-        if let [
-            Step {
-                leaf: Leaf::Iwork(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return before.same_content(after).map(|same| !same);
-    }
-    #[cfg(feature = "odt")]
-    if let (Some(before), Some(after)) = (first.before.odt_family(), last.after.odt_family()) {
-        if let [
-            Step {
-                leaf: Leaf::Odt(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    match (&first.leaf, &last.leaf) {
-        #[cfg(feature = "doc")]
-        (Leaf::Doc(first), Leaf::Doc(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "xlsb")]
-        (Leaf::Xlsb(first), Leaf::Xlsb(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "xls")]
-        (Leaf::Xls(first), Leaf::Xls(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "ppt")]
-        (Leaf::Ppt(first), Leaf::Ppt(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "pptx")]
-        (Leaf::Pptx(first), Leaf::Pptx(last)) => Ok(!first.source.same_content(&last.target)?),
-        #[cfg(feature = "docx")]
-        (Leaf::Docx(first_patch), Leaf::Docx(last_patch)) => {
-            // Story and metadata edits often share the exact main part.
-            // Its identity proves equality only for that part. The graph
-            // and metadata still participate in the transaction verdict.
-            let before = first_patch.before();
-            let after = last_patch.after();
-            Ok((!std::ptr::eq(before, after) && before != after)
-                || litchi_docx::document::Patch::graph_changed(steps.iter().filter_map(|step| {
-                    match &step.leaf {
-                        Leaf::Docx(patch) => patch.native(),
-                        #[allow(unreachable_patterns)]
-                        _ => None,
-                    }
-                }))
-                || docx_metadata_changed(&first.before, &last.after)?)
-        },
-        #[cfg(feature = "xlsx")]
-        (Leaf::Xlsx(first), Leaf::Xlsx(last)) => Ok(!first.source.same_content(&last.target)?),
-        #[allow(unreachable_patterns)]
-        _ => Err(Error::PatchConflict.into()),
-    }
-}
-
-/// Whether two DOCX endpoints carry different core properties, or
-/// different application or custom properties.
-#[cfg(feature = "docx")]
-fn docx_metadata_changed(before: &File, after: &File) -> Result<bool> {
-    match (before, after) {
-        (File::Docx(before), File::Docx(after)) => {
-            if before.same_snapshot(after) {
-                return Ok(false);
-            }
-            if before.metadata()? != after.metadata()? {
-                return Ok(true);
-            }
-            Ok(
-                match (before.property_part_bytes()?, after.property_part_bytes()?) {
-                    (Some(before), Some(after)) => before != after,
-                    // Unreadable parts prove no property change (a metadata
-                    // write always publishes a readable eager owner).
-                    _ => false,
-                },
-            )
-        },
-        #[allow(unreachable_patterns)]
-        _ => Ok(false),
-    }
 }
 
 fn same_snapshot(left: &File, right: &File) -> bool {

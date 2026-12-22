@@ -10,8 +10,8 @@ use super::super::summary_information::FileTime;
 use super::super::{document_summary, summary_information};
 use super::names::{self, DocumentSummaryText, Name, SummaryText, SummaryTime};
 use crate::leniency::ToleranceReport;
-use chrono::{DateTime, Utc};
 use litchi_cfb::OleError;
+use litchi_core::metadata::OffsetDateTime;
 
 /// The first identifier a named user-defined property can take.
 const FIRST_USER_DEFINED_IDENTIFIER: u32 = 2;
@@ -606,10 +606,14 @@ fn unused_user_defined_identifier(section: &Section) -> Result<u32, OleError> {
 
 /// Parses an RFC 3339 timestamp into an exact FILETIME.
 fn parse_timestamp(name: &str, value: &str) -> Result<FileTime, OleError> {
-    let time = DateTime::parse_from_rfc3339(value).map_err(|error| {
-        invalid(format!(
-            "document property '{name}' must be an RFC 3339 timestamp: {error}"
-        ))
-    })?;
-    FileTime::from_date_time(time.with_timezone(&Utc))
+    let time = OffsetDateTime::parse(value)
+        .and_then(OffsetDateTime::timestamp)
+        .ok_or_else(|| {
+            invalid(format!(
+                "document property '{name}' must be an RFC 3339 timestamp"
+            ))
+        })?
+        .to_instant()
+        .ok_or_else(|| invalid("DateTime is outside FILETIME precision range"))?;
+    FileTime::from_date_time(time)
 }

@@ -6,13 +6,10 @@
 
 use std::num::NonZeroU32;
 
-use chrono::NaiveDate;
+use jiff::civil;
 
 use crate::color::Rgba;
 
-const APPLE_EPOCH_YEAR: i32 = 2001;
-const APPLE_EPOCH_MONTH: u32 = 1;
-const APPLE_EPOCH_DAY: u32 = 1;
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
 /// Validation failures for conditional-highlight values.
@@ -146,11 +143,15 @@ impl Date {
     /// Returns [`Error::DateInvalid`] when the components do not form a valid
     /// Gregorian date.
     pub fn from_ymd(year: i32, month: u32, day: u32) -> Result<Self> {
-        let date = NaiveDate::from_ymd_opt(year, month, day).ok_or(Error::DateInvalid)?;
-        let epoch = NaiveDate::from_ymd_opt(APPLE_EPOCH_YEAR, APPLE_EPOCH_MONTH, APPLE_EPOCH_DAY)
-            .ok_or(Error::DateInvalid)?;
-        let days = date.signed_duration_since(epoch).num_days() as f64;
-        Ok(Self(days * SECONDS_PER_DAY))
+        if !(-262143..=262142).contains(&year) || month > 12 || day > 31 {
+            return Err(Error::DateInvalid);
+        }
+        let date = civil::Date::new(year.rem_euclid(400) as i16, month as i8, day as i8)
+            .map_err(|_| Error::DateInvalid)?;
+        let seconds = date.duration_since(civil::date(2001, 1, 1)).as_secs();
+        Ok(Self(
+            seconds as f64 + f64::from(year.div_euclid(400)) * 146097.0 * SECONDS_PER_DAY,
+        ))
     }
 
     /// Return the Apple-epoch seconds.

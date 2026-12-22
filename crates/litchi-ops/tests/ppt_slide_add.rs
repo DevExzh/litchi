@@ -157,7 +157,7 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
     );
     assert_eq!(
         refusal(
-            NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "x"),
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("title"), "x"),
             "/"
         ),
         Code::UnsupportedProperty

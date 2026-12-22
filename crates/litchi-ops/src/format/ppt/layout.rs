@@ -58,7 +58,8 @@ use std::borrow::Cow;
 pub(crate) struct Master {
     pub(super) kind: Kind,
     name: Option<String>,
-    id: Option<u32>,
+    pub(super) id: Option<u32>,
+    background: Option<[u8; 3]>,
     parent: Option<u32>,
     persist: u32,
     title_size: Option<i32>,
@@ -69,6 +70,10 @@ impl Master {
     pub(super) fn value(&self, key: &str) -> Option<Value<'_>> {
         Some(match key {
             "name" => Value::Text(Cow::Borrowed(self.name.as_deref()?)),
+            "background" => {
+                let [r, g, b] = self.background?;
+                Value::Text(Cow::Owned(format!("#{r:02X}{g:02X}{b:02X}")))
+            },
             "masterId" => Value::Int(i64::from(self.id?)),
             "parentMasterId" => Value::Int(i64::from(self.parent?)),
             "persistId" => Value::Int(i64::from(self.persist)),
@@ -98,6 +103,7 @@ pub(super) fn masters<'f>(parent: &Node<'f>, kind: Kind) -> Result<Vec<Node<'f>>
                     kind,
                     name: notes.name()?.map(|n| n.into_string()),
                     id: None,
+                    background: None,
                     parent: None,
                     persist: notes.persist().id(),
                     title_size: None,
@@ -131,6 +137,7 @@ pub(super) fn masters<'f>(parent: &Node<'f>, kind: Kind) -> Result<Vec<Node<'f>>
                 kind,
                 name: master.name()?.map(|n| n.into_string()),
                 id: Some(master.identity().master_id()),
+                background: parent.file().reader()?.master_background(master),
                 parent: based_on,
                 persist: master.identity().persist().id(),
                 title_size: size(0),

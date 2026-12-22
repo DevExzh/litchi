@@ -714,6 +714,16 @@ props! {
         LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
         HeadEnd = "headEnd": ValueType::Token(&LINE_END),
         TailEnd = "tailEnd": ValueType::Token(&LINE_END),
+        Opacity = "opacity": ValueType::Number,
+        LineOpacity = "lineOpacity": ValueType::Number,
+        Gradient = "gradient": ValueType::Text,
+        LineGradient = "lineGradient": ValueType::Text,
+        Pattern = "pattern": ValueType::Text,
+        Shadow = "shadow": ValueType::Text,
+        InnerShadow = "innerShadow": ValueType::Text,
+        Glow = "glow": ValueType::Text,
+        SoftEdge = "softEdge": ValueType::Text,
+        Reflection = "reflection": ValueType::Text,
     }
 }
 
@@ -1241,8 +1251,6 @@ const fn property_gap(
     }
 }
 
-const SHAPE_FILL: &str = "the shape does not project fill opacity";
-
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------
@@ -1416,7 +1424,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_PROPS,
+            SHAPE_READ_PROPS,
         ),
         element(
             Placeholder,
@@ -1430,7 +1438,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/placeholder[TYPE]",
                 "/slide[N]/placeholder[@type=TYPE][@idx=K]",
             ],
-            SHAPE_PROPS,
+            PLACEHOLDER_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0,
         ),
         element(
             Picture,
@@ -1811,7 +1819,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "not supported yet",
             "the slide's notes live in another part; read /slide[N]/notes",
         ),
-        property_gap("shape", "opacity", "not supported yet", SHAPE_FILL),
         property_gap(
             "picture",
             "mediaType",
@@ -1872,6 +1879,7 @@ pub(super) enum DrawingKey {
 /// (`litchi_pptx::opened::TextProperties`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TextSetter {
+    Style(ShapeKey),
     Text,
     Bold,
     Italic,
@@ -2023,6 +2031,9 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
         TextSetter::SpaceBefore | TextSetter::SpaceAfter => Constraint::Length {
             min: Length::from_emu(0),
             max: Length::from_emu(20_116_800),
+        },
+        TextSetter::Style(ShapeKey::Opacity | ShapeKey::LineOpacity) => {
+            drawing_constraint(DrawingKey::Opacity)
         },
         TextSetter::Drawing(key) => drawing_constraint(key),
         _ => Constraint::None,
@@ -2488,6 +2499,8 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::TailEnd,
             )))
+        } else if index >= ShapeKey::Opacity as usize && index <= ShapeKey::Reflection as usize {
+            Some(ShapeSetter::Format(TextSetter::Style(ShapeKey::ALL[index])))
         } else if index == ShapeKey::Link as usize {
             Some(ShapeSetter::Click(ClickKey::Link))
         } else if index == ShapeKey::Tooltip as usize {
@@ -2540,9 +2553,13 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 9] = {
+const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
     use crate::registry::Alias;
     [
+        Alias {
+            name: "line.gradient",
+            entry: ShapeKey::LineGradient as usize,
+        },
         Alias {
             name: "lineColor",
             entry: ShapeKey::Line as usize,
@@ -2582,9 +2599,14 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 9] = {
         },
     ]
 };
-pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 9> =
+pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+// Navigation and the registry share each completed table. Only the
+// trailing write-only text entry has no corresponding ShapeKey.
+pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
+pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
+    SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
 pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
     &SHAPE_WRITE_TABLE.prop_aliases();
@@ -2650,9 +2672,8 @@ pub(super) const PLACEHOLDER_ADD_TABLE: crate::registry::Table<PlaceholderSetter
             entry: 0,
         }],
     );
-const PLACEHOLDER_CAPABILITY_PROPS_ARRAY: [PropSpec; SHAPE_WRITE_COUNT] =
-    placeholder_capability_props();
-pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_CAPABILITY_PROPS_ARRAY;
+pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props());
 
 #[derive(Clone, Copy)]
 pub(super) enum SlideProperty {

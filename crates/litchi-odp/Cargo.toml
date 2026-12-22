@@ -15,14 +15,13 @@ sign = ["litchi-odf-common/sign"]
 
 [dependencies]
 litchi-core = { workspace = true }
-litchi-odf-common = { workspace = true }
+litchi-odf-common = { workspace = true, default-features = false }
 quick-xml = { workspace = true }
 soapberry-zip = { workspace = true }
 xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]
