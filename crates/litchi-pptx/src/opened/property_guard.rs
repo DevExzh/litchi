@@ -83,10 +83,18 @@ fn ambiguous() -> Error {
     unsupported_property("the property has competing or non-navigable XML owners")
 }
 
+fn is_line(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr"
+    )
+}
+
 // One slot per singleton or schema choice. Positional children (paragraphs,
 // runs, rows and cells) are checked against their physical ordinals instead.
 fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
     Some(match (parent, name) {
+        (b"cNvCxnSpPr", b"stCxn" | b"endCxn") => name,
         (b"graphicFrame", b"graphic") if matches!(ns, Drawing) => name,
         (b"graphicFrame", b"xfrm" | b"nvGraphicFramePr") if matches!(ns, Presentation) => name,
         (b"graphic", b"graphicData")
@@ -122,18 +130,19 @@ fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
         | (b"xfrm", b"off" | b"ext" | b"chOff" | b"chExt")
         | (b"pPr", b"lnSpc" | b"spcBef" | b"spcAft")
         | (b"rPr" | b"endParaRPr", b"latin" | b"ea" | b"cs" | b"highlight")
-        | (b"tcPr", b"lnL" | b"lnR" | b"lnT" | b"lnB")
-        | (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"headEnd" | b"tailEnd") => name,
+        | (b"tcPr", b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr") => name,
+        (p, b"headEnd" | b"tailEnd") if is_line(p) => name,
         (b"tblPr", b"tableStyle" | b"tableStyleId") => b"style",
         (b"bodyPr", b"normAutofit" | b"noAutofit" | b"spAutoFit") => b"autofit",
         (b"pPr", b"buFontTx" | b"buFont") => b"bullet-font",
         (b"pPr", b"buBlip" | b"buChar" | b"buNone" | b"buAutoNum") => b"bullet",
-        (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"round" | b"bevel" | b"miter") => b"join",
-        (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"custDash" | b"prstDash") => b"dash",
-        (
-            b"spPr" | b"rPr" | b"endParaRPr" | b"tcPr" | b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB",
-            b"solidFill" | b"noFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill",
-        ) => b"fill",
+        (p, b"round" | b"bevel" | b"miter") if is_line(p) => b"join",
+        (p, b"custDash" | b"prstDash") if is_line(p) => b"dash",
+        (p, b"solidFill" | b"noFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill")
+            if matches!(p, b"spPr" | b"rPr" | b"endParaRPr" | b"tcPr") || is_line(p) =>
+        {
+            b"fill"
+        },
         _ => return None,
     })
 }
@@ -897,7 +906,7 @@ fn theme_color(name: &[u8]) -> bool {
 // everything the reader accepts. An unknown child or attribute is opaque.
 fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
     match parent {
-        b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB" => matches!(
+        n if is_line(n) => matches!(
             name,
             b"noFill"
                 | b"solidFill"
@@ -934,7 +943,8 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
 
 fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
     match name {
-        b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB" => {
+        b"stCxn" | b"endCxn" => matches!(key, b"id" | b"idx"),
+        n if is_line(n) => {
             matches!(key, b"w" | b"cap" | b"cmpd" | b"algn")
         },
         b"latin" | b"ea" | b"cs" | b"buFont" => {
@@ -1194,6 +1204,63 @@ impl<'a> Path<'a> {
     fn properties(&self) -> Result<Vec<Node>> {
         resolve(self.xml, &self.node, Some(&self.inherited), Drawing)
     }
+}
+
+pub(crate) fn connector(
+    xml: &[u8],
+    span: Range<usize>,
+    sites: [Option<(u32, u32)>; 2],
+    dml: &str,
+) -> Result<Vec<u8>> {
+    fn rank(local: &[u8]) -> u8 {
+        match local {
+            b"cxnSpLocks" => 0,
+            b"stCxn" => 1,
+            b"endCxn" => 2,
+            _ => 3,
+        }
+    }
+    let owner = Path::new(xml, span.clone())?.descend(Presentation, b"nvCxnSpPr")?;
+    let kids = filter_consumed(
+        owner.xml,
+        &owner.node,
+        &children(owner.xml, &owner.node)?,
+        Some(&owner.inherited),
+        Presentation,
+        Consumed::Only(&[b"cNvCxnSpPr"]),
+    )?;
+    let node = super::child(owner.xml, &kids, b"cNvCxnSpPr").ok_or_else(ambiguous)?;
+    let scope = element_scope(owner.xml, &owner.node, &owner.inherited)?;
+    let props = &owner.xml[node.span.clone()];
+    let connections = resolve(props, &root(props)?, Some(&scope), Drawing)?;
+    let mut changes = Vec::new();
+    for (name, site) in ["stCxn", "endCxn"].into_iter().zip(sites) {
+        let Some((id, idx)) = site else { continue };
+        let bytes = if let Some(old) = super::child(props, &connections, name.as_bytes()) {
+            super::rewrite_properties(
+                &props[old.span.clone()],
+                &[
+                    (b"id", Some(id.to_string().as_bytes())),
+                    (b"idx", Some(idx.to_string().as_bytes())),
+                ],
+                &[],
+                rank,
+            )?
+        } else {
+            format!(r#"<a:{name} xmlns:a="{dml}" id="{id}" idx="{idx}"/>"#).into_bytes()
+        };
+        changes.push(super::ChildChange {
+            rank: rank(name.as_bytes()),
+            bytes: Some(bytes),
+        });
+    }
+    let after = super::rewrite_scoped_properties(props, &[], &changes, rank, Some(&scope))?;
+    let mut splices = super::Splices::new();
+    splices.replace(
+        span.start + node.span.start..span.start + node.span.end,
+        after,
+    );
+    splices.apply(xml)
 }
 
 pub(crate) fn identity(xml: &[u8], span: Range<usize>, tag: Range<usize>) -> Result<()> {

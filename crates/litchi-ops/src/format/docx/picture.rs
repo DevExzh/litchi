@@ -24,7 +24,7 @@ use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxEditor};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
-use crate::registry::Operation;
+use crate::registry::{Access, Operation};
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
@@ -107,6 +107,9 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
         let (_, entry) = super::spec::PICTURE_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        if value.is_null() && matches!(entry.access, Access::SetAndAdd(Setter::PictureAlt)) {
+            continue;
+        }
         entry
             .prepare(operation, value, |setter, value| {
                 let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");

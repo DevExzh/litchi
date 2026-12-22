@@ -665,6 +665,7 @@ pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
 pub(super) fn new_paragraph_with_list(
     props: &Props<'_>,
 ) -> Result<(NewParagraph, Option<super::lists::Request>)> {
+    super::write::check_tab_aliases(props)?;
     let mut paragraph = NewParagraph::new();
     let mut run = NewRun::new("");
     let mut has_run = false;

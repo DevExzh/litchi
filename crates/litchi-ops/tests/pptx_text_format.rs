@@ -359,10 +359,13 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             }
         }
         let before = file.to_bytes().unwrap();
-        let error = file
+        let unwrapped = file
             .set(CELL, wire_entries(&["spaceAfter=4pt", "wrap=false"][..]))
-            .expect_err("table cell wrapping is read-only");
-        assert_eq!(error.code(), Code::UnsupportedProperty);
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&unwrapped, eager), CELL, "wrap").as_deref(),
+            Some("false")
+        );
         assert_eq!(file.to_bytes().unwrap(), before);
         for bad in [
             &["autoFit=shape", "fontScale=70%"][..],
@@ -619,6 +622,8 @@ fn cell_borders_orientation_and_baseline_round_trip() {
                 wire_entries(
                     &[
                         "border=2pt dash FF0000",
+                        "border.tl2br=single;8;0000FF",
+                        "border.tr2bl=none",
                         "textDirection=vertical270",
                         "baseline=30%",
                     ][..],
@@ -632,16 +637,12 @@ fn cell_borders_orientation_and_baseline_round_trip() {
             ("border.right", "2pt dash #FF0000"),
             ("border.top", "2pt dash #FF0000"),
             ("border.bottom", "2pt dash #FF0000"),
+            ("border.tl2br", "1pt solid #0000FF"),
+            ("border.tr2bl", "none"),
             ("textDirection", "vertical270"),
             ("baseline", "30%"),
         ] {
             assert_eq!(prop(&changed, CELL, k).as_deref(), Some(v), "{k}");
-        }
-        for diagonal in ["border.tl2br=single;8;0000FF", "border.tr2bl=none"] {
-            let error = changed
-                .set(CELL, wire_entries(&[diagonal][..]))
-                .unwrap_err();
-            assert_eq!(error.code(), Code::UnsupportedProperty);
         }
         let mixed = changed
             .set(CELL, wire_entries(&["border.top=1pt dot 000000"][..]))
