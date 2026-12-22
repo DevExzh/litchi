@@ -536,7 +536,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     if !node.kind_name().eq_ignore_ascii_case("sheet") {
         return Err(Error::new(
             Code::UnsupportedElement,
-            "the XLSB structural verb supports worksheet sheets and defined names only",
+            "only sheets and defined names can be added at the XLSB workbook root",
         )
         .with_format(FileFormat::Xlsb));
     }
@@ -714,12 +714,10 @@ fn add_cell(
         .with_property_wire("value")
         .with_format(FileFormat::Xlsb));
     }
-    // A cached value alone cannot distinguish a blank from a formula.
+    grid.check_cell_add(at)?;
     if grid
         .record((at.row().get(), at.column().get()))?
-        .is_some_and(|cell| {
-            grid.cached_only() || !matches!(cell.value(), litchi_core::sheet::CellValue::Empty)
-        })
+        .is_some_and(|cell| !matches!(cell.value(), litchi_core::sheet::CellValue::Empty))
     {
         return Err(Error::new(
             Code::InvalidArgument,

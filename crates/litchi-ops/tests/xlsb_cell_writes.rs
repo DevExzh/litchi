@@ -268,6 +268,74 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
 }
 
 #[test]
+fn cell_add_refuses_covered_addresses_but_allows_the_anchor_and_unrelated_cells() {
+    use litchi_ops::{Key, NewNode};
+    let sheet = "/sheet[1]";
+    let value = || NewNode::wire("cell").prop(Key::wire("value"), "added");
+    let merged = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(A1, props! { Key::wire("value") => "Title" })
+        .unwrap()
+        .set("/sheet[1]/A1:C1", props! { Key::wire("merge") => true })
+        .unwrap()
+        .set("/sheet[1]/B2:C3", props! { Key::wire("merge") => true })
+        .unwrap();
+    let bytes = merged.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        for (parent, node, address) in [
+            (sheet, value(), "B1"),
+            ("/sheet[1]/row[1]", value(), "B1"),
+            (sheet, value().prop(Key::wire("ref"), "C3"), "C3"),
+            ("/sheet[1]/B3", value(), "B3"),
+        ] {
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert_eq!(
+                error.message(),
+                format!(
+                    "cannot edit {address} on sheet 'Sheet1': the cell is covered by a merged range"
+                )
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let anchor = file.add(B2, value()).unwrap();
+        let outside = anchor.file.add("/sheet[1]/row[2]", value()).unwrap();
+        assert_eq!(outside.path.to_string(), A2);
+        let reopened = open_owner(&outside.file.to_bytes().unwrap(), eager);
+        assert_eq!(cell_text(&reopened, B2).as_deref(), Some("added"));
+        assert_eq!(cell_text(&reopened, A2).as_deref(), Some("added"));
+        assert_eq!(
+            cell_property(&reopened, B2, "merge").as_deref(),
+            Some("B2:C3")
+        );
+    }
+}
+
+#[test]
+fn protected_worksheets_refuse_cell_adds() {
+    use litchi_ops::{Key, NewNode};
+    let protected = open_owner(&fixture(), false)
+        .set("/Data", props! { Key::wire("protect") => true })
+        .unwrap();
+    let bytes = protected.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        let node = NewNode::wire("cell").prop(Key::wire("value"), "added");
+        for parent in ["/Data", "/Data/D1"] {
+            let error = file.add(parent, node.clone()).unwrap_err();
+            assert_eq!(error.code(), Code::DocumentProtected);
+            assert_eq!(
+                error.message(),
+                "cannot edit D1 on sheet 'Data': the worksheet is protected"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        assert!(file.add("/Archive", node).is_ok());
+    }
+}
+
+#[test]
 fn cell_add_uses_the_complete_tab_catalog_and_existing_styles() {
     use litchi_ops::{Key, NewNode};
     let original = open_owner(&chart_first_fixture(), false);
