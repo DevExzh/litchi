@@ -6,7 +6,7 @@ pub(crate) mod autofit;
 pub(crate) mod cell_add;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod detected;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod dimensions;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]

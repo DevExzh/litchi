@@ -330,6 +330,8 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 .with_property_wire(key.as_str().to_owned())
         };
         let (index, entry) = table.resolve(key.as_str()).map_err(with_key)?;
+        let mut entry = *entry;
+        entry.clear = index >= 2;
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 if seen[index] {
@@ -340,7 +342,7 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 }
                 seen[index] = true;
                 match (setter, value) {
-                    (LayoutSetter::Height, Some(Scalar::Length(length))) => {
+                    (LayoutSetter::Size, Some(Scalar::Length(length))) => {
                         let twips = (length.points() * 20.0).round();
                         if !(1.0..=8_180.0).contains(&twips) {
                             return Err(refusal(
@@ -350,10 +352,10 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                         }
                         assignments.size = Some(twips as u16);
                     },
-                    (LayoutSetter::Width, Some(Scalar::Number(width))) => {
+                    (LayoutSetter::Size, Some(Scalar::Number(width))) => {
                         assignments.size = Some((width * 256.0).round() as u16);
                     },
-                    (LayoutSetter::Width, Some(Scalar::Int(width))) if (0..=255).contains(&width) => {
+                    (LayoutSetter::Size, Some(Scalar::Int(width))) if (0..=255).contains(&width) => {
                         assignments.size = Some((width * 256) as u16);
                     },
                     (LayoutSetter::Hidden, Some(Scalar::Bool(hidden))) => {
