@@ -187,15 +187,33 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
     })
 }
 
-/// Read one row's state from a worksheet substream.
-pub(super) fn row_state(stream: &[u8], row: u16) -> Result<RowState> {
-    let frames = frames_until_eof(stream)?;
-    for frame in frames.iter().filter(|frame| frame.kind == ROW) {
-        let record = &stream[frame.start..frame.end];
-        if binary::read_u16_le_at(record, 4)? == row {
-            return row_record_state(record);
+/// Find the row and the offset from which to look for the next one.
+pub(super) fn find_row(
+    stream: &[u8],
+    offset: usize,
+    row: u16,
+) -> Result<Option<(RowState, usize)>> {
+    for item in Records::new(&stream[offset..], litchi_biff::Limits::default())? {
+        let record = item?;
+        match record.kind().get() {
+            EOF => break,
+            ROW if binary::read_u16_le_at(record.payload(), 0)? == row => {
+                let start = offset + record.offset();
+                let end = start + 4 + record.payload().len();
+                return Ok(Some((row_record_state(&stream[start..end])?, end)));
+            },
+            _ => {},
         }
     }
+    Ok(None)
+}
+
+/// Read one row's state from a worksheet substream.
+pub(super) fn row_state(stream: &[u8], row: u16) -> Result<RowState> {
+    if let Some((state, _)) = find_row(stream, 0, row)? {
+        return Ok(state);
+    }
+    let frames = frames_until_eof(stream)?;
     Ok(RowState {
         present: false,
         height: default_row_height(stream, &frames)?,

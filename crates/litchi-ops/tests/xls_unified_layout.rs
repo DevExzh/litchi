@@ -350,3 +350,37 @@ fn outline_markers_clear_independently_and_replay_without_cells() {
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }
+
+#[test]
+fn new_outlined_rows_replay_in_one_layout_run_before_values() {
+    use litchi_ops::{BatchMode, Key, create};
+    let book = create(litchi_core::FileFormat::Xls).unwrap();
+    let populated = book
+        .edit(|tx| {
+            for i in 1..=3000 {
+                tx.set(
+                    format!("/sheet[1]/row[{i}]").as_str(),
+                    props! {
+                        Key::wire("outline") => 1,
+                        Key::wire("hidden") => true
+                    },
+                )?;
+            }
+            for i in 1..=3000 {
+                tx.set(
+                    format!("/sheet[1]/A{i}").as_str(),
+                    props! { Key::wire("value") => i },
+                )?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(populated.diagnostics().commits(), 2);
+    let dump = populated.file().dump().unwrap();
+    let replay = book.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    assert_eq!(
+        property(replay.file(), "/sheet[1]/row[3000]", "outlineLevel").as_deref(),
+        Some("1")
+    );
+}

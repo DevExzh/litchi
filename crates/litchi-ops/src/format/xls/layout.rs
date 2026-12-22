@@ -232,8 +232,8 @@ enum LayoutTarget {
 }
 
 /// Admitted row or column layout assignments.
-#[derive(Default)]
-struct LayoutAssignments {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LayoutAssignments {
     /// Row height in twips, or column width in 1/256 character.
     size: Option<u16>,
     hidden: Option<bool>,
@@ -376,6 +376,63 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
     Ok(assignments)
 }
 
+impl LayoutAssignments {
+    pub(super) fn apply_row(
+        self,
+        edit: &mut litchi_xls::Edit,
+        sheet: usize,
+        row: u16,
+    ) -> Result<()> {
+        let selector = Selector::Position(Position::new(sheet));
+        if let Some(twips) = self.size {
+            edit.set_row_height(selector, row, twips)
+                .map_err(native_edit_error)?;
+        }
+        if let Some(hidden) = self.hidden {
+            edit.set_row_hidden(selector, row, hidden)
+                .map_err(native_edit_error)?;
+        }
+        if self.level.is_some() || self.collapsed.is_some() {
+            edit.set_row_outline(selector, row, self.level, self.collapsed)
+                .map_err(native_edit_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// A dump writes outlines on a fresh sheet. Only group independent
+/// insertions, so each command's change status is known before commit.
+pub(super) fn new_row(
+    file: &Xls,
+    target: &TargetArg<'_>,
+    props: &crate::Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<(usize, u16, LayoutAssignments)>> {
+    if file.signature() != super::Signature::Unsigned || limits.max_staged_bytes() < 16 {
+        return Ok(None);
+    }
+    let Ok(assignments) = admit_layout(Axis::Row, props) else {
+        // Preserve ordinary path resolution and refusal precedence.
+        return Ok(None);
+    };
+    if assignments.level.unwrap_or(0) == 0 && !assignments.collapsed.unwrap_or(false) {
+        return Ok(None);
+    }
+    let Some((Axis::Row, targets)) = resolve_layout_targets(file, target, limits)? else {
+        return Ok(None);
+    };
+    let [LayoutTarget::Row { sheet, row }] = targets.as_slice() else {
+        return Ok(None);
+    };
+    let Some(handle) = super::owner::SheetHandle::at(file, *sheet)? else {
+        return Ok(None);
+    };
+    if !handle.is_grid() || handle.row_layout(u32::from(*row))?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some((*sheet, *row, assignments)))
+}
+
 /// Set sizes, visibility and outlines selected by a row or
 /// column path or a homogeneous row/column query.  Returns `None` when the
 /// target is not a row or column.
@@ -416,25 +473,7 @@ pub(crate) fn set_layout(
         .map_err(native_edit_error)?;
     for target in targets {
         match target {
-            LayoutTarget::Row { sheet, row } => {
-                if let Some(twips) = assignments.size {
-                    edit.set_row_height(Selector::Position(Position::new(sheet)), row, twips)
-                        .map_err(native_edit_error)?;
-                }
-                if let Some(hidden) = assignments.hidden {
-                    edit.set_row_hidden(Selector::Position(Position::new(sheet)), row, hidden)
-                        .map_err(native_edit_error)?;
-                }
-                if outline {
-                    edit.set_row_outline(
-                        Selector::Position(Position::new(sheet)),
-                        row,
-                        assignments.level,
-                        assignments.collapsed,
-                    )
-                    .map_err(native_edit_error)?;
-                }
-            },
+            LayoutTarget::Row { sheet, row } => assignments.apply_row(&mut edit, sheet, row)?,
             LayoutTarget::Column { sheet, column } => {
                 if let Some(width) = assignments.size {
                     edit.set_column_width(Selector::Position(Position::new(sheet)), column, width)

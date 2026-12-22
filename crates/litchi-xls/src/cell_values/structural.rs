@@ -6339,6 +6339,30 @@ mod tests {
     }
 
     #[test]
+    fn missing_gutters_are_inserted_before_default_height_and_relocate_index() {
+        let mut bytes = raw_record(0x0809, &[0; 16]);
+        let mut index = [0; 20];
+        index[12..16].copy_from_slice(&152_u32.to_le_bytes());
+        index[16..20].copy_from_slice(&196_u32.to_le_bytes());
+        bytes.extend(raw_record(INDEX, &index));
+        bytes.extend(raw_record(0x0225, &[0, 0, 255, 0]));
+        bytes.extend(raw_record(DEF_COL_WIDTH, &[8, 0]));
+        bytes.extend(raw_record(DIMENSIONS, &[0; 14]));
+        let mut row = [0; 16];
+        row[12] = 0x13;
+        bytes.extend(raw_record(ROW, &row));
+        bytes.extend(raw_record(DBCELL, &[0; 4]));
+        bytes.extend(raw_record(EOF, &[]));
+        sync_guts(&mut bytes).unwrap();
+        assert_eq!(
+            &bytes[44..56],
+            raw_record(0x0080, &[0, 0, 0, 0, 4, 0, 0, 0])
+        );
+        assert_eq!(binary::read_u32_le_at(&bytes, 36).unwrap(), 164);
+        assert_eq!(binary::read_u32_le_at(&bytes, 40).unwrap(), 208);
+    }
+
+    #[test]
     fn xf_resource_refuses_stale_crc_and_count_overflow_before_mutation() {
         fn globals(count: u16) -> Vec<u8> {
             let mut bytes = Vec::new();

@@ -1327,6 +1327,7 @@ impl Snapshot {
             structural_index: StructuralChangeIndex::default(),
             tab_change: None,
             layout_changes: Vec::new(),
+            max_layout_row: None,
             source_strings: OnceLock::new(),
         }
     }
@@ -1948,6 +1949,7 @@ pub(crate) struct Edit {
     tab_change: Option<Box<tabs::TabChange>>,
     /// Row and column layout transitions, one per row or column.
     layout_changes: Vec<layout::LayoutChange>,
+    max_layout_row: Option<(usize, u16)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
 }
@@ -4363,9 +4365,15 @@ impl Edit {
         update: impl FnOnce(&mut layout::RowState),
     ) -> Result<()> {
         let sheet = self.require_layout_sheet(selector, "row layout")?;
-        let existing = self.layout_changes.iter().position(|change| {
-            matches!(change, layout::LayoutChange::Row { sheet: owner, row: target, .. } if *owner == sheet && *target == row)
-        });
+        // Ascending row runs append directly. A further property of
+        // the same row usually updates the most recent transition.
+        let existing = if self.max_layout_row < Some((sheet, row)) {
+            None
+        } else {
+            self.layout_changes.iter().rposition(|change| {
+                matches!(change, layout::LayoutChange::Row { sheet: owner, row: target, .. } if *owner == sheet && *target == row)
+            })
+        };
         match existing {
             Some(index) => {
                 if let layout::LayoutChange::Row { after, .. } = &mut self.layout_changes[index] {
@@ -4436,6 +4444,9 @@ impl Edit {
         self.layout_changes
             .try_reserve(1)
             .map_err(|_error| Error::Allocation("staging XLS layout changes"))?;
+        if let layout::LayoutChange::Row { sheet, row, .. } = &change {
+            self.max_layout_row = self.max_layout_row.max(Some((*sheet, *row)));
+        }
         self.layout_changes.push(change);
         Ok(())
     }
@@ -7701,6 +7712,7 @@ fn verify_layout_readback(snapshot: &Snapshot, changes: &[&layout::LayoutChange]
         return Ok(());
     }
     let catalog = tabs::catalog(&snapshot.inner.workbook_stream)?;
+    let mut cursor = None;
     for change in changes {
         let workbook_index = snapshot
             .inner
@@ -7714,11 +7726,27 @@ fn verify_layout_readback(snapshot: &Snapshot, changes: &[&layout::LayoutChange]
         let stream = &snapshot.inner.workbook_stream[tab.start..tab.end];
         let matches = match change {
             layout::LayoutChange::Row { row, after, .. } => {
-                let observed = layout::row_state(stream, *row)?;
                 if after.present {
-                    observed == *after
+                    // The rebuilt ROW records are sorted. Continue from
+                    // the last verified row while the targets ascend.
+                    let offset = match cursor {
+                        Some((sheet, previous, end))
+                            if sheet == workbook_index && previous < *row =>
+                        {
+                            end
+                        },
+                        _ => 0,
+                    };
+                    let (actual, end) = layout::find_row(stream, offset, *row)?
+                        .ok_or(Error::Internal("published row layout is missing"))?;
+                    cursor = Some((workbook_index, *row, end));
+                    actual == *after
                 } else {
-                    !observed.present || (!observed.custom && !observed.hidden)
+                    let observed = layout::row_state(stream, *row)?;
+                    !observed.present
+                        || (!observed.custom
+                            && !observed.hidden
+                            && observed.outline == layout::Outline::default())
                 }
             },
             layout::LayoutChange::Column { column, after, .. } => {

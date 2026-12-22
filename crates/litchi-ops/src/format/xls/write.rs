@@ -1556,6 +1556,7 @@ pub(crate) mod import;
 pub(crate) mod refresh;
 
 pub(crate) mod coalesce {
+    use super::super::layout;
     use super::{
         CellAssignment, CellIdentity, CellTarget, FileFormat, Kind, NativeValue, Result, TargetArg,
         WRITE_ENTRY_OVERHEAD, Xls, admit_cell_property, cell_state_facts, finish_commit,
@@ -1574,6 +1575,7 @@ pub(crate) mod coalesce {
     #[derive(Debug, Clone)]
     pub(crate) enum Action {
         Set(NativeValue),
+        NewRow(layout::LayoutAssignments),
         Clear,
         Remove,
         Noop,
@@ -1709,7 +1711,33 @@ pub(crate) mod coalesce {
                     return Ok(None);
                 };
                 if step.cell_ref().is_none() {
-                    return Ok(None);
+                    if step.name() != "row"
+                        || step.index().is_none()
+                        || !matches!(path.path().steps(), [sheet, _] if sheet.name() == "sheet" && sheet.index().is_some())
+                    {
+                        return Ok(None);
+                    }
+                    let Some((sheet, row, assignments)) =
+                        layout::new_row(self, target, props, limits)?
+                    else {
+                        return Ok(None);
+                    };
+                    // Row runs have a barrier on either side. Their first
+                    // column is a unique key within the run.
+                    let reference =
+                        Reference::new(u32::from(row), 0).map_err(native_value_error)?;
+                    return Ok(Some(Plan {
+                        target: CellTarget {
+                            sheet,
+                            reference,
+                            present: false,
+                            formula: false,
+                        },
+                        action: Action::NewRow(assignments),
+                        staged_bytes: 16,
+                        changed: true,
+                        original: CellProofState::Absent,
+                    }));
                 }
                 // Leave mixed sheet and cell properties to the ordinary
                 // dispatcher so they retain the same diagnostics.
@@ -1948,7 +1976,10 @@ pub(crate) mod coalesce {
         }
 
         pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-            self.repeat_needs_barrier(plan)
+            self.items.first().is_some_and(|first| {
+                matches!(first.plan.action, Action::NewRow(_))
+                    != matches!(plan.action, Action::NewRow(_))
+            }) || self.repeat_needs_barrier(plan)
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1992,6 +2023,11 @@ pub(crate) mod coalesce {
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
             match &plan.action {
+                Action::NewRow(row) => row.apply_row(
+                    &mut self.edit,
+                    plan.target.sheet,
+                    plan.target.reference.row(),
+                )?,
                 Action::Set(value) => {
                     let selector = Selector::Position(Position::new(plan.target.sheet));
                     if plan.target.present {
@@ -2101,6 +2137,7 @@ pub(crate) mod coalesce {
                 .or_insert_with(|| plan.original.clone());
             let state = final_values.entry(key).or_insert_with(|| original.clone());
             match &plan.action {
+                Action::NewRow(_) => return false,
                 Action::Set(value) => *state = CellProofState::Present(value.clone()),
                 Action::Clear if plan.target.present => {
                     *state = CellProofState::Present(NativeValue::Blank);
@@ -2117,6 +2154,11 @@ pub(crate) mod coalesce {
 
     fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result<()> {
         match &item.plan.action {
+            Action::NewRow(row) => row.apply_row(
+                edit,
+                item.plan.target.sheet,
+                item.plan.target.reference.row(),
+            )?,
             Action::Set(value) => {
                 let selector = Selector::Position(Position::new(item.plan.target.sheet));
                 if item.plan.target.present {
