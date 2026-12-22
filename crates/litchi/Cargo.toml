@@ -67,13 +67,7 @@ conversion = [
 doc = ["dep:litchi-doc", "cfb", "ole", "litchi-ops/doc"]
 docx = ["dep:litchi-docx", "opc", "litchi-ops/docx"]
 ppt = ["dep:litchi-ppt", "cfb", "ole", "litchi-ops/ppt"]
-pptx = [
-    "dep:litchi-pptx",
-    "opc",
-    "ooxml-common",
-    "drawingml",
-    "litchi-ops/pptx",
-]
+pptx = ["dep:litchi-pptx", "opc", "ooxml-common", "drawingml", "litchi-ops/pptx"]
 xls = ["dep:litchi-xls", "cfb", "ole", "sheet", "litchi-ops/xls"]
 xlsx = [
     "dep:litchi-xlsx",
@@ -83,13 +77,7 @@ xlsx = [
     "sheet",
     "litchi-ops/xlsx",
 ]
-xlsb = [
-    "dep:litchi-xlsb",
-    "opc",
-    "ooxml-common",
-    "sheet",
-    "litchi-ops/xlsb",
-]
+xlsb = ["dep:litchi-xlsb", "opc", "ooxml-common", "sheet", "litchi-ops/xlsb"]
 rtf = ["dep:litchi-rtf", "litchi-ops/rtf"]
 odt = ["dep:litchi-odt", "odf-common", "litchi-ops/odt"]
 ods = ["dep:litchi-ods", "odf-common", "sheet", "litchi-ops/ods"]
@@ -105,22 +93,9 @@ odc = ["odf-common", "dep:litchi-odc", "litchi-ops/odc"]
 odi = ["odf-common", "dep:litchi-odi", "litchi-ops/odi"]
 odb = ["odf-common", "dep:litchi-odb", "litchi-ops/odb"]
 odf-formula = ["odf-common", "litchi-ops/odf-formula"]
-pages = [
-    "dep:litchi-pages",
-    "dep:litchi-iwa-detect",
-    "litchi-ops/pages",
-]
-keynote = [
-    "dep:litchi-keynote",
-    "dep:litchi-iwa-detect",
-    "litchi-ops/keynote",
-]
-numbers = [
-    "dep:litchi-numbers",
-    "dep:litchi-iwa-detect",
-    "sheet",
-    "litchi-ops/numbers",
-]
+pages = ["dep:litchi-pages", "dep:litchi-iwa-detect", "litchi-ops/pages"]
+keynote = ["dep:litchi-keynote", "dep:litchi-iwa-detect", "litchi-ops/keynote"]
+numbers = ["dep:litchi-numbers", "dep:litchi-iwa-detect", "sheet", "litchi-ops/numbers"]
 iwork = ["pages", "keynote", "numbers"]
 
 # Low-level and opt-in capabilities
@@ -209,17 +184,7 @@ yaml = ["dep:serde-saphyr", "litchi-ops?/yaml"]
 # Format and convenience aggregates
 legacy = ["doc", "ppt", "xls"]
 ooxml = ["docx", "pptx", "xlsx", "xlsb"]
-odf = [
-    "ods",
-    "odp",
-    "oth",
-    "odm",
-    "odg",
-    "odc",
-    "odi",
-    "odb",
-    "odf-formula",
-]
+odf = ["ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula"]
 word = ["doc", "docx", "rtf", "odt", "pages"]
 slides = ["ppt", "pptx", "odp", "keynote"]
 spreadsheets = ["xls", "xlsx", "xlsb", "ods", "numbers"]

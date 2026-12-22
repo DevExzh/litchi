@@ -9,6 +9,11 @@ repository.workspace   = true
 rust-version.workspace = true
 publish     = false
 
+[[bin]]
+name = "matched_xlsb"
+path = "src/bin/matched_xlsb.rs"
+test = false
+
 [dependencies]
 calamine = "0.39.0"
 litchi = { path = "../litchi", version = "0.1.0", features = ["docx", "xlsx", "xlsb"] }
@@ -19,11 +24,6 @@ litchi-core = { workspace = true }
 litchi-docx = { workspace = true }
 litchi-simd = { workspace = true }
 xml-minifier = { workspace = true }
-
-[[bin]]
-name = "matched_xlsb"
-path = "src/bin/matched_xlsb.rs"
-test = false
 
 [[bench]]
 name = "matched_docx"
