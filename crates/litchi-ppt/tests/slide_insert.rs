@@ -163,6 +163,46 @@ fn a_shape_needs_only_its_own_drawing_and_cluster_to_be_exclusive() {
 }
 
 #[test]
+fn a_full_shape_cluster_gets_one_new_range_for_repeated_appends() {
+    use litchi_ppt::{Anchor, writer::ShapeKind};
+    let mut bytes = fixture(DECKS[0]);
+    // SampleShow has six clusters. Reserve every unused ID in the
+    // first slide's cluster, leaving all live shapes in place.
+    let entries = [3u32, 4, 4, 5, 5, 4, 6, 5].map(u32::to_le_bytes).concat();
+    let at = bytes
+        .windows(entries.len())
+        .position(|w| w == entries)
+        .unwrap()
+        + 4;
+    bytes[at..at + 4].copy_from_slice(&1024u32.to_le_bytes());
+    let source = Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    for text in ["One", "Two"] {
+        edit.append_shape(
+            Position::new(0),
+            ShapeKind::TextBox,
+            Anchor::small(20, 30, 400, 200).unwrap(),
+            text.into(),
+        )
+        .unwrap();
+    }
+    let commit = edit.commit().unwrap();
+    let published = commit.package().to_bytes().unwrap();
+    let reopened = Package::from_bytes(&published).unwrap();
+    let presentation = reopened.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    let shapes = slide.shapes().unwrap();
+    assert_eq!(shapes[shapes.len() - 2].id(), 7 * 1024);
+    assert_eq!(shapes.last().unwrap().id(), 7 * 1024 + 1);
+    let counts = [7 * 1024 + 2u32, 8, 29, 6].map(u32::to_le_bytes);
+    let old = [1u32, 7, 2, 8, 3, 1024, 4, 5, 5, 4, 6, 5].map(u32::to_le_bytes);
+    let new = [3u32, 2].map(u32::to_le_bytes);
+    let directory = [counts.concat(), old.concat(), new.concat()].concat();
+    assert!(published.windows(directory.len()).any(|w| w == directory));
+    assert_eq!(commit.patch().inverse().after(), bytes);
+}
+
+#[test]
 fn several_inserted_slides_receive_distinct_drawings() {
     let source = Package::from_bytes(&fixture("ole/ppt/SampleShow.ppt")).unwrap();
     let count = texts(&source).len();

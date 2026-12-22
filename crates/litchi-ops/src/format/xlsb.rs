@@ -49,6 +49,7 @@ use crate::options::{OpenOptions, SourceMode};
 
 #[path = "xlsx_appearance.rs"]
 pub(crate) mod appearance;
+mod autofit;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;
@@ -80,7 +81,9 @@ pub use node::Node;
 pub(crate) use node::Props;
 #[cfg(feature = "xlsx")]
 pub(crate) use spec::print;
-pub(crate) use spec::{CELL_WRITE_TABLE, SPEC};
+pub(crate) use spec::{CELL_WRITE_TABLE, COLUMN_ALIASES, SPEC, WORKBOOK_TABLE};
+pub(crate) static ROW_ALIASES: &[crate::registry::PropAlias] =
+    &spec::ROW_WRITE_TABLE.prop_aliases();
 pub(crate) use views::{Json as ViewJson, view_json, view_to};
 
 use crate::view::sheet::{Worksheet as Sheet, WorksheetsInner};

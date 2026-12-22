@@ -364,15 +364,15 @@ impl<'f> Node<'f> {
     }
 
     pub(super) fn props(&self) -> Result<Format<'f>> {
-        self.file.finish(|| self.props_unfenced())
+        self.file.finish(|| self.project_props(None, true))
     }
 
     pub(super) fn props_unfenced(&self) -> Result<Format<'f>> {
-        self.project_props(None)
+        self.project_props(None, false)
     }
 
     pub(crate) fn dump_props(&self, omitted: &mut bool) -> Result<Format<'f>> {
-        self.file.finish(|| self.project_props(Some(omitted)))
+        self.file.finish(|| self.project_props(Some(omitted), true))
     }
 
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>) {
@@ -387,7 +387,9 @@ impl<'f> Node<'f> {
         (None, None)
     }
 
-    fn project_props(&self, dump: Option<&mut bool>) -> Result<Format<'f>> {
+    /// With `resolve_style`, a cell's style is read here, inside the caller's
+    /// source check. Without it, the first formatting property reads it.
+    fn project_props(&self, dump: Option<&mut bool>, resolve_style: bool) -> Result<Format<'f>> {
         let (table, props) = match &self.item {
             Item::Workbook => (
                 WORKBOOK_PROPS,
@@ -398,19 +400,18 @@ impl<'f> Node<'f> {
                 Props::Layout(LayoutTarget::Sheet, self.sheet, self.file),
             ),
             Item::Cell(cell) => {
-                let style = cell
-                    .cell
-                    .and_then(|c| c.style_name.as_deref())
-                    .or_else(|| {
-                        self.file
-                            .default_cell_style(self.sheet, cell.at.0, cell.at.1)
-                            .ok()
-                            .flatten()
-                    })
-                    .and_then(|name| self.file.cell_formats(name)?.resolve(name));
+                let style = CellStyle {
+                    file: self.file,
+                    address: (self.sheet, cell.at.0, cell.at.1),
+                    name: cell.cell.and_then(|cell| cell.style_name.as_deref()),
+                    resolved: OnceLock::new(),
+                };
+                if resolve_style {
+                    style.get();
+                }
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
-                        *omitted = style.is_some_and(|s| s.has_extended_properties());
+                        *omitted = style.get().is_some_and(|s| s.has_extended_properties());
                     }
                     &CELL_PROPS[..16]
                 } else {
@@ -568,12 +569,43 @@ impl fmt::Debug for Node<'_> {
     }
 }
 
+/// Resolves a cell's style when its first formatting property is read, so
+/// reading only values does not parse the styles.
+pub(crate) struct CellStyle<'a> {
+    file: &'a Ods,
+    address: (u32, u32, u32),
+    name: Option<&'a str>,
+    resolved: OnceLock<Option<litchi_ods::advanced::CellFormatRef<'a>>>,
+}
+
+impl<'a> CellStyle<'a> {
+    fn get(&self) -> Option<litchi_ods::advanced::CellFormatRef<'a>> {
+        *self.resolved.get_or_init(|| {
+            let (sheet, row, column) = self.address;
+            let name = match self.name {
+                Some(name) => name,
+                None => self
+                    .file
+                    .default_cell_style(sheet, row, column)
+                    .ok()
+                    .flatten()?,
+            };
+            self.file.cell_formats(name)?.resolve(name)
+        })
+    }
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<CellStyle<'static>>();
+};
+
 /// The property source of one node.
 pub(crate) enum Props<'a> {
     Workbook(&'a litchi_core::Metadata, &'a Ods),
     Layout(LayoutTarget, u32, &'a Ods),
     Cell {
-        style: Option<litchi_ods::advanced::CellFormatRef<'a>>,
+        style: CellStyle<'a>,
         cell: Option<&'a Cell>,
         merge: Option<(Rect, bool)>,
     },
@@ -625,7 +657,7 @@ impl<'a> Props<'a> {
             Self::Cell { style, cell, merge } => match CellKey::at(index) {
                 Some(key) => cell_value(*cell, *merge, key),
                 None => super::write::formatting::value(
-                    *style,
+                    style.get(),
                     *super::spec::FORMAT_KEYS.get(index - 9)?,
                 ),
             },
