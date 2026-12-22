@@ -322,6 +322,8 @@ impl<'f> Navigate<'f> for Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Sheet];
+    // A broad worksheet query must not open embedded subdocuments.
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Chart, Kind::Axis];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.element()

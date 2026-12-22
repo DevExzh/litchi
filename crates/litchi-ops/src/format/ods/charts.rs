@@ -86,15 +86,28 @@ fn discover(file: &Ods) -> Result<Inventory> {
     Ok(out.into_boxed_slice())
 }
 
-pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<&str>>> {
-    let name = &file.worksheets()?[sheet as usize].name;
-    let entries = file
-        .cache()
+fn inventory(file: &Ods) -> Result<&Inventory> {
+    file.cache()
         .charts
         .get_or_init(|| discover(file))
         .as_ref()
-        .map_err(Clone::clone)?;
-    Ok(entries
+        .map_err(Clone::clone)
+}
+
+impl Node<'_> {
+    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
+        let entries = inventory(self.file())?;
+        if entries.is_empty() {
+            return Ok(false);
+        }
+        let sheet = self.sheet()?;
+        Ok(entries.iter().any(|(name, _)| name == &sheet.name))
+    }
+}
+
+pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<&str>>> {
+    let name = &file.worksheets()?[sheet as usize].name;
+    Ok(inventory(file)?
         .iter()
         .filter(|(s, _)| s == name)
         .map(|(_, p)| p.as_deref())

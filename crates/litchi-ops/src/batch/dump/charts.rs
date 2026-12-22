@@ -6,6 +6,8 @@ use super::{Code, Error, Node, Out};
 /// does not hide the warnings of the others.
 pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
     let omitted = match sheet {
+        #[cfg(feature = "ods")]
+        Node::Ods(node) => node.dump_omits_charts(),
         #[cfg(feature = "xlsx")]
         Node::Xlsx(node) => node.dump_omits_charts(),
         #[cfg(feature = "xlsb")]
