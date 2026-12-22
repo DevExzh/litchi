@@ -1,6 +1,6 @@
 //! Direct RTF paragraph properties in the word-processing property vocabulary.
 
-use super::{Rtf, node};
+use super::{Rtf, node, write::table};
 use crate::node::Value;
 use crate::value::{Base, Color, ColorContext, Scalar};
 use crate::{Code, Error, Result};
@@ -13,7 +13,7 @@ fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid RTF paragraph formatting")
 }
 
-fn paint(color: Color) -> Result<Paint> {
+pub(super) fn paint(color: Color) -> Result<Paint> {
     match color.base() {
         Base::Auto if color == Color::AUTO => Ok(Paint::Automatic),
         Base::Rgb(c) if color == Color::rgb(c.red(), c.green(), c.blue()) => {
@@ -115,11 +115,36 @@ pub(super) fn get(file: &Rtf, p: ParagraphFormat<'_>, i: usize) -> Option<Value<
                 .colors()
                 .at(usize::from(shade.background_color?))?,
         ),
+        21..=26 => {
+            let b = p.borders();
+            let side = [&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar][i - 21];
+            if !side.is_visible() || side.width > 75 || side.space % 20 != 0 || side.space > 31680 {
+                return None;
+            }
+            let size = (side.width * 2 + 2) / 5;
+            if (size * 5 + 1) / 2 != side.width {
+                return None;
+            }
+            let name = table::LINES
+                .iter()
+                .find(|(_, style)| *style == side.style)?
+                .0;
+            let color = if side.color_ref == 0 {
+                String::new()
+            } else {
+                channel(file, Some(side.color_ref))?
+            };
+            Some(Value::Text(Cow::Owned(format!(
+                "{name};{size};{color};{}",
+                side.space / 20
+            ))))
+        },
         _ => None,
     }
 }
 
 pub(super) fn assign(
+    file: &Rtf,
     tables: &mut RunTables,
     patch: &mut ParagraphAppearance,
     i: usize,
@@ -130,6 +155,20 @@ pub(super) fn assign(
         (19, None) => patch.shading = Some(Shading::default()),
         (20, Some(Scalar::Color(c))) => patch.fill = Some(Some(tables.color_index(paint(c)?)?)),
         (20, None) => patch.fill = Some(None),
+        (21..=26, None) => patch.borders[i - 21] = Some(Default::default()),
+        (21..=26, Some(Scalar::Text(s))) => {
+            let b = table::border(file, s, Some(tables))?;
+            patch.borders[i - 21] = Some(if b.style == litchi_rtf::BorderStyle::None {
+                if s.contains(';') {
+                    return Err(invalid());
+                }
+                Default::default()
+            } else if !b.is_visible() {
+                return Err(invalid());
+            } else {
+                b
+            });
+        },
         _ => return Err(invalid()),
     }
     Ok(())

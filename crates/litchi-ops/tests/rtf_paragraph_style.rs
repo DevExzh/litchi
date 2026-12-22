@@ -161,3 +161,47 @@ fn style_does_not_hide_explicit_fill_or_an_equal_value_on_another_target() {
         replay(&changed);
     }
 }
+
+#[test]
+fn borders_round_trip_at_paragraph_scope() {
+    let f = open_bytes(INPUT).unwrap();
+    let changed = f
+        .set(
+            P,
+            props! {
+                Key::wire("border.top")=>"double;8;112233;2",Key::wire("border.left")=>"single",
+                Key::wire("border.bottom")=>"dashed",Key::wire("border.right")=>"dotted",
+                Key::wire("border.between")=>"triple",Key::wire("border.bar")=>"thick"
+            },
+        )
+        .unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for word in [
+        r"\brdrt\brdrdb\brdrw20\brdrcf1\brsp40",
+        r"\brdrl\brdrs",
+        r"\brdrb\brdrdash",
+        r"\brdrr\brdrdot",
+        r"\brdrbtw\brdrtriple",
+        r"\brdrbar\brdrth",
+    ] {
+        assert!(text.contains(word), "{text}");
+    }
+    let key = "border.top";
+    assert_eq!(value(&changed, P, key), "double;8;112233;2");
+    assert_eq!(
+        bytes,
+        changed
+            .set(P, props! {Key::wire(key)=>value(&changed,P,key)})
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    );
+    replay(&changed);
+    let clear = changed
+        .set(P, props! {Key::wire(key)=>PropValue::Null})
+        .unwrap();
+    assert_eq!(get(&clear, P, key), None);
+    assert_eq!(value(&clear, P, "border.left"), "single;4;;0");
+    assert!(clear.set(P, props! {Key::wire(key)=>"double;100"}).is_err());
+}

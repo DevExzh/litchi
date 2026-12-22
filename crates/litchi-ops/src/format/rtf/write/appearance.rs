@@ -8,7 +8,7 @@ use litchi_rtf::edit::ParagraphAppearance;
 pub(super) fn requested(props: &Props<'_>) -> bool {
     props.iter().any(|(k, _)| {
         k.eq_ignore_ascii_case("style")
-            || spec::PARAGRAPH_PROPS[19..=20]
+            || spec::PARAGRAPH_PROPS[19..=26]
                 .iter()
                 .any(|p| k.eq_ignore_ascii_case(p.name))
     })
@@ -48,11 +48,11 @@ pub(super) fn parse(
             return Err(invalid().with_property_wire(spec::PARAGRAPH_PROPS[index].name));
         }
         seen |= bit;
-        if (19..=20).contains(&index) {
+        if (19..=26).contains(&index) {
             let field = &spec::PARAGRAPH_PROPS[index];
             value
                 .with_coerced(field.ty, |v| {
-                    super::super::paragraph::assign(tables, &mut patch, index, v)
+                    super::super::paragraph::assign(file, tables, &mut patch, index, v)
                 })
                 .map_err(|e| e.with_property_wire(field.name))?;
         }

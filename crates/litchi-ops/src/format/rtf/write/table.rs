@@ -31,7 +31,7 @@ fn palette(file: &Rtf, color: Color) -> Result<u16> {
         })
 }
 
-static LINES: &[(&str, Line)] = &[
+pub(in crate::format::rtf) static LINES: &[(&str, Line)] = &[
     ("single", Line::Single),
     ("solid", Line::Single),
     ("none", Line::None),
@@ -47,7 +47,11 @@ static LINES: &[(&str, Line)] = &[
 ];
 
 /// OfficeCLI border size is in eighths of a point, spacing in points.
-fn border(file: &Rtf, text: &str) -> Result<Border> {
+pub(in crate::format::rtf) fn border(
+    file: &Rtf,
+    text: &str,
+    tables: Option<&mut super::RunTables>,
+) -> Result<Border> {
     let mut fields = text.split(';').map(str::trim);
     let name = fields.next().ok_or_else(invalid)?;
     let mut b = Border::new(
@@ -66,10 +70,11 @@ fn border(file: &Rtf, text: &str) -> Result<Border> {
         .map_err(|_| invalid())?;
     b.width = (i32::from(size) * 5 + 1) / 2;
     if let Some(s) = fields.next().filter(|s| !s.is_empty()) {
-        b.color_ref = palette(
-            file,
-            Color::parse(s, ColorContext::Word).map_err(|_| invalid())?,
-        )?;
+        let color = Color::parse(s, ColorContext::Word).map_err(|_| invalid())?;
+        b.color_ref = match tables {
+            Some(tables) => tables.color_index(super::super::paragraph::paint(color)?)?,
+            None => palette(file, color)?,
+        };
     }
     if let Some(s) = fields.next() {
         b.space = i32::from(s.parse::<u16>().map_err(|_| invalid())?) * 20;
@@ -199,7 +204,7 @@ fn assign(
         (Table(_), 8..=14, Text(s)) | (Cell(..), 15..=21, Text(s)) => {
             let table = matches!(target, Table(_));
             let edge = index - if table { 8 } else { 15 };
-            let b = border(file, s)?;
+            let b = border(file, s, None)?;
             if edge == 0 {
                 for slot in patch.borders.iter_mut().take(if table { 6 } else { 4 }) {
                     slot.get_or_insert(b);

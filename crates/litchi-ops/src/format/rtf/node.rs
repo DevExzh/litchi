@@ -620,7 +620,7 @@ impl<'a> Props<'a> {
                     16 => Some(Value::Bool(layout.automatic_before())),
                     17 => Some(Value::Bool(layout.automatic_after())),
                     18 => Some(Value::Bool(layout.contextual_spacing())),
-                    19..=20 => super::paragraph::get(doc, format, index),
+                    19..=26 => super::paragraph::get(doc, format, index),
                     _ => None,
                 }
             },

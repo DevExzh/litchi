@@ -35,7 +35,7 @@ use formatting::{
 mod marks;
 mod metadata;
 pub(crate) mod removal;
-mod table;
+pub(super) mod table;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.

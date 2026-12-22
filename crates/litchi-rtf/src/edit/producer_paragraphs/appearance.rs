@@ -23,6 +23,8 @@ pub struct ParagraphAppearance {
     pub shading: Option<crate::Shading>,
     /// Set or clear the background without changing a pattern.
     pub fill: Option<Option<u16>>,
+    /// Border overrides in top, left, bottom, right, between and bar order.
+    pub borders: [Option<crate::Border>; 6],
 }
 
 // RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
@@ -77,7 +79,10 @@ fn resolve(source: &Package, id: u16) -> Result<(Paragraph, RunFormatPatch), Err
 
 impl ParagraphAppearance {
     pub(in crate::edit) fn has_appearance(&self) -> bool {
-        self.style.is_some() || self.shading.is_some() || self.fill.is_some()
+        self.style.is_some()
+            || self.shading.is_some()
+            || self.fill.is_some()
+            || self.borders.iter().any(Option::is_some)
     }
 
     pub(in crate::edit) fn apply(
@@ -136,6 +141,29 @@ impl ParagraphAppearance {
             && !same_color(p.shading.background_color, fill)
         {
             p.shading.background_color = fill;
+        }
+        let b = &mut p.borders;
+        for (current, update) in [
+            &mut b.top,
+            &mut b.left,
+            &mut b.bottom,
+            &mut b.right,
+            &mut b.between,
+            &mut b.bar,
+        ]
+        .into_iter()
+        .zip(self.borders)
+        {
+            let Some(new) = update else {
+                continue;
+            };
+            if new.style != current.style
+                || new.width != current.width
+                || new.space != current.space
+                || !same_color(Some(current.color_ref), Some(new.color_ref))
+            {
+                *current = new;
+            }
         }
         Ok((p, run))
     }
