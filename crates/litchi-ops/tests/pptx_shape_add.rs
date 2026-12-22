@@ -175,7 +175,7 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
             Code::InvalidValue,
         ),
         (
-            shape().prop(litchi_ops::Key::wire("name"), "ignored?"),
+            shape().prop(litchi_ops::Key::wire("zorder"), "ignored?"),
             Code::UnsupportedProperty,
         ),
         (
