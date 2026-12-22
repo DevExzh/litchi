@@ -35,6 +35,16 @@ pub struct PictureFormat {
     pub hyperlink: Option<Option<String>>,
 }
 
+pub(super) fn read_crop(tag: &BytesStart<'_>) -> Result<Option<[i32; 4]>> {
+    let mut sides = None;
+    for (i, key) in [b"l", b"t", b"r", b"b"].into_iter().enumerate() {
+        if let Some(v) = litchi_drawingml::lexical::attribute(tag, key, tag.decoder())? {
+            sides.get_or_insert([0; 4])[i] = litchi_drawingml::lexical::percentage(&v)?;
+        }
+    }
+    Ok(sides)
+}
+
 type Edits = Vec<(Range<usize>, String)>;
 
 fn ambiguous() -> Error {
@@ -132,7 +142,7 @@ pub fn format_picture(
         if object.crop.is_none()
             && let Some(rect) = &slots[CROP]
         {
-            super::read_crop(&rect.tag)?;
+            read_crop(&rect.tag)?;
         }
         let mut attrs = String::new();
         for ((edge, new), key) in edges.iter_mut().zip(change.crop).zip(["l", "t", "r", "b"]) {
@@ -430,3 +440,6 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
         link_type,
     })
 }
+
+#[cfg(test)]
+mod tests;
