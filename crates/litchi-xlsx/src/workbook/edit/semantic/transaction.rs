@@ -6954,7 +6954,8 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         | Error::Outline(_)
         | Error::SheetName(_)
         | Error::Invalid(_)
-        | Error::Uri(_) => JoinNormalization::Invalid,
+        | Error::Uri(_)
+        | Error::InvalidSparklineProperty { .. } => JoinNormalization::Invalid,
         #[cfg(feature = "equation")]
         Error::Equation(_) => JoinNormalization::Invalid,
         Error::Allocation { .. } => JoinNormalization::Allocation,

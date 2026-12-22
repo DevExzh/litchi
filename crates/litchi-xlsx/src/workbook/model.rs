@@ -1691,6 +1691,13 @@ impl Worksheet {
         Ok(parts.into_iter().flat_map(|part| part.slicers).collect())
     }
 
+    /// Whether the worksheet holds sparkline groups. A sheet without any
+    /// sparkline markup is answered without parsing it.
+    pub fn has_sparklines(&self) -> Result<bool> {
+        let marked = memchr::memmem::find(worksheet::xml(self)?, b"sparklineGroup").is_some();
+        Ok(marked && !self.sparkline_groups()?.is_empty())
+    }
+
     /// Sparkline groups in worksheet order.
     pub fn sparkline_groups(&self) -> Result<Vec<crate::sheet::sparklines::Group>> {
         worksheet::parse_sparklines(worksheet::xml(self)?)
