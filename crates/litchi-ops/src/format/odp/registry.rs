@@ -142,7 +142,7 @@ const fn text_entries<const N: usize>(
     writable: &[&str],
     offset: usize,
     styles: &[(Setter, PropSpec)],
-) -> [crate::registry::Entry<Setter>; N] {
+) -> [Entry<Setter>; N] {
     let mut entries = write_entries(props, writable);
     let mut i = 0;
     while i < styles.len() {

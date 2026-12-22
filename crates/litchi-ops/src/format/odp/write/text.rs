@@ -52,7 +52,7 @@ pub(super) fn format_story(
     }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
-    if paragraphs.is_empty() {
+    if paragraphs.is_empty() && node.element() == super::Kind::Shape {
         return Err(unsupported_target(
             "the ODP text story has no paragraphs to format",
         ));
