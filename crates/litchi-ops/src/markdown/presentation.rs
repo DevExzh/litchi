@@ -139,8 +139,8 @@ fn convert_in_format(
     #[cfg(feature = "odp")]
     let odp_pictures = if let Some(images) = images
         && let Inner::Odp(odp) = view.inner()
+        && odp.markdown_has_pictures()
         && let Ok(xml) = odp.content_xml()
-        && has_image_frame(xml)
         && let Ok(scene) = odp.scene()
     {
         let inline = if xml.contains("binary-data") {
@@ -257,26 +257,6 @@ fn convert_in_format(
     }
 
     Ok(content_md)
-}
-
-/// A frame's image can use any namespace prefix. An image immediately
-/// following a table or embedded object is its fallback preview.
-#[cfg(feature = "odp")]
-fn has_image_frame(xml: &str) -> bool {
-    let bytes = xml.as_bytes();
-    memchr::memmem::find_iter(bytes, b"image").any(|at| {
-        if !matches!(bytes.get(at.wrapping_sub(1)), Some(b':' | b'<')) {
-            return false;
-        }
-        let prefix = &bytes[..at];
-        let Some(tag) = memchr::memrchr(b'<', prefix) else {
-            return false;
-        };
-        let before = prefix[..tag].trim_ascii_end();
-        !before.ends_with(b"</table:table>")
-            && !before.ends_with(b"</draw:object>")
-            && !before.ends_with(b"</draw:object-ole>")
-    })
 }
 
 /// Interleave blocks in producer order. Only the text before the first
