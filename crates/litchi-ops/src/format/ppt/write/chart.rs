@@ -107,11 +107,6 @@ pub(super) fn set(
     limits: &SemanticLimits,
     budget: usize,
 ) -> Result<WriteCommit> {
-    if file.is_encrypted() {
-        return Err(unsupported_target(
-            "encrypted PPT chart edits are unsupported",
-        ));
-    }
     let (changes, scale) = settings(props).map_err(|e| e.with_format(FileFormat::Ppt))?;
     let mut targets = Vec::new();
     for node in nodes {

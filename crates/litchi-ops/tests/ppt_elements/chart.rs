@@ -3,7 +3,7 @@
 use super::{Code, File, each_owner, eager, fixture, paths, prop, props, reopen};
 
 /// A deck with a bar and a pie Microsoft Graph chart.
-pub(super) fn chart_deck() -> Vec<u8> {
+fn chart_builder() -> litchi_ppt::Builder {
     use litchi_ppt::builder::{Chart, ChartKind};
     let mut writer = litchi_ppt::writer::Builder::new();
     let slide = writer.add_slide().unwrap();
@@ -16,6 +16,11 @@ pub(super) fn chart_deck() -> Vec<u8> {
             .unwrap();
         writer.add_chart(slide, 50, 50, 400, 240, chart).unwrap();
     }
+    writer
+}
+
+pub(super) fn chart_deck() -> Vec<u8> {
+    let mut writer = chart_builder();
     let mut output = std::io::Cursor::new(Vec::new());
     litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
     output.into_inner()
@@ -132,6 +137,20 @@ fn graph_data_and_settings_round_trip() {
             prop(&changed, series, "values"),
             prop(&file, series, "values")
         );
+        let sibling = |deck: &File| {
+            let id = prop(deck, "/slide[1]/chart[2]", "persistId")
+                .unwrap()
+                .parse()
+                .unwrap();
+            litchi_ppt::Package::from_bytes(&deck.to_bytes().unwrap())
+                .unwrap()
+                .presentation()
+                .unwrap()
+                .ole_storage(id)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(sibling(&file), sibling(&changed));
         let same = changed.apply(&item).unwrap();
         assert!(!same.value().changed && same.value().warnings.is_empty());
         assert_eq!(same.file().to_bytes().unwrap(), changed.to_bytes().unwrap());
@@ -279,4 +298,33 @@ fn chart_query_compares_each_original_before_changing_any() {
             .is_err()
     );
     assert_eq!(original, file.to_bytes().unwrap());
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn unlocked_graph_deck_still_refuses_chart_writes() {
+    let mut builder = chart_builder();
+    builder
+        .set_password(
+            "test",
+            litchi_ppt::EncryptionProfile::CryptoApiRc4 { key_bits: 128 },
+        )
+        .unwrap();
+    builder.set_encryption_entropy(litchi_ppt::EncryptionEntropy::from_bytes([7; 16], [9; 16]));
+    let bytes = builder.build().unwrap().to_encrypted_bytes().unwrap();
+    let File::Locked(locked) = litchi_ops::open_bytes(bytes).unwrap() else {
+        panic!("expected a locked deck");
+    };
+    let deck = locked
+        .unlock(litchi_ops::Password::new("test".to_owned()))
+        .unwrap();
+    assert_eq!(
+        deck.set(
+            "/slide[1]/chart[1]",
+            props! { litchi_ops::Key::wire("title")=>"New" }
+        )
+        .unwrap_err()
+        .code(),
+        Code::DocumentProtected
+    );
 }
