@@ -39,6 +39,8 @@ pub use appearance::{CellAppearance, FontChange, RunEdit};
 mod choices;
 mod links;
 mod names;
+mod page;
+pub use page::{PageChange, PrintSettings};
 mod priority;
 mod settings;
 

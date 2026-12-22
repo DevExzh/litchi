@@ -164,6 +164,18 @@ impl Package {
     /// Returns a typed error when the tab has no worksheet grid or its window
     /// or protection records cannot be read.
     pub fn sheet_settings(&self, sheet: usize) -> crate::package::Result<SheetSettings> {
+        self.sheet_settings_with_print(sheet).map(|(view, _)| view)
+    }
+
+    /// Read the primary view and print settings in one worksheet scan.
+    /// Encrypted and legacy sheets return only their view settings.
+    ///
+    /// # Errors
+    /// Returns an error for an absent grid or unreadable view or protection records.
+    pub fn sheet_settings_with_print(
+        &self,
+        sheet: usize,
+    ) -> crate::package::Result<(SheetSettings, edit::PrintSettings)> {
         if self.is_encrypted() || self.legacy_version().is_some() {
             let index = self
                 .sheet_catalog()?
@@ -171,9 +183,12 @@ impl Package {
                 .and_then(|tab| tab.parsed_worksheet_index())
                 .ok_or_else(|| crate::Error::WorksheetNotFound(sheet.to_string()))?;
             let worksheet = self.reader_ref()?.xls_worksheet(index)?;
-            return Ok(SheetSettings::from_view(
-                worksheet.worksheet_view(),
-                worksheet.protection().is_protected(),
+            return Ok((
+                SheetSettings::from_view(
+                    worksheet.worksheet_view(),
+                    worksheet.protection().is_protected(),
+                ),
+                edit::PrintSettings::default(),
             ));
         }
         Ok(read::settings(&self.workbook_stream()?, sheet)?)

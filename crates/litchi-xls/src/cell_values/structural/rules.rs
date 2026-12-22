@@ -362,7 +362,10 @@ pub(super) fn cf12_formula_ranges(payload: &[u8]) -> Result<Vec<std::ops::Range<
 
 /// The formula token ranges of a rule record of any worksheet, for the
 /// workbook-wide 3-D pass. `CondFmt`, `CondFmt12` and `CFEx` hold none.
-fn rule_formula_ranges(kind: u16, payload: &[u8]) -> Result<Vec<std::ops::Range<usize>>> {
+pub(super) fn rule_formula_ranges(
+    kind: u16,
+    payload: &[u8],
+) -> Result<Vec<std::ops::Range<usize>>> {
     match kind {
         CF => Ok(cf_formula_ranges(payload)?.to_vec()),
         CF12 => cf12_formula_ranges(payload),

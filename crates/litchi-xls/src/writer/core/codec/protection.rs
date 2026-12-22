@@ -2,7 +2,7 @@ use super::super::{Builder, FileSharing, SheetProtection};
 use crate::error::{Error, Result};
 
 impl Builder {
-    fn hash_password(password: &str) -> u16 {
+    pub(crate) fn hash_password(password: &str) -> u16 {
         let bytes = password.as_bytes();
         if bytes.is_empty() {
             return 0;
