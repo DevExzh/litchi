@@ -368,6 +368,15 @@ fn table_borders(tap: &TableProperties) -> [Option<BorderStyle>; 6] {
     ]
 }
 
+// Whether both values set the same property of the same side.
+fn overlaps(a: &TableValue, b: &TableValue) -> bool {
+    use TableValue as V;
+    match (a, b) {
+        (V::Border(a, _), V::Border(b, _)) | (V::Padding(a, _), V::Padding(b, _)) => a & b != 0,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
 // Compare with the original resolved cell throughout. Parsing the modified
 // TAP alone cannot recover conditional formatting from the rest of the table.
 fn changes<'a>(
@@ -378,9 +387,8 @@ fn changes<'a>(
     values: &'a [TableValue],
 ) -> Result<Vec<&'a TableValue>> {
     use TableValue as V;
-    let mut pending = Vec::new();
+    let mut pending: Vec<&TableValue> = Vec::new();
     let mut style_changed = false;
-    let mut border_mask = 0;
     // After a prior native edit the caller's cell can be stale. Without
     // a resolved cell, a plain TAP default cannot prove a style override
     // redundant.
@@ -414,11 +422,10 @@ fn changes<'a>(
                 let target = (border.border_type != BorderType::None).then_some(border);
                 // A missing border can inherit a table line. An explicit
                 // nil Brc suppresses that line instead.
-                border_mask & mask == 0
-                    && sides
-                        .iter()
-                        .enumerate()
-                        .all(|(i, &b)| mask & (1 << i) == 0 || b == target)
+                sides
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &b)| mask & (1 << i) == 0 || b == target)
                     && (column.is_none()
                         || target.is_some()
                         || !inherits_border(tap, body, column.unwrap_or(0), mask)?)
@@ -431,7 +438,9 @@ fn changes<'a>(
         };
         // A new style can replace values that matched the original row.
         // Keep explicit overrides even when they equal the old defaults.
+        // The original no longer applies once an earlier value replaced it.
         if !same
+            || pending.iter().any(|earlier| overlaps(earlier, value))
             || (unresolved && matches!(value, V::Vertical(_) | V::NoWrap(_) | V::Border(..)))
             || (style_changed
                 && matches!(
@@ -444,9 +453,6 @@ fn changes<'a>(
                         | V::CantSplit(_)
                 ))
         {
-            if let V::Border(mask, _) = value {
-                border_mask |= *mask;
-            }
             style_changed |= matches!(value, V::Style(_));
             pending.push(value);
         }
@@ -850,6 +856,42 @@ mod tests {
                 .count(),
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_value_wins_even_when_it_equals_the_original() -> Result<()> {
+        use TableValue as V;
+        let body = vec![0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0];
+        let start = |column| {
+            let values = [V::Padding(15, 50)];
+            format_row(body.clone(), column, &values, 2, None, None)
+        };
+        let read = |edited: &[u8]| {
+            TapParser::new(&bumpalo::Bump::new())
+                .parse_tap(edited)
+                .map_err(Error::Invalid)
+        };
+        for column in [None, Some(0)] {
+            let sides = [V::Padding(15, 100), V::Padding(1, 50)];
+            let edited = format_row(start(column)?, column, &sides, 2, None, None)?;
+            let cell = &read(&edited)?.cell_properties[0];
+            assert!(padding_matches(cell, 1, 50) && padding_matches(cell, 14, 100));
+            let sides = [V::Padding(1, 50), V::Padding(15, 100)];
+            let edited = format_row(start(column)?, column, &sides, 2, None, None)?;
+            assert!(padding_matches(&read(&edited)?.cell_properties[0], 15, 100));
+        }
+        for values in [
+            [V::FitText(true), V::FitText(false)],
+            [V::NoWrap(true), V::NoWrap(false)],
+        ] {
+            let edited = format_row(body.clone(), Some(0), &values, 2, None, None)?;
+            let cell = &read(&edited)?.cell_properties[0];
+            assert!(!cell.fit_text && !cell.no_wrap);
+        }
+        let heights = [V::Height(300), V::Height(0)];
+        let edited = format_row(body.clone(), None, &heights, 2, None, None)?;
+        assert!(same_value(&read(&edited)?, None, None, &heights[1]));
         Ok(())
     }
 
