@@ -571,6 +571,122 @@ fn markdown_equation_in_link_and_cell_keeps_its_position() {
     assert!(output.assets.is_empty());
 }
 
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+mod markdown_cells {
+    use super::{edit_object_document, open};
+    use litchi_ops::markdown::{EquationStyle, MarkdownExport, MarkdownOptions, ToMarkdown};
+
+    const MATH: &str = "<m:oMath><m:r><m:t>q</m:t></m:r></m:oMath>";
+    const LINK: &str = r#"<w:hyperlink w:anchor="t"><w:r><w:t>L</w:t></w:r></w:hyperlink>"#;
+    const EMPTY: &str = r#"<w:hyperlink w:anchor="t"></w:hyperlink>"#;
+
+    // Both cells have the same text. Only the first also contains the OLE
+    // object. The ordinary projection provides a reference for the text.
+    fn check(fragment: &str, original: &str, rendered: &str) {
+        let input = edit_object_document(|xml| {
+            let object = &xml[xml.find("<w:object").unwrap()
+                ..xml.find("</w:object>").unwrap() + "</w:object>".len()];
+            let head = xml.split_once("<w:body>").unwrap().0;
+            let cell = |body: String| format!("<w:tc><w:p>{body}</w:p></w:tc>");
+            let with = cell(fragment.replace("OBJECT", object));
+            let without = cell(fragment.replace("OBJECT", ""));
+            format!(
+                "{head}<w:body><w:tbl><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>{with}{without}</w:tr></w:tbl></w:body></w:document>"
+            )
+        });
+        let file = open(&input, false);
+        let options = MarkdownOptions::new().with_equation_style(EquationStyle::Dollar);
+        let original_row = file.to_markdown_with_options(&options).unwrap();
+        assert!(
+            original_row.starts_with(&format!("| {original} | {original} |")),
+            "{original_row}"
+        );
+        let mut export = MarkdownExport::new();
+        export.external_images = true;
+        export.omit_equation_previews = true;
+        let out = file.export_markdown(&options, &export).unwrap();
+        let source = open(super::MATHTYPE, false);
+        let text = source.export_markdown(&options, &export).unwrap().text;
+        let latex = text.trim().trim_matches('$');
+        assert!(!latex.is_empty());
+        let expected = rendered.replace("OBJECT", &format!("${latex}$").replace('|', "\\vert "));
+        assert!(
+            out.text
+                .starts_with(&format!("| {expected} | {original} |")),
+            "{}",
+            out.text
+        );
+        assert!(out.assets.is_empty());
+    }
+
+    #[test]
+    fn office_math_inside_a_run() {
+        check(
+            &format!("<w:r>{MATH}</w:r><w:r>OBJECT</w:r>"),
+            "$q$",
+            "$q$OBJECT",
+        );
+    }
+
+    #[test]
+    fn page_break_inside_a_run() {
+        check(
+            r#"<w:r><w:t>one</w:t><w:br w:type="page"/><w:t>two</w:t></w:r><w:r>OBJECT</w:r>"#,
+            "one<br>two",
+            "one<br>twoOBJECT",
+        );
+    }
+
+    #[test]
+    fn office_math_before_link() {
+        check(
+            &format!("{MATH}{LINK}<w:r>OBJECT</w:r>"),
+            "$q$L",
+            "$q$[L](<#t>)OBJECT",
+        );
+    }
+
+    #[test]
+    fn office_math_at_end_of_link() {
+        check(
+            &format!(
+                r#"<w:hyperlink w:anchor="t"><w:r><w:t>L</w:t></w:r>{MATH}</w:hyperlink><w:r>OBJECT</w:r>"#
+            ),
+            "L$q$",
+            "[L$q$](<#t>)OBJECT",
+        );
+    }
+
+    #[test]
+    fn empty_link_ends_before_more_text() {
+        check(
+            &format!(
+                r#"<w:r><w:t>a</w:t></w:r>{EMPTY}<w:r><w:t>b</w:t></w:r><w:hyperlink w:anchor="u"><w:r><w:t>U</w:t></w:r></w:hyperlink><w:r>OBJECT</w:r>"#
+            ),
+            "abU",
+            "a[](<#t>)b[U](<#u>)OBJECT",
+        );
+    }
+
+    #[test]
+    fn links_sharing_a_boundary_do_not_hide_later_links() {
+        check(
+            &format!("{EMPTY}{LINK}{LINK}<w:r>OBJECT</w:r>{EMPTY}"),
+            "LL",
+            "[](<#t>)[L](<#t>)[L](<#t>)OBJECT[](<#t>)",
+        );
+    }
+
+    #[test]
+    fn text_and_tab_in_the_object_run() {
+        check(
+            "<w:r><w:t>x</w:t><w:tab/>OBJECT<w:t>y</w:t></w:r>",
+            "x\ty",
+            "x\tOBJECTy",
+        );
+    }
+}
+
 #[test]
 fn an_unreadable_embedding_is_a_per_object_error() {
     let garbled = with_embedding(b"not a compound file");
