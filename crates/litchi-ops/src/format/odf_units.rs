@@ -1,6 +1,4 @@
-//! ODF helpers of the ODP adapter: the conversion of unified
-//! lengths to ODF length attributes. The `/metadata` set path moved to the
-//! shared `format::odf_metadata`.
+//! Length formatting for OpenDocument drawings, charts, images and presentations.
 
 use crate::value::{Length, LengthStyle};
 

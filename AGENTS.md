@@ -45,6 +45,23 @@
 - `python3 tools/check_docs_policy.py` enforces the README, feature-matrix,
   link, record-number and guide-registration rules.
 
+## Source file size and layout
+
+- **Keep every source file under 1,000 lines**, tests and build scripts
+  included. Exempt are generated code, large static tables or configuration
+  data, and vendored code.
+- **Divide by responsibility and cohesion, never by line count.** Each file
+  holds one topic whose name tells a maintainer what is inside. Do not create
+  `part2.rs`, `misc.rs` or `helpers2.rs` files, and do not cut a cohesive unit
+  in half to reach the limit.
+- **Group related files in directories** instead of listing many flat `*.rs`
+  files with a shared prefix: `keynote/chart/title.rs`, not
+  `keynote_chart_title_codec.rs`.
+- **Migrate gradually.** Many existing files are over the limit. Put new code
+  in a focused module instead of growing them, and move the part you are
+  changing out when that is practical. Keep moves and behaviour changes in
+  separate commits, so that a move can be reviewed as a move.
+
 ## No internal record numbers
 
 Code, strings, comments and documents must make sense without any record

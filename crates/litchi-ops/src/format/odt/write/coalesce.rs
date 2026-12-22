@@ -42,7 +42,7 @@ impl Run {
     pub(crate) fn new(base: &Odt, limits: &SemanticLimits) -> Result<Self> {
         Ok(Self {
             base: base.clone(),
-            edit: base.package()?.edit(),
+            edit: base.body_edit()?,
             limits: *limits,
             first_index: None,
             operations: 0,

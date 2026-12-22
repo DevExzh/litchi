@@ -347,7 +347,7 @@ fn parse_comment_metadata(xml_bytes: &[u8]) -> Result<Option<CommentMetadata>> {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         match attribute.key.local_name().as_ref() {
             b"id" => {
-                id = atoi_simd::parse::<u32, false, false>(attribute.value.as_ref()).ok();
+                id = litchi_opc::xml_attributes::parse_decimal_u32(attribute.value.as_ref());
             },
             b"author" => author = decode_comment_attribute(attribute.value.as_ref())?,
             b"initials" => {
