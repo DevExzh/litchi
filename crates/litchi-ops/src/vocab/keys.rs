@@ -99,6 +99,9 @@ pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
+/// `autofit` (bool): column in xlsb.
+pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
+
 /// `axis` (string): series in odc, odp.
 pub const AXIS: PropKey<Text> = PropKey::new("axis");
 
@@ -1173,7 +1176,7 @@ pub const NUMBER: PropKey<i64> = PropKey::new("number");
 /// `numberFormat` (string): cell in numbers.
 pub const NUMBER_FORMAT: PropKey<Text> = PropKey::new("numberFormat");
 
-/// `numberformat` (string): cell, range in xls, xlsb, xlsx.
+/// `numberformat` (string): cell, column, range in xls, xlsb, xlsx.
 pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 
 /// `objectId` (int, read only): chart in ppt.
@@ -2438,16 +2441,16 @@ pub mod calc {
     /// `calc.fullCalcOnLoad` (bool, read only): workbook in xlsx.
     pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
 
-    /// `calc.fullPrecision` (bool): workbook in ods, xlsx.
+    /// `calc.fullPrecision` (bool): workbook in ods, xlsb, xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
 
-    /// `calc.iterate` (bool): workbook in ods, xlsx.
+    /// `calc.iterate` (bool): workbook in ods, xlsb, xlsx.
     pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
 
-    /// `calc.iterateCount` (int): workbook in ods, xlsx.
+    /// `calc.iterateCount` (int): workbook in ods, xlsb, xlsx.
     pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
 
-    /// `calc.iterateDelta` (number): workbook in ods, xlsx.
+    /// `calc.iterateDelta` (number): workbook in ods, xlsb, xlsx.
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
 
     /// `calc.nullDate` (string): workbook in ods.
@@ -3365,6 +3368,10 @@ pub mod colbreak {
 pub mod column {
     use super::*;
 
+    /// `autofit` (bool), scoped to the `column` element.
+    /// Declared by xlsb.
+    pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
+
     /// `collapsed` (bool), scoped to the `column` element.
     /// Declared by xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
@@ -3381,8 +3388,12 @@ pub mod column {
     /// Declared by odb.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `numberformat` (string), scoped to the `column` element.
+    /// Declared by xlsb.
+    pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
+
     /// `outline` (int), scoped to the `column` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `column` element.
@@ -8229,7 +8240,7 @@ pub mod row {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `outline` (int), scoped to the `row` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `row` element.
@@ -11367,19 +11378,19 @@ pub mod workbook {
     pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
 
     /// `calc.fullPrecision` (bool), scoped to the `workbook` element.
-    /// Declared by ods, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
 
     /// `calc.iterate` (bool), scoped to the `workbook` element.
-    /// Declared by ods, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
 
     /// `calc.iterateCount` (int), scoped to the `workbook` element.
-    /// Declared by ods, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
 
     /// `calc.iterateDelta` (number), scoped to the `workbook` element.
-    /// Declared by ods, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
 
     /// `calc.mode` (enum), scoped to the `workbook` element.

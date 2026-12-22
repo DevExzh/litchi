@@ -432,6 +432,7 @@ PropertyKey: TypeAlias = Literal[
     "autoSpaceDE",
     "autoSpaceDN",
     "autoTitleDeleted",
+    "autofit",
     "axis",
     "axisAsDataField",
     "axisColor",
