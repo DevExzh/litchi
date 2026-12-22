@@ -84,7 +84,7 @@ impl Frame {
 }
 
 /// PPT metadata associated with one embedded chart object.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Info {
     object_id: u32,
     persist_id: u32,
@@ -558,4 +558,100 @@ fn validate_replacement_target(objects: &Collection, info: &Info) -> object::Res
         return Err(target());
     }
     Ok(())
+}
+
+impl Info {
+    /// Stage a Graph chart substream in its original storage. The caller must warn
+    /// that the slide's cached preview remains unchanged until refreshed.
+    ///
+    /// # Errors
+    /// Refuses shared objects, incompatible targets or unrepresentable storage.
+    pub fn replace_graph_chart(
+        &self,
+        presentation: &crate::Presentation,
+        edit: &mut object::Edit,
+        source: litchi_ograph::chart::Ref<'_>,
+        replacement: &[u8],
+    ) -> object::Result<()> {
+        let objects = edit.objects()?;
+        validate_replacement_target(objects, self)?;
+        let refused = || -> object::Error {
+            crate::scoped::unsupported_target(
+                "chart.replace_graph_chart",
+                "select one unshared Graph chart with a writable Workbook stream",
+            )
+            .into()
+        };
+        if objects
+            .objects
+            .iter()
+            .filter(|o| o.persist_id() == self.persist_id)
+            .count()
+            != 1
+        {
+            return Err(refused());
+        }
+        let mut references = 0;
+        for slide in presentation.slides()? {
+            references += reference_count(slide.shapes()?, self.object_id);
+        }
+        if references != 1 {
+            return Err(refused());
+        }
+        let storage = presentation
+            .ole_storage(self.persist_id)?
+            .ok_or_else(refused)?;
+        let compression = storage.compression();
+        let mut limits = litchi_ograph::Limits::default();
+        limits.max_package_bytes = limits
+            .max_package_bytes
+            .min(presentation.source_limits().max_entry_bytes());
+        let bytes = super::codec::decode(storage, limits)?;
+        let mut package = litchi_ole_common::object::Package::open(bytes)
+            .and_then(|p| p.edit())
+            .map_err(|_| refused())?;
+        let path = ["Workbook".to_owned()];
+        let original = package.stream(&path).ok_or_else(refused)?;
+        let mut charts = Refs::open_workbook(original, limits).map_err(|_| refused())?;
+        let first = charts.next().and_then(Result::ok).ok_or_else(refused)?;
+        if first.kind() != litchi_ograph::chart::Kind::Graph
+            || charts.next().is_some()
+            || first.offset() + first.as_bytes().len() != original.len()
+            || first.as_bytes() != source.as_bytes()
+            || first.offset().saturating_add(replacement.len()) > limits.max_workbook_bytes
+            || litchi_ograph::chart::Ref::open(replacement, limits)
+                .map_err(|_| refused())?
+                .kind()
+                != first.kind()
+        {
+            return Err(refused());
+        }
+        if first.as_bytes() == replacement {
+            return Ok(());
+        }
+        let mut workbook = original[..first.offset()].to_vec();
+        workbook.extend_from_slice(replacement);
+        package.put_stream(&path, workbook).map_err(|_| refused())?;
+        let commit = package.commit().map_err(|_| refused())?;
+        let bytes = commit.patch().after();
+        if bytes.len() > limits.max_package_bytes {
+            return Err(refused());
+        }
+        edit.replace_storage(
+            self.persist_id,
+            encode_storage(bytes.to_vec(), compression)?,
+        )
+    }
+}
+
+fn reference_count(shapes: &[crate::shapes::ShapeEnum<'_>], id: u32) -> usize {
+    use crate::shapes::ShapeEnum;
+    shapes
+        .iter()
+        .map(|shape| match shape {
+            ShapeEnum::Picture(p) => usize::from(p.external_object_id() == Some(id)),
+            ShapeEnum::Group(g) => reference_count(g.children(), id),
+            _ => 0,
+        })
+        .sum()
 }
