@@ -66,6 +66,11 @@ the primary window, including chart tabs. It can differ from `activeTab`
 and is absent if there is no workbook view. `calc.mode` is `auto`, `manual`
 or `autoExceptTables`.
 
+In XLSB, set document properties such as `title` and `author` on `/` and set
+worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
+sheet, row or cell. Use `ref` to choose an address. In a merged range, only
+the top-left cell can accept an addition.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
@@ -97,6 +102,11 @@ in `Dump::warnings`.
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
 dates can change.
+
+Use a separate `set` on `/` for workbook metadata such as `title`, `author`,
+`keywords` and `revisionNumber`. On an existing worksheet, set `freeze` to
+the first scrollable cell. For example, `B2` freezes the first row and
+column. Set `freeze` to `none` to unfreeze the panes.
 
 ## XLSX workbook settings
 

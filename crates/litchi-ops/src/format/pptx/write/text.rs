@@ -90,6 +90,7 @@ pub(in crate::format::pptx) struct TextValues {
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
+    span: [Option<u16>; 2],
     borders: Vec<(
         litchi_pptx::table::CellEdge,
         Option<litchi_pptx::table::CellBorder>,
@@ -215,6 +216,7 @@ impl TextValues {
 
     fn has_extended_format(&self) -> bool {
         self.adjustments.is_some()
+            || self.span != [None; 2]
             || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
@@ -244,7 +246,10 @@ impl TextValues {
     /// [`Self::coalescible`]'s and the cell's fill, anchor and
     /// insets, whose change the leaf reports.
     pub(in crate::format::pptx) fn cell_coalescible(&self) -> bool {
-        !self.is_empty() && self.shape_fill.is_none() && self.geometry.is_none()
+        !self.is_empty()
+            && self.span == [None; 2]
+            && self.shape_fill.is_none()
+            && self.geometry.is_none()
     }
 
     /// Whether the assignments change a run, compared with the local
@@ -443,6 +448,7 @@ impl TextValues {
             TextSetter::Underline => self.underline.is_some(),
             TextSetter::Strike => self.strike.is_some(),
             TextSetter::Valign => self.valign.is_some(),
+            TextSetter::Span(i) => self.span[usize::from(i % 2)].is_some(),
             TextSetter::Border(edge) => self
                 .borders
                 .iter()
@@ -566,6 +572,18 @@ impl TextValues {
                     None => None,
                     _ => unreachable!("anchor coercion"),
                 });
+            },
+            TextSetter::Span(i) => {
+                let Some(Scalar::Int(v)) = value else {
+                    unreachable!("cell span coercion")
+                };
+                // merge.right counts neighbours. All other spans include the anchor.
+                if self.span[usize::from(i % 2)]
+                    .replace(v as u16 + u16::from(i == 2))
+                    .is_some()
+                {
+                    return Err(error(Code::InvalidValue, "a cell span was assigned twice"));
+                }
             },
             TextSetter::Border(edge) => {
                 if self.has(setter) {
@@ -1059,7 +1077,7 @@ fn rgb(color: &crate::value::Color) -> Result<Rgb> {
 
 /// A table cell fill colour: opaque RGB, or a theme colour without
 /// transforms.
-fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
+pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
     if let Base::Scheme(scheme) = color.base()
         && color.transforms().is_empty()
     {
@@ -1218,7 +1236,14 @@ impl Pptx {
                     .with_property_wire("text"),
             );
         }
-        let per_target = values.charge();
+        let area = values
+            .span
+            .iter()
+            .map(|n| usize::from(n.unwrap_or(1)))
+            .product::<usize>();
+        let per_target = values
+            .charge()
+            .saturating_add((area - 1).saturating_mul(FORMAT_BYTES));
         // `(notes page, slide, target)`: a notes body's text is edited in
         // its notes part.
         let mut targets: Vec<(bool, usize, TextTarget)> = Vec::new();
@@ -1268,14 +1293,22 @@ impl Pptx {
                         },
                     },
                 ),
-                (TextKind::Cell, Item::Cell(cell)) => (
-                    cell.table.container,
-                    TextTarget::Cell {
-                        shape: cell.table.handle.position(),
-                        row: Position::new(cell.row as usize),
-                        column: Position::new(cell.column as usize),
-                    },
-                ),
+                (TextKind::Cell, Item::Cell(cell)) => {
+                    let shape = cell.table.handle.position();
+                    let row = Position::new(cell.row as usize);
+                    let column = Position::new(cell.column as usize);
+                    let target = match values.span {
+                        [None, None] => TextTarget::Cell { shape, row, column },
+                        [columns, rows] => TextTarget::CellMerge {
+                            shape,
+                            row,
+                            column,
+                            columns: columns.unwrap_or(1),
+                            rows: rows.unwrap_or(1),
+                        },
+                    };
+                    (cell.table.container, target)
+                },
                 _ => {
                     return Err(error(
                         Code::UnsupportedCapability,
@@ -1300,7 +1333,7 @@ impl Pptx {
             let count = targets.len().saturating_add(1);
             bound(
                 LimitKind::ExpandedTargets,
-                count,
+                count.saturating_mul(area),
                 limits.max_expanded_targets(),
             )?;
             bound(
@@ -1374,6 +1407,33 @@ impl Pptx {
             edits.push(TextAssignment::new(*target, properties));
         }
         self.commit_story_text_edits(&groups, &notes_groups, limits)
+            .map_err(|err| {
+                let crate::error::Source::Pptx(litchi_pptx::Error::Refused(refusal)) = err.leaf()
+                else {
+                    return err;
+                };
+                let axis = match refusal.operation() {
+                    "merge_table_rows" => 1,
+                    "merge_table_columns" => 0,
+                    _ => return err,
+                };
+                // Report the caller's span key, including the neighbour-count spelling.
+                let axis = if values.span[axis].is_some() {
+                    axis
+                } else {
+                    1 - axis
+                };
+                for (key, _) in props.iter() {
+                    if let Some((_, entry)) = CELL_WRITE_TABLE.lookup(key.as_str())
+                        && let crate::registry::Access::Set(TextSetter::Span(i)) = entry.access
+                        && usize::from(i % 2) == axis
+                    {
+                        return error(err.code(), refusal.reason())
+                            .with_property_wire(key.as_str());
+                    }
+                }
+                err
+            })
     }
 
     /// Publish slide-grouped text edits through one native edit.

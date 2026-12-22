@@ -130,6 +130,7 @@ pub(crate) fn parse_chart_protection<R: BufRead>(
 
 pub(crate) fn parse_color_map_override<R: BufRead>(
     reader: &mut ChartXmlReader<R>,
+    root: &BytesStart<'_>,
 ) -> Result<ColorMapOverride> {
     let mut mapping = None;
     let mut buf = Vec::new();
@@ -185,9 +186,10 @@ pub(crate) fn parse_color_map_override<R: BufRead>(
                 ));
             },
             Ok(Event::End(ref element)) if element.local_name().as_ref() == b"clrMapOvr" => {
-                return mapping.ok_or_else(|| {
-                    Error::Invalid("chart color-map override requires a mapping choice".into())
-                });
+                return match mapping {
+                    Some(choice) => Ok(choice),
+                    None => parse_color_mapping(root).map(ColorMapOverride::Override),
+                };
             },
             Ok(Event::Eof) => {
                 return Err(Error::Invalid(

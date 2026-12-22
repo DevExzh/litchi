@@ -164,13 +164,13 @@ pub(crate) fn parse_series<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result
                         series.error_bars.push(error_bar);
                     },
                     b"cat" => {
-                        series.categories = parse_string_data(reader)?;
+                        series.categories = Some(parse_string_data(reader, b"cat")?);
                     },
                     b"val" => {
                         series.values = parse_numeric_data(reader)?;
                     },
                     b"xVal" => {
-                        series.x_values = parse_numeric_data(reader)?;
+                        series.x_values = parse_values(reader, Some(&mut series.categories))?;
                     },
                     b"yVal" => {
                         series.y_values = parse_numeric_data(reader)?;
@@ -1340,9 +1340,7 @@ pub(crate) fn parse_error_bar<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Res
     Ok(error_bar)
 }
 
-pub(crate) fn parse_string_data<R: BufRead>(
-    reader: &mut ChartXmlReader<R>,
-) -> Result<Option<StringData>> {
+fn parse_string_data<R: BufRead>(reader: &mut ChartXmlReader<R>, end: &[u8]) -> Result<StringData> {
     let mut data = StringData::from_values(Vec::new());
     let mut buf = Vec::new();
 
@@ -1353,12 +1351,16 @@ pub(crate) fn parse_string_data<R: BufRead>(
                 data.source_ref = Some(DataSourceRef::new(formula));
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"pt" => {
-                reader.admit_category_point()?;
-                if let Some(text) = parse_point_text(reader)? {
-                    data.values.push(text);
+                if end == b"xVal" {
+                    reader.admit_numeric_point()?;
+                } else {
+                    reader.admit_category_point()?;
                 }
+                let mut text = String::new();
+                parse_point_text(reader, &mut buf, &mut text)?;
+                data.values.push(text);
             },
-            Ok(Event::End(ref e)) if e.local_name().as_ref() == b"cat" => break,
+            Ok(Event::End(ref e)) if e.local_name().as_ref() == end => break,
             Ok(Event::Eof) => {
                 return Err(Error::Invalid("unterminated chart element".to_string()));
             },
@@ -1368,15 +1370,20 @@ pub(crate) fn parse_string_data<R: BufRead>(
         buf.clear();
     }
 
-    Ok(Some(data))
+    Ok(data)
 }
 
-pub(crate) fn parse_numeric_data<R: BufRead>(
+fn parse_numeric_data<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result<Option<NumericData>> {
+    parse_values(reader, None)
+}
+
+fn parse_values<R: BufRead>(
     reader: &mut ChartXmlReader<R>,
+    x_labels: Option<&mut Option<StringData>>,
 ) -> Result<Option<NumericData>> {
     let mut data = NumericData::from_values(Vec::new());
     let mut buf = Vec::new();
-
+    let mut text = String::new();
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"f" => {
@@ -1388,9 +1395,30 @@ pub(crate) fn parse_numeric_data<R: BufRead>(
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"pt" => {
                 reader.admit_numeric_point()?;
-                if let Some(val) = parse_point_value(reader)? {
-                    data.values.push(val);
+                text.clear();
+                parse_point_text(reader, &mut buf, &mut text)?;
+                data.values.push(text.trim().parse().map_err(|_| {
+                    Error::Invalid(format!("invalid chart numeric point '{text}'"))
+                })?);
+            },
+            Ok(Event::Start(ref e))
+                if matches!(e.local_name().as_ref(), b"strRef" | b"strLit")
+                    && let Some(target) = x_labels =>
+            {
+                // Preserve the numeric projection when a string cache is all numbers.
+                let labels = parse_string_data(reader, b"xVal")?;
+                if let Ok(values) = labels
+                    .values
+                    .iter()
+                    .map(|v| v.trim().parse::<f64>())
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                {
+                    data.values = values;
+                    data.source_ref = labels.source_ref;
+                    return Ok(Some(data));
                 }
+                *target = Some(labels);
+                return Ok(None);
             },
             Ok(Event::End(ref e))
                 if matches!(
@@ -1586,29 +1614,30 @@ pub(crate) fn parse_text_element<R: BufRead>(
     Ok(text)
 }
 
-pub(crate) fn parse_point_text<R: BufRead>(
+// Reuse the cache reader's event buffer for each point. Numeric values
+// also reuse the text allocation because only the parsed number survives.
+fn parse_point_text<R: BufRead>(
     reader: &mut ChartXmlReader<R>,
-) -> Result<Option<String>> {
-    let mut text = String::new();
-    let mut buf = Vec::new();
+    buf: &mut Vec<u8>,
+    text: &mut String,
+) -> Result<()> {
+    buf.clear();
     let mut in_v = false;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event_into(buf) {
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"v" => {
                 in_v = true;
             },
-            Ok(Event::Text(e)) if in_v => reader.append_text(
-                &mut text,
-                &e.decode().map_err(|e| Error::Xml(e.to_string()))?,
-            )?,
-            Ok(Event::CData(e)) if in_v => reader.append_text(
-                &mut text,
-                &e.decode().map_err(|e| Error::Xml(e.to_string()))?,
-            )?,
+            Ok(Event::Text(e)) if in_v => {
+                reader.append_text(text, &e.decode().map_err(|e| Error::Xml(e.to_string()))?)?
+            },
+            Ok(Event::CData(e)) if in_v => {
+                reader.append_text(text, &e.decode().map_err(|e| Error::Xml(e.to_string()))?)?
+            },
             Ok(Event::GeneralRef(reference)) if in_v => {
                 let value = decode_xml_reference(&reference)?;
-                reader.append_text(&mut text, &value)?;
+                reader.append_text(text, &value)?;
             },
             Ok(Event::End(ref e)) if e.local_name().as_ref() == b"v" => {
                 in_v = false;
@@ -1623,15 +1652,5 @@ pub(crate) fn parse_point_text<R: BufRead>(
         buf.clear();
     }
 
-    Ok(Some(text))
-}
-
-pub(crate) fn parse_point_value<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result<Option<f64>> {
-    if let Some(text) = parse_point_text(reader)? {
-        Ok(Some(text.trim().parse::<f64>().map_err(|_error| {
-            Error::Invalid(format!("invalid chart numeric point '{text}'"))
-        })?))
-    } else {
-        Ok(None)
-    }
+    Ok(())
 }

@@ -100,12 +100,13 @@ pub(super) fn display(border: CellBorder) -> Option<String> {
 }
 
 /// Set both sides of each requested interior divider in the same native edit.
-pub(super) fn set_dividers(
+pub(super) fn set_cells(
     edit: &mut litchi_pptx::opened::Edit,
     slide: usize,
     shape: litchi_core::Position,
     grid: &[u32],
     dividers: [Option<Option<CellBorder>>; 2],
+    fills: [Option<litchi_pptx::opened::CellFill>; 2],
     limits: &crate::transaction::SemanticLimits,
 ) -> Result<()> {
     use super::structure::bound;
@@ -121,6 +122,12 @@ pub(super) fn set_dividers(
             Code::UnsupportedCapability,
             "table dividers require a rectangular grid",
         ));
+    }
+    if rows == 1 && fills[1].is_some() {
+        return Err(
+            Error::new(Code::InvalidValue, "the table has no body rows to fill")
+                .with_property_wire("bodyFill"),
+        );
     }
     for (axis, count, name) in [(0, rows, "border.horizontal"), (1, cols, "border.vertical")] {
         if dividers[axis].is_some() && count < 2 {
@@ -170,13 +177,19 @@ pub(super) fn set_dividers(
                 | (usize::from(row + 1 < rows) << 1)
                 | (usize::from(col > 0) << 2)
                 | (usize::from(col + 1 < cols) << 3);
+            let mut props = TextProperties::default().with_cell_borders(&templates[mask]);
+            if let Some(fill) = fills[usize::from(row != 0)] {
+                props = props.with_fill(Some(fill));
+            } else if templates[mask].is_empty() {
+                continue;
+            }
             assignments.push(TextAssignment::new(
                 TextTarget::Cell {
                     shape,
                     row: row.into(),
                     column: col.into(),
                 },
-                TextProperties::default().with_cell_borders(&templates[mask]),
+                props,
             ));
         }
     }

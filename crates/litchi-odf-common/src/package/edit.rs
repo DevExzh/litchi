@@ -646,12 +646,30 @@ pub fn rebuild_package(
     excluded_paths: impl AsRef<[String]>,
     excluded_prefixes: impl AsRef<[String]>,
 ) -> Result<Vec<u8>> {
+    rebuild_parts(
+        source,
+        content,
+        additions,
+        directories,
+        excluded_paths.as_ref(),
+        excluded_prefixes.as_ref(),
+    )
+}
+
+// Keep the package walk shared across slice, array and vector callers.
+#[inline(never)]
+fn rebuild_parts(
+    source: &OwnedPackage,
+    content: &str,
+    additions: Vec<Addition>,
+    directories: Vec<(String, String)>,
+    excluded_path_list: &[String],
+    excluded_prefix_list: &[String],
+) -> Result<Vec<u8>> {
     if content.len() > MAX_CONTENT_REPLACEMENT_BYTES {
         return invalid("outer content.xml exceeds package mutation limit");
     }
 
-    let excluded_path_list = excluded_paths.as_ref();
-    let excluded_prefix_list = excluded_prefixes.as_ref();
     let source_content = source.get_file(constants::ODF_CONTENT)?;
     let content_is_exact_source = source_content == content.as_bytes();
     let source_package = source.package()?;

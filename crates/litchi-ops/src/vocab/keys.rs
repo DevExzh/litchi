@@ -99,6 +99,9 @@ pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
+/// `autofit` (bool): column, row in ods.
+pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
+
 /// `axis` (string): series in odc, odp.
 pub const AXIS: PropKey<Text> = PropKey::new("axis");
 
@@ -170,6 +173,9 @@ pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 
 /// `blankRows` (bool): pivottable in xlsx.
 pub const BLANK_ROWS: PropKey<bool> = PropKey::new("blankRows");
+
+/// `bodyFill` (color): table in pptx.
+pub const BODY_FILL: PropKey<Color> = PropKey::new("bodyFill");
 
 /// `bodyFont` (string): theme in ppt, pptx.
 pub const BODY_FONT: PropKey<Text> = PropKey::new("bodyFont");
@@ -513,6 +519,9 @@ pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
+/// `defaultSubtotal` (bool): pivottable in xlsx.
+pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
+
 /// `defaultTabStop` (string): document in docx.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
@@ -738,8 +747,11 @@ pub const FRAME_KIND: PropKey<Text> = PropKey::new("frameKind");
 /// `freeze` (string): sheet in ods, xls, xlsb, xlsx.
 pub const FREEZE: PropKey<Text> = PropKey::new("freeze");
 
-/// `from` (string): slide in keynote.
+/// `from` (string): connector, slide in keynote, pptx.
 pub const FROM: PropKey<Text> = PropKey::new("from");
+
+/// `fromIdx` (int): connector in pptx.
+pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
 
 /// `gapWidth` (int): chart in docx, pptx, xlsx.
 pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
@@ -795,6 +807,9 @@ pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 /// `header` (bool | string): row, sheet in doc, docx, rtf, xlsb, xlsx.
 pub const HEADER: PropKey<bool> = PropKey::new("header");
 
+/// `headerFill` (color): table in pptx.
+pub const HEADER_FILL: PropKey<Color> = PropKey::new("headerFill");
+
 /// `headerRef` (string, read only): section in docx.
 pub const HEADER_REF: PropKey<Text> = PropKey::new("headerRef");
 
@@ -807,7 +822,7 @@ pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
 /// `headings` (bool): sheet in ods, xls, xlsx.
 pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 
-/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
 /// `hideMark` (bool, read only): cell in docx.
@@ -1308,7 +1323,7 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int, read only): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `printArea` (string): sheet in xlsb, xlsx.
+/// `printArea` (string): sheet in ods, xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
 /// `printFormsData` (bool): document in docx.
@@ -1335,7 +1350,7 @@ pub const PROMPT: PropKey<Text> = PropKey::new("prompt");
 /// `promptTitle` (string): dataValidation in ods, xls, xlsb, xlsx.
 pub const PROMPT_TITLE: PropKey<Text> = PropKey::new("promptTitle");
 
-/// `protect` (bool): sheet in xls, xlsb, xlsx.
+/// `protect` (bool): sheet in ods, xls, xlsb, xlsx.
 pub const PROTECT: PropKey<bool> = PropKey::new("protect");
 
 /// `protected` (bool): section in odm, odt, oth.
@@ -1395,7 +1410,7 @@ pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo
 /// `removePersonalInformation` (bool): document in docx.
 pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePersonalInformation");
 
-/// `repeatLabels` (bool, read only): pivottable in xlsx.
+/// `repeatLabels` (bool): pivottable in xlsx.
 pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
 /// `resolved` (bool): modernComment in pptx.
@@ -1722,7 +1737,7 @@ pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
-/// `style` (string): axis, cell, chart, frame, heading, list, page, paragraph, pivottable, placeholder, range, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+/// `style` (string): axis, cell, chart, column, frame, heading, list, page, paragraph, pivottable, placeholder, range, row, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const STYLE: PropKey<Text> = PropKey::new("style");
 
 /// `styleId` (string): paragraph in doc, docx.
@@ -1755,7 +1770,7 @@ pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbe
 /// `suppressOverlap` (bool): paragraph in doc, docx.
 pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
-/// `tabColor` (color): sheet in xlsb, xlsx.
+/// `tabColor` (color): sheet in ods, xlsb, xlsx.
 pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
@@ -1799,6 +1814,12 @@ pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
 
 /// `titleSizePt` (int, read only): slideMaster in ppt.
 pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
+
+/// `to` (string): connector in pptx.
+pub const TO: PropKey<Text> = PropKey::new("to");
+
+/// `toIdx` (int): connector in pptx.
+pub const TO_IDX: PropKey<i64> = PropKey::new("toIdx");
 
 /// `tooltip` (string): cell, group, hyperlink, picture, placeholder, run, shape in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
@@ -2357,10 +2378,10 @@ pub mod border {
     /// `border.horizontal` (string): table in docx, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.tl2br` (string, read only): tc in pptx.
+    /// `border.tl2br` (string): tc in pptx.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
-    /// `border.tr2bl` (string, read only): tc in pptx.
+    /// `border.tr2bl` (string): tc in pptx.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `border.vertical` (string): table in docx, pptx.
@@ -2558,7 +2579,7 @@ pub mod cell {
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
     /// `ref` (string), scoped to the `cell` element.
-    /// Declared by ods, xls, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `richtext` (bool, read only), scoped to the `cell` element.
@@ -3365,6 +3386,10 @@ pub mod colbreak {
 pub mod column {
     use super::*;
 
+    /// `autofit` (bool), scoped to the `column` element.
+    /// Declared by ods.
+    pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
+
     /// `collapsed` (bool), scoped to the `column` element.
     /// Declared by xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
@@ -3374,7 +3399,7 @@ pub mod column {
     pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
     /// `hidden` (bool), scoped to the `column` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
@@ -3389,6 +3414,10 @@ pub mod column {
     /// Declared by xls, xlsb, xlsx.
     pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 
+    /// `style` (string), scoped to the `column` element.
+    /// Declared by ods.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
     /// `text` (string), scoped to the `column` element.
     /// Declared by docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
@@ -3398,7 +3427,7 @@ pub mod column {
     pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
 
     /// `width` (length | number | string), scoped to the `column` element.
-    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 }
 
@@ -3711,6 +3740,14 @@ pub mod connector {
     /// Declared by ppt, pptx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
+    /// `from` (string), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FROM: PropKey<Text> = PropKey::new("from");
+
+    /// `fromIdx` (int), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
+
     /// `headEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const HEAD_END: PropKey<tokens::connector::HeadEnd> = PropKey::new("headEnd");
@@ -3766,6 +3803,14 @@ pub mod connector {
     /// `tailEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const TAIL_END: PropKey<tokens::connector::HeadEnd> = PropKey::new("tailEnd");
+
+    /// `to` (string), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const TO: PropKey<Text> = PropKey::new("to");
+
+    /// `toIdx` (int), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const TO_IDX: PropKey<i64> = PropKey::new("toIdx");
 
     /// `width` (length), scoped to the `connector` element.
     /// Declared by keynote, ppt, pptx.
@@ -5999,6 +6044,17 @@ pub mod media {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
+/// The `merge.*` properties.
+pub mod merge {
+    use super::*;
+
+    /// `merge.down` (int): tc in pptx.
+    pub const DOWN: PropKey<i64> = PropKey::new("merge.down");
+
+    /// `merge.right` (int): tc in pptx.
+    pub const RIGHT: PropKey<i64> = PropKey::new("merge.right");
+}
+
 /// The `mergeCell.*` properties.
 pub mod merge_cell {
     use super::*;
@@ -6462,7 +6518,7 @@ pub mod paragraph {
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `contextualSpacing` (bool), scoped to the `paragraph` element.
@@ -6494,7 +6550,7 @@ pub mod paragraph {
     pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 
     /// `font` (string), scoped to the `paragraph` element.
-    /// Declared by doc, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hangingChars` (int), scoped to the `paragraph` element.
@@ -6506,7 +6562,7 @@ pub mod paragraph {
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
     /// `highlight` (color | enum), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
@@ -7267,6 +7323,10 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
+    /// `defaultSubtotal` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
+
     /// `fieldCount` (int, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsx.
     pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
@@ -7303,7 +7363,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 
-    /// `repeatLabels` (bool, read only), scoped to the `pivottable` element.
+    /// `repeatLabels` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
@@ -8248,6 +8308,10 @@ pub mod revision {
 pub mod row {
     use super::*;
 
+    /// `autofit` (bool), scoped to the `row` element.
+    /// Declared by ods.
+    pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
+
     /// `cantSplit` (bool), scoped to the `row` element.
     /// Declared by docx, rtf.
     pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
@@ -8289,11 +8353,11 @@ pub mod row {
     pub const HEADER: PropKey<bool> = PropKey::new("header");
 
     /// `height` (length | string), scoped to the `row` element.
-    /// Declared by docx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, ods, rtf, xls, xlsb, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `hidden` (bool), scoped to the `row` element.
-    /// Declared by docx, xls, xlsb, xlsx.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `outline` (int), scoped to the `row` element.
@@ -8307,6 +8371,10 @@ pub mod row {
     /// `rowAlign` (enum, read only), scoped to the `row` element.
     /// Declared by docx.
     pub const ROW_ALIGN: PropKey<tokens::row::RowAlign> = PropKey::new("rowAlign");
+
+    /// `style` (string), scoped to the `row` element.
+    /// Declared by ods.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `wAfter` (string, read only), scoped to the `row` element.
     /// Declared by docx.
@@ -9749,7 +9817,7 @@ pub mod sheet {
     pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
 
     /// `direction` (enum), scoped to the `sheet` element.
-    /// Declared by xls, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
 
     /// `fitToPage` (string, read only), scoped to the `sheet` element.
@@ -9777,7 +9845,7 @@ pub mod sheet {
     pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 
     /// `hidden` (bool), scoped to the `sheet` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `merge` (scalar), scoped to the `sheet` element.
@@ -9801,7 +9869,7 @@ pub mod sheet {
     pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
     /// `printArea` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
     /// `printTitleCols` (string), scoped to the `sheet` element.
@@ -9813,7 +9881,7 @@ pub mod sheet {
     pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
     /// `protect` (bool), scoped to the `sheet` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const PROTECT: PropKey<bool> = PropKey::new("protect");
 
     /// `rowBreaks` (string, read only), scoped to the `sheet` element.
@@ -9821,7 +9889,7 @@ pub mod sheet {
     pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 
     /// `tabColor` (color), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
     /// `tableCount` (int, read only), scoped to the `sheet` element.
@@ -9829,7 +9897,7 @@ pub mod sheet {
     pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
     /// `visibility` (enum), scoped to the `sheet` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const VISIBILITY: PropKey<tokens::sheet::Visibility> = PropKey::new("visibility");
 
     /// `zoom` (int), scoped to the `sheet` element.
@@ -10465,7 +10533,7 @@ pub mod style {
     /// Declared by doc, docx, rtf.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
-    /// `vertAlign` (enum, read only), scoped to the `style` element.
+    /// `vertAlign` (enum), scoped to the `style` element.
     /// Declared by rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
 
@@ -10564,6 +10632,10 @@ pub mod table {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
+    /// `bodyFill` (color), scoped to the `table` element.
+    /// Declared by pptx.
+    pub const BODY_FILL: PropKey<Color> = PropKey::new("bodyFill");
+
     /// `caption` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
@@ -10615,6 +10687,10 @@ pub mod table {
     /// `firstRow` (bool), scoped to the `table` element.
     /// Declared by docx, pptx.
     pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
+
+    /// `headerFill` (color), scoped to the `table` element.
+    /// Declared by pptx.
+    pub const HEADER_FILL: PropKey<Color> = PropKey::new("headerFill");
 
     /// `headerRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
@@ -10869,7 +10945,7 @@ pub mod tc {
     /// Declared by pptx.
     pub const BORDER_RIGHT: PropKey<Text> = PropKey::new("border.right");
 
-    /// `border.tl2br` (string, read only), scoped to the `tc` element.
+    /// `border.tl2br` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const BORDER_TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
@@ -10877,9 +10953,17 @@ pub mod tc {
     /// Declared by pptx.
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
-    /// `border.tr2bl` (string, read only), scoped to the `tc` element.
+    /// `border.tr2bl` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const BORDER_TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
+
+    /// `merge.down` (int), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const MERGE_DOWN: PropKey<i64> = PropKey::new("merge.down");
+
+    /// `merge.right` (int), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const MERGE_RIGHT: PropKey<i64> = PropKey::new("merge.right");
 
     /// `padding.bottom` (length), scoped to the `tc` element.
     /// Declared by ppt, pptx.
@@ -10927,16 +11011,16 @@ pub mod textbox {
 pub mod theme {
     use super::*;
 
-    /// `theme.colorScheme` (string, read only): document in docx.
+    /// `theme.colorScheme` (string, read only): document, workbook in docx, xlsx.
     pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
 
-    /// `theme.fontScheme` (string, read only): document in docx.
+    /// `theme.fontScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
 
-    /// `theme.formatScheme` (string, read only): document in docx.
+    /// `theme.formatScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
 
-    /// `theme.name` (string, read only): document in docx.
+    /// `theme.name` (string, read only): document, workbook in docx, xlsx.
     pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `accent1` (color), scoped to the `theme` element.
@@ -11029,10 +11113,10 @@ pub mod theme {
         /// `theme.color.accent6` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
-        /// `theme.color.dk1` (color): document, presentation in docx, pptx.
+        /// `theme.color.dk1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
 
-        /// `theme.color.dk2` (color): document, presentation in docx, pptx.
+        /// `theme.color.dk2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
 
         /// `theme.color.folHlink` (color): document, presentation, workbook in docx, pptx, xlsx.
@@ -11041,10 +11125,10 @@ pub mod theme {
         /// `theme.color.hlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 
-        /// `theme.color.lt1` (color): document, presentation in docx, pptx.
+        /// `theme.color.lt1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
 
-        /// `theme.color.lt2` (color): document, presentation in docx, pptx.
+        /// `theme.color.lt2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
     }
 
@@ -11056,10 +11140,10 @@ pub mod theme {
         pub mod major {
             use super::*;
 
-            /// `theme.font.major.eastAsia` (string): document, presentation in docx, pptx.
+            /// `theme.font.major.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
 
-            /// `theme.font.major.latin` (string): document, presentation in docx, pptx.
+            /// `theme.font.major.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
         }
 
@@ -11067,10 +11151,10 @@ pub mod theme {
         pub mod minor {
             use super::*;
 
-            /// `theme.font.minor.eastAsia` (string): document, presentation in docx, pptx.
+            /// `theme.font.minor.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.minor.eastAsia");
 
-            /// `theme.font.minor.latin` (string): document, presentation in docx, pptx.
+            /// `theme.font.minor.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.minor.latin");
         }
     }
@@ -11530,6 +11614,14 @@ pub mod workbook {
     /// Declared by xlsx.
     pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
+    /// `theme.color.dk1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
+
+    /// `theme.color.dk2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
+
     /// `theme.color.folHlink` (color), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
@@ -11537,6 +11629,38 @@ pub mod workbook {
     /// `theme.color.hlink` (color), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+
+    /// `theme.color.lt1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
+
+    /// `theme.color.lt2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
+
+    /// `theme.colorScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
+    /// `theme.font.major.eastAsia` (string), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
+
+    /// `theme.font.major.latin` (string), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
+
+    /// `theme.fontScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `workbook.showObjects` (enum), scoped to the `workbook` element.
     /// Declared by xlsx.
@@ -11880,6 +12004,12 @@ pub mod ods {
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
     }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `ods`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
     pub mod shape {
         use super::super::*;
         /// `align` in `ods`'s `shape` element.
@@ -12128,6 +12258,9 @@ pub mod pptx {
 pub mod rtf {
     pub mod paragraph {
         use super::super::*;
+        /// `highlight` in `rtf`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
         /// `strike` in `rtf`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
