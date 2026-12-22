@@ -515,7 +515,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
     if node.kind_name().eq_ignore_ascii_case("cell") {
-        return add_cell(&parent, node.props(), limits);
+        return add_cell(&parent, &node, limits);
     }
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
         && let Some((kind, implied)) =
@@ -667,7 +667,7 @@ fn validate_new_sheet_state(file: &Xlsb, state: SheetState) -> Result<()> {
 
 fn add_cell(
     parent: &Node<'_>,
-    props: &Props<'_>,
+    node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     use crate::format::workbook::cell_add;
@@ -675,7 +675,7 @@ fn add_cell(
     use litchi_core::sheet::Cell as _;
     use litchi_sheet::Cell;
 
-    let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, props)?;
+    let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, node)?;
     let (grid, cell, row) = match parent.item() {
         Item::Sheet(sheet) => (sheet.grid()?, None, None),
         Item::Row(row) => (&row.grid, None, Some(row.index)),
