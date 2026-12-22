@@ -47,6 +47,7 @@ use std::ops::Range;
 use litchi_core::Result;
 
 pub use edit::ruby::{Rubies, RubyUpdate};
+pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
@@ -142,6 +143,7 @@ impl NodeId {
 
 #[derive(Clone, Debug)]
 struct NodeData {
+    header_row: bool,
     kind: Kind,
     parent: u32,
     first_child: u32,

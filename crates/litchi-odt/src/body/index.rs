@@ -17,6 +17,7 @@ const MAX_DEPTH: usize = 4_096;
 enum Open {
     /// Outside `office:text`, or an element without index meaning.
     Plain,
+    HeaderRows,
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -173,7 +174,7 @@ impl Builder<'_> {
                 Open::Node(id) => return Some((*id, direct)),
                 Open::Excluded => return None,
                 Open::Body => return Some((0, direct)),
-                Open::Plain | Open::Space => direct = false,
+                Open::Plain | Open::HeaderRows | Open::Space => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
         }
@@ -233,6 +234,9 @@ impl Builder<'_> {
         if excluded(ns, local) {
             return Ok(Open::Excluded);
         }
+        if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
+            return Ok(Open::HeaderRows);
+        }
         let Some(kind) = self.kind(ns, local, start, end) else {
             return Ok(Open::Plain);
         };
@@ -283,6 +287,7 @@ impl Builder<'_> {
                 let close = if empty { end } else { NONE };
                 self.nodes.push(NodeData {
                     kind: Kind::Body,
+                    header_row: false,
                     parent: NONE,
                     first_child: NONE,
                     last_child: NONE,
@@ -376,6 +381,7 @@ impl Builder<'_> {
         let id = self.nodes.len() as u32;
         self.nodes.push(NodeData {
             kind,
+            header_row: kind == Kind::Row && self.stack.last() == Some(&Open::HeaderRows),
             parent,
             first_child: NONE,
             last_child: NONE,
@@ -425,7 +431,7 @@ impl Builder<'_> {
             Open::Style(index) => {
                 self.styles[index as usize].end = end;
             },
-            Open::Plain => {
+            Open::Plain | Open::HeaderRows => {
                 if self.in_body() {
                     self.segment = None;
                 }

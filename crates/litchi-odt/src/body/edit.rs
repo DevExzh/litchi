@@ -12,6 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 pub(super) mod ruby;
+pub(super) mod table;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -215,6 +216,7 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
+    table: Vec<(table::TableProperty, String)>,
     /// Raw replacement of the whole element (move source, swap).
     replacement: Option<Replacement>,
 }
@@ -1548,6 +1550,8 @@ enum StyleFamily {
 #[derive(Debug, Default)]
 struct StyleAllocator {
     keys: Vec<(String, String)>,
+    table_names: BTreeMap<String, String>,
+    table_bytes: usize,
     definitions: Vec<String>,
     names: HashSet<String>,
     counter: usize,
@@ -1837,6 +1841,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     let node_edits = std::mem::take(&mut edits.nodes);
+    table::headers(body, &node_edits, &mut splices)?;
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
         let expansion = edits.expansions.remove(id);
@@ -2009,6 +2014,8 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
         Ok(AuthoredXmlFragment::deletion())
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
+    } else if bytes.starts_with("</") {
+        AuthoredXmlFragment::end_tag(bytes.into_bytes())
     } else if bytes.starts_with('<') {
         AuthoredXmlFragment::markup(bytes.into_bytes())
     } else {
@@ -2059,6 +2066,9 @@ fn node_splices(
         .iter()
         .map(|(ns, local, value)| (*ns, *local, value.clone()))
         .collect();
+    if !edit.table.is_empty() {
+        table::format(target, &edit.table, styles, &mut changes, out)?;
+    }
     let formatting = edit.text_properties.is_some() || edit.paragraph_properties.is_some();
     let new_style = if formatting {
         let base = target.style_name();

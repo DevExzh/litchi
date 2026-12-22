@@ -1563,6 +1563,20 @@ impl Edit {
         }
     }
 
+    /// Sets table, row or cell properties, keeping the source style shared by other nodes.
+    /// Lengths and colours use OpenDocument spellings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid property, a mismatched node or overlapping edits.
+    pub fn set_table_properties(
+        &mut self,
+        node: crate::body::NodeId,
+        properties: &[(crate::body::TableProperty, String)],
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_table_properties(body, node, properties))
+    }
+
     /// Stages replacement of a body node's text (paragraph, heading, run,
     /// hyperlink, cell, list item, text box, note or annotation). Spaces,
     /// tabs and line feeds are kept as `text:s`, `text:tab` and
