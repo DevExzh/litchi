@@ -258,30 +258,6 @@ impl crate::Package {
         };
         Ok(Some(opc.get_part(&uri)?.blob_arc()))
     }
-
-    /// Update the existing theme's palette and Latin and East Asian typefaces.
-    /// Cached WordprocessingML colours remain as written throughout the package.
-    ///
-    /// # Errors
-    /// Refuses a missing theme, protected documents, or a lossy scheme edit.
-    pub fn with_theme_schemes(
-        &self,
-        colors: &Palette,
-        fonts: &litchi_drawingml::theme::FontSet,
-    ) -> Result<Self> {
-        self.check_document_edit_policy()?;
-        let mut next = self.clone();
-        next.edit_semantic_opc("update document theme", |opc| {
-            let uri =
-                theme_target(opc)?.ok_or_else(|| Error::PartNotFound("document theme".into()))?;
-            let part = opc.get_part_mut(&uri)?;
-            if let Some(xml) = updated_schemes(part.blob(), colors, fonts)? {
-                part.set_blob(xml);
-            }
-            Ok(())
-        })?;
-        Ok(next)
-    }
 }
 
 #[cfg(test)]
