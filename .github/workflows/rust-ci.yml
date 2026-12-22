@@ -536,7 +536,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [iwork-leaves, unified]
+        shard: [iwork-leaves, cli-facade, ops, ops-slides]
     env:
       CARGO_TARGET_DIR: target/iwork-gate
       CARGO_BUILD_JOBS: 4
@@ -564,12 +564,15 @@ jobs:
         with:
           shared-key: iwork-gate-tests
           workspaces: '. -> target/iwork-gate'
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'unified' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'ops' }}
 
       - name: Run iWork-lane library and integration tests
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/lib-tests-${{ matrix.shard }}.json lib-tests
 
+      # The PowerPoint shard holds integration tests only; `ops` runs the
+      # documentation tests of the same package.
       - name: Run iWork-lane documentation tests
+        if: matrix.shard != 'ops-slides'
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/doc-tests-${{ matrix.shard }}.json doc-tests
 
       - name: Upload iWork gate reports
