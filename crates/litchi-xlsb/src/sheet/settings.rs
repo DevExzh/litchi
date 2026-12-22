@@ -113,7 +113,8 @@ impl Edit {
             &Change::default(),
             Some(direction),
         )?;
-        self.staged.replace_worksheet(&uri, replacement)
+        self.staged.replace_worksheet(&uri, replacement)?;
+        Ok(())
     }
 
     /// Replace the selected sheet's complete print area. An empty slice clears it.

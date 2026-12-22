@@ -672,6 +672,7 @@ fn add_cell(
 ) -> Result<(Commit, Path<'static>)> {
     use crate::format::workbook::cell_add;
     use crate::target::IntoTarget;
+    use litchi_core::sheet::Cell as _;
     use litchi_sheet::Cell;
 
     let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, props)?;

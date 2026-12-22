@@ -592,7 +592,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
         props[index] = prop;
         index += 1;
     }
-    let settings = crate::format::workbook::settings::TABLE.readable();
+    let settings = settings::TABLE.readable();
     let mut i = 0;
     while i < settings.len() {
         props[3 + i] = settings[i];

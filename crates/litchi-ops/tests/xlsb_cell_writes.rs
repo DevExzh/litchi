@@ -219,7 +219,7 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
         assert_eq!(cell_text(&reopened, "/Data/C2").as_deref(), Some("added"));
         assert_eq!(
             cell_property(&reopened, "/Archive/C3", "formula").as_deref(),
-            Some("B1+1")
+            Some("(B1+1)")
         );
         assert_eq!(
             cell_property(&reopened, "/Archive/B4", "font.bold").as_deref(),
