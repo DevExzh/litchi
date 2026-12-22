@@ -503,6 +503,243 @@
           "set": true,
           "get": true
         },
+        "border.top": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonalDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.horizontal": {
+          "type": "enum",
+          "values": [
+            "general",
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.vertical": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.indent": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 255
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.shrinkToFit": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.textRotation": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 180
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.readingOrder": {
+          "type": "enum",
+          "values": [
+            "context",
+            "ltr",
+            "rtl"
+          ],
+          "valueAliases": {
+            "0": "context",
+            "1": "ltr",
+            "2": "rtl",
+            "contextdependent": "context",
+            "lefttoright": "ltr",
+            "righttoleft": "rtl"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numberformat": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "protection.locked": {
+          "type": "bool",
+          "aliases": [
+            "locked"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "tooltip": {
           "type": "string",
           "aliases": [
@@ -512,6 +749,37 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "border.all": {
+          "type": "enum",
+          "aliases": [
+            "border"
+          ],
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "ref": {
           "type": "string",
@@ -540,11 +808,6 @@
         }
       },
       "propertyGaps": {
-        "numberformat": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS number formats are data styles referenced by the cell style, which node views do not resolve yet"
-        },
         "computedValue": {
           "code": "unsupported_capability",
           "followUp": "ODS adapter follow-up",
@@ -674,6 +937,274 @@
         },
         "alignment.wrapText": {
           "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.left": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalDown": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.horizontal": {
+          "type": "enum",
+          "values": [
+            "general",
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.vertical": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.indent": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 255
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.shrinkToFit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.textRotation": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 180
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.readingOrder": {
+          "type": "enum",
+          "values": [
+            "context",
+            "ltr",
+            "rtl"
+          ],
+          "valueAliases": {
+            "0": "context",
+            "1": "ltr",
+            "2": "rtl",
+            "contextdependent": "context",
+            "lefttoright": "ltr",
+            "righttoleft": "rtl"
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "strike": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.locked": {
+          "type": "bool",
+          "aliases": [
+            "locked"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "enum",
+          "aliases": [
+            "border"
+          ],
+          "values": [
+            "none",
+            "thin",
+            "medium",
+            "thick",
+            "hair",
+            "dashed",
+            "mediumDashed",
+            "dotted",
+            "double",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
           "add": false,
           "set": true,
           "get": false
@@ -2503,7 +3034,7 @@
       "context": "formatting-properties",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "font, fill and wrap changes require a shared base style that can be reproduced exactly. Use style to reference other existing formats"
+      "reason": "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting."
     },
     {
       "subject": "operation",

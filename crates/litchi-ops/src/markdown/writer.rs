@@ -10,14 +10,14 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 #[cfg(feature = "doc")]
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
-use super::docx::{ParagraphProjection, RunPiece, RunProjection};
-#[cfg(feature = "doc")]
+use super::docx::{PackageContext, ParagraphProjection, RunPiece, RunProjection};
+#[cfg(any(feature = "doc", feature = "rtf", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::Piece;
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 use super::inline::escape_html_attribute;
 #[cfg(feature = "rtf")]
 use super::rtf::RtfContext;
@@ -397,22 +397,22 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 
 /// One piece of a table cell's content: text, an equation's LaTeX, a link
 /// boundary, a note reference or an image.
-enum CellPart {
+pub(super) enum CellPart {
     Text(String),
     #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkStart {
         destination: String,
         title: Option<String>,
     },
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     Image(EmbeddedImage),
 }
 
@@ -421,6 +421,7 @@ enum CellPart {
 /// **Performance**: Extracts cell text once before rendering, avoiding repeated XML parsing.
 fn extract_table_cell_data(
     table: &Table,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<Vec<Vec<CellPart>>>> {
@@ -437,6 +438,8 @@ fn extract_table_cell_data(
                 .map(|cell| {
                     cell_parts(
                         cell,
+                        #[cfg(feature = "docx")]
+                        docx,
                         #[cfg(feature = "doc")]
                         doc,
                         #[cfg(feature = "rtf")]
@@ -448,6 +451,57 @@ fn extract_table_cell_data(
         .collect()
 }
 
+/// Keep zero-width links only when the typed runs account for the
+/// entire displayed cell. An unsupported wrapper still gets its usual text.
+#[cfg(feature = "docx")]
+#[cold]
+fn runless_links(
+    paragraphs: &[litchi_docx::Paragraph],
+    rels: &litchi_opc::rel::Relationships,
+    displayed: &str,
+) -> Option<Vec<CellPart>> {
+    use litchi_docx::Inline;
+    let mut parts = Vec::new();
+    let mut rest = displayed;
+    let mut start = 0;
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        if index != 0 {
+            rest = rest.strip_prefix('\n')?;
+        }
+        for inline in paragraph.inlines_with_relationships(rels).ok()? {
+            match inline {
+                Inline::Run(run) => rest = rest.strip_prefix(&run.text().ok()?)?,
+                Inline::Hyperlink(link)
+                    if link.runs().is_empty()
+                        && link.nested_hyperlinks().is_empty()
+                        && !link.has_unmodeled_content_besides_equations() =>
+                {
+                    let at = displayed.len() - rest.len();
+                    parts.push(CellPart::Text(displayed[start..at].into()));
+                    parts.push(CellPart::LinkStart {
+                        destination: super::docx::hyperlink_destination(
+                            link.link(),
+                            link.document_location(),
+                            true,
+                        )
+                        .ok()?,
+                        title: link.link().tooltip().map(str::to_owned),
+                    });
+                    parts.push(CellPart::LinkEnd);
+                    start = at;
+                },
+                Inline::Hyperlink(link) => rest = rest.strip_prefix(link.link().text())?,
+                _ => {},
+            }
+        }
+    }
+    if !rest.is_empty() || parts.is_empty() {
+        return None;
+    }
+    parts.push(CellPart::Text(displayed[start..].into()));
+    Some(parts)
+}
+
 /// A cell's content: its text, with the equations of a DOCX cell (inline
 /// ones and math paragraphs) as inline math in their places.
 #[allow(
@@ -456,31 +510,13 @@ fn extract_table_cell_data(
 )]
 fn cell_parts(
     cell: &crate::view::document::Cell,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
     #[cfg(feature = "rtf")]
     if let crate::view::document::Cell::Rtf(cell) = cell {
-        let mut parts = Vec::new();
-        for segment in RtfContext::cell_parts(rtf, cell) {
-            match segment {
-                super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
-                super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
-                super::rtf::CellSegment::Link {
-                    text,
-                    destination,
-                    title,
-                } => {
-                    parts.push(CellPart::LinkStart { destination, title });
-                    parts.push(CellPart::Text(text));
-                    parts.push(CellPart::LinkEnd);
-                },
-            }
-        }
-        if parts.is_empty() {
-            parts.push(CellPart::Text(String::new()));
-        }
-        return Ok(parts);
+        return Ok(RtfContext::cell_parts(rtf, cell));
     }
     #[cfg(feature = "docx")]
     if let crate::view::document::Cell::Docx(cell) = cell {
@@ -495,6 +531,12 @@ fn cell_parts(
                 litchi_docx::TextPiece::Equation(_) | litchi_docx::TextPiece::MathParagraph(_)
             )
         });
+        if !math
+            && let Some(links) = docx.and_then(PackageContext::runless_link_relationships)
+            && let Some(parts) = runless_links(&paragraphs, links, &cell.text()?)
+        {
+            return Ok(parts);
+        }
         if math {
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
@@ -1879,7 +1921,6 @@ impl MarkdownWriter {
                     self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
                     self.begin_inline_object();
@@ -2460,12 +2501,21 @@ impl MarkdownWriter {
         }
     }
 
+    #[cfg(feature = "odt")]
+    pub(super) fn write_odt_picture(&mut self, image: &EmbeddedImage) {
+        self.finish_code_block();
+        image.write(&mut self.buffer);
+        self.end_block();
+    }
+
     /// Write a table to the buffer.
     ///
     /// **Note**: This method requires the `doc` or `ooxml` feature to be enabled.
     pub(super) fn write_table(&mut self, table: &Table) -> Result<()> {
         self.write_table_in(
             table,
+            #[cfg(feature = "docx")]
+            None,
             #[cfg(feature = "doc")]
             None,
             #[cfg(feature = "rtf")]
@@ -2478,6 +2528,7 @@ impl MarkdownWriter {
     pub(super) fn write_table_in(
         &mut self,
         table: &Table,
+        #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
@@ -2500,6 +2551,8 @@ impl MarkdownWriter {
         let has_merged_cells = self.table_has_merged_cells(table)?;
         let cell_data = extract_table_cell_data(
             table,
+            #[cfg(feature = "docx")]
+            docx,
             #[cfg(feature = "doc")]
             doc,
             #[cfg(feature = "rtf")]
@@ -2520,6 +2573,10 @@ impl MarkdownWriter {
 
         // Add spacing after table
         self.end_block();
+        #[cfg(feature = "rtf")]
+        if let Some(context) = rtf {
+            context.finish_table(&mut self.buffer);
+        }
         Ok(())
     }
 
@@ -2605,7 +2662,7 @@ impl MarkdownWriter {
     /// whose `|` is written `\vert`, and links, note references and images
     /// with their `|` escaped, so that nothing ends the cell.
     fn write_markdown_cell(&mut self, parts: &[CellPart]) {
-        #[cfg(any(feature = "doc", feature = "rtf"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
         let mut link: Option<(&str, Option<&str>)> = None;
         for part in parts {
             match part {
@@ -2618,12 +2675,12 @@ impl MarkdownWriter {
                     let equation = self.format_equation(&latex, true);
                     self.buffer.push_str(&equation);
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     link = Some((destination, title.as_deref()));
                     self.buffer.push('[');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => {
                     let mut end = String::new();
                     if let Some((destination, title)) = link.take() {
@@ -2636,7 +2693,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::Image(image) => {
                     let mut markdown = String::new();
                     image.write(&mut markdown);
@@ -2659,7 +2716,7 @@ impl MarkdownWriter {
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     html.push_str("<a href=\"");
                     escape_html_attribute(&mut html, destination);
@@ -2671,14 +2728,14 @@ impl MarkdownWriter {
                     }
                     html.push('>');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => html.push_str("</a>"),
                 #[cfg(feature = "doc")]
                 CellPart::Note(key) => {
                     self.note_referenced(*key);
                     key.write_reference(&mut html);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::Image(image) => image.write_html(&mut html),
             }
         }

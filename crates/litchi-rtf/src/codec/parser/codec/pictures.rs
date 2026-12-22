@@ -34,6 +34,30 @@ fn hex_value(byte: u8) -> u8 {
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn anchor_cell_picture(&mut self, index: usize) -> crate::Result<()> {
+        let state = self.current_state()?;
+        let level = state.table_nesting_level;
+        let in_table = state.in_table;
+        // A picture can precede the first nested cell, or an itap control
+        // can occur without a table. Only table controls and text start rows.
+        if level >= 2
+            && let Some(cell) = self.nested_table_builders.get_mut(usize::from(level - 2))
+        {
+            cell.cell_drawings.pictures.push(crate::CellStoryReference {
+                index,
+                position: cell.cell_text.len(),
+            });
+        } else if level >= 2 || in_table {
+            self.current_cell_drawings
+                .pictures
+                .push(crate::CellStoryReference {
+                    index,
+                    position: self.current_cell_text.len(),
+                });
+        }
+        Ok(())
+    }
+
     /// Parse picture/image content.
     pub(super) fn parse_body_picture_compatibility(
         &mut self,
@@ -121,6 +145,7 @@ impl<'a> Parser<'a> {
                     .to_string(),
             ));
         }
+        self.anchor_cell_picture(picture_index)?;
         let index = self.picture_compatibility_records.len();
         self.picture_compatibility_records
             .push(crate::PictureCompatibilityRecord {

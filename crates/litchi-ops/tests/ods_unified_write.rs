@@ -650,10 +650,13 @@ fn views_reflect_writes() {
     assert!(file.view(Mode::Text).must().contains("A1=Head"));
 }
 
-/// The published `content.xml` of `file`.
+/// The published flat XML or packaged `content.xml` of `file`.
 fn content_xml(file: &File) -> String {
     use std::io::Read as _;
     let bytes = file.to_bytes().must();
+    if !bytes.starts_with(b"PK") {
+        return String::from_utf8(bytes).expect("flat XML");
+    }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
     let mut xml = String::new();
     archive
@@ -1253,6 +1256,538 @@ fn added_lines_and_new_views_are_addressed_by_logical_position() {
 }
 
 #[test]
+fn cell_decorations_round_trip_through_shared_styles() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .set(
+            "/Sheet1/A1:B1",
+            props! {
+                Key::wire("border")=>"thin",Key::wire("border.color")=>"#345678",
+                Key::wire("border.top")=>"double",Key::wire("border.diagonal")=>"medium",
+                Key::wire("border.diagonalUp")=>true,Key::wire("border.diagonalDown")=>false,
+                Key::wire("border.diagonal.color")=>"#FF0000",
+                Key::wire("alignment.horizontal")=>"left",Key::wire("alignment.vertical")=>"center",
+                Key::wire("alignment.indent")=>2,Key::wire("alignment.shrinkToFit")=>true,
+                Key::wire("alignment.textRotation")=>135,Key::wire("alignment.readingOrder")=>"ltr",
+                Key::wire("underline")=>"double",Key::wire("strike")=>true,
+                Key::wire("subscript")=>true,Key::wire("locked")=>false,
+                Key::wire("numberformat")=>"#,##0.00",
+            },
+        )
+        .must();
+    let file = reopen(&file);
+    let original = json(&file, "/Sheet1/A1");
+    let cell = &original["format"];
+    for (key, expected) in [
+        ("border.top", "double"),
+        ("border.left", "thin"),
+        ("border.bottom", "thin"),
+        ("border.right", "thin"),
+        ("border.diagonal", "medium"),
+        ("border.diagonal.color", "#FF0000"),
+        ("alignment.horizontal", "left"),
+        ("alignment.vertical", "center"),
+        ("alignment.readingOrder", "ltr"),
+        ("underline", "double"),
+        ("numberformat", "#,##0.00"),
+    ] {
+        assert_eq!(cell[key], expected, "{key}");
+    }
+    for key in [
+        "strike",
+        "subscript",
+        "border.diagonalUp",
+        "alignment.shrinkToFit",
+    ] {
+        assert_eq!(cell[key], true, "{key}");
+    }
+    for key in ["protection.locked", "superscript", "border.diagonalDown"] {
+        assert_eq!(cell[key], false, "{key}");
+    }
+    assert_eq!(cell["alignment.indent"], 2);
+    assert_eq!(cell["alignment.textRotation"], 135);
+    let file = reopen(
+        &file
+            .set(
+                "/Sheet1/B1",
+                props! {
+                    Key::wire("border.left")=>"dotted", Key::wire("border.color")=>"#ABCDEF",
+                    Key::wire("superscript")=>true, Key::wire("font.bold")=>true,
+                    Key::wire("numberformat")=>"0.00%",Key::wire("value")=>0.125,
+                },
+            )
+            .must(),
+    );
+    assert_eq!(original, json(&file, "/Sheet1/A1"));
+    let changed = &json(&file, "/Sheet1/B1")["format"];
+    assert_eq!(changed["superscript"], true);
+    assert_eq!(changed["subscript"], false);
+    assert_eq!(changed["border.left"], "dotted");
+    assert_eq!(changed["border.top"], "double");
+    assert_eq!(changed["numberformat"], "0.00%");
+    let xml = litchi_ods::Package::from_bytes(&file.to_bytes().must())
+        .unwrap()
+        .workbook()
+        .unwrap();
+    assert!(
+        xml.content_xml()
+            .contains(r##"fo:border-top="2.25pt double #abcdef""##)
+    );
+    assert!(xml.content_xml().contains(r#"style:rotation-angle="315""#));
+    assert!(xml.content_xml().contains(r#"number:grouping="true""#));
+    for (key, value) in [
+        ("border", "invisible"),
+        ("alignment.textRotation", "181"),
+        ("numberformat", "0.0;@"),
+        ("underline", "unknown"),
+    ] {
+        assert_eq!(
+            file.set("/Sheet1/A1", props! {Key::wire(key)=>value})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn formatting_splits_repeated_rows_and_cells_without_flattening_spans() {
+    use litchi_ops::Key;
+    let body = r#"<office:automatic-styles><style:style style:name="Shared" style:family="table-cell" style:parent-style-name="Default"><style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S"><table:table-row table:number-rows-repeated="3"><table:table-cell table:style-name="Shared" table:number-columns-repeated="3" office:value-type="string"><text:p><text:span>one &amp; two</text:span></text:p></table:table-cell><table:table-cell office:value-type='string'><text:p>keep&amp;</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body>"#;
+    let ns = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3""#;
+    let parent = r#"<office:styles><style:style style:name="Default" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style></office:styles>"#;
+    let flat = format!(
+        r#"<office:document {ns} office:mimetype="application/vnd.oasis.opendocument.spreadsheet">{parent}{body}</office:document>"#
+    );
+    let xml = format!("<office:document-content {ns}>{body}</office:document-content>");
+    let styles = format!("<office:document-styles {ns}>{parent}</office:document-styles>");
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer.add_file("content.xml", xml.as_bytes()).unwrap();
+    writer.add_file("styles.xml", styles.as_bytes()).unwrap();
+    for bytes in [flat.into_bytes(), writer.finish_to_bytes().unwrap()] {
+        let file = litchi_ops::open_bytes(bytes)
+            .must()
+            .set("/S/B2", props! {Key::wire("strike")=>true})
+            .must();
+        let bytes = file.to_bytes().must();
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        for addr in ["A1", "A2", "B1", "B2", "C2", "B3", "C3"] {
+            let cell = &json(&file, &format!("/S/{addr}"))["format"];
+            assert_eq!(cell["font.bold"], true);
+            assert_eq!(cell["font.italic"], true);
+            assert_eq!(cell["strike"] == true, addr == "B2");
+        }
+        let xml = if bytes.starts_with(b"PK") {
+            litchi_ods::Package::from_bytes(&bytes)
+                .unwrap()
+                .workbook()
+                .unwrap()
+                .content_xml()
+                .to_owned()
+        } else {
+            String::from_utf8(bytes).unwrap()
+        };
+        assert_eq!(
+            xml.matches("<text:span>one &amp; two</text:span>").count(),
+            5
+        );
+        assert_eq!(
+            xml.matches("office:value-type='string'><text:p>keep&amp;")
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn formatted_cell_add_and_reapplication_use_the_same_style() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B2")
+                .prop(Key::wire("value"), 42)
+                .prop(Key::wire("numberformat"), "0.00")
+                .prop(Key::wire("border.all"), "thin")
+                .prop(Key::wire("locked"), true),
+        )
+        .must()
+        .file;
+    let file = reopen(&file);
+    let original = file.to_bytes().must();
+    let same=file.set("/Sheet1/B2",props!{Key::wire("border")=>"thin",Key::wire("protection.locked")=>true,Key::wire("numberformat")=>"0.00"}).must();
+    assert_eq!(same.to_bytes().must(), original);
+    let edited = file
+        .set(
+            "/Sheet1/B2",
+            props! {Key::wire("border.top")=>"none",Key::wire("alignment.textRotation")=>35},
+        )
+        .must();
+    let format = &json(&reopen(&edited), "/Sheet1/B2")["format"];
+    assert_eq!(format["border.top"], "none");
+    assert_eq!(format["border.left"], "thin");
+    assert_eq!(format["numberformat"], "0.00");
+    assert_eq!(format["alignment.textRotation"], 35);
+    assert!(
+        file.set(
+            "/Sheet1/B2",
+            props! {Key::wire("border.color")=>"#11223380"}
+        )
+        .is_err()
+    );
+    assert!(
+        file.set(
+            "/Sheet1/B2",
+            props! {Key::wire("subscript")=>true,Key::wire("superscript")=>true}
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().must(), original);
+}
+
+fn styled_inputs(styles: &str, rows: &str) -> [Vec<u8>; 2] {
+    let ns = concat!(
+        r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" "#,
+        r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3""#
+    );
+    let body = format!(
+        r#"<office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S">{rows}</table:table></office:spreadsheet></office:body>"#
+    );
+    let content = format!("<office:document-content {ns}>{body}</office:document-content>");
+    let flat = format!(
+        r#"<office:document {ns} office:mimetype="application/vnd.oasis.opendocument.spreadsheet">{body}</office:document>"#
+    );
+    let package = litchi_ods::Builder::new()
+        .content_xml(content)
+        .build()
+        .unwrap();
+    [package.as_bytes().to_vec(), flat.into_bytes()]
+}
+
+#[test]
+fn row_rewrites_preserve_xml_references_and_reject_rich_markup() {
+    use litchi_ops::Key;
+    for (body, plain) in [
+        ("&apos;&quot;&lt;&gt;&amp;&#10;&#x1F600;&#13;&amp;lt;", true),
+        ("<text:span>don't flatten</text:span>", false),
+    ] {
+        let row = format!(
+            r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{body}</text:p></table:table-cell><table:table-cell/></table:table-row>"#
+        );
+        for input in styled_inputs("", &row) {
+            let file = litchi_ops::open_bytes(input.clone()).must();
+            let edit = file.set(
+                "/S/B1",
+                props! {Key::wire("value")=>"O'Brien\n\"A & B\"", Key::wire("font.bold")=>true},
+            );
+            if !plain {
+                assert!(edit.is_err());
+                assert_eq!(file.to_bytes().must(), input);
+                continue;
+            }
+            let file = edit
+                .must()
+                .set("/S/A1", props! {Key::wire("font.italic")=>true})
+                .must();
+            let reopened = litchi_ops::open_bytes(file.to_bytes().must()).must();
+            assert_eq!(text(&reopened, "/S/A1"), "'\"<>&\n😀\r&lt;");
+            assert_eq!(text(&reopened, "/S/B1"), "O'Brien\n\"A & B\"");
+            assert_eq!(json(&reopened, "/S/B1")["format"]["font.bold"], true);
+        }
+    }
+}
+
+#[test]
+fn dump_keeps_value_only_groups_and_skips_extended_styles_once_per_sheet() {
+    use litchi_ops::Key;
+    let styles = concat!(
+        r#"<style:style style:name="cell" style:family="table-cell">"#,
+        r#"<style:table-cell-properties fo:border="0.74pt solid"/>"#,
+        r#"<style:paragraph-properties fo:text-align="center" fo:margin-left="5000pt"/></style:style>"#,
+        r#"<style:style style:name="font" style:family="table-cell">"#,
+        r##"<style:table-cell-properties fo:background-color="#aabbcc" fo:wrap-option="wrap"/>"##,
+        r#"<style:text-properties fo:font-weight="bold" style:text-line-through-style="solid"/></style:style>"#
+    );
+    let rows = concat!(
+        r#"<table:table-row table:number-rows-repeated="3000">"#,
+        r#"<table:table-cell table:style-name="cell" office:value-type="string"><text:p>row</text:p></table:table-cell>"#,
+        r#"<table:table-cell table:style-name="cell"/></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>O&apos;Brien</text:p></table:table-cell>"#,
+        r#"<table:table-cell table:style-name="font" office:value-type="string"><text:p>bold</text:p></table:table-cell></table:table-row>"#,
+    );
+    for bytes in styled_inputs(styles, rows) {
+        let file = litchi_ops::open_bytes(bytes).must();
+        assert!(json(&file, "/S/A1")["format"]["alignment.indent"].is_null());
+        let dump = file.dump().must();
+        assert_eq!(dump.warnings().len(), 1);
+        assert_eq!(dump.warnings()[0].code(), Code::UnsupportedProperty);
+        let items = dump.items();
+        assert_eq!(items.len(), 3004);
+        for item in &items[2..3003] {
+            let props = item.props.as_ref().unwrap();
+            assert_eq!(props.len(), 1);
+            assert!(props.get(Key::wire("value")).is_some());
+        }
+        let last = items.last().unwrap().props.as_ref().unwrap();
+        assert_eq!(last.len(), 4);
+        for key in ["font.bold", "fill", "alignment.wrapText"] {
+            assert!(last.get(Key::wire(key)).is_some());
+        }
+        let copy = litchi_ops::create(FileFormat::Ods)
+            .must()
+            .batch(items, BatchMode::Atomic)
+            .must()
+            .into_file();
+        assert_eq!(text(&copy, "/S/A3001"), "O'Brien");
+        assert_eq!(json(&copy, "/S/B3001")["format"]["font.bold"], true);
+        assert_eq!(copy.dump().must().items(), items);
+    }
+}
+
+#[test]
+fn calc_lengths_and_partial_border_edits_preserve_other_components() {
+    use litchi_ops::Key;
+    let style = concat!(
+        r#"<style:style style:name="cell" style:family="table-cell">"#,
+        r##"<style:table-cell-properties fo:border-top="2.24pt double #fefefe" fo:border-bottom="0.74pt solid" fo:border-left="#ff0000 solid 0.99pt" fo:border-right="solid #aabbcc 1.76pt"/>"##,
+        r#"<style:paragraph-properties fo:margin-left="0.278in"/></style:style>"#,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/></table:table-row>"#;
+    for bytes in styled_inputs(style, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let fmt = &json(&file, "/S/A1")["format"];
+        assert_eq!(fmt["border.top"], "double");
+        assert_eq!(fmt["border.bottom"], "thin");
+        assert_eq!(fmt["border.left"], "thin");
+        assert_eq!(fmt["border.right"], "medium");
+        assert_eq!(fmt["alignment.indent"], 2);
+        let same=file.set("/S/A1",props!{Key::wire("border.top")=>"double",Key::wire("border.left")=>"thin",Key::wire("alignment.indent")=>2}).must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        for (key, value, expected) in [
+            ("border.color", "#112233", "0.74pt solid #112233"),
+            ("border.color", "#112233", "0.99pt solid #112233"),
+            ("border.left", "medium", "1.5pt solid #ff0000"),
+        ] {
+            let edit = file
+                .set("/S/A1", props! {Key::wire(key)=>value})
+                .must()
+                .to_bytes()
+                .must();
+            let xml = if edit.starts_with(b"PK") {
+                litchi_ods::Package::from_bytes(&edit)
+                    .unwrap()
+                    .workbook()
+                    .unwrap()
+                    .content_xml()
+                    .to_owned()
+            } else {
+                String::from_utf8(edit).unwrap()
+            };
+            assert!(xml.contains(expected), "{expected}");
+        }
+    }
+}
+
+#[test]
+fn effective_format_reapplication_preserves_inheritance_patterns_and_script_position() {
+    use litchi_ops::Key;
+    let styles = concat!(
+        r#"<style:style style:name="parent" style:family="table-cell">"#,
+        r#"<style:table-cell-properties style:vertical-align="middle" fo:border="0.06pt solid"/>"#,
+        r#"<style:paragraph-properties fo:text-align="end"/>"#,
+        r#"<style:text-properties style:text-underline-style="solid" style:text-underline-type="double"/></style:style>"#,
+        r#"<style:style style:name="cell" style:family="table-cell" style:parent-style-name="parent">"#,
+        r##"<style:table-cell-properties style:diagonal-tl-br="0.75pt solid #ff0000" style:diagonal-bl-tr="1.5pt solid #0000ff"/>"##,
+        r#"<style:paragraph-properties fo:margin-left="15pt"/>"#,
+        r#"<style:text-properties style:text-underline-style="wave" style:text-line-through-style="wave" style:text-position="33.5% 58%"/></style:style>"#,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/><table:table-cell/></table:table-row>"#;
+    for bytes in styled_inputs(styles, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let fmt = &json(&file, "/S/A1")["format"];
+        assert_eq!(fmt["superscript"], true);
+        assert_eq!(fmt["subscript"], false);
+        assert_eq!(fmt["border.left"], "hair");
+        assert_eq!(fmt["alignment.indent"], 1);
+        assert_eq!(fmt["strike"], true);
+        assert_eq!(json(&file, "/S/B1")["format"]["protection.locked"], true);
+        for key in ["underline", "border.diagonal", "border.diagonal.color"] {
+            assert!(fmt[key].is_null(), "{key}");
+        }
+        let same=file.set("/S/A1",props!{Key::wire("border.left")=>"hair",Key::wire("alignment.indent")=>1,Key::wire("strike")=>true,Key::wire("subscript")=>false,Key::wire("superscript")=>true,Key::wire("alignment.horizontal")=>"right",Key::wire("alignment.vertical")=>"center",Key::wire("locked")=>true}).must();
+        assert_eq!(same.to_bytes().must(), bytes);
+    }
+}
+
+#[test]
+fn replay_keeps_url_text_when_a_later_item_formats_the_same_row() {
+    let file = open_bytes("libreoffice-core/sc/qa/unit/data/functions/text/fods/encodeurl.fods");
+    let dump = file.dump().must();
+    let copy = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(text(&copy, "/sheet[2]/I3"), text(&file, "/sheet[2]/I3"));
+}
+
+#[test]
+fn enabling_a_diagonal_applies_shared_line_and_color_to_the_new_direction() {
+    use litchi_ods::advanced::{CellAttribute, CellFormats};
+    use litchi_ops::{Key, props::Props};
+
+    let down = (
+        "border.diagonalDown",
+        "style:diagonal-tl-br",
+        CellAttribute::DiagonalDown,
+    );
+    let up = (
+        "border.diagonalUp",
+        "style:diagonal-bl-tr",
+        CellAttribute::DiagonalUp,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/></table:table-row>"#;
+    for ((active, attr, old), (enable, _, new)) in [(down, up), (up, down)] {
+        let styles = format!(
+            r##"<style:style style:name="cell" style:family="table-cell"><style:table-cell-properties {attr}="1.5pt solid #ff0000"/></style:style>"##
+        );
+        for bytes in styled_inputs(&styles, row) {
+            let file = litchi_ops::open_bytes(bytes).must();
+            let line = Key::wire("border.diagonal");
+            let color = Key::wire("border.diagonal.color");
+            let enable = Key::wire(enable);
+            let red = "1.5pt solid #ff0000";
+            for (props, expected, retained) in [
+                (
+                    Props::new()
+                        .with(line.clone(), "medium")
+                        .with(enable.clone(), true),
+                    "1.5pt solid #000000",
+                    red,
+                ),
+                (
+                    Props::new()
+                        .with(enable.clone(), true)
+                        .with(color.clone(), "#FF0000"),
+                    "0.75pt solid #ff0000",
+                    red,
+                ),
+                (
+                    Props::new()
+                        .with(line, "medium")
+                        .with(color, "#FF0000")
+                        .with(enable, true)
+                        .with(Key::wire(active), false),
+                    red,
+                    "none",
+                ),
+            ] {
+                let output = file.set("/S/A1", &props).must().to_bytes().must();
+                let reopened = litchi_ops::open_bytes(output.clone()).must();
+                let name = reopened
+                    .get("/S/A1")
+                    .must()
+                    .view()
+                    .style()
+                    .must()
+                    .unwrap()
+                    .into_owned();
+                let xml = content_xml(&reopened);
+                let formats = CellFormats::parse(
+                    &xml,
+                    litchi_odf_common::XmlStreamLimits::owner_default_value(),
+                )
+                .unwrap();
+                assert_eq!(formats.attribute(&name, new), Some(expected));
+                assert_eq!(formats.attribute(&name, old), Some(retained));
+                assert_eq!(
+                    reopened.set("/S/A1", props).must().to_bytes().must(),
+                    output
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_direction_preserves_native_width_and_explicit_edge_overrides() {
+    use litchi_ops::Key;
+    let styles = concat!(
+        r#"<style:style style:name="cell" style:family="table-cell">"#,
+        r##"<style:table-cell-properties fo:border-top="1.5pt solid #ff0000" style:diagonal-tl-br="1.49pt solid #ff0000" style:diagonal-bl-tr="none"/></style:style>"##,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/><table:table-cell/></table:table-row>"#;
+    for bytes in styled_inputs(styles, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let same = file
+            .set(
+                "/S/A1",
+                props! {
+                    Key::wire("border.diagonalDown")=>true,
+                    Key::wire("border.diagonal")=>"medium",
+                    Key::wire("border.diagonal.color")=>"#FF0000",
+                },
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        let edited = file
+            .set(
+                "/S/B1",
+                props! {
+                    Key::wire("style")=>"cell",
+                    Key::wire("border.top")=>"medium",
+                    Key::wire("border.all")=>"thin",
+                    Key::wire("border.color")=>"#112233",
+                    Key::wire("border.diagonal")=>"medium",
+                    Key::wire("border.diagonalUp")=>true,
+                },
+            )
+            .must();
+        let cell = &json(&edited, "/S/B1")["format"];
+        assert_eq!(cell["border.top"], "medium");
+        assert_eq!(cell["border.left"], "thin");
+        assert_eq!(cell["border.diagonal"], "medium");
+        assert_eq!(cell["border.diagonalUp"], true);
+    }
+}
+
+#[test]
+fn explicitly_disabled_diagonal_does_not_take_the_default_direction() {
+    use litchi_ops::Key;
+    let styles = r#"<style:style style:name="cell" style:family="table-cell"><style:table-cell-properties style:diagonal-tl-br="none"/></style:style>"#;
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/></table:table-row>"#;
+    for bytes in styled_inputs(styles, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let same = file
+            .set(
+                "/S/A1",
+                props! {
+                    Key::wire("border.diagonalDown")=>false,
+                    Key::wire("border.diagonal")=>"medium",
+                },
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        let enabled = file
+            .set("/S/A1", props! {Key::wire("border.diagonal")=>"medium"})
+            .must();
+        assert_eq!(
+            json(&enabled, "/S/A1")["format"]["border.diagonalDown"],
+            true
+        );
+    }
+}
+
+#[test]
 fn cell_hyperlinks_split_repeated_rows_and_columns_and_undo_exactly() {
     use litchi_ops::Key;
     let flat = br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -1361,4 +1896,25 @@ fn cell_links_and_merges_share_an_edit_and_dump_replays() {
         file.set("/Sheet1/A1", props! {Key::wire("merge")=>"A1:B2"})
             .is_err()
     );
+}
+
+#[test]
+fn extended_cell_style_does_not_drop_link_or_merge_changes() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .set(
+            "/Sheet1/A1",
+            props! {
+                Key::wire("alignment.horizontal") => "center",
+                Key::wire("link") => "https://example.org/",
+                Key::wire("merge") => "A1:B1"
+            },
+        )
+        .must();
+    let reopened = reopen(&file);
+    let props = &json(&reopened, "/Sheet1/A1")["format"];
+    assert_eq!(props["alignment.horizontal"], "center");
+    assert_eq!(props["link"], "https://example.org/");
+    assert_eq!(props["merge"], "A1:B1");
 }

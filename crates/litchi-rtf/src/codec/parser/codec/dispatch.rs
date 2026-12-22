@@ -1455,12 +1455,18 @@ impl Parser<'_> {
                             && !state.in_table
                             && state.table_nesting_level < 2
                     });
+                    let cell_anchor = self.states.last().is_some_and(|state| {
+                        state.destination == Destination::DocumentBody && !body_anchor
+                    });
                     let picture_index = self.pictures.len();
                     // Mark as picture destination and extract
                     if let Some(state) = self.states.last_mut() {
                         state.destination = Destination::Picture;
                     }
                     self.parse_picture()?;
+                    if cell_anchor && self.pictures.len() == picture_index + 1 {
+                        self.anchor_cell_picture(picture_index)?;
+                    }
                     if body_anchor && self.pictures.len() == picture_index + 1 {
                         self.body_story_events
                             .push(ParsedBodyStoryEvent::DirectPicture(picture_index));
