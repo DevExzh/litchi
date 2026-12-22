@@ -687,6 +687,9 @@ pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 /// `firstSlideNum` (int): presentation in ppt, pptx.
 pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
 
+/// `fitText` (bool): cell in docx.
+pub const FIT_TEXT: PropKey<bool> = PropKey::new("fitText");
+
 /// `fitToPage` (string, read only): sheet in xlsx.
 pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
@@ -717,7 +720,7 @@ pub const FONT: PropKey<Text> = PropKey::new("font");
 /// `fontScale` (string): placeholder, shape in pptx.
 pub const FONT_SCALE: PropKey<Text> = PropKey::new("fontScale");
 
-/// `footer` (string): sheet in xlsb, xlsx.
+/// `footer` (string): sheet in xls, xlsb, xlsx.
 pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 
 /// `footerRef` (string, read only): section in docx.
@@ -804,7 +807,7 @@ pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 /// `hasFormFieldData` (bool, read only): formfield in doc, docx.
 pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
-/// `header` (bool | string): row, sheet in doc, docx, odm, odt, oth, rtf, xlsb, xlsx.
+/// `header` (bool | string): row, sheet in doc, docx, odm, odt, oth, rtf, xls, xlsb, xlsx.
 pub const HEADER: PropKey<bool> = PropKey::new("header");
 
 /// `headerFill` (color): table in pptx.
@@ -825,7 +828,7 @@ pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 /// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
-/// `hideMark` (bool, read only): cell in docx.
+/// `hideMark` (bool): cell in docx.
 pub const HIDE_MARK: PropKey<bool> = PropKey::new("hideMark");
 
 /// `holeSize` (int): chart in docx, pptx, xlsx.
@@ -1167,7 +1170,7 @@ pub const NOTES_HEIGHT: PropKey<Length> = PropKey::new("notesHeight");
 /// `notesWidth` (length): presentation in ppt.
 pub const NOTES_WIDTH: PropKey<Length> = PropKey::new("notesWidth");
 
-/// `nowrap` (bool, read only): cell in docx.
+/// `nowrap` (bool): cell in docx.
 pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 
 /// `numCount` (int, read only): numbering in doc, docx, odm, odt, oth.
@@ -1281,6 +1284,9 @@ pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout")
 /// `parentMasterId` (int, read only): slideMaster in ppt.
 pub const PARENT_MASTER_ID: PropKey<i64> = PropKey::new("parentMasterId");
 
+/// `password` (string): sheet in xls.
+pub const PASSWORD: PropKey<Text> = PropKey::new("password");
+
 /// `passwordHash` (string, read only): sheet in xlsx.
 pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
@@ -1323,16 +1329,16 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int, read only): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `printArea` (string): sheet in ods, xlsb, xlsx.
+/// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
 /// `printFormsData` (bool): document in docx.
 pub const PRINT_FORMS_DATA: PropKey<bool> = PropKey::new("printFormsData");
 
-/// `printTitleCols` (string): sheet in xlsx.
+/// `printTitleCols` (string): sheet in xls, xlsx.
 pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
-/// `printTitleRows` (string): sheet in xlsx.
+/// `printTitleRows` (string): sheet in xls, xlsx.
 pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
 /// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1770,7 +1776,7 @@ pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbe
 /// `suppressOverlap` (bool): paragraph in doc, docx.
 pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
-/// `tabColor` (color): sheet in ods, xlsb, xlsx.
+/// `tabColor` (color): sheet in ods, xls, xlsb, xlsx.
 pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
@@ -1785,7 +1791,7 @@ pub const TAG: PropKey<Text> = PropKey::new("tag");
 /// `tblLook` (string, read only): table in docx.
 pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
-/// `tcFitText` (bool, read only): cell in docx.
+/// `tcFitText` (bool): cell in docx.
 pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 
 /// `template` (string, read only): footer, header in pages.
@@ -2378,10 +2384,10 @@ pub mod border {
     /// `border.horizontal` (string): table in docx, odm, odt, oth, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.tl2br` (string): cell, tc in odm, odt, oth, pptx.
+    /// `border.tl2br` (string): cell, tc in docx, odm, odt, oth, pptx.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
-    /// `border.tr2bl` (string): cell, tc in odm, odt, oth, pptx.
+    /// `border.tr2bl` (string): cell, tc in docx, odm, odt, oth, pptx.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `border.vertical` (string): table in docx, odm, odt, oth, pptx.
@@ -2483,7 +2489,7 @@ pub mod cell {
     use super::*;
 
     /// `align` (enum), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by docx, odm, odt, oth.
     pub const ALIGN: PropKey<tokens::cell::Align> = PropKey::new("align");
 
     /// `arrayformula` (bool, read only), scoped to the `cell` element.
@@ -2493,10 +2499,6 @@ pub mod cell {
     /// `arrayref` (string, read only), scoped to the `cell` element.
     /// Declared by xlsb, xlsx.
     pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
-
-    /// `bold` (bool), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
-    pub const TEXT_BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `border` (enum), scoped to the `cell` element.
     /// Declared by xlsx.
@@ -2510,11 +2512,7 @@ pub mod cell {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
-    /// `color` (color), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
-    pub const TEXT_COLOR: PropKey<Color> = PropKey::new("color");
-
-    /// `colspan` (int, read only), scoped to the `cell` element.
+    /// `colspan` (int), scoped to the `cell` element.
     /// Declared by docx, odm, odt, oth.
     pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
 
@@ -2525,6 +2523,10 @@ pub mod cell {
     /// `covered` (bool, read only), scoped to the `cell` element.
     /// Declared by odm, odt, oth.
     pub const COVERED: PropKey<bool> = PropKey::new("covered");
+
+    /// `direction` (enum), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::cell::Direction> = PropKey::new("direction");
 
     /// `display` (string), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -2539,7 +2541,7 @@ pub mod cell {
     pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
     /// `fill` (color), scoped to the `cell` element.
-    /// Declared by doc, odm, ods, odt, oth, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `fillBg` (color), scoped to the `cell` element.
@@ -2550,29 +2552,29 @@ pub mod cell {
     /// Declared by xls, xlsb, xlsx.
     pub const FILL_PATTERN: PropKey<tokens::cell::FillPattern> = PropKey::new("fillPattern");
 
+    /// `fitText` (bool), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const FIT_TEXT: PropKey<bool> = PropKey::new("fitText");
+
     /// `font` (string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `formula` (string), scoped to the `cell` element.
     /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
-    /// `hideMark` (bool, read only), scoped to the `cell` element.
+    /// `hideMark` (bool), scoped to the `cell` element.
     /// Declared by docx.
     pub const HIDE_MARK: PropKey<bool> = PropKey::new("hideMark");
 
-    /// `highlight` (color), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
-    pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+    /// `highlight` (color | enum), scoped to the `cell` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `hmerge` (enum, read only), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const HMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("hmerge");
-
-    /// `italic` (bool), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
-    pub const TEXT_ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `link` (string), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -2586,7 +2588,7 @@ pub mod cell {
     /// Declared by numbers, ods, xlsb, xlsx.
     pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
-    /// `nowrap` (bool, read only), scoped to the `cell` element.
+    /// `nowrap` (bool), scoped to the `cell` element.
     /// Declared by docx.
     pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 
@@ -2626,12 +2628,8 @@ pub mod cell {
     /// Declared by odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
-    /// `size` (font-size), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
-    pub const TEXT_SIZE: PropKey<Length> = PropKey::new("size");
-
     /// `strike` (bool), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const STRIKE: PropKey<bool> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `cell` element.
@@ -2646,7 +2644,7 @@ pub mod cell {
     /// Declared by xls, xlsb, xlsx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
-    /// `tcFitText` (bool, read only), scoped to the `cell` element.
+    /// `tcFitText` (bool), scoped to the `cell` element.
     /// Declared by docx.
     pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 
@@ -2667,7 +2665,7 @@ pub mod cell {
     pub const TYPE: PropKey<tokens::cell::Type> = PropKey::new("type");
 
     /// `underline` (bool | enum), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const UNDERLINE: PropKey<tokens::cell::Underline> = PropKey::new("underline");
 
     /// `valign` (enum | string), scoped to the `cell` element.
@@ -2727,7 +2725,7 @@ pub mod cell {
     pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
 
     /// `border.all` (enum | string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xlsb, xlsx.
     pub const ALL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `cell` element.
@@ -2735,7 +2733,7 @@ pub mod cell {
     pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
 
     /// `border.bottom` (enum | string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const BOTTOM: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `cell` element.
@@ -2751,23 +2749,23 @@ pub mod cell {
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.left` (enum | string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const LEFT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.left");
 
     /// `border.right` (enum | string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const RIGHT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.right");
 
     /// `border.tl2br` (string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by docx, odm, odt, oth.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
     /// `border.top` (enum | string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth, xls, xlsb, xlsx.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
     pub const TOP: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.top");
 
     /// `border.tr2bl` (string), scoped to the `cell` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by docx, odm, odt, oth.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `font.bold` (bool), scoped to the `cell` element.
@@ -9881,7 +9879,7 @@ pub mod sheet {
     pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
     /// `footer` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 
     /// `freeze` (string), scoped to the `sheet` element.
@@ -9893,7 +9891,7 @@ pub mod sheet {
     pub const GRIDLINES: PropKey<bool> = PropKey::new("gridlines");
 
     /// `header` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const HEADER: PropKey<Text> = PropKey::new("header");
 
     /// `headings` (bool), scoped to the `sheet` element.
@@ -9920,20 +9918,24 @@ pub mod sheet {
     /// Declared by xlsx.
     pub const PAPER_SIZE: PropKey<i64> = PropKey::new("paperSize");
 
+    /// `password` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const PASSWORD: PropKey<Text> = PropKey::new("password");
+
     /// `passwordHash` (string, read only), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
     /// `printArea` (string), scoped to the `sheet` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
     /// `printTitleCols` (string), scoped to the `sheet` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
     /// `printTitleRows` (string), scoped to the `sheet` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
     /// `protect` (bool), scoped to the `sheet` element.
@@ -9945,7 +9947,7 @@ pub mod sheet {
     pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 
     /// `tabColor` (color), scoped to the `sheet` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
     /// `tableCount` (int, read only), scoped to the `sheet` element.
@@ -11772,6 +11774,36 @@ pub mod doc {
 pub mod docx {
     pub mod cell {
         use super::super::*;
+        /// `bold` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOLD: PropKey<bool> = PropKey::new("bold");
+        /// `border.all` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALL: PropKey<Text> = PropKey::new("border.all");
+        /// `border.bottom` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
+        /// `border.left` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LEFT: PropKey<Text> = PropKey::new("border.left");
+        /// `border.right` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
+        /// `border.top` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TOP: PropKey<Text> = PropKey::new("border.top");
+        /// `color` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLOR: PropKey<Color> = PropKey::new("color");
+        /// `highlight` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<tokens::cell::Highlight> = PropKey::new("highlight");
+        /// `italic` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+        /// `size` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SIZE: PropKey<Length> = PropKey::new("size");
         /// `width` in `docx`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Text> = PropKey::new("width");
@@ -11934,6 +11966,9 @@ pub mod odc {
 pub mod odm {
     pub mod cell {
         use super::super::*;
+        /// `bold` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOLD: PropKey<bool> = PropKey::new("bold");
         /// `border.all` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const ALL: PropKey<Text> = PropKey::new("border.all");
@@ -11949,6 +11984,18 @@ pub mod odm {
         /// `border.top` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const TOP: PropKey<Text> = PropKey::new("border.top");
+        /// `color` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLOR: PropKey<Color> = PropKey::new("color");
+        /// `highlight` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `italic` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+        /// `size` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SIZE: PropKey<Length> = PropKey::new("size");
         /// `underline` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -12126,6 +12173,9 @@ pub mod ods {
 pub mod odt {
     pub mod cell {
         use super::super::*;
+        /// `bold` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOLD: PropKey<bool> = PropKey::new("bold");
         /// `border.all` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const ALL: PropKey<Text> = PropKey::new("border.all");
@@ -12141,6 +12191,18 @@ pub mod odt {
         /// `border.top` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const TOP: PropKey<Text> = PropKey::new("border.top");
+        /// `color` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLOR: PropKey<Color> = PropKey::new("color");
+        /// `highlight` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `italic` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+        /// `size` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SIZE: PropKey<Length> = PropKey::new("size");
         /// `underline` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -12201,6 +12263,9 @@ pub mod odt {
 pub mod oth {
     pub mod cell {
         use super::super::*;
+        /// `bold` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOLD: PropKey<bool> = PropKey::new("bold");
         /// `border.all` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const ALL: PropKey<Text> = PropKey::new("border.all");
@@ -12216,6 +12281,18 @@ pub mod oth {
         /// `border.top` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const TOP: PropKey<Text> = PropKey::new("border.top");
+        /// `color` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLOR: PropKey<Color> = PropKey::new("color");
+        /// `highlight` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `italic` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+        /// `size` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SIZE: PropKey<Length> = PropKey::new("size");
         /// `underline` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");

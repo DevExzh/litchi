@@ -2238,6 +2238,9 @@ fn parse_field(
                     maximum: options.recursion_limit,
                 }));
             }
+            // A group needs one more nesting level than its key, even when it
+            // is empty; report it so exact replay limits admit the group.
+            budget.max_depth = budget.max_depth.max(depth + 1);
             let mut cursor = key_end;
             let mut count = 0usize;
             loop {
@@ -3493,6 +3496,34 @@ mod tests {
             decode_movie_geometry(&bytes, DecodeOptions::for_source(&bytes)).unwrap(),
             decode_movie_geometry(&output, DecodeOptions::for_source(&output)).unwrap()
         );
+    }
+
+    #[test]
+    fn empty_group_at_deepest_level_replays_with_exact_limits() {
+        // Movie super > drawable > geometry > size, with an empty unknown
+        // group after the size's width and height fields.
+        let point = [0x0d, 0, 0, 0, 0, 0x15, 0, 0, 0, 0];
+        let mut size = vec![0x0d, 0, 0, 0x20, 0x44, 0x15, 0, 0, 0xf0, 0x43];
+        size.extend_from_slice(&[0x53, 0x54]);
+        let mut geometry = vec![0x0a, u8::try_from(point.len()).unwrap()];
+        geometry.extend_from_slice(&point);
+        geometry.extend_from_slice(&[0x12, u8::try_from(size.len()).unwrap()]);
+        geometry.extend_from_slice(&size);
+        let mut drawable = vec![0x0a, u8::try_from(geometry.len()).unwrap()];
+        drawable.extend_from_slice(&geometry);
+        let mut bytes = vec![0x0a, u8::try_from(drawable.len()).unwrap()];
+        bytes.extend_from_slice(&drawable);
+
+        let prepared = prepare_movie_transform_rewrite(
+            &bytes,
+            MovieTransformWrite::preserve(),
+            DecodeOptions::for_source(&bytes),
+        )
+        .unwrap();
+        let requirements = prepared.execution_requirements();
+        assert_eq!(requirements.max_depth, 5);
+        let output = prepared.execute(requirements.exact()).unwrap();
+        assert_eq!(output.as_bytes(), bytes.as_slice());
     }
 
     #[test]
