@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from tools import check_iwork_leaf_public_api as public_api
 
@@ -173,6 +175,50 @@ def keynote_selector_error_bridge() -> dict:
     return value
 
 
+def import_violations(
+    source_root: Path, module: tuple[str, ...], allowed: set[tuple[str, ...]]
+) -> list[str]:
+    """Imports of a value module, and of its private child modules, that are
+    neither from the standard library nor from another allowed value module."""
+    source = source_root.joinpath(*module[:-1], f"{module[-1]}.rs")
+    if not source.is_file():
+        return [f"{source}: module file not found"]
+    production = source.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+    statements = [
+        line.strip()
+        for line in production.splitlines()
+        if line.strip().startswith(("use ", "pub use ", "mod ", "pub mod "))
+    ]
+    children = [
+        statement[len("mod ") : -1]
+        for statement in statements
+        if statement.startswith("mod ") and statement.endswith(";")
+    ]
+    failures = []
+    for child in children:
+        failures += import_violations(source_root, (*module, child), allowed)
+    for statement in statements:
+        if statement in {f"mod {child};" for child in children}:
+            continue
+        if statement.startswith(("use std::", "pub use std::")):
+            continue
+        if statement.startswith(tuple(f"use {child}::" for child in children)):
+            continue
+        if statement.startswith("use crate::"):
+            # The crate root also holds the wire modules, so the path must name
+            # an allowed module in full; only its last segment may be a group.
+            path, _, names = statement.removeprefix("use crate::").rpartition("::")
+            if tuple(path.split("::")) in allowed and names:
+                continue
+        elif statement.startswith(("use super::", "pub use super::")):
+            path = statement.split("super::", 1)[1].split("::")[:-1]
+            target = (*module[:-1], *(part.strip("{};, ") for part in path))
+            if any(target == other[: len(target)] for other in allowed):
+                continue
+        failures.append(f"{source}: unexpected import or module `{statement}`")
+    return failures
+
+
 class IworkLeafPublicApiGateTests(unittest.TestCase):
     def test_commands_build_each_leaf_without_aggregate_features(self) -> None:
         commands = public_api.rustdoc_commands()
@@ -292,26 +338,40 @@ class IworkLeafPublicApiGateTests(unittest.TestCase):
             with self.subTest(module="::".join(prefix)):
                 self.assertTrue(reason)
                 self.assertEqual(prefix[0], "litchi_iwa_common")
-                source = source_root.joinpath(*prefix[1:-1], f"{prefix[-1]}.rs")
-                text = source.read_text(encoding="utf-8")
-                production = text.split("#[cfg(test)]", 1)[0]
-                for line in production.splitlines():
-                    statement = line.strip()
-                    if not statement.startswith(("use ", "pub use ", "mod ", "pub mod ")):
-                        continue
-                    if statement.startswith(("use std::", "pub use std::")):
-                        continue
-                    if statement.startswith(("use super::", "pub use super::")):
-                        target = statement.split("super::", 1)[1].split("::")
-                        module = tuple(prefix[1:-1]) + tuple(
-                            part.strip("{};, ") for part in target[:-1]
-                        )
-                        self.assertTrue(
-                            any(module == sibling[: len(module)] for sibling in sibling_modules),
-                            f"{source}: {statement}",
-                        )
-                        continue
-                    self.fail(f"{source}: unexpected import or module `{statement}`")
+                failures = import_violations(source_root, prefix[1:], sibling_modules)
+                self.assertEqual(failures, [])
+
+    def test_private_child_modules_follow_the_same_import_rule(self) -> None:
+        allowed = {("table", "model"), ("table", "cell", "value")}
+        private = "mod part;\nuse part::Part;\n"
+        for parent, child, expected in (
+            (private, "use std::fmt;\nuse crate::table::cell::value::Value;\n", 0),
+            (private, "use crate::table::cell::value::{FiniteF64, Value};\n", 0),
+            (private, "use super::Table;\n", 0),
+            (private, "use crate::wire::RawWireField;\n", 1),
+            (private, "use crate::RawWireField;\n", 1),
+            (private, "use crate::*;\n", 1),
+            (private, "use crate::table::Other;\n", 1),
+            (private, "use crate::{table::cell::value::Value, wire};\n", 1),
+            (private, "use crate::table::{cell::value::Value, Other};\n", 1),
+            (private, "use super::super::cell::value::Value;\n", 1),
+            (private, "use litchi_iwa_protos::Archive;\n", 1),
+            (private, "pub use litchi_iwa_protos::Archive;\n", 1),
+            (private, "mod missing;\n", 1),
+            # A child is an implementation detail: publishing it is refused.
+            ("pub mod part;\n", "", 1),
+            ("mod part;\npub use part::Part;\n", "", 1),
+        ):
+            with (
+                self.subTest(parent=parent, child=child),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                table = Path(root) / "table"
+                (table / "model").mkdir(parents=True)
+                (table / "model.rs").write_text(parent, encoding="utf-8")
+                (table / "model" / "part.rs").write_text(child, encoding="utf-8")
+                failures = import_violations(Path(root), ("table", "model"), allowed)
+                self.assertEqual(len(failures), expected, failures)
 
     def test_local_generated_wire_archive_and_raw_names_are_rejected(self) -> None:
         for name, expected in (
