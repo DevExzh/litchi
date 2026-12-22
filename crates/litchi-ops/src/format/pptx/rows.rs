@@ -225,9 +225,7 @@ impl Pptx {
             1,
         ))
     }
-
-    /// A table-level `set`: the frame's `name` and the
-    /// table's style switches. `None` for other targets.
+    /// Apply table dimensions, styling and name in the same native edit.
     pub(super) fn try_set_table(
         &self,
         target: &TargetArg<'_>,
@@ -253,12 +251,49 @@ impl Pptx {
         };
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let mut name = None;
-        let mut dividers = [None; 2];
-        let mut widths = None;
-        let mut height = None;
-        let mut style = None;
-        let mut switches = [None::<bool>; TABLE_SWITCHES.len()];
+        let options = TableOptions::parse(props, Operation::Set, limits)?;
+        let slide = slide_table(&table)?;
+        let shape = table.handle.position().get();
+        let source = self.editable_owner_for_write()?;
+        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
+        let mut native = base
+            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
+            .map_err(super::write::native_error)?;
+        let grid = if options.needs_grid() {
+            table.table_grid()?
+        } else {
+            None
+        };
+        options.apply(
+            &mut native,
+            slide,
+            shape,
+            grid.as_deref().map(Vec::as_slice),
+            limits,
+            payload_limit,
+        )?;
+        self.commit_native(source, native).map(Some)
+    }
+}
+
+#[derive(Default)]
+struct TableOptions {
+    rows: Option<i64>,
+    cols: Option<i64>,
+    frame: [Option<i64>; 4],
+    data: Option<String>,
+    name: Option<String>,
+    style: Option<String>,
+    switches: [Option<bool>; TABLE_SWITCHES.len()],
+    widths: Option<Vec<i64>>,
+    row_height: Option<i64>,
+    dividers: [Option<Option<litchi_pptx::table::CellBorder>>; 2],
+    fills: [Option<litchi_pptx::opened::CellFill>; 2],
+}
+
+impl TableOptions {
+    fn parse(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Self> {
+        let mut options = Self::default();
         let mut seen = 0_u32;
         for (key, value) in props.iter() {
             let (index, entry) = TABLE_WRITE_TABLE
@@ -273,10 +308,21 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             seen |= bit;
-            entry.prepare(Operation::Set, value, |setter, value| {
+            entry.prepare(operation, value, |setter, value| {
                 match (setter, value) {
+                    (TableSetter::Rows, Some(Scalar::Int(value))) => options.rows = Some(value),
+                    (TableSetter::Cols, Some(Scalar::Int(value))) => options.cols = Some(value),
+                    (TableSetter::Data, Some(Scalar::Text(value))) => {
+                        validate_text(value).map_err(|e| e.with_property_wire("data"))?;
+                        options.data = Some(value.to_owned());
+                    },
+                    (TableSetter::Fill(row), Some(Scalar::Color(color))) => {
+                        options.fills[usize::from(row)] =
+                            Some(super::write::text::cell_fill(&color)?);
+                    },
                     (TableSetter::HorizontalBorder | TableSetter::VerticalBorder, value) => {
-                        dividers[usize::from(matches!(setter, TableSetter::VerticalBorder))] =
+                        options.dividers
+                            [usize::from(matches!(setter, TableSetter::VerticalBorder))] =
                             Some(value.map(super::borders::parse).transpose()?);
                     },
                     (TableSetter::ColWidths, Some(Scalar::Text(value))) => {
@@ -304,62 +350,76 @@ impl Pptx {
                                 })
                             })
                             .collect::<Result<Vec<_>>>()?;
-                        widths = Some(widths_in_emu);
+                        options.widths = Some(widths_in_emu);
                     },
                     (TableSetter::RowHeight, Some(Scalar::Length(value))) => {
-                        height = Some(value.emu())
+                        options.row_height = Some(value.emu())
                     },
                     (TableSetter::Style, Some(Scalar::Text(value))) => {
-                        style = Some(style_id(value)?)
+                        options.style = Some(style_id(value)?)
                     },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("name"))?;
-                        name = Some(value.to_owned());
+                        options.name = Some(value.to_owned());
                     },
                     (TableSetter::Switch(switch), Some(Scalar::Bool(on))) => {
-                        switches[usize::from(switch)] = Some(on);
+                        options.switches[usize::from(switch)] = Some(on);
+                    },
+                    (setter, Some(Scalar::Length(length))) => {
+                        let index = match setter {
+                            TableSetter::X => 0,
+                            TableSetter::Y => 1,
+                            TableSetter::Width => 2,
+                            _ => 3,
+                        };
+                        options.frame[index] = Some(length.emu());
                     },
                     _ => {},
                 }
                 Ok(())
             })?;
         }
-        if style.is_none()
-            && name.is_none()
-            && dividers.iter().all(Option::is_none)
-            && widths.is_none()
-            && height.is_none()
-            && switches.iter().all(Option::is_none)
-        {
+        if matches!(operation, Operation::Set) && seen == 0 {
             return Err(error(Code::MissingProperty, "nothing to set"));
         }
-        let slide = slide_table(&table)?;
-        let shape = table.handle.position().get();
-        let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
-        if dividers.iter().any(Option::is_some) {
-            let grid = table
-                .table_grid()?
-                .ok_or_else(|| error(Code::UnsupportedCapability, "the table has no grid"))?;
-            super::borders::set_dividers(
-                &mut native,
+        Ok(options)
+    }
+
+    fn needs_grid(&self) -> bool {
+        self.row_height.is_some()
+            || self.dividers.iter().any(Option::is_some)
+            || self.fills.iter().any(Option::is_some)
+    }
+
+    fn apply(
+        self,
+        native: &mut litchi_pptx::opened::Edit,
+        slide: usize,
+        shape: usize,
+        grid: Option<&[u32]>,
+        limits: &SemanticLimits,
+        payload_limit: usize,
+    ) -> Result<()> {
+        if self.dividers.iter().any(Option::is_some) || self.fills.iter().any(Option::is_some) {
+            let grid =
+                grid.ok_or_else(|| error(Code::UnsupportedCapability, "the table has no grid"))?;
+            super::borders::set_cells(
+                native,
                 slide,
-                table.handle.position(),
-                &grid,
-                dividers,
+                Position::new(shape),
+                grid,
+                self.dividers,
+                self.fills,
                 &limits.with_staged_budget(payload_limit),
             )?;
         }
-        if let Some(widths) = &widths {
+        if let Some(widths) = &self.widths {
             native
                 .set_table_column_widths(slide, shape, widths)
                 .map_err(|e| crate::Error::from(e).with_property_wire("colWidths"))?;
         }
-        if let Some(height) = height {
-            let rows = table.table_grid()?.map_or(0, |grid| grid.len());
+        if let Some(height) = self.row_height {
+            let rows = grid.map_or(0, <[u32]>::len);
             bound(
                 LimitKind::ExpandedTargets,
                 rows,
@@ -369,15 +429,15 @@ impl Pptx {
                 .set_table_row_heights(slide, shape, height)
                 .map_err(|e| crate::Error::from(e).with_property_wire("rowHeight"))?;
         }
-        if let Some(name) = &name {
+        if let Some(name) = &self.name {
             native.set_shape_name(slide, shape, name)?;
         }
-        if style.is_some() || switches.iter().any(Option::is_some) {
+        if self.style.is_some() || self.switches.iter().any(Option::is_some) {
             native.set_table_properties(slide, shape, |properties| {
-                if let Some(style) = style {
+                if let Some(style) = self.style {
                     properties.style_id = Some(style);
                 }
-                for (key, on) in TABLE_SWITCHES.iter().zip(switches) {
+                for (key, on) in TABLE_SWITCHES.iter().zip(self.switches) {
                     let Some(on) = on else {
                         continue;
                     };
@@ -393,9 +453,11 @@ impl Pptx {
                 }
             })?;
         }
-        self.commit_native(source, native).map(Some)
+        Ok(())
     }
+}
 
+impl Pptx {
     /// `add(/slide[N]/table[M], tr, {height, cols, c1…c20})`.
     pub(super) fn add_row(
         &self,
@@ -639,56 +701,12 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        super::write::request::Request::for_add(Kind::Table, node.props(), limits)?;
-        let mut rows = None;
-        let mut cols = None;
-        let mut data: Option<String> = None;
-        let mut name = None;
-        let mut style = None;
-        let mut frame = [None; 4];
-        let mut seen = 0_u32;
-        for (key, value) in node.props().iter() {
-            let (index, entry) = TABLE_WRITE_TABLE
-                .resolve(key.as_str())
-                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            let bit = 1_u32 << index;
-            if seen & bit != 0 {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a table property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
-            seen |= bit;
-            entry.prepare(Operation::Add, value, |setter, value| {
-                match (setter, value) {
-                    (TableSetter::Rows, Some(Scalar::Int(value))) => rows = Some(value),
-                    (TableSetter::Cols, Some(Scalar::Int(value))) => cols = Some(value),
-                    (TableSetter::Data, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property_wire("data"))?;
-                        data = Some(value.to_owned());
-                    },
-                    (TableSetter::Style, Some(Scalar::Text(value))) => {
-                        style = Some(style_id(value)?)
-                    },
-                    (TableSetter::Name, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property_wire("name"))?;
-                        name = Some(value.to_owned());
-                    },
-                    (setter, Some(Scalar::Length(length))) => {
-                        let index = match setter {
-                            TableSetter::X => 0,
-                            TableSetter::Y => 1,
-                            TableSetter::Width => 2,
-                            _ => 3,
-                        };
-                        frame[index] = Some(length.emu());
-                    },
-                    _ => {},
-                }
-                Ok(())
-            })?;
-        }
+        let request = super::write::request::Request::for_add(Kind::Table, node.props(), limits)?;
+        let mut options = TableOptions::parse(node.props(), Operation::Add, limits)?;
+        let TableOptions {
+            rows, cols, frame, ..
+        } = options;
+        let data = options.data.take();
         // `data` fixes the grid, which `rows`/`cols` may only widen
         // (OfficeCLI); without data the grid is `rows` × `cols`, three by
         // three by default.
@@ -733,7 +751,9 @@ impl Pptx {
             .roots()
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Table))
             .count();
-        let name = name.unwrap_or_else(|| format!("Table {}", ordinal + 1));
+        options
+            .name
+            .get_or_insert_with(|| format!("Table {}", ordinal + 1));
         let source = self.editable_owner()?;
         let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
         let mut edit = base
@@ -742,10 +762,19 @@ impl Pptx {
         let id = edit.add_table(slide, &cells, bounds)?;
         let (position, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Table)?;
-        if let Some(style) = style {
-            edit.set_table_properties(slide, position.get(), |p| p.style_id = Some(style))?;
-        }
-        edit.set_shape_name(slide, position.get(), &name)?;
+        let grid = options
+            .needs_grid()
+            .then(|| vec![col_count as u32; row_count]);
+        options.apply(
+            &mut edit,
+            slide,
+            position.get(),
+            grid.as_deref(),
+            limits,
+            request
+                .limits(super::write::request::Owner::Payload, limits)
+                .max_staged_bytes(),
+        )?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));

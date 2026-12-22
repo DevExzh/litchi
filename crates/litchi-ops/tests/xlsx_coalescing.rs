@@ -377,6 +377,38 @@ fn best_effort_isolates_each_item_and_preserves_wire_indices() {
 }
 
 #[test]
+fn two_cell_edits_preserve_an_unread_corrupt_theme() {
+    fn theme(bytes: &[u8]) -> (std::ops::Range<usize>, u32) {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let part = zip.by_name("xl/theme/theme1.xml").unwrap();
+        let start = part.data_start().unwrap() as usize;
+        (start..start + part.compressed_size() as usize, part.crc32())
+    }
+
+    let mut bytes = include_bytes!("../../../test-data/ooxml/xlsx/SimpleNormal.xlsx").to_vec();
+    let (source, crc) = theme(&bytes);
+    // Invalidate the first deflate block without changing the directory.
+    bytes[source.start] |= 0b110;
+    let set = |value: &'static str| {
+        batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), value))
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = open_owner(&bytes, false)
+            .batch([set("x"), set("y")], mode)
+            .unwrap();
+        assert_eq!(commit.diagnostics().operations(), 2);
+        let saved = commit.file().to_bytes().unwrap();
+        let (output, saved_crc) = theme(&saved);
+        assert_eq!(saved_crc, crc);
+        assert_eq!(saved[output], bytes[source.clone()]);
+        assert_eq!(
+            cell_text(&open_owner(&saved, false), A1).as_deref(),
+            Some("y")
+        );
+    }
+}
+
+#[test]
 fn best_effort_snapshot_limit_is_repeatable_across_fresh_opens() {
     let bytes = include_bytes!("../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
     let title = batch_set(
