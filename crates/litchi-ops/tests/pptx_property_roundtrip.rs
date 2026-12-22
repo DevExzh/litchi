@@ -2296,10 +2296,12 @@ fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
                 props! { Key::wire("from") => "3", Key::wire("fromIdx") => 1 },
             )
             .unwrap();
+        // Compare the complete slide element, excluding the XML declaration.
+        let root = |xml: String| xml[xml.find("<p:sld ").unwrap()..].to_owned();
         assert_eq!(
-            slide_xml(&retargeted),
+            root(slide_xml(&retargeted)),
             replace(
-                &slide_xml(&file),
+                &root(slide_xml(&file)),
                 r#"<a:stCxn id="8" idx="0"/>"#,
                 r#"<a:stCxn id="9" idx="1"/>"#
             )

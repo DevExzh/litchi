@@ -387,10 +387,6 @@ impl TextValues {
         if let Some(value) = self.fill {
             properties = properties.with_fill(value);
         }
-        if self.span != [None; 2] {
-            properties =
-                properties.with_cell_span(self.span[0].unwrap_or(1), self.span[1].unwrap_or(1));
-        }
         properties = properties.with_cell_borders(&self.borders);
         if let Some(value) = self.valign {
             properties = properties.with_cell_anchor(value);
@@ -1297,14 +1293,22 @@ impl Pptx {
                         },
                     },
                 ),
-                (TextKind::Cell, Item::Cell(cell)) => (
-                    cell.table.container,
-                    TextTarget::Cell {
-                        shape: cell.table.handle.position(),
-                        row: Position::new(cell.row as usize),
-                        column: Position::new(cell.column as usize),
-                    },
-                ),
+                (TextKind::Cell, Item::Cell(cell)) => {
+                    let shape = cell.table.handle.position();
+                    let row = Position::new(cell.row as usize);
+                    let column = Position::new(cell.column as usize);
+                    let target = match values.span {
+                        [None, None] => TextTarget::Cell { shape, row, column },
+                        [columns, rows] => TextTarget::CellMerge {
+                            shape,
+                            row,
+                            column,
+                            columns: columns.unwrap_or(1),
+                            rows: rows.unwrap_or(1),
+                        },
+                    };
+                    (cell.table.container, target)
+                },
                 _ => {
                     return Err(error(
                         Code::UnsupportedCapability,

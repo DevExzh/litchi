@@ -204,7 +204,8 @@ impl Connections {
                             .nth(n.checked_sub(1).ok_or_else(invalid)?)
                             .ok_or_else(invalid)?
                     } else {
-                        let path = crate::path::PathArg::parse(reference)?;
+                        // OfficeCLI endpoint references also accept native cNvPr IDs.
+                        let path = crate::path::raw::path(reference)?;
                         let target = crate::path::resolve::get(&Nav::new(file), &path)?;
                         let Item::Tree(tree) = target.item() else {
                             return Err(invalid());
@@ -228,13 +229,16 @@ impl Connections {
                         .shape(shape)
                         .map_err(|_| invalid())?
                         .ok_or_else(invalid)?;
-                    let visual = super::visual::Visual::of_shape(handle.view())?;
-                    let Some(crate::node::Value::Int(id)) =
-                        visual.value(["startShape", "endShape"][i])
-                    else {
-                        return Err(invalid());
-                    };
-                    id as u32
+                    use litchi_pptx::shape::appearance::{Appearance, Attribute};
+                    let xml = handle.view().self_contained_xml()?;
+                    Appearance::attributes(&xml)?
+                        .into_iter()
+                        .find_map(|attr| match (i, attr) {
+                            (0, Attribute::StartConnection(id, _))
+                            | (1, Attribute::EndConnection(id, _)) => Some(id),
+                            _ => None,
+                        })
+                        .ok_or_else(invalid)?
                 },
                 None => continue,
             };

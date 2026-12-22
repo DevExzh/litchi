@@ -107,6 +107,20 @@ pub enum TextTarget {
         /// Position among the row's `a:tc` cells.
         column: Position,
     },
+    /// Merge a rectangle and format its anchor. Covered cells retain their
+    /// original text and formatting. Both counts include the anchor.
+    CellMerge {
+        /// Positional scene index of the table frame.
+        shape: Position,
+        /// First row.
+        row: Position,
+        /// First column.
+        column: Position,
+        /// Number of columns to merge.
+        columns: u16,
+        /// Number of rows to merge.
+        rows: u16,
+    },
     /// One paragraph of a table cell's text body, as [`Self::Paragraph`]
     /// is one of a shape's.
     CellParagraph {
@@ -235,7 +249,6 @@ pub struct TextProperties<'a> {
     anchor: Option<Option<Anchor>>,
     margins: [Option<Option<i64>>; 4],
     borders: &'a [(CellEdge, Option<CellBorder>)],
-    span: Option<(u16, u16)>,
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
     adjustments: Option<&'a [Guide]>,
@@ -367,13 +380,6 @@ impl<'a> TextProperties<'a> {
         self.fill = Some(value);
         self
     }
-    /// Merge a rectangle starting at this cell, including the anchor in
-    /// both counts. Covered cells retain their original text and formatting.
-    #[must_use]
-    pub const fn with_cell_span(mut self, columns: u16, rows: u16) -> Self {
-        self.span = Some((columns, rows));
-        self
-    }
     /// Assign cell borders. A missing value removes the local edge override.
     /// Each edge may be assigned once per cell edit.
     #[must_use]
@@ -493,7 +499,6 @@ impl<'a> TextProperties<'a> {
         self.fill.is_some()
             || self.anchor.is_some()
             || self.margins.iter().any(Option::is_some)
-            || self.span.is_some()
             || !self.borders.is_empty()
     }
     fn is_empty(&self) -> bool {
@@ -738,7 +743,9 @@ fn stage_admitted_text_edits(
         // of its table; that check includes the cells.
         let selection = match edit.target {
             TextTarget::Shape { .. } => None,
-            TextTarget::Cell { .. } => Some(crate::namespace::positions::Selection::Cells),
+            TextTarget::Cell { .. } | TextTarget::CellMerge { .. } => {
+                Some(crate::namespace::positions::Selection::Cells)
+            },
             _ => Some(crate::namespace::positions::Selection::Text),
         };
         let text = matches!(
@@ -816,6 +823,7 @@ fn stage_admitted_text_edits(
         let element = &elements[slot].2;
         let cell = match edit.target {
             TextTarget::Cell { row, column, .. }
+            | TextTarget::CellMerge { row, column, .. }
             | TextTarget::CellParagraph { row, column, .. }
             | TextTarget::CellRun { row, column, .. }
             | TextTarget::CellRunSpan { row, column, .. } => Some((row.get(), column.get())),
@@ -841,7 +849,7 @@ fn stage_admitted_text_edits(
                 let Some(cells) = tables.get_mut(&slot) else {
                     unreachable!("the table's cells were just located")
                 };
-                let merged = if let Some((columns, rows)) = edit.properties.span {
+                let merged = if let TextTarget::CellMerge { columns, rows, .. } = edit.target {
                     merge_cells =
                         merge_cells.saturating_add(usize::from(columns) * usize::from(rows));
                     if merge_cells > 100_000 {
@@ -1078,6 +1086,7 @@ const fn shape_position(target: TextTarget) -> Position {
         | TextTarget::Run { shape, .. }
         | TextTarget::RunSpan { shape, .. }
         | TextTarget::Cell { shape, .. }
+        | TextTarget::CellMerge { shape, .. }
         | TextTarget::CellParagraph { shape, .. }
         | TextTarget::CellRun { shape, .. }
         | TextTarget::CellRunSpan { shape, .. } => shape,
@@ -1142,7 +1151,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             "the plain run markup check applies to run and run span targets",
         ));
     }
-    if matches!(edit.target, TextTarget::Cell { .. }) {
+    if matches!(
+        edit.target,
+        TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
+    ) {
         let frame = &properties.frame;
         if frame.columns.is_some()
             || frame.autofit.is_some()
@@ -1174,7 +1186,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     if properties.frame != TextFrameFormat::default()
         && !matches!(
             edit.target,
-            TextTarget::Shape { .. } | TextTarget::Cell { .. }
+            TextTarget::Shape { .. } | TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
         )
     {
         return Err(unsupported_property(
@@ -1196,7 +1208,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             "paragraph properties cannot be assigned to an individual run",
         ));
     }
-    if properties.is_empty() {
+    if properties.is_empty() && !matches!(edit.target, TextTarget::CellMerge { .. }) {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
         ));
@@ -1241,7 +1253,12 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     {
         return Err(Error::Invalid("a run span is empty".into()));
     }
-    if properties.has_cell_properties() && !matches!(edit.target, TextTarget::Cell { .. }) {
+    if properties.has_cell_properties()
+        && !matches!(
+            edit.target,
+            TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
+        )
+    {
         return Err(unsupported_property(
             "cell properties require a cell target",
         ));
@@ -3399,6 +3416,7 @@ fn rewrite_shape(
             ..
         } => (Some(paragraph.get()), Some(run.get()), Some(start..end)),
         TextTarget::Cell { .. }
+        | TextTarget::CellMerge { .. }
         | TextTarget::CellParagraph { .. }
         | TextTarget::CellRun { .. }
         | TextTarget::CellRunSpan { .. } => {
@@ -3792,19 +3810,7 @@ fn rewrite_scoped_cell(
             .transpose()?;
         if !properties.borders.is_empty() {
             let edges = match tcpr {
-                Some(n) => guard::filter_consumed(
-                    cell,
-                    n,
-                    &children(cell, n)?,
-                    cell_scope.as_ref(),
-                    guard::Namespace::Drawing,
-                    guard::Consumed::Matching(&|name| {
-                        properties
-                            .borders
-                            .iter()
-                            .any(|(edge, _)| edge.local().as_bytes() == name)
-                    }),
-                )?,
+                Some(n) => drawing_children(cell, n, cell_scope.as_ref())?,
                 None => Vec::new(),
             };
             for &(edge, border) in properties.borders {
