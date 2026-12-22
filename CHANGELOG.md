@@ -440,6 +440,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Debug builds of this repository are faster and smaller: they keep only file names and lines for backtraces, and generated iWork sources are reused. A `release-fast` profile and an opt-in sccache setup are described in `docs/development.md`; the `profiling` profile now keeps line tables only.
 - Spreadsheet `ENCODEURL`, DOCX, OPC and ODT integer parsing, and Markdown superscript and subscript conversion now build with fewer dependencies.
 - **Breaking:** `litchi_convert::Options::image_limits` now needs the `images` feature (included in `word`, `sheet` and `slide`), and `equation_limits` needs `equations` (included in `word` and `slide`; add it to sheet-only builds). `litchi-imgconv` codecs can be selected one by one, and `extra-formats` no longer enables parallel processing; add `rayon` for it.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
