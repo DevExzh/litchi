@@ -305,6 +305,166 @@ token_enum! {
     ChartPlus => "chartPlus",
 }
 
+impl Preset {
+    /// Whether the preset declares this adjustment guide in its `a:avLst`.
+    ///
+    /// The guide names come from the preset shape definitions for ECMA-376
+    /// Part 1 §20.1.9.18. A single guide can be named `adj` or `adj1`.
+    #[must_use]
+    pub fn accepts_adjustment(self, name: &str) -> bool {
+        match name.as_bytes() {
+            b"adj" => matches!(
+                self,
+                Self::Triangle
+                    | Self::Parallelogram
+                    | Self::Trapezoid
+                    | Self::Hexagon
+                    | Self::Octagon
+                    | Self::Star4
+                    | Self::Star5
+                    | Self::Star6
+                    | Self::Star7
+                    | Self::Star8
+                    | Self::Star10
+                    | Self::Star12
+                    | Self::Star16
+                    | Self::Star24
+                    | Self::Star32
+                    | Self::RoundRect
+                    | Self::Round1Rect
+                    | Self::Snip1Rect
+                    | Self::Plaque
+                    | Self::Teardrop
+                    | Self::HomePlate
+                    | Self::Chevron
+                    | Self::Donut
+                    | Self::NoSmoking
+                    | Self::Cube
+                    | Self::Can
+                    | Self::Sun
+                    | Self::Moon
+                    | Self::SmileyFace
+                    | Self::FoldedCorner
+                    | Self::Bevel
+                    | Self::DiagStripe
+                    | Self::LeftBracket
+                    | Self::RightBracket
+                    | Self::BracketPair
+                    | Self::BracePair
+                    | Self::VerticalScroll
+                    | Self::HorizontalScroll
+                    | Self::Plus
+            ),
+            b"hf" => matches!(
+                self,
+                Self::Pentagon
+                    | Self::Heptagon
+                    | Self::Star5
+                    | Self::Star6
+                    | Self::Star7
+                    | Self::Star10
+            ),
+            b"vf" => matches!(
+                self,
+                Self::Pentagon
+                    | Self::Hexagon
+                    | Self::Heptagon
+                    | Self::Decagon
+                    | Self::Star5
+                    | Self::Star7
+            ),
+            [b'a', b'd', b'j', index @ b'1'..=b'8'] => {
+                let count = match self {
+                    Self::Frame
+                    | Self::BentConnector3
+                    | Self::CurvedConnector3
+                    | Self::MathPlus
+                    | Self::MathMinus
+                    | Self::MathMultiply => 1,
+                    Self::NonIsoscelesTrapezoid
+                    | Self::Round2SameRect
+                    | Self::Round2DiagRect
+                    | Self::SnipRoundRect
+                    | Self::Snip2SameRect
+                    | Self::Snip2DiagRect
+                    | Self::Pie
+                    | Self::RightArrow
+                    | Self::LeftArrow
+                    | Self::UpArrow
+                    | Self::DownArrow
+                    | Self::StripedRightArrow
+                    | Self::NotchedRightArrow
+                    | Self::LeftRightArrow
+                    | Self::UpDownArrow
+                    | Self::SwooshArrow
+                    | Self::HalfFrame
+                    | Self::Corner
+                    | Self::Chord
+                    | Self::Arc
+                    | Self::LeftBrace
+                    | Self::RightBrace
+                    | Self::BentConnector4
+                    | Self::CurvedConnector4
+                    | Self::WedgeRectCallout
+                    | Self::WedgeEllipseCallout
+                    | Self::CloudCallout
+                    | Self::Ribbon
+                    | Self::Ribbon2
+                    | Self::Wave
+                    | Self::DoubleWave
+                    | Self::Gear6
+                    | Self::Gear9
+                    | Self::MathEqual => 2,
+                    Self::BlockArc
+                    | Self::BentUpArrow
+                    | Self::LeftUpArrow
+                    | Self::LeftRightUpArrow
+                    | Self::QuadArrow
+                    | Self::CurvedRightArrow
+                    | Self::CurvedLeftArrow
+                    | Self::CurvedUpArrow
+                    | Self::CurvedDownArrow
+                    | Self::BentConnector5
+                    | Self::CurvedConnector5
+                    | Self::WedgeRoundRectCallout
+                    | Self::EllipseRibbon
+                    | Self::EllipseRibbon2
+                    | Self::LeftRightRibbon
+                    | Self::MathDivide
+                    | Self::MathNotEqual => 3,
+                    Self::LeftArrowCallout
+                    | Self::RightArrowCallout
+                    | Self::UpArrowCallout
+                    | Self::DownArrowCallout
+                    | Self::LeftRightArrowCallout
+                    | Self::UpDownArrowCallout
+                    | Self::QuadArrowCallout
+                    | Self::BentArrow
+                    | Self::Callout1
+                    | Self::AccentCallout1
+                    | Self::BorderCallout1
+                    | Self::AccentBorderCallout1 => 4,
+                    Self::UTurnArrow
+                    | Self::CircularArrow
+                    | Self::LeftCircularArrow
+                    | Self::LeftRightCircularArrow => 5,
+                    Self::Callout2
+                    | Self::AccentCallout2
+                    | Self::BorderCallout2
+                    | Self::AccentBorderCallout2 => 6,
+                    Self::Callout3
+                    | Self::AccentCallout3
+                    | Self::BorderCallout3
+                    | Self::AccentBorderCallout3 => 8,
+                    _ => 0,
+                };
+                index - b'0' <= count
+            },
+            _ => false,
+        }
+    }
+}
+
 token_enum! {
     /// Preset text warp (`a:prstTxWarp@prst`, `ST_TextShapeType`).
     #[derive(Default)]

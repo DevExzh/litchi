@@ -252,12 +252,13 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
                         ShapeSetter::Y => 1,
                         ShapeSetter::Width => 2,
                         ShapeSetter::Height => 3,
-                        ShapeSetter::Text | ShapeSetter::Format(_) | ShapeSetter::Click(_) => {
+                        _ => {
                             unreachable!("shape text setter")
                         },
                     };
                     values.geometry[index] = Some(value.emu());
                 },
+                ShapeSetter::Name => unreachable!("name is set by the frame writer"),
                 ShapeSetter::Text => {
                     let value = match value {
                         Some(Scalar::Text(value)) => value,
