@@ -611,3 +611,96 @@ fn chart_readback_uses_last_label_font_and_first_series_gradient() {
     assert_eq!(format.labels.bold, Some(true));
     assert!(matches!(format.series.as_slice(), [Fill::Linear(_, 1)]));
 }
+
+#[test]
+fn plot_edits_preserve_unrelated_markup_and_follow_chart_sequences() {
+    use super::formatting::{Formatting, PlotChange as P};
+    use crate::chart::BarShape;
+    let alternate = r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="c14"><c14:style val="102"/></m:Choice><m:Fallback><c:style val="2"/></m:Fallback></m:AlternateContent>"#;
+    let extension = r#"<c:extLst><c:ext uri="future"><c16:shape xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="cone"/></c:ext></c:extLst>"#;
+    let input = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("barChart", "bar3DChart")
+        .replace(r#"<c:style val="2"/>"#, alternate)
+        .replace("</c:bar3DChart>", &format!("{extension}</c:bar3DChart>"))
+        .replace(
+            "</c:plotArea>",
+            "<x:shape val='kept'/><c:spPr/></c:plotArea>",
+        );
+    for xml in [
+        input.clone(),
+        input.replace(
+            "schemas.openxmlformats.org/drawingml/2006",
+            "purl.oclc.org/ooxml/drawingml",
+        ),
+    ] {
+        let options = Formatting {
+            plot_options: vec![
+                P::Shape(BarShape::Cylinder),
+                P::GapDepth(123),
+                P::VisibleOnly(false),
+                P::DataTable(true),
+            ],
+            ..Default::default()
+        };
+        let out = options.apply(xml.as_bytes()).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(text.contains(r#"<c:gapDepth val="123"/><c:shape val="cylinder"/><c:axId"#));
+        assert!(text.contains("</c:dTable><c:spPr/></c:plotArea>"));
+        assert!(text.contains(r#"<c:plotVisOnly val="0"/><c:dispBlanksAs"#));
+        for blob in [alternate, extension, "<x:shape val='kept'/>"] {
+            assert!(text.contains(blob));
+        }
+        assert_eq!(options.apply(&out).unwrap(), out);
+        Package::from_xml(out).unwrap();
+    }
+}
+
+#[test]
+fn new_title_precedes_auto_title_deleted() {
+    let xml = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("<c:chart>", r#"<c:chart><c:autoTitleDeleted val="1"/>"#);
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.set_title(Some(TitleText::from_string("Sales")))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains("</c:title><c:autoTitleDeleted"));
+}
+
+#[test]
+fn of_pie_labels_precede_split_settings_and_keep_deleted_series_labels() {
+    use super::formatting::{Font, Formatting, PlotChange};
+    let deleted = r#"<c:dLbls><c:delete val="1"/></c:dLbls>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <c:chart><c:plotArea><c:ofPieChart><c:ofPieType val="pie"/>
+        <c:ser><c:idx val="0"/><c:order val="0"/><c:dLbls><c:showPercent val="1"/></c:dLbls></c:ser>
+        <c:ser><c:idx val="1"/><c:order val="1"/>{deleted}</c:ser><c:splitType val="pos"/><c:splitPos val="2"/><c:secondPieSize val="75"/>
+        </c:ofPieChart></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let fmt = Formatting {
+        labels: Font {
+            bold: Some(true),
+            ..Font::default()
+        },
+        ..Formatting::default()
+    };
+    let labeled = fmt.apply(xml.as_bytes()).unwrap();
+    assert!(
+        std::str::from_utf8(&labeled)
+            .unwrap()
+            .contains("</c:dLbls><c:splitType")
+    );
+    let updated = Formatting {
+        plot_options: vec![PlotChange::LeaderLines(true)],
+        ..Formatting::default()
+    }
+    .apply(xml.as_bytes())
+    .unwrap();
+    let updated = std::str::from_utf8(&updated).unwrap();
+    assert!(updated.contains(deleted));
+    assert!(updated.contains("</c:ser><c:splitType"));
+    assert_eq!(updated.matches("showLeaderLines").count(), 1);
+}

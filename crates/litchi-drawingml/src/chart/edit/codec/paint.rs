@@ -163,7 +163,7 @@ impl Fill {
 }
 
 impl Patch {
-    fn fill(&mut self, i: usize, fill: &Fill) -> Result<()> {
+    pub(super) fn fill(&mut self, i: usize, fill: &Fill) -> Result<()> {
         let drawing = self.drawing()?;
         let update = self.update();
         let xml = fill.render(&drawing, false, None, update.worksheet.then_some(&update))?;
@@ -455,6 +455,9 @@ impl Formatting {
         let plot = u.doc.plot_area()?;
         u.area(plot, &self.plot)?;
         u.groups(plot, self)?;
+        for &option in &self.plot_options {
+            u.plot_change(plot, option)?;
+        }
         if self.rotate_x.is_some() || self.rotate_y.is_some() || self.perspective.is_some() {
             let view = u.child(chart, "view3D")?;
             if let Some(x) = self.rotate_x {

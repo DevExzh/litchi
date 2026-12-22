@@ -84,6 +84,8 @@ native_feature_commit!(xlsx::data_validation::edit::Commit);
 native_feature_commit!(xlsx::auto_filter::edit::Commit);
 native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
+mod chart_anchor;
+pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod equations;
 pub(super) mod pivot;
 pub(super) mod sparkline;
