@@ -266,6 +266,11 @@ fn has_query_syntax(text: &str) -> bool {
     {
         return false;
     }
+    // A direct child of /styles is named by the whole step. In particular
+    // the spaces in an RTF style name do not introduce descendants.
+    let named_style = text.rsplit_once('/').is_some_and(|(parent, name)| {
+        parent.eq_ignore_ascii_case("/styles") && !name.contains(['[', ']'])
+    });
     let mut brackets = 0_usize;
     let mut parens = 0_usize;
     let mut quote: Option<u8> = None;
@@ -297,6 +302,7 @@ fn has_query_syntax(text: &str) -> bool {
                 }
             },
             b'/' if brackets == 0 && parens == 0 => tail = false,
+            b' ' if named_style => {},
             byte if brackets == 0 && byte.is_ascii_whitespace() => tail = true,
             _ => {},
         }

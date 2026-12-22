@@ -147,6 +147,18 @@ fn hyperlinks_and_pictures_anchor_in_their_paragraph() {
 }
 
 #[test]
+fn a_style_path_with_spaces_can_be_used_for_set() {
+    let original = file();
+    let path = "/styles/heading 1";
+    let edited = original
+        .set(path, props! {litchi_ops::Key::wire("bold") => true})
+        .unwrap();
+    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+    assert_eq!(property(&reopened, path, "bold").as_deref(), Some("true"));
+    assert_eq!(property(&reopened, "/styles/Normal", "bold"), None);
+}
+
+#[test]
 fn styles_lists_and_their_references_read() {
     let file = file();
     assert_eq!(property(&file, "/body/p[1]", "style").unwrap(), "heading 1");
