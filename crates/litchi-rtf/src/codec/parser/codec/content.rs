@@ -397,6 +397,8 @@ impl<'a> Parser<'a> {
                         | ControlWord::SideBySide(_)
                         | ControlWord::PageBreakBefore(_)
                         | ControlWord::WidowControl
+                        | ControlWord::NoWidowControl(_)
+                        | ControlWord::DocumentWidowControl(_)
                         | ControlWord::Bold(_)
                         | ControlWord::Italic(_)
                         | ControlWord::FontSize(_)

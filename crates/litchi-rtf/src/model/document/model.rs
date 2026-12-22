@@ -324,6 +324,7 @@ pub struct Tree<'a> {
     default_formatting: crate::DocumentDefaultFormatting,
     /// Explicit source `deftab` width; omission is preserved as `None`.
     default_tab_width_twips: Option<u32>,
+    pub(crate) document_widow_control: bool,
     /// Explicit default bidirectional precedence for document text.
     document_direction: Option<crate::TextDirection>,
     /// Whether the document gutter is positioned on the right.
@@ -955,6 +956,7 @@ impl<'a> Tree<'a> {
             language_defaults: parsed.language_defaults,
             default_formatting: parsed.default_formatting,
             default_tab_width_twips: parsed.default_tab_width_twips,
+            document_widow_control: parsed.document_widow_control,
             document_direction: parsed.document_direction,
             gutter_on_right: parsed.gutter_on_right,
             objects: owned_objects,

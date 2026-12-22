@@ -63,6 +63,7 @@ fn resolve(
     let mut paragraph = style.paragraph.unwrap_or_default();
     let mut run = RunFormatPatch::new();
     let declaration = |property| source.style_property_source(Position::new(index), property);
+    paragraph.widow_control = source.model().document_widow_control;
     macro_rules! inherit {
         ($($property:ident => $($field:ident).+),+ $(,)?) => {
             $(if let Some(p) = declaration(P::$property).and_then(|s| s.paragraph.as_ref()) {
@@ -289,6 +290,9 @@ pub(in crate::edit) fn write_controls(
     Writer::new(&mut *out)
         .write_paragraph_properties(p)
         .map_err(|e| out.map_io_error(e))?;
+    if !p.widow_control && source.model().document_widow_control {
+        out.append(br"\nowidctlpar")?;
+    }
     out.append(b" ")?;
     out.append(&edit::encoded_run_format_controls(run, source.limits())?)
 }

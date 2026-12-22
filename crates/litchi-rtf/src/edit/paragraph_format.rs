@@ -3,13 +3,21 @@
 use super::producer_paragraphs::{Property, PropertyChange, appearance};
 use super::{Commit, Error, Package};
 
+pub(super) fn default_paragraph(source: &Package) -> crate::types::Paragraph {
+    crate::types::Paragraph {
+        widow_control: source.model().document_widow_control,
+        ..crate::types::Paragraph::default()
+    }
+}
+
 pub(super) fn paragraph_start(
     group: &mut super::BoundedVec,
+    source: &Package,
     alignment: Option<crate::Alignment>,
     layout: super::ParagraphLayoutPatch,
 ) -> Result<super::ParagraphLayout, Error> {
     group.append(br"{\pard\plain\uc1")?;
-    let default = crate::types::Paragraph::default();
+    let default = default_paragraph(source);
     let before = super::ParagraphLayout::from_raw(&default);
     let mut after = before;
     layout.apply(&mut after);
@@ -75,7 +83,7 @@ impl super::RunTables {
         let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
         let mut expected = Vec::with_capacity(paragraphs.len());
         let mut extras = overrides.iter().peekable();
-        let default = crate::types::Paragraph::default();
+        let default = default_paragraph(&source);
         for (i, &(align, layout)) in paragraphs.iter().enumerate() {
             if let Some((_, patch)) = extras.next_if(|(n, _)| *n == i) {
                 if patch.style.is_some() || patch.alignment != align || patch.layout != layout {
@@ -88,7 +96,7 @@ impl super::RunTables {
                 appearance::write_controls(&mut body, &p, run, &source)?;
                 expected.push(super::ParagraphLayout::from_raw(&p));
             } else {
-                expected.push(paragraph_start(&mut body, align, layout)?);
+                expected.push(paragraph_start(&mut body, &source, align, layout)?);
             }
             body.append(br"\par}")?;
         }

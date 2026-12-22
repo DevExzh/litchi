@@ -710,3 +710,25 @@ pub(super) fn byte_offsets<'a>(
     }
     Ok(())
 }
+
+impl super::RunTextInsertion {
+    /// Start the new run with scoped `\plain` defaults before applying its patch.
+    #[must_use]
+    pub const fn with_plain_defaults(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+}
+
+pub(super) fn plain(source: &Package) -> crate::types::Formatting {
+    let defaults = source.model().language_defaults();
+    let mut format = crate::types::Formatting {
+        language: defaults.primary,
+        east_asian_language: defaults.east_asian,
+        language_no_proof: defaults.primary,
+        east_asian_language_no_proof: defaults.east_asian,
+        ..Default::default()
+    };
+    format.associated.language = defaults.complex_script;
+    format
+}

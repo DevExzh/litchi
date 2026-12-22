@@ -31,7 +31,6 @@ equation = ["dep:litchi-equation", "litchi-equation/render"]
 
 [dependencies]
 bitflags           = { workspace = true }
-chrono             = { workspace = true }
 flate2             = { workspace = true }
 litchi-cfb         = { workspace = true }
 litchi-codepage    = { workspace = true }

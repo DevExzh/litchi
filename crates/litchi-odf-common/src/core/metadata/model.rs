@@ -211,13 +211,13 @@ impl Metadata {
             template: template.and_then(|template| template.href),
             last_modified_by,
             revision: editing_cycles.map(|cycles| cycles.to_string()),
-            created: creation_date.map(as_utc),
-            modified: modification_date.map(as_utc),
+            created: creation_date.map(Timestamp::assume_utc),
+            modified: modification_date.map(Timestamp::assume_utc),
             page_count: parse_u32_count(statistics.page_count),
             word_count: parse_u32_count(statistics.word_count),
             character_count: parse_u32_count(statistics.character_count),
             application: generator,
-            last_printed: print_date.map(as_utc),
+            last_printed: print_date.map(Timestamp::assume_utc),
             language,
             ..Default::default()
         })
@@ -239,25 +239,16 @@ impl From<Metadata> for CoreMetadata {
             template: odf_meta.template.and_then(|template| template.href),
             last_modified_by: odf_meta.creator,
             revision: odf_meta.editing_cycles.map(|cycles| cycles.to_string()),
-            created: odf_meta.creation_date.map(as_utc),
-            modified: odf_meta.modification_date.map(as_utc),
+            created: odf_meta.creation_date.map(Timestamp::assume_utc),
+            modified: odf_meta.modification_date.map(Timestamp::assume_utc),
             page_count: parse_u32_count(odf_meta.statistics.page_count),
             word_count: parse_u32_count(odf_meta.statistics.word_count),
             character_count: parse_u32_count(odf_meta.statistics.character_count),
             application: odf_meta.generator,
-            last_printed: odf_meta.print_date.map(as_utc),
+            last_printed: odf_meta.print_date.map(Timestamp::assume_utc),
             language: odf_meta.language,
             ..Default::default()
         }
-    }
-}
-
-/// The common-metadata projection reports ODF timestamps as instants and
-/// reads a zone-less ODF value as UTC.
-fn as_utc(timestamp: Timestamp) -> Timestamp {
-    match timestamp {
-        Timestamp::Unzoned(naive) => Timestamp::Utc(naive.and_utc()),
-        Timestamp::Utc(_) => timestamp,
     }
 }
 

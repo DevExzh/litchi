@@ -804,7 +804,7 @@ fn append_to_sparse_tables_and_reuse_across_operations() {
         .unwrap();
     let raw = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
     assert!(raw.contains(r"{\f9 Arial;}{\f10\fnil\uc1 Aptos;}"));
-    assert!(raw.contains(r"{\colortbl\red12;;\red0\green0\blue0;}"));
+    assert!(raw.contains(r"{\colortbl\red12;\uc1;\red0\green0\blue0;}"));
     assert_eq!(raw.matches("Aptos;").count(), 1);
     assert_eq!(added.file.query(query("r[font=Aptos]")).unwrap().count(), 3);
 }
@@ -977,3 +977,12 @@ fn only_final_assignments_reserve_resource_slots() {
         raw
     );
 }
+
+#[path = "rtf_unified_run_format/resources.rs"]
+mod resources;
+
+#[path = "rtf_unified_run_format/replay.rs"]
+mod replay;
+
+#[path = "rtf_unified_run_format/paragraph.rs"]
+mod paragraph;

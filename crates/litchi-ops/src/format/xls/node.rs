@@ -727,14 +727,10 @@ fn workbook_value(
         WorkbookKey::Category => metadata.category.as_ref().map(|value| text(value)),
         WorkbookKey::LastModifiedBy => metadata.last_modified_by.as_ref().map(|value| text(value)),
         WorkbookKey::RevisionNumber => metadata.revision.as_ref().map(|value| text(value)),
-        WorkbookKey::Created => metadata
-            .created
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+        WorkbookKey::Created => metadata.created.and_then(crate::format::workbook::utc_text),
         WorkbookKey::Modified => metadata
             .modified
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+            .and_then(crate::format::workbook::utc_text),
         WorkbookKey::Date1904 => date_1904.then_some(Value::Bool(true)),
         WorkbookKey::ActiveTab
         | WorkbookKey::ExtendedTemplate

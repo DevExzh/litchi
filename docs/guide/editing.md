@@ -50,6 +50,37 @@ Not every element supports every verb in every format. An unsupported
 request fails with `unsupported_capability` or `unsupported_property` before
 anything is written; a write never applies part of a change.
 
+## Chart plot options
+
+On classic DOCX, PPTX and XLSX charts, use these properties with `add` or
+`set`. XLSB supports `set` on existing charts. In a combo chart, a setting
+updates every group that supports it. A query reports the value when those
+groups agree.
+
+- `dispBlanksAs` accepts `gap`, `zero` or `span`. Set `plotvisonly` to
+  `false` to include hidden cells. Use `dataTable=true` on charts with a
+  bar, column, line, area or stock group.
+- Line, area and stock charts accept `droplines`. Flat line and stock charts
+  also accept `hilowlines` and `updownbars`. Use `true` or `false`, a line
+  style such as `808080:0.5:dash`, or a gap and two bar colors such as
+  `150:00AA00:FF0000`.
+- Use `serlines` on flat bar and column charts or pie-of-pie charts, and
+  `leaderlines` on visible pie and doughnut labels. Enable the labels first
+  with a setting such as `dataLabels=percent`.
+- 3D bar, column, area and line charts accept `gapdepth` from 0 to 500.
+  For 3D bars and columns, `shape` accepts `box`, `cone`, `coneToMax`,
+  `cylinder`, `pyramid` or `pyramidToMax`.
+- Bubble charts accept `bubbleScale` from 0 to 300, `shownegbubbles` and
+  `sizerepresents` (`area` or `width`).
+
+On XLSX charts, `anchor=D2:J18` spans the cells D2 through J18
+inclusive. The anchor takes precedence over individual
+position and size properties. Ranges can include XFD and the last row.
+
+Some edits, including `data`, `chartType` and `dataLabels`, rebuild the chart.
+They can be refused if rebuilding would lose settings such as `droplines`,
+`updownbars` or `dataTable`. Make those edits before applying plot options.
+
 ## Chart axes
 
 DOCX, PPTX and XLSX accept axis settings when adding a classic chart or

@@ -499,7 +499,12 @@ pub(super) fn paragraph_fields<'a>(
             )
             .with_property_wire("hangingIndent"));
         }
-        layout = layout.with_first_line_indent(-paragraph_twips(value, "hangingIndent", true)?);
+        let twips = paragraph_twips(value, "hangingIndent", true)?;
+        layout = if twips == 0 {
+            layout.clear_hanging_indent()
+        } else {
+            layout.with_first_line_indent(-twips)
+        };
         has_layout = true;
     }
     if let Some(value) = props.get(crate::Key::wire("outlineLvl")) {

@@ -2,8 +2,8 @@
 
 use super::super::spec;
 use super::{
-    Commit, EditOptions, LimitKind, NativeLimits, ParagraphProperties, Position, Rtf, RunTables,
-    SemanticLimits, bound, paragraph_properties, publish_format,
+    Commit, LimitKind, ParagraphProperties, Position, Rtf, RunTables, SemanticLimits, bound,
+    paragraph_properties, publish_format,
 };
 use crate::{Code, Error, Props, Result};
 use litchi_rtf::edit::ParagraphAppearance;
@@ -135,13 +135,7 @@ pub(super) fn set(
             .saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
-    let options = EditOptions::new().semantic_limits(
-        NativeLimits::builder()
-            .max_operations(limits.max_operations())?
-            .max_replacement_bytes(limits.max_staged_bytes())?
-            .build()?,
-    );
-    let native = tables.commit(file.0.package.edit_with_options(options), |edit| {
+    let native = tables.commit(super::native_edit(file, limits)?, |edit| {
         edit.commit_paragraph_appearance(positions, &patch)
     })?;
     publish_format(file, native, limits)

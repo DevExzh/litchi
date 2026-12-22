@@ -90,7 +90,8 @@ impl edit::Edit {
         let mut expected = None;
         let after = if properties.has_appearance() {
             group.append(br"{\pard\plain\uc1")?;
-            let (p, base) = properties.apply(&source, &crate::types::Paragraph::default())?;
+            let (p, base) =
+                properties.apply(&source, &edit::paragraph_format::default_paragraph(&source))?;
             appearance::write_controls(&mut group, &p, base, &source)?;
             let mut character = crate::types::Formatting::default();
             base.apply_to(&mut character);
@@ -98,7 +99,7 @@ impl edit::Edit {
             expected = Some((p, character));
             edit::ParagraphLayout::from_raw(&p)
         } else {
-            paragraph_start(&mut group, alignment, layout)?
+            paragraph_start(&mut group, &source, alignment, layout)?
         };
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.

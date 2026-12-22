@@ -346,8 +346,8 @@ impl File {
         self.preflight_batch()?;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
-            let mut replay = false;
-            for (index, item) in items.into_iter().enumerate() {
+            let mut items = items.into_iter().map(Into::into).enumerate().peekable();
+            while let Some((index, item)) = items.next() {
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
                     // attributing a later wire-item limit failure.
@@ -362,17 +362,23 @@ impl File {
                 results.try_reserve(1).map_err(|source| {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
-                let item = item.into();
                 let verb = Verb::for_file(self, &item);
+                // Consecutive sets share style allocation. Keep such groups
+                // together even when an earlier run appended children.
+                if verb == Verb::Set
+                    && edit.appending_odt()
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| Verb::of(next) == Verb::Set)
+                {
+                    edit.flush_pending()?;
+                }
                 if index != 0 && verb == Verb::Meta && item.doc_fonts.is_some() {
                     edit.flush_pending()?;
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
                 }
-                if index == 0 {
-                    replay = verb == Verb::Meta;
-                }
-                if coalesce && verb == Verb::Add && edit.supports_coalesced_add(replay) {
+                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {
@@ -500,6 +506,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "rtf")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
+                            edit.rtf_replay = true;
+                        }
                         #[cfg(feature = "doc")]
                         if index == 0
                             && verb == Verb::Meta
