@@ -12,6 +12,7 @@ use crate::registry::PropAlias;
 use crate::transaction::SemanticLimits;
 use crate::value::{Scalar, Tokens, ValueType};
 use litchi_docx::document::{Preferences, Setting};
+use std::sync::OnceLock;
 
 static SPACING: Tokens = Tokens::new(
     "character spacing",
@@ -88,27 +89,35 @@ pub(super) fn lookup(key: &str) -> Option<&'static PropSpec> {
         .find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
-fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
+pub(super) type Cache = OnceLock<Option<Box<Preferences>>>;
+
+pub(super) fn cache(file: &Docx) -> Result<Cache> {
+    let owner = file.owner();
+    // A public format iterator cannot return a source error once it has
+    // escaped the view. Capture its settings while the read is fallible.
+    // A query checks the source after all its property predicates instead.
+    if matches!(owner, DocxOwner::Source(_)) && !crate::path::fence::is_active(owner.fence_key()) {
+        owner.finish(Ok(Cache::from(preferences(file))))
+    } else {
+        Ok(Cache::new())
+    }
+}
+
+fn preferences(file: &Docx) -> Option<Box<Preferences>> {
     let result = match file.owner() {
         DocxOwner::Eager(p) => p.preferences(),
         DocxOwner::Source(p) => p.preferences(),
     };
     // As for extended properties, an unreadable optional part does not hide metadata.
-    file.owner().finish(Ok(result.ok().map(Box::new)))
+    result.ok().map(Box::new)
 }
 
-pub(super) fn value(
-    file: &Docx,
-    cache: &std::sync::OnceLock<Option<Box<Preferences>>>,
-    index: usize,
-) -> Option<Value<'static>> {
+pub(super) fn value(file: &Docx, cache: &Cache, index: usize) -> Option<Value<'static>> {
     let spec = PROPS.get(index.checked_sub(DOCUMENT_PROPS.len())?)?;
     if !spec.access.get {
         return None;
     }
-    let p = cache
-        .get_or_init(|| preferences(file).ok().flatten())
-        .as_deref()?;
+    let p = cache.get_or_init(|| preferences(file)).as_deref()?;
     Some(match spec.name {
         "protection" => Value::Token(p.protection.map_or("none", |mode| mode.to_xml())),
         "protectionEnforced" => Value::Bool(p.protection_enforced),
