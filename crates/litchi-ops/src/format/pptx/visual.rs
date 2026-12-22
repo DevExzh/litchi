@@ -1,5 +1,6 @@
 //! Direct slide and shape properties in the selected PresentationML scene.
 
+use super::super::spec::{SHAPE_PROPS, ShapeKey};
 use crate::node::Value;
 use crate::value::Length;
 use crate::{Code, Error, Result};
@@ -34,6 +35,7 @@ pub(super) struct Visual {
     pub(super) geometry: Option<String>,
     crop: Option<[Option<f64>; 4]>,
     attributes: Vec<Attribute>,
+    style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -94,7 +96,14 @@ impl Visual {
             let dml = matches!(&ns, ResolveResult::Bound(Namespace(uri)) if *uri == DRAWINGML_NAMESPACE || *uri == STRICT_DRAWINGML_NAMESPACE);
             let child = match (stack.last().copied(), local.as_ref()) {
                 (None, _) => Part::Root,
-                (Some(Part::Root), b"spPr") if pml => Part::ShapeProps,
+                (Some(Part::Root), b"spPr") if pml => {
+                    if open {
+                        result.style = Some(Box::new(litchi_pptx::opened::ShapeStyle::read_sppr(
+                            &reader,
+                        )));
+                    }
+                    Part::ShapeProps
+                },
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
                 (Some(Part::SlideData), b"bg") if pml => Part::Background,
@@ -191,6 +200,14 @@ impl Visual {
             "cropRight" => Value::number(self.crop?[2]?),
             "cropBottom" => Value::number(self.crop?[3]?),
             _ => self.attributes.iter().find_map(|attr| attribute(key, attr)),
+        }
+    }
+
+    pub(super) fn shape_value(&self, key: ShapeKey) -> Option<Value<'static>> {
+        if key as usize >= ShapeKey::Opacity as usize {
+            super::super::style::value(self.style.as_deref()?, key)
+        } else {
+            self.value(SHAPE_PROPS[key as usize].name)
         }
     }
 }

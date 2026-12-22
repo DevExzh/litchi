@@ -79,6 +79,7 @@ mod smartart;
 mod spec;
 mod steps;
 mod structure;
+mod style;
 mod text;
 mod text_structure;
 mod theme;

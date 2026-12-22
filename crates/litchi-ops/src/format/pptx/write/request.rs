@@ -82,6 +82,16 @@ const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
+            Rule::Covers("opacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineOpacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("gradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineGradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("pattern", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("shadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("innerShadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("glow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("softEdge", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("reflection", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("autoFit", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("cmpd", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("columns", TEXT_OR_CLICK, Code::UnsupportedProperty),
@@ -219,6 +229,9 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
+            Rule::Covers("gradient", &["fill", "pattern"], Code::InvalidValue),
+            Rule::Covers("pattern", &["fill"], Code::InvalidValue),
+            Rule::Covers("lineGradient", &["line"], Code::InvalidValue),
             Rule::Retain("geometry", "adj"),
             Rule::Compound("line", &["lineWidth", "lineDash"]),
             Rule::Requires(&["fontScale", "lnSpcReduction"], "autoFit", "normal"),
@@ -573,7 +586,14 @@ impl Request {
                     format = true;
                     if matches!(
                         key,
-                        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                        "font"
+                            | "font.latin"
+                            | "font.ea"
+                            | "font.cs"
+                            | "lang"
+                            | "adj"
+                            | "gradient"
+                            | "lineGradient"
                     ) {
                         self.add(Owner::Body, bytes);
                     }
@@ -638,7 +658,14 @@ impl Request {
                         format = true;
                         if matches!(
                             k,
-                            "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                            "font"
+                                | "font.latin"
+                                | "font.ea"
+                                | "font.cs"
+                                | "lang"
+                                | "adj"
+                                | "gradient"
+                                | "lineGradient"
                         ) {
                             self.add(Owner::Body, bytes);
                         }

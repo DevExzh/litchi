@@ -86,6 +86,7 @@ pub(in crate::format::pptx) struct TextValues {
     paragraph: ParagraphFormat,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
+    style: Option<Box<super::super::style::Assignments>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -214,7 +215,8 @@ impl TextValues {
     }
 
     fn has_extended_format(&self) -> bool {
-        self.adjustments.is_some()
+        self.style.is_some()
+            || self.adjustments.is_some()
             || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
@@ -337,6 +339,7 @@ impl TextValues {
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
+            .saturating_add(self.style.as_ref().map_or(0, |s| s.bytes))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
     }
@@ -349,6 +352,9 @@ impl TextValues {
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)
             .with_paragraph_format(self.paragraph);
+        if let Some(style) = &self.style {
+            properties = properties.with_shape_style(&style.value);
+        }
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
         }
@@ -437,6 +443,7 @@ impl TextValues {
             TextSetter::AutoFit => self.frame.autofit.is_some(),
             TextSetter::FontScale => self.frame.font_scale.is_some(),
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
+            TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
             TextSetter::Drawing(key) => key.assigned(&self.drawing),
             TextSetter::Align => self.align.is_some(),
             TextSetter::Fill => self.fill.is_some(),
@@ -832,6 +839,7 @@ impl TextValues {
                     _ => unreachable!("text frame registry type"),
                 });
             },
+            TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
             TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
             TextSetter::ShapeFill => {
                 self.shape_fill = Some(match value {

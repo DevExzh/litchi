@@ -65,7 +65,7 @@ fn paint(c: Color) -> Option<Paint> {
     }
 }
 
-fn color(text: &str) -> Option<Paint> {
+pub(in crate::format) fn color(text: &str) -> Option<Paint> {
     paint(Color::parse(text.trim(), ColorContext::Drawing).ok()?)
 }
 
@@ -354,7 +354,7 @@ pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>
     Ok(())
 }
 
-fn color_name(c: Paint) -> String {
+pub(in crate::format) fn color_name(c: Paint) -> String {
     match c {
         Paint::Rgb(c) => format!("#{c}"),
         Paint::Scheme(s) => s.token().to_owned(),

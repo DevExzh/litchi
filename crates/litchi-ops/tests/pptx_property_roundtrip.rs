@@ -2284,3 +2284,131 @@ fn unnamed_shapes_replay_with_a_generated_name() {
         );
     }
 }
+
+#[test]
+fn shape_paints_and_effects_round_trip_and_undo() {
+    use litchi_ops::PropValue::Null;
+    let properties = [
+        ("gradient", "linear;FF0000;0000FF;45"),
+        ("opacity", "0.625"),
+        ("lineGradient", "FF0000@0,00FF00@30,0000FF@100,angle=90deg"),
+        ("lineOpacity", "0.25"),
+        ("innerShadow", "#FF0000-4-45-3-60"),
+        ("shadow", "#000000-4-45-3-40"),
+        ("glow", "#4472C4BF-8-75"),
+        ("reflection", "half"),
+        ("softEdge", "2pt"),
+    ];
+    for file in owners(&fixture(SHAPES)) {
+        let mut node = NewNode::wire("shape")
+            .prop(Key::wire("width"), "2in")
+            .prop(Key::wire("height"), "1in")
+            .prop(Key::wire("geometry"), "rect")
+            .prop(Key::wire("lineDash"), "dash");
+        for (key, v) in properties.into_iter().rev() {
+            node = node.prop(Key::wire(key), v);
+        }
+        let added = file.add("/slide[1]", node).unwrap();
+        let path = added.path.to_string();
+        let before = added.file.to_bytes().unwrap();
+        let saved = open_bytes(before.clone()).unwrap();
+        for (key, v) in properties {
+            assert_eq!(value(&saved, &path, key).as_deref(), Some(v), "{key}");
+            assert_reapply(&before, &path, key);
+        }
+        let edit = saved
+            .edit(|e| {
+                e.set(
+                    path.as_str(),
+                    props! {
+                        Key::wire("pattern")=>"diagBrick:FF0000:FFFFFF",
+                        Key::wire("glow")=>Null, Key::wire("lineGradient")=>Null,
+                    },
+                )
+            })
+            .unwrap();
+        let after = edit.file();
+        assert_eq!(
+            value(after, &path, "pattern").as_deref(),
+            Some("diagBrick:#FF0000:#FFFFFF")
+        );
+        for key in ["gradient", "glow", "lineGradient", "lineOpacity"] {
+            assert_eq!(value(after, &path, key), None);
+        }
+        assert_eq!(value(after, &path, "lineDash").as_deref(), Some("dash"));
+        assert_eq!(value(after, &path, "reflection").as_deref(), Some("half"));
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn shape_effect_edits_preserve_siblings_and_direct_colors() {
+    use litchi_ops::PropValue::Null;
+    let before = r#"<a:solidFill><a:schemeClr val="accent1"><a:tint val="12000"/></a:schemeClr></a:solidFill><a:effectLst><a:blur rad='47'/><!--retain--><a:softEdge rad="25400"/></a:effectLst><a:scene3d/><a:extLst><a:ext uri='u'><x:glow xmlns:x="urn:other"/></a:ext></a:extLst>"#;
+    let input = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(s, "<a:noFill/>", before)
+    });
+    for file in owners(&input) {
+        assert_eq!(value(&file, SHAPE, "glow"), None);
+        let line_only = file
+            .set(SHAPE, props! {Key::wire("line")=>"FF0000:2pt:solid"})
+            .unwrap();
+        let edited = file
+            .set(
+                SHAPE,
+                props! {
+                    Key::wire("glow") => "true",
+                    Key::wire("opacity") => 0.5,
+                    Key::wire("line") => "FF0000:2pt:solid",
+                    Key::wire("lineOpacity") => 0.25
+                },
+            )
+            .unwrap();
+        assert_eq!(value(&edited, SHAPE, "opacity").as_deref(), Some("0.5"));
+        assert_eq!(
+            value(&edited, SHAPE, "lineOpacity").as_deref(),
+            Some("0.25")
+        );
+        let cleared = edited
+            .set(
+                SHAPE,
+                props! {
+                    Key::wire("glow") => Null,
+                    Key::wire("opacity") => Null,
+                    Key::wire("lineOpacity") => Null,
+                    Key::wire("gradient") => Null
+                },
+            )
+            .unwrap();
+        let xml = slide_xml(&cleared);
+        assert!(xml.contains(before.split("<a:effectLst>").next().unwrap()));
+        assert_eq!(xml, slide_xml(&line_only));
+        if matches!(file, File::Pptx(ref pptx) if pptx.is_source_backed()) {
+            assert!(xml.contains(&before[before.find("<a:effectLst>").unwrap()..]));
+        }
+        assert_eq!(value(&cleared, SHAPE, "line").as_deref(), Some("#FF0000"));
+        assert_eq!(value(&cleared, SHAPE, "opacity"), None);
+    }
+    let dag = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(s, "<a:noFill/>", "<a:effectDag/>")
+    });
+    for file in owners(&dag) {
+        for v in [Null, "true".into()] {
+            assert_eq!(
+                file.set(SHAPE, props! {Key::wire("shadow")=>v})
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedProperty
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), dag);
+    }
+}

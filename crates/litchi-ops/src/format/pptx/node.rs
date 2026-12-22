@@ -1344,7 +1344,7 @@ impl<'f> Node<'f> {
                     key == ShapeKey::Tooltip,
                 ),
                 Some(
-                    ShapeKey::LineDash
+                    key @ (ShapeKey::LineDash
                     | ShapeKey::LineCap
                     | ShapeKey::LineJoin
                     | ShapeKey::MiterLimit
@@ -1352,6 +1352,16 @@ impl<'f> Node<'f> {
                     | ShapeKey::LineAlign
                     | ShapeKey::HeadEnd
                     | ShapeKey::TailEnd
+                    | ShapeKey::Opacity
+                    | ShapeKey::LineOpacity
+                    | ShapeKey::Gradient
+                    | ShapeKey::LineGradient
+                    | ShapeKey::Pattern
+                    | ShapeKey::Shadow
+                    | ShapeKey::InnerShadow
+                    | ShapeKey::Glow
+                    | ShapeKey::SoftEdge
+                    | ShapeKey::Reflection
                     | ShapeKey::Fill
                     | ShapeKey::Line
                     | ShapeKey::LineWidth
@@ -1364,8 +1374,8 @@ impl<'f> Node<'f> {
                     | ShapeKey::Insets
                     | ShapeKey::AutoFit
                     | ShapeKey::FontScale
-                    | ShapeKey::LineReduction,
-                ) => visual::Visual::of_shape(tree.handle.view())?.value(SHAPE_PROPS[index].name),
+                    | ShapeKey::LineReduction),
+                ) => visual::Visual::of_shape(tree.handle.view())?.shape_value(key),
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
@@ -1922,6 +1932,16 @@ impl Needs {
             | ShapeKey::LineAlign
             | ShapeKey::HeadEnd
             | ShapeKey::TailEnd
+            | ShapeKey::Opacity
+            | ShapeKey::LineOpacity
+            | ShapeKey::Gradient
+            | ShapeKey::LineGradient
+            | ShapeKey::Pattern
+            | ShapeKey::Shadow
+            | ShapeKey::InnerShadow
+            | ShapeKey::Glow
+            | ShapeKey::SoftEdge
+            | ShapeKey::Reflection
             | ShapeKey::Fill
             | ShapeKey::Line
             | ShapeKey::LineWidth
@@ -2146,6 +2166,16 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::LineAlign
             | ShapeKey::HeadEnd
             | ShapeKey::TailEnd
+            | ShapeKey::Opacity
+            | ShapeKey::LineOpacity
+            | ShapeKey::Gradient
+            | ShapeKey::LineGradient
+            | ShapeKey::Pattern
+            | ShapeKey::Shadow
+            | ShapeKey::InnerShadow
+            | ShapeKey::Glow
+            | ShapeKey::SoftEdge
+            | ShapeKey::Reflection
             | ShapeKey::Fill
             | ShapeKey::Line
             | ShapeKey::LineWidth
@@ -2158,7 +2188,7 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Insets
             | ShapeKey::AutoFit
             | ShapeKey::FontScale
-            | ShapeKey::LineReduction => self.visual.value(SHAPE_PROPS[key as usize].name),
+            | ShapeKey::LineReduction => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
             ShapeKey::PhIndex | ShapeKey::Id => None,
