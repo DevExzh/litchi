@@ -26,6 +26,8 @@ enum Field {
     Alt,
     Axis(usize),
     Preset,
+    Endpoint(usize),
+    Site(usize),
     Drawing(DrawingKey),
 }
 
@@ -67,6 +69,10 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         Field::Drawing(DrawingKey::FlipV)
     } else if matches!(kind, Kind::Connector) && eq(key, "shape") {
         Field::Preset
+    } else if matches!(kind, Kind::Connector) && (eq(key, "from") || eq(key, "to")) {
+        Field::Endpoint(eq(key, "to") as usize)
+    } else if matches!(kind, Kind::Connector) && (eq(key, "fromIdx") || eq(key, "toIdx")) {
+        Field::Site(eq(key, "toIdx") as usize)
     } else if matches!(kind, Kind::Connector) {
         Field::Drawing(if eq(key, "color") {
             DrawingKey::Line
@@ -96,7 +102,11 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
             Access::Set(field)
         },
         constraint: match field {
-            Field::Name => Constraint::NotEmpty,
+            Field::Name | Field::Endpoint(_) => Constraint::NotEmpty,
+            Field::Site(_) => Constraint::Int {
+                min: 0,
+                max: u32::MAX as i64,
+            },
             Field::Drawing(key) => super::spec::drawing_constraint(key),
             Field::Axis(_) => super::spec::bounds_constraint(
                 key,
@@ -163,12 +173,88 @@ pub(super) fn identity(value: &str, limits: &SemanticLimits) -> Result<String> {
 }
 
 #[derive(Default)]
+struct Connections {
+    targets: [Option<String>; 2],
+    indices: [Option<u32>; 2],
+}
+
+impl Connections {
+    fn attach(
+        &self,
+        file: &Pptx,
+        edit: &mut litchi_pptx::opened::Edit,
+        slide: usize,
+        shape: Position,
+    ) -> Result<()> {
+        let mut sites = [None; 2];
+        for (i, site) in sites.iter_mut().enumerate() {
+            let invalid = || {
+                error(
+                    Code::InvalidValue,
+                    "expected a top-level drawing on the connector's slide",
+                )
+                .with_property_wire(["from", "to"][i])
+            };
+            let id = match self.targets[i].as_deref() {
+                Some(reference) => {
+                    let handle = if let Ok(n) = reference.parse::<usize>() {
+                        file.slide_scene(slide)?
+                            .ok_or_else(invalid)?
+                            .roots()
+                            .nth(n.checked_sub(1).ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?
+                    } else {
+                        let path = crate::path::PathArg::parse(reference)?;
+                        let target = crate::path::resolve::get(&Nav::new(file), &path)?;
+                        let Item::Tree(tree) = target.item() else {
+                            return Err(invalid());
+                        };
+                        if tree.container.slide().map(|s| s as usize) != Some(slide)
+                            || tree.handle.parent().is_some()
+                        {
+                            return Err(invalid());
+                        }
+                        tree.handle.clone()
+                    };
+                    if shape == handle.position() {
+                        return Err(invalid());
+                    }
+                    handle.view().id().ok_or_else(invalid)?
+                },
+                None if self.indices[i].is_some() => {
+                    let handle = file
+                        .slide_scene(slide)?
+                        .ok_or_else(invalid)?
+                        .shape(shape)
+                        .map_err(|_| invalid())?
+                        .ok_or_else(invalid)?;
+                    let visual = super::visual::Visual::of_shape(handle.view())?;
+                    let Some(crate::node::Value::Int(id)) =
+                        visual.value(["startShape", "endShape"][i])
+                    else {
+                        return Err(invalid());
+                    };
+                    id as u32
+                },
+                None => continue,
+            };
+            *site = Some((id, self.indices[i].unwrap_or(0)));
+        }
+        if sites != [None; 2] {
+            edit.set_connector_connections(slide, shape, sites)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct FrameValues {
     name: Option<String>,
     alt: Option<Option<String>>,
     axes: [Option<i64>; 4],
     drawing: DrawingFormat,
     preset: Option<Preset>,
+    connections: Connections,
 }
 
 impl FrameValues {
@@ -179,6 +265,10 @@ impl FrameValues {
         limits: &SemanticLimits,
     ) -> Result<()> {
         match (field, value) {
+            (Field::Endpoint(i), Some(Scalar::Text(v))) => {
+                self.connections.targets[i] = Some(identity(v, limits)?)
+            },
+            (Field::Site(i), Some(Scalar::Int(v))) => self.connections.indices[i] = Some(v as u32),
             (Field::Name, Some(Scalar::Text(v))) => self.name = Some(identity(v, limits)?),
             (Field::Alt, Some(Scalar::Text(v))) => self.alt = Some(Some(identity(v, limits)?)),
             (Field::Alt, None) => self.alt = Some(None),
@@ -244,6 +334,7 @@ impl Pptx {
             axes: [x, y, width, height],
             drawing,
             preset,
+            connections,
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
@@ -262,6 +353,7 @@ impl Pptx {
                 height.unwrap_or(0),
             ),
         )?;
+        connections.attach(self, &mut native, slide, shape)?;
         if let Some(name) = name {
             native.set_shape_name(slide, shape.get(), &name)?;
         }
@@ -371,6 +463,7 @@ impl Pptx {
             axes,
             drawing,
             preset,
+            connections,
         } = values;
         if seen == 0 {
             return Ok(None);
@@ -534,6 +627,7 @@ impl Pptx {
             base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
         let count = targets.len();
         for (slide, shape, local) in targets {
+            connections.attach(file, &mut native, slide, shape)?;
             if let Some(name) = &name {
                 native
                     .set_shape_name(slide, shape.get(), name)

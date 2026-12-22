@@ -2284,3 +2284,72 @@ fn unnamed_shapes_replay_with_a_generated_name() {
         );
     }
 }
+
+#[test]
+fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
+    let bytes = fixture("ooxml/pptx/connectorConnection.pptx");
+    for file in owners(&bytes) {
+        let first = "/slide[1]/connector[1]";
+        let retargeted = file
+            .set(
+                first,
+                props! { Key::wire("from") => "3", Key::wire("fromIdx") => 1 },
+            )
+            .unwrap();
+        assert_eq!(
+            slide_xml(&retargeted),
+            replace(
+                &slide_xml(&file),
+                r#"<a:stCxn id="8" idx="0"/>"#,
+                r#"<a:stCxn id="9" idx="1"/>"#
+            )
+        );
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("from"), SHAPE)
+                    .prop(Key::wire("to"), "/slide[1]/shape[@id=9]")
+                    .prop(Key::wire("fromIdx"), 3)
+                    .prop(Key::wire("toIdx"), 1)
+                    .prop(Key::wire("shape"), "elbow")
+                    .prop(Key::wire("tailEnd"), "triangle"),
+            )
+            .unwrap();
+        let path = "/slide[1]/connector[2]";
+        let saved = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        for (key, expected) in [
+            ("startShape", "8"),
+            ("startIdx", "3"),
+            ("endShape", "9"),
+            ("endIdx", "1"),
+        ] {
+            assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+        }
+        let changed = saved
+            .set(
+                path,
+                props! { Key::wire("toIdx") => 2, Key::wire("shape") => "curved" },
+            )
+            .unwrap();
+        let after = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        for (key, expected) in [
+            ("startShape", "8"),
+            ("startIdx", "3"),
+            ("endShape", "9"),
+            ("endIdx", "2"),
+            ("shape", "curvedConnector3"),
+            ("tailEnd", "triangle"),
+        ] {
+            assert_eq!(value(&after, path, key).as_deref(), Some(expected), "{key}");
+        }
+        for bad in [path, "/slide[1]", "/slide[2]/shape[1]", "0"] {
+            assert!(after.set(path, props! {Key::wire("from") => bad}).is_err());
+        }
+        assert!(
+            after
+                .set(path, props! {Key::wire("fromIdx") => -1})
+                .is_err()
+        );
+    }
+}

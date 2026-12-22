@@ -2883,6 +2883,7 @@ static CONNECTOR_PRESETS: Tokens = Tokens::new(
     &[
         ("bentconnector2", 1),
         ("curve", 2),
+        ("curved", 2),
         ("curvedconnector2", 2),
         ("elbow", 1),
         ("straight", 0),
@@ -2890,7 +2891,7 @@ static CONNECTOR_PRESETS: Tokens = Tokens::new(
 );
 
 pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
-    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 12];
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 16];
     let mut i = 0;
     while i < FRAME_PROPS.len() {
         out[i] = FRAME_PROPS[i];
@@ -2917,6 +2918,10 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
     out[i + 2] = PropSpec::new("startIdx", ValueType::Int);
     out[i + 3] = PropSpec::new("endShape", ValueType::Int);
     out[i + 4] = PropSpec::new("endIdx", ValueType::Int);
+    out[i + 5] = write_only("from", ValueType::Text);
+    out[i + 6] = write_only("to", ValueType::Text);
+    out[i + 7] = write_only("fromIdx", ValueType::Int);
+    out[i + 8] = write_only("toIdx", ValueType::Int);
     out
 };
 
