@@ -622,13 +622,128 @@ pub(crate) fn remove_with_limits(
     finish_commit(file, native, limits)
 }
 
-/// Insert one blank slide under the presentation root.
-///
-/// A new slide accepts `layout = "blank"` or the one-based
-/// `duplicateFrom` number of a self-contained source slide. Placement follows the
-/// common contract (end by default; start, a final position, before or after
-/// a slide, or into the root). The native transaction allocates the slide's
-/// persist, slide, drawing and shape identifiers.
+fn add_shape(
+    file: &Ppt,
+    parent: &Node<'_>,
+    node: &crate::NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, crate::path::Path<'static>)> {
+    use litchi_ppt::writer::ShapeKind;
+
+    let slide = parent
+        .slide()
+        .filter(|_| parent.element() == Kind::Slide)
+        .ok_or_else(|| {
+            Error::new(Code::UnsupportedType, "PPT shapes require a slide parent")
+                .with_format(FileFormat::Ppt)
+        })?;
+    admit_structural_targets(1, limits)?;
+    let authored = authored_charge(node.props(), 1, limits)?;
+    for (key, _) in node.props().iter() {
+        if !SHAPE_WRITE_TABLE
+            .lookup(key.as_str())
+            .is_some_and(|(index, _)| super::spec::SHAPE_CAPABILITY_PROPS[index].access.add)
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "this property cannot be set on a new PPT shape",
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire(key.as_str().to_owned()));
+        }
+    }
+    let (props, style) = elements::body_values(file, &[], node.props(), limits)?;
+    let values = admit_shape_props(&props, Kind::Shape, limits)?;
+    bound(
+        LimitKind::StagedBytes,
+        authored
+            .saturating_add(values.charge())
+            .saturating_add(size_of_val(&style)),
+        limits.max_staged_bytes(),
+    )?;
+    let [x, y, Some(w), Some(h)] = values.geometry else {
+        return Err(Error::new(
+            Code::MissingProperty,
+            "a new PPT shape requires width and height",
+        )
+        .with_format(FileFormat::Ppt));
+    };
+    let x = master_from_emu(x.unwrap_or(0), "x")?;
+    let y = master_from_emu(y.unwrap_or(0), "y")?;
+    let edge = |n| {
+        i16::try_from(n)
+            .map_err(|_| invalid_geometry("the PPT shape is outside the compact anchor range"))
+    };
+    let anchor = Anchor::small(
+        edge(x)?,
+        edge(y)?,
+        edge(x + master_from_emu(w, "width")?)?,
+        edge(y + master_from_emu(h, "height")?)?,
+    )
+    .map_err(native_anchor_error)?;
+    let kind = if node.kind_name().eq_ignore_ascii_case("textbox") {
+        ShapeKind::TextBox
+    } else {
+        ShapeKind::Rectangle
+    };
+    let order = match (node.placement(), values.order) {
+        (None, order) => order,
+        (Some(Placement::End), None) => None,
+        (Some(Placement::Start), None) => Some(Position::new(0)),
+        (Some(Placement::Position(at)), None) => Some(*at),
+        _ => {
+            return Err(unsupported_target(
+                "use a single stacking position for a new PPT shape",
+            ));
+        },
+    };
+    let mut text = values.text.unwrap_or_default();
+    if text.contains('\n') {
+        text = text.replace("\r\n", "\r").replace('\n', "\r");
+    }
+    let mut at = 0;
+    let native = stage_structural(file, 1, limits, |edit| {
+        let units = text.encode_utf16().count() + 1;
+        let target = edit.append_shape(slide, kind, anchor, text)?;
+        if !values.drawing.is_empty() {
+            edit.set_drawing(target, None, &values.drawing)?;
+        }
+        if values.flips != [None; 2] {
+            edit.set_shape_flip(target, values.flips[0], values.flips[1])?;
+        }
+        if style != Default::default() {
+            edit.set_text_style(target, None, 0..units, &style)?;
+        }
+        if let Some(position) = order {
+            edit.set_shape_order(target, position)?;
+        }
+        at = order.unwrap_or(target.shape()).get();
+        Ok(())
+    })?;
+    let commit = finish_commit(file, native, limits)?;
+    // A native target counts all children. Paths count only direct shape siblings.
+    let page = commit
+        .after
+        .reader()?
+        .slide_at(slide.get())?
+        .ok_or_else(|| unsupported_target("missing PPT slide"))?;
+    let ordinal = page
+        .shapes()?
+        .iter()
+        .take(at)
+        .filter(|s| super::children::physical_kind(s) == Some(Kind::Shape))
+        .count();
+    Ok((
+        commit,
+        crate::path::Path::from_steps([
+            crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
+            crate::path::Step::new("shape")
+                .with(crate::path::Predicate::Index(Position::new(ordinal))),
+        ]),
+    ))
+}
+
+/// Add one element under a presentation, slide or drawing.
 pub(crate) fn add_with_limits(
     file: &Ppt,
     parent: PathArg<'_>,
@@ -637,6 +752,11 @@ pub(crate) fn add_with_limits(
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+    if node.kind_name().eq_ignore_ascii_case("shape")
+        || node.kind_name().eq_ignore_ascii_case("textbox")
+    {
+        return add_shape(file, &parent, &node, limits);
+    }
     if node.kind_name().eq_ignore_ascii_case("notes") {
         if parent.element() != Kind::Slide
             || !matches!(
