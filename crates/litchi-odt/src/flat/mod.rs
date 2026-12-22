@@ -27,6 +27,7 @@ use crate::generic::{Family, FlatDocument};
 type FamilyResult<T> = std::result::Result<T, OdfError>;
 
 pub(crate) mod atomic;
+mod styles;
 
 /// Whether a commit changed the document bytes.
 pub use litchi_core::edit::Diagnostics;
@@ -269,59 +270,6 @@ impl Document {
             &parts.to_bytes(&limits)?,
             limits.projection_options(),
         )
-    }
-
-    /// Insert an empty common styles section before automatic styles, master
-    /// styles or the body. Returns `None` if the section already exists.
-    /// This gives a first named style a slot in the flat package projection.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for invalid XML or a document over its input limit.
-    #[cold]
-    pub fn with_style_container(&self) -> Result<Option<Self>> {
-        use crate::body::xml::{Ns, Prefixes};
-        let xml = self.xml();
-        let prefixes = Prefixes::of_root(xml);
-        let offsets = crate::core::private::XmlOffsets::new(xml);
-        let mut reader = quick_xml::Reader::from_str(xml);
-        let mut depth = 0usize;
-        loop {
-            let start = offsets.position(reader.buffer_position())?;
-            let event = reader
-                .read_event()
-                .map_err(|_| CoreError::InvalidFormat("invalid flat ODT style container".into()))?;
-            match &event {
-                Event::Start(tag) | Event::Empty(tag) => {
-                    if depth == 1
-                        && let Some((Ns::Office, local)) = prefixes.resolve(tag.name().as_ref())
-                    {
-                        match local {
-                            b"styles" => return Ok(None),
-                            b"automatic-styles" | b"master-styles" | b"body" => {
-                                let tag = format!("<{}:styles/>", prefixes.prefix(Ns::Office));
-                                let length = xml.len() + tag.len();
-                                if length > self.limits.max_document_bytes {
-                                    return Err(self.limits.input_exceeded(length));
-                                }
-                                let mut out = Vec::with_capacity(length);
-                                out.extend_from_slice(&xml.as_bytes()[..start]);
-                                out.extend_from_slice(tag.as_bytes());
-                                out.extend_from_slice(&xml.as_bytes()[start..]);
-                                return Self::from_bytes_with_limits(out, self.limits).map(Some);
-                            },
-                            _ => {},
-                        }
-                    }
-                    if matches!(event, Event::Start(_)) {
-                        depth += 1;
-                    }
-                },
-                Event::End(_) => depth = depth.saturating_sub(1),
-                Event::Eof => return invalid("flat ODT has no office body"),
-                _ => {},
-            }
-        }
     }
 
     /// This document with an edit of its packaged projection

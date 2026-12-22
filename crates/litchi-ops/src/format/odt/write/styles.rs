@@ -260,3 +260,24 @@ fn style_text(
 ) -> Result<String> {
     required(text_of(coerce(value, ty, key)?, key)?, key)
 }
+
+/// Inherited ODF values may be outside the direct formatting writer's range.
+pub(crate) fn replayable(key: &str, value: &crate::node::Value<'_>) -> bool {
+    use crate::node::Value;
+    use litchi_odf_common::value::LineHeight;
+    match (key, value) {
+        ("font", Value::Text(s)) => !s.is_empty() && s.len() <= 256,
+        ("lineSpacing", Value::Text(raw)) => match raw.parse::<LineHeight>() {
+            Ok(LineHeight::Length(v)) => (0.0..1e6).contains(&v.value()),
+            Ok(LineHeight::Percent(v)) => v.value() > 0.0,
+            _ => false,
+        },
+        ("spaceBefore" | "spaceAfter" | "size", Value::Length(v)) => {
+            (0..12_700_000_000i64).contains(&v.emu())
+        },
+        ("indent" | "rightIndent" | "firstLineIndent", Value::Length(v)) => {
+            v.emu().unsigned_abs() < 12_700_000_000
+        },
+        _ => true,
+    }
+}
