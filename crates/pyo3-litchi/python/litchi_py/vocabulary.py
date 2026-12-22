@@ -3018,7 +3018,7 @@ ParagraphProps = TypedDict(
         "textDirection": Literal["btLr", "lr", "lrTb", "lrTbV", "lrV", "rl", "rlV", "tb", "tbLrV", "tbRl", "tbRlV", "tbV"],
         "textboxTightWrap": Literal["allLines", "firstAndLastLine", "firstLineOnly", "lastLineOnly", "none"],
         "topLinePunct": bool,
-        "underline": Union[bool, Literal["dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleWave", "false", "hairline", "heavy", "heavyWave", "longDash", "none", "single", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"]],
+        "underline": Literal["dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleWave", "false", "hairline", "heavy", "heavyWave", "longDash", "none", "single", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"],
         "underline.color": Union[str, RGBColor],
         "vanish": bool,
         "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
@@ -3755,10 +3755,11 @@ RtfRunProps = TypedDict(
 OdfParagraphProps = TypedDict(
     "OdfParagraphProps",
     {
-        "align": Literal["center", "justify", "left", "right"],
+        "align": Literal["center", "end", "justify", "left", "right", "start"],
         "bold": bool,
         "caps": bool,
         "color": Union[str, RGBColor],
+        "direction": Literal["ltr", "rtl"],
         "firstLineIndent": Union[int, float, str, Length],
         "font": str,
         "highlight": Union[str, RGBColor],
@@ -3766,7 +3767,10 @@ OdfParagraphProps = TypedDict(
         "italic": bool,
         "keepLines": bool,
         "keepNext": bool,
+        "lang": str,
         "lineSpacing": str,
+        "marginLeft": Union[int, float, str, Length],
+        "marginRight": Union[int, float, str, Length],
         "pageBreakBefore": bool,
         "rightIndent": Union[int, float, str, Length],
         "shading": Union[str, RGBColor],
@@ -3784,7 +3788,7 @@ OdfParagraphProps = TypedDict(
     },
     total=False,
 )
-"""The properties ``add`` takes for ``ElementKind.Paragraph in ODT, ODM and OTH``."""
+"""The properties ``add`` takes for ``ElementKind.Paragraph in ODT, ODM, OTH and ODP``."""
 
 OdfRunProps = TypedDict(
     "OdfRunProps",
