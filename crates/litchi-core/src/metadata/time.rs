@@ -1,7 +1,7 @@
 //! Wire grammar shared by the document date codecs.
 
 use super::{Timestamp, TimestampError};
-use jiff::{SignedDuration, civil::DateTime, tz::Offset};
+use jiff::{civil::DateTime, tz::Offset};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
@@ -155,9 +155,7 @@ impl OffsetDateTime {
             return Some(Timestamp::Utc(ts));
         }
         let (dt, shift) = self.local.cycle()?;
-        let dt = dt
-            .checked_sub(SignedDuration::from_secs(self.offset.seconds().into()))
-            .ok()?;
+        let dt = Offset::UTC.to_datetime(self.offset.to_timestamp(dt).ok()?);
         let mut clock = WallTime::from(dt);
         clock.year += shift;
         if self.local.second == 60 {
