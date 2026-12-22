@@ -1527,7 +1527,7 @@ fn native_sheet_print_and_protection_round_trip() {
         let changed = saved
             .set(
                 path,
-                props! {Key::wire("printTitleCols") => Null,Key::wire("password") => Null},
+                props! { Key::wire("printTitleCols") => Null, Key::wire("password") => Null },
             )
             .unwrap();
         assert_eq!(property(&changed, path, "printTitleCols"), None);
@@ -1536,10 +1536,19 @@ fn native_sheet_print_and_protection_round_trip() {
             Some("1:2")
         );
         assert_eq!(property(&changed, path, "protect").as_deref(), Some("true"));
-        let cleared = changed.set(path,props! {
-            Key::wire("printArea") => Null, Key::wire("printTitleRows") => Null,
-            Key::wire("header") => Null, Key::wire("footer") => Null,Key::wire("protect") => Null,Key::wire("tabColor") => Null,
-        }).unwrap();
+        let cleared = changed
+            .set(
+                path,
+                props! {
+                    Key::wire("printArea") => Null,
+                    Key::wire("printTitleRows") => Null,
+                    Key::wire("header") => Null,
+                    Key::wire("footer") => Null,
+                    Key::wire("protect") => Null,
+                    Key::wire("tabColor") => Null,
+                },
+            )
+            .unwrap();
         for key in [
             "printArea",
             "printTitleRows",
@@ -1553,6 +1562,8 @@ fn native_sheet_print_and_protection_round_trip() {
         for (key, bad) in [
             ("printArea", "A1:IW2"),
             ("printTitleCols", "B:A"),
+            ("printTitleCols", "A:IV"),
+            ("printTitleRows", "1:65536"),
             ("printTitleRows", "1:65537"),
             ("header", &"a".repeat(256)),
         ] {

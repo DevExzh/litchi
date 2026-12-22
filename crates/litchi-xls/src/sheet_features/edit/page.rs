@@ -130,6 +130,10 @@ fn decode(p: &[u8], bytes: &[u8], g: &Globals, sheet: usize) -> Option<Vec<Area>
 fn titles(areas: &[Area]) -> Option<PrintSettings> {
     let mut bands = PrintSettings::default();
     for a in areas {
+        // A full-grid PtgArea3d cannot distinguish repeated columns from rows.
+        if *a == Area::new(0, 0, u16::MAX, 255) {
+            return None;
+        }
         if (a.first_column, a.last_column) == (0, 255) && bands.rows.is_none() {
             bands.rows = Some((a.first_row, a.last_row));
         } else if (a.first_row, a.last_row) == (0, u16::MAX) && bands.columns.is_none() {
@@ -305,6 +309,11 @@ fn write_name(bytes: &mut Vec<u8>, sheet: usize, code: u8, change: &PageChange) 
                 first_column: 0,
                 last_column: 255,
             });
+        }
+        if titles(&repeat).is_none() {
+            return Err(invalid(
+                "a print title band cannot span the entire worksheet",
+            ));
         }
         &repeat
     };
