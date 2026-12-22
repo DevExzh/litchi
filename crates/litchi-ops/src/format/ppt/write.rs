@@ -1126,7 +1126,7 @@ fn resolve_nodes<'f>(
         // editability if the requested value differs.
         nodes.push(node);
     } else if let Some(query) = target.query() {
-        let walk = crate::query::run(nav, query)?;
+        let walk = nav.query(query)?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(invalid_query());
         }
@@ -1174,7 +1174,7 @@ fn resolve_remove_nodes<'f>(
     if let Some(path) = target.path() {
         push(crate::path::resolve::get(&nav, path)?)?;
     } else if let Some(query) = target.query() {
-        let walk = crate::query::run(nav, query)?;
+        let walk = nav.query(query)?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(invalid_query());
         }

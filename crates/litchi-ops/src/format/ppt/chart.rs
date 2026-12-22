@@ -237,8 +237,40 @@ fn chart_type(family: litchi_ppt::chart::semantic::Family) -> &'static str {
     }
 }
 
+/// Only a named chart or series query expands Graph objects whose OLE
+/// package also holds preview streams. Wildcards keep the strict inventory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Domain {
+    Strict,
+    Named,
+}
+
+impl<'f> super::Nav<'f> {
+    pub(crate) fn query<'q>(
+        mut self,
+        selector: impl crate::query::IntoQuery<'q>,
+    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
+        use super::spec::Kind;
+        use crate::path::navigate::ElementKind;
+        let plan = selector.into_query()?.into_plan::<Self>()?;
+        let named = |kind: Kind| 1u128 << kind.ordinal();
+        if plan
+            .compounds
+            .iter()
+            .any(|test| test.kinds == named(Kind::Chart) || test.kinds == named(Kind::Series))
+        {
+            self.charts = Domain::Named;
+        }
+        crate::query::walk::Walk::new(self, plan)
+    }
+}
+
 /// The charts of the slide at `slide`, in inventory order.
-pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartSummary>> {
+pub(super) fn slide_charts(
+    file: &super::Ppt,
+    slide: usize,
+    domain: Domain,
+) -> Result<Vec<ChartSummary>> {
     let reader = file.reader()?;
     let inventory = litchi_ppt::chart::on_slide(reader, slide + 1)?;
     let shapes = match reader.slide_at(slide)? {
@@ -251,7 +283,10 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
     let charts = inventory
         .on_slide(slide + 1)
         .map(|c| (c.info(), c.kind(), Some(c)));
-    let others = inventory.failures().map(|f| (f.info(), f.kind(), None));
+    let others = inventory
+        .failures()
+        .filter(|_| domain == Domain::Named)
+        .map(|f| (f.info(), f.kind(), None));
     for (info, kind, chart) in charts.chain(others) {
         let Some(frame) = info.frame() else {
             continue;

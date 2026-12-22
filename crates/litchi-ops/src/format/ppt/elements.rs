@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use litchi_ppt::ParsedComment;
 
-pub(crate) use super::chart::{ChartSummary, slide_charts};
+pub(crate) use super::chart::ChartSummary;
 use super::node::{Node, ShapeItem, length, placed};
 use super::spec::Kind;
 use crate::Result;

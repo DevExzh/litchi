@@ -145,7 +145,11 @@ pub(crate) fn source_for(parent: &Node<'_>) -> Result<Option<ShapeSource>> {
 impl<'f> Children<'f> {
     /// Construct the lazy child iterator a query walk uses: a view listing's
     /// children, then a slide's notes.
-    pub(crate) fn walk(parent: &Node<'f>, kinds: KindSet<Kind>) -> Self {
+    pub(super) fn walk(
+        parent: &Node<'f>,
+        kinds: KindSet<Kind>,
+        charts: super::chart::Domain,
+    ) -> Self {
         let mut children = Self::of(parent, kinds);
         if parent.file().powerpoint95().is_some() {
             if let Item::Slide(slide) = parent.item()
@@ -289,7 +293,7 @@ impl<'f> Children<'f> {
         if let Item::Slide(slide) = parent.item()
             && kinds.contains(Kind::Chart)
         {
-            match super::elements::slide_charts(parent.file(), slide.position) {
+            match super::chart::slide_charts(parent.file(), slide.position, charts) {
                 Ok(charts) => {
                     for (index, chart) in charts.into_iter().enumerate() {
                         extra.push(super::nav::chart_node(parent, slide.position, index, chart));

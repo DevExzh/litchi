@@ -496,9 +496,9 @@ impl File {
                     .map(Matches::pptx)
             },
             #[cfg(feature = "ppt")]
-            Self::Ppt(handle) => {
-                crate::query::run(crate::format::ppt::Nav::new(handle), selector).map(Matches::ppt)
-            },
+            Self::Ppt(handle) => crate::format::ppt::Nav::new(handle)
+                .query(selector)
+                .map(Matches::ppt),
             #[cfg(feature = "xlsb")]
             Self::Xlsb(handle) => {
                 crate::query::run(crate::format::xlsb::Nav::new(handle), selector)

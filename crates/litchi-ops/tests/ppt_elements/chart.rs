@@ -178,6 +178,9 @@ fn graph_data_and_settings_round_trip() {
 fn graph_with_preview_and_value_axis() {
     use litchi_ops::props::wire_entries;
     let file = eager(&fixture("poi/test-data/slideshow/bug61881.ppt"));
+    assert!(!paths(&file, "*").iter().any(|p| p.contains("/chart[")));
+    assert!(paths(&file, "*, chart").contains(&"/slide[27]/chart[1]".to_owned()));
+    assert_eq!(paths(&file, "series").len(), 3);
     let paths = paths(&file, "chart");
     assert_eq!(paths.len(), 1);
     let path = paths[0].as_str();
