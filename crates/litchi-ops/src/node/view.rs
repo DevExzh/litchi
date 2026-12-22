@@ -464,6 +464,14 @@ impl<'a> Source<'a> {
     allow(dead_code, reason = "constructed by the format adapters")
 )]
 impl<'a> Format<'a> {
+    #[cfg(feature = "pptx")]
+    pub(crate) fn for_pptx_dump(mut self, element: ElementKind, omitted: &mut bool) -> Self {
+        if let Source::Pptx(props) = &mut self.source {
+            *omitted |= props.prepare_dump(element == ElementKind::Placeholder);
+        }
+        self
+    }
+
     /// The entries of `source` for a kind whose property table is `props`.
     pub(crate) const fn new(props: &'static [PropSpec], source: Source<'a>) -> Self {
         Self {

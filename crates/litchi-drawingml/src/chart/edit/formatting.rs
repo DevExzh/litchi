@@ -186,6 +186,12 @@ fn color(reader: &mut NsReader<&[u8]>, plain: bool) -> Option<Color> {
     result
 }
 
+/// A gradient stop position and optional opacity, both in thousandths of a percent.
+pub type Stop = (u32, Option<u32>);
+
+/// Project a shape color into the gradient's base color and explicit alpha.
+pub type StopColor = fn(&crate::color::Value) -> Option<(Color, Option<u32>)>;
+
 impl Fill {
     pub(super) fn read(shape: &crate::chart::ShapeProperties) -> Option<Self> {
         let mut r = fragment(shape.as_xml())?;
@@ -195,22 +201,72 @@ impl Fill {
         {
             b"noFill" => Some(Self::None),
             b"solidFill" => color(&mut r, false).map(Self::Solid),
-            _ => {
-                child(&mut r, &[b"gsLst"])?;
-                let mut colors = Vec::new();
-                while child(&mut r, &[b"gs"]).is_some() {
-                    colors.push(color(&mut r, false)?);
-                }
-                let linear = child(&mut r, &[b"lin"])?;
-                let angle = attribute(&linear, b"ang", r.decoder())
-                    .ok()?
-                    .map(|v| v.trim().parse::<u32>())
-                    .transpose()
-                    .ok()?
-                    .unwrap_or(0);
-                Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
-            },
+            _ => Self::read_linear(&mut r, None),
         }
+    }
+
+    /// Read a linear fill after its opening tag, optionally retaining stop positions
+    /// in thousandths of a percent. Empty elements must be expanded.
+    pub fn read_linear(
+        r: &mut NsReader<&[u8]>,
+        mut stops: Option<(&mut Vec<Stop>, StopColor)>,
+    ) -> Option<Self> {
+        // Chart summaries skip unrelated children. Shape edits need the
+        // complete gradient, including the order and opacity of every stop.
+        let complete = stops.is_some();
+        fn next<'a>(
+            name: &[u8],
+            r: &mut NsReader<&'a [u8]>,
+            complete: bool,
+        ) -> Option<Option<BytesStart<'a>>> {
+            if complete {
+                crate::fill::child(r, name)
+            } else {
+                Some(child(r, &[name]))
+            }
+        }
+        next(b"gsLst", r, complete)??;
+        let mut colors = Vec::new();
+        while let Some(stop) = next(b"gs", r, complete)? {
+            if let Some((positions, project)) = stops.as_mut() {
+                let pos = attribute(&stop, b"pos", r.decoder()).ok()??;
+                if positions.len() >= 256 {
+                    return None;
+                }
+                let (c, alpha) = project(&crate::fill::read_color(r)?)?;
+                positions.push((
+                    crate::lexical::percentage_in(&pos, 0, 100_000).ok()? as u32,
+                    alpha,
+                ));
+                colors.push(c);
+                continue;
+            }
+            colors.push(color(r, false)?);
+        }
+        let linear = next(b"lin", r, complete)??;
+        let angle = attribute(&linear, b"ang", r.decoder())
+            .ok()?
+            .map(|v| v.trim().parse::<u32>())
+            .transpose()
+            .ok()?
+            .unwrap_or(0);
+        if complete
+            && (colors.len() < 2
+                || angle >= 21_600_000
+                || angle % 60_000 != 0
+                || attribute(&linear, b"scaled", r.decoder())
+                    .ok()?
+                    .as_deref()
+                    .and_then(crate::lexical::boolean)
+                    != Some(true))
+        {
+            return None;
+        }
+        if complete {
+            crate::fill::end(r)?; // lin
+            crate::fill::end(r)?; // gradFill
+        }
+        Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
     }
 }
 
