@@ -1224,6 +1224,12 @@ fn packaged_style_creation_references_and_removal() {
         )
         .unwrap();
     let path = new.path.to_string();
+    let unchanged = litchi_odf_common::package::raw_identical_members(
+        &base.file.to_bytes().unwrap(),
+        &new.file.to_bytes().unwrap(),
+    )
+    .unwrap();
+    assert!(unchanged.contains("content.xml") && unchanged.contains("META-INF/manifest.xml"));
     let file = reopen(&new.file);
     assert_eq!(prop(&file, &path, "basedOn").as_deref(), Some("My_20_Base"));
     assert_eq!(prop(&file, &path, "keepNext").as_deref(), Some("true"));

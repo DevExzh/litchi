@@ -44,6 +44,7 @@ pub enum NamedStyleEdit<'a> {
 }
 
 impl<'a> Style<'a> {
+    #[inline(never)]
     fn property(self, paragraph: bool, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let data = self.data();
         let (tag, prefixes) = self.property_tag(if paragraph {
@@ -87,6 +88,7 @@ static FONT_KEYS: [(&str, &str); 2] = [
 ];
 
 impl BodyEdits {
+    #[cold]
     pub(crate) fn edit_named_style(
         &mut self,
         body: Body<'_>,
@@ -344,9 +346,12 @@ impl BodyEdits {
 
 // References also occur outside the visible body, including master pages,
 // list levels, conditional styles and tracked changes.
+#[cold]
 fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
+    let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
     loop {
+        let start = offsets.position(reader.buffer_position())?;
         match reader
             .read_event()
             .map_err(|_| invalid("invalid ODT style reference"))?
@@ -355,15 +360,12 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
                 let kind = tag.local_name();
                 let mut owner = None;
                 let mut found = false;
-                for attr in tag.attributes().with_checks(false) {
-                    let attr = attr.map_err(|_| invalid("invalid ODT attribute"))?;
-                    let key = attr.key.local_name();
-                    let key = key.as_ref();
+                let end = offsets.position(reader.buffer_position())?;
+                for (key, raw) in xml::attributes(&source[start..end]) {
+                    let key = xml::tag_name_local(key.as_bytes());
                     if key == b"family" {
-                        owner = Some(attr.value);
+                        owner = Some(xml::unescape(raw));
                     } else if key.ends_with(b"style-name") || key == b"class-names" {
-                        let raw = std::str::from_utf8(&attr.value)
-                            .map_err(|_| invalid("invalid ODT style name"))?;
                         if xml::unescape(raw).split_whitespace().any(|v| v == name) {
                             match (key, kind.as_ref()) {
                                 (b"style-name" | b"class-names", b"p" | b"h")
@@ -375,7 +377,7 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
                         }
                     }
                 }
-                if found && owner.as_deref().is_none_or(|v| v == family.as_bytes()) {
+                if found && owner.as_deref().is_none_or(|v| v == family) {
                     return Ok(true);
                 }
             },
@@ -383,24 +385,4 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
             _ => {},
         }
     }
-}
-
-// A style-only publication keeps the source inventory, including the
-// manifest. Empty splice lists carry the exact content and metadata bytes.
-pub(super) fn publish(
-    source: &crate::core::OwnedPackage,
-    styles: super::XmlSplicePublication,
-) -> Result<Vec<u8>> {
-    use crate::core::{PackageWriter, XmlSourcePart, XmlSplicePublication};
-    let mut writer = PackageWriter::new_bounded(super::MAX_PACKAGE_BYTES, Default::default());
-    writer.set_mimetype(&source.mimetype()?)?;
-    styles.publish(&mut writer)?;
-    for path in [crate::constants::ODF_CONTENT, crate::constants::ODF_META] {
-        if source.has_file(path)? {
-            XmlSplicePublication::new(XmlSourcePart::load(source, path)?).publish(&mut writer)?;
-        }
-    }
-    writer.copy_auxiliary_files_from(source)?;
-    writer.preserve_source_manifest(source)?;
-    writer.finish_to_bounded_bytes()
 }

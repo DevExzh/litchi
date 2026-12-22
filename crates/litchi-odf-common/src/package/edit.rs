@@ -177,7 +177,8 @@ fn replace_content_xml_with_mode(
         if path != constants::ODF_CONTENT || replacement != content.as_bytes() {
             return invalid("checked content.xml splice assembled unexpected bytes");
         }
-        if let Some(bytes) = try_preserve_content_replacement(source, replacement, verify_payloads)
+        if let Some(bytes) =
+            try_preserve_replacement(source, constants::ODF_CONTENT, replacement, verify_payloads)
         {
             return Ok(bytes);
         }
@@ -223,7 +224,9 @@ pub fn replace_content_xml_spliced(
     if source.get_file(constants::ODF_CONTENT)? == replacement {
         return Ok(source.as_bytes().to_vec());
     }
-    if let Some(bytes) = try_preserve_content_replacement(source, replacement, false) {
+    if let Some(bytes) =
+        try_preserve_replacement(source, constants::ODF_CONTENT, replacement, false)
+    {
         return Ok(bytes);
     }
     rebuild_package(
@@ -236,8 +239,32 @@ pub fn replace_content_xml_spliced(
     )
 }
 
-fn try_preserve_content_replacement(
+/// Replace only `styles.xml` with an audited splice, retaining the source
+/// manifest and raw ZIP representation of every other member.
+///
+/// # Errors
+///
+/// Refuses a foreign publication, unsupported physical layout, signature,
+/// encryption or stale member size that prevents exact preservation.
+pub fn replace_styles_xml_spliced(
     source: &OwnedPackage,
+    publication: XmlSplicePublication,
+) -> Result<Vec<u8>> {
+    if !publication.belongs_to(source) {
+        return invalid("styles.xml splice publication has different package provenance");
+    }
+    let (path, replacement, _) = publication.assemble()?;
+    if path != constants::ODF_STYLES {
+        return invalid("expected a styles.xml publication");
+    }
+    try_preserve_replacement(source, constants::ODF_STYLES, replacement, false).ok_or_else(|| {
+        Error::Unsupported("cannot preserve ZIP members during this style edit".into())
+    })
+}
+
+fn try_preserve_replacement(
+    source: &OwnedPackage,
+    part: &str,
     replacement: Vec<u8>,
     verify_payloads: bool,
 ) -> Option<Vec<u8>> {
@@ -245,9 +272,7 @@ fn try_preserve_content_replacement(
     let package = source.package().ok()?;
     let files = package.files().ok()?;
     if package.manifest().entries.keys().any(|path| {
-        path != constants::ODF_CONTENT
-            && soapberry_zip::path::ZipFilePath::from_str(path.as_str()).as_str()
-                == constants::ODF_CONTENT
+        path != part && soapberry_zip::path::ZipFilePath::from_str(path.as_str()).as_str() == part
     }) {
         // Match the archive reader's path normalization before preserving raw
         // bytes. A normalized alias (including traversal and backslash forms)
@@ -259,7 +284,7 @@ fn try_preserve_content_replacement(
     if package.manifest().has_encrypted_entries()
         || package
             .manifest()
-            .get_entry(constants::ODF_CONTENT)
+            .get_entry(part)
             .is_some_and(|entry| entry.size.is_some())
         || files.iter().any(|path| is_signature_owner_path(path))
     {
@@ -290,7 +315,7 @@ fn try_preserve_content_replacement(
         for path in &files {
             // `replace_content_xml*` has already read and verified content.xml
             // before reaching this helper; avoid inflating that member twice.
-            if path != constants::ODF_CONTENT && !path.ends_with('/') {
+            if path != part && !path.ends_with('/') {
                 package.get_file(path).ok()?;
             }
         }
@@ -302,7 +327,7 @@ fn try_preserve_content_replacement(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
-        if name == constants::ODF_CONTENT {
+        if name == part {
             if replaced || record.is_dir() {
                 return None;
             }

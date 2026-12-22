@@ -2009,7 +2009,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut regions = std::mem::take(&mut edits.regions);
-        regions.sort_by_key(|splice| splice.range.start);
+        regions.sort_by_key(|splice| (splice.range.start, splice.range.end));
         let mut publication = XmlSplicePublication::new(part.clone());
         for Splice {
             range,
@@ -2022,7 +2022,12 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             publication.replace(proof, classify(bytes, start_tag)?)?;
         }
         if edits.named_style {
-            return named::publish(package, publication).map(Some);
+            let bytes =
+                litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
+            if bytes.len() > MAX_PACKAGE_BYTES {
+                return Err(invalid("ODT style edit exceeds the package limit"));
+            }
+            return Ok(Some(bytes));
         }
         publications.push(publication);
     }

@@ -1560,7 +1560,11 @@ impl Edit {
     ) -> FamilyResult<&mut Self> {
         let staged = match self.operations.as_slice() {
             [] => 0,
-            [Operation::Body { count }] => *count,
+            [Operation::Body { count }]
+                if !self.body.as_ref().is_some_and(|edits| edits.named_style) =>
+            {
+                *count
+            },
             _ => {
                 return Err(PackageError::refused(
                     litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -1579,12 +1583,6 @@ impl Edit {
         let document = self.source.document()?;
         let body = document.body()?;
         let edits = self.body.get_or_insert_with(Box::default);
-        if edits.named_style {
-            return Err(litchi_core::Error::InvalidFormat(
-                "a named style edit requires a separate transaction".into(),
-            )
-            .into());
-        }
         stage(edits, body)?;
         match self.operations.first_mut() {
             Some(Operation::Body { count }) => {
