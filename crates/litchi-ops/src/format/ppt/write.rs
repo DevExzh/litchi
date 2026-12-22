@@ -1646,6 +1646,26 @@ fn build_plans(
         for kind in kinds.into_iter().skip(1) {
             admit_shape_props(props, kind, limits)?;
         }
+        use litchi_ppt::slide_order::DrawingChange;
+        if values.drawing.iter().any(|change| {
+            matches!(
+                change,
+                DrawingChange::ColumnWidths(_)
+                    | DrawingChange::RowHeight(_)
+                    | DrawingChange::TableBorder(..)
+            )
+        }) {
+            let mut targets = 0usize;
+            for node in &nodes {
+                let grid = super::elements::table(node)?;
+                targets = targets.saturating_add(grid.rows().saturating_mul(grid.columns()));
+            }
+            bound(
+                LimitKind::ExpandedTargets,
+                targets,
+                limits.max_expanded_targets(),
+            )?;
+        }
         let per_target = values.charge();
         let staged = nodes
             .len()

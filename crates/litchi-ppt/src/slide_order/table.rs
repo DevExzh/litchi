@@ -242,6 +242,7 @@ impl<'a> Grid<'a> {
         child: &'a [u8],
         table: &TableShape,
         occupied: &mut [bool],
+        formatting: bool,
     ) -> Result<Part<'a>> {
         if wire::record_type(child)? != SHAPE || wire::record_version(child)? != 15 {
             return Err(unsupported());
@@ -271,18 +272,40 @@ impl<'a> Grid<'a> {
         if c > end || r > bottom || (c == end && r == bottom) {
             return Err(unsupported());
         }
-        if part.line() {
+        // Formatting keeps every child. PowerPoint sometimes puts extra
+        // fill or group flags between the primary properties and anchor.
+        let extra = formatting && blank::find_nested(child, &[0xf122])?.is_some();
+        if extra {
             let fields = wire::child_list(child)?;
-            if wire::record_instance(sp)? != 20
-                || fields.len() != 3
-                || wire::record_type(fields[0])? != FSP
+            if fields.len() != 4 + usize::from(!part.line())
                 || wire::record_type(fields[1])? != 0xf00b
-                || wire::record_type(fields[2])? != ANCHOR
+                || wire::record_type(fields[2])? != 0xf122
+                || wire::record_type(fields[3])? != ANCHOR
+                || (!part.line() && wire::record_type(fields[4])? != TEXT)
+                || options(fields[2])?
+                    .iter()
+                    .any(|p| !matches!(u16::from_le_bytes([p[0], p[1]]), 0x1bf | 0x3bf))
             {
                 return Err(unsupported());
             }
+        }
+        if part.line() {
+            if wire::record_instance(sp)? != 20 {
+                return Err(unsupported());
+            }
+            if !extra {
+                let fields = wire::child_list(child)?;
+                if fields.len() != 3
+                    || wire::record_type(fields[1])? != 0xf00b
+                    || wire::record_type(fields[2])? != ANCHOR
+                {
+                    return Err(unsupported());
+                }
+            }
         } else {
-            super::order::cell(child)?;
+            if !extra {
+                super::order::cell(child)?;
+            }
             if wire::record_instance(sp)? != 1
                 || table.cell_shape_id(r, c) != Some(word(sp, 8)?)
                 || table.cell_span(r, c) != Some((end - c, bottom - r))
@@ -636,7 +659,7 @@ pub(super) fn format_grid(
     let mut painted = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
         let child = child?;
-        let part = Grid::part(&grid.xs, &grid.ys, child, table, &mut occupied)?;
+        let part = Grid::part(&grid.xs, &grid.ys, child, table, &mut occupied, true)?;
         let [x, y, end, base] = part.rect;
         let mut resized_child;
         let child = if resized.iter().any(Option::is_some) {
@@ -839,7 +862,7 @@ fn rewrite(
     };
     let mut borders = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(&grid.xs, &grid.ys, child?, table, &mut occupied)?;
+        let mut part = Grid::part(&grid.xs, &grid.ys, child?, table, &mut occupied, false)?;
         match change {
             Merge {
                 row,

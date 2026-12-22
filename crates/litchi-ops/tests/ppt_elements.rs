@@ -1626,6 +1626,7 @@ fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
         });
     }
 }
+
 #[test]
 fn cell_borders_only_change_the_selected_line() {
     use litchi_ops::props::wire_entries;
@@ -1744,6 +1745,16 @@ fn table_dimensions_keep_bands_and_dividers_aligned() {
     ];
     each_owner(&table_deck(), |file| {
         let before = file.to_bytes().unwrap();
+        let limits = litchi_ops::transaction::SemanticLimits::builder()
+            .max_expanded_targets(1)
+            .unwrap()
+            .build()
+            .unwrap();
+        let limited = file.edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+            |edit| edit.set(table, wire_entries(&edits[..])),
+        );
+        assert_eq!(limited.unwrap_err().code(), Code::LimitExceeded);
         let commit = file
             .edit(|edit| edit.set(table, wire_entries(&edits[..])))
             .unwrap();
@@ -1802,5 +1813,35 @@ fn table_dimensions_keep_bands_and_dividers_aligned() {
             .to_bytes()
             .unwrap(),
         changed.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn table_borders_require_full_coverage_without_overlaps() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[14]/table[1]";
+    let source = eager(&fixture("poi/test-data/slideshow/42520.ppt"));
+    // A narrow spacer column interrupts the horizontal rules.
+    let edit = ["border.vertical=1pt dot 8899AA", "rowHeight=0.5in"];
+    let changed = reopen(&source.set(table, wire_entries(&edit[..])).unwrap());
+    assert_eq!(prop(&changed, table, "height").as_deref(), Some("10.16cm"));
+    for key in ["border.horizontal", "border.all"] {
+        let err = changed
+            .set(table, props! { litchi_ops::Key::wire(key) => "none" })
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+    }
+    let all = ["border.all=2pt solid 112233"];
+    let table = "/slide[11]/table[1]";
+    let changed = eager(&fixture(TABLES))
+        .set(table, wire_entries(&all[..]))
+        .unwrap();
+    let inside = ["border.horizontal=2pt solid 112233"];
+    assert!(
+        changed
+            .edit(|edit| edit.set(table, wire_entries(&inside[..])))
+            .unwrap()
+            .patch()
+            .is_noop()
     );
 }
