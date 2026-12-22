@@ -254,10 +254,15 @@ pub(crate) fn apply(
     let source_borders = borders;
     let source_lower = lower;
     // [MS-XLS] 2.5.20. A diagonal has one shared line and two direction bits.
+    let had_diagonal = borders >> 30 != 0 && matches!((lower >> 21) & 15, 1..=13);
     let mut diagonal = change.border_diagonal;
     if diagonal.is_some() || change.diagonal_down.is_some() || change.diagonal_up.is_some() {
-        let mut down = change.diagonal_down.unwrap_or(borders & (1 << 30) != 0);
-        let mut up = change.diagonal_up.unwrap_or(borders & (1 << 31) != 0);
+        let mut down = change
+            .diagonal_down
+            .unwrap_or(had_diagonal && borders & (1 << 30) != 0);
+        let mut up = change
+            .diagonal_up
+            .unwrap_or(had_diagonal && borders & (1 << 31) != 0);
         if diagonal == Some(BorderStyle::None) {
             if change.diagonal_up == Some(true) || change.diagonal_down == Some(true) {
                 return Err(invalid("a removed diagonal cannot have a direction"));
@@ -272,10 +277,15 @@ pub(crate) fn apply(
             } else {
                 return Err(invalid("a diagonal line needs a direction"));
             }
-        } else if diagonal.is_none() && (lower >> 21) & 15 == 0 {
+        } else if diagonal.is_none() && !had_diagonal {
             diagonal = Some(BorderStyle::Thin);
         }
-        borders = set_bits(borders, 30, 2, u32::from(down) | (u32::from(up) << 1));
+        if had_diagonal || down || up {
+            borders = set_bits(borders, 30, 2, u32::from(down) | (u32::from(up) << 1));
+        } else {
+            // Clearing an invisible diagonal must leave its stored bits untouched.
+            diagonal = None;
+        }
     }
     let edges = [
         (change.border_left.or(change.border_all), 0, 16),
@@ -297,11 +307,17 @@ pub(crate) fn apply(
             continue;
         }
         let line = if index == 4 { &mut lower } else { &mut borders };
-        let was_drawn = (*line >> shift) & 15 != 0;
-        if let Some(style) = style {
+        let was_drawn = if index == 4 {
+            had_diagonal
+        } else {
+            (*line >> shift) & 15 != 0
+        };
+        let drawn = if let Some(style) = style {
             *line = set_bits(*line, shift, 4, u32::from(style.code()));
-        }
-        let drawn = (*line >> shift) & 15 != 0;
+            style != BorderStyle::None
+        } else {
+            was_drawn
+        };
         let word = if index < 2 { &mut borders } else { &mut lower };
         let current = ((*word >> color_shift) & 0x7f) as u16;
         applied.border_colors[index] = color;

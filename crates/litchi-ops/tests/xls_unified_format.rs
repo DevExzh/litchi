@@ -1895,6 +1895,53 @@ fn incomplete_diagonals_are_invisible_and_do_not_add_dump_items() {
 }
 
 #[test]
+fn incomplete_diagonals_edit_like_plain_cells_in_either_key_order() {
+    use litchi_xls::writer::book::{LineStyle, write};
+
+    let path = "/Data/A1";
+    let up = ("border.diagonalUp", "true");
+    let line = ("border.diagonal", "medium");
+    // Pair single-key edits with an unchanged setting to exercise both orders.
+    let keep = ("alignment.wrapText", "false");
+    for (style, down) in [
+        (LineStyle::None, false),
+        (LineStyle::None, true),
+        (LineStyle::Thick, false),
+    ] {
+        let mut book = appearance_book();
+        book.styles.borders[0].diagonal_down = down;
+        book.styles.borders[0].diagonal.style = style;
+        let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+        let file = open_owner(&bytes, true);
+        for reverse in [false, true] {
+            let set = |mut keys: [(&str, &str); 2]| {
+                if reverse {
+                    keys.reverse();
+                }
+                file.set(path, Props::from_wire(keys))
+            };
+            let unchanged = set([("border.diagonalUp", "false"), keep]).unwrap();
+            assert_eq!(unchanged.to_bytes().unwrap(), bytes);
+            for (keys, expected) in [([up, keep], "thin"), ([line, up], "medium")] {
+                let edited = set(keys).unwrap();
+                assert_eq!(
+                    rendered(&edited, path, "border.diagonal").as_deref(),
+                    Some(expected)
+                );
+                assert_eq!(
+                    rendered(&edited, path, "border.diagonalUp").as_deref(),
+                    Some("true")
+                );
+                assert_eq!(rendered(&edited, path, "border.diagonalDown"), None);
+            }
+            let error = set([("border.diagonal.color", "#FF0000"), keep]).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn setting_an_extended_color_keeps_its_exact_xf_and_palette_fallback() {
     use litchi_ops::Key;
     let bytes = include_bytes!(
