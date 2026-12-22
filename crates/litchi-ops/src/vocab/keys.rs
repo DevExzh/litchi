@@ -375,7 +375,7 @@ pub const COL_SPACES: PropKey<Text> = PropKey::new("colSpaces");
 /// `colSpan` (int, read only): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
-/// `colWidths` (string): table in docx, pptx.
+/// `colWidths` (string): table in docx, ppt, pptx.
 pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
 /// `collapsed` (bool): column, row in xls, xlsb, xlsx.
@@ -1446,7 +1446,7 @@ pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 /// `rowGrandTotals` (bool): pivottable in xlsx.
 pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
-/// `rowHeight` (length): table in pptx.
+/// `rowHeight` (length): table in ppt, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
 /// `rowSpan` (int, read only): tc in odp.
@@ -2354,7 +2354,7 @@ pub mod border {
     /// `border.diagonalUp` (bool): cell, range in xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
-    /// `border.horizontal` (string): table in docx, pptx.
+    /// `border.horizontal` (string): table in docx, ppt, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.tl2br` (string, read only): tc in pptx.
@@ -2363,7 +2363,7 @@ pub mod border {
     /// `border.tr2bl` (string, read only): tc in pptx.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
-    /// `border.vertical` (string): table in docx, pptx.
+    /// `border.vertical` (string): table in docx, ppt, pptx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 
     /// The `border.all.*` properties.
@@ -10577,7 +10577,7 @@ pub mod table {
     pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
     /// `colWidths` (string), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, ppt, pptx.
     pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
     /// `cols` (int | string), scoped to the `table` element.
@@ -10665,7 +10665,7 @@ pub mod table {
     pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 
     /// `rowHeight` (length), scoped to the `table` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
     /// `rows` (int | string), scoped to the `table` element.
@@ -10701,31 +10701,31 @@ pub mod table {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by docx, ppt.
     pub const ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by docx, ppt.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.horizontal` (string), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, ppt, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.left` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by docx, ppt.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by docx, ppt.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by docx, ppt.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.vertical` (string), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, ppt, pptx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 }
 
@@ -10854,19 +10854,19 @@ pub mod tc {
     pub const WRAP: PropKey<bool> = PropKey::new("wrap");
 
     /// `border.all` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const BORDER_ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const BORDER_BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.left` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const BORDER_LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const BORDER_RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.tl2br` (string, read only), scoped to the `tc` element.
@@ -10874,7 +10874,7 @@ pub mod tc {
     pub const BORDER_TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
     /// `border.top` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.tr2bl` (string, read only), scoped to the `tc` element.
