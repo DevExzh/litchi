@@ -423,9 +423,7 @@ mod tests {
             "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
         );
         let numbered = ParagraphFormat {
-            list: Some(Some(ListStyle::Numbered(
-                litchi_drawingml::text::AutoNumber::ArabicPeriod,
-            ))),
+            list: Some(Some(ListStyle::Numbered(AutoNumber::ArabicPeriod))),
             ..ParagraphFormat::default()
         };
         let rewritten = rewrite(
