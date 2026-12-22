@@ -21,11 +21,13 @@ mod refresh;
 mod steps;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use options::EditOptions;
+#[allow(unused_imports, reason = "a build without formats has no edits")]
+use steps::Leaf;
 #[cfg(feature = "pptx")]
 use steps::PptxLeaf;
 #[cfg(feature = "xlsx")]
 use steps::XlsxLeaf;
-use steps::{Leaf, Step, Steps};
+use steps::{Step, Steps};
 
 /// Content-free facts about a complete explicit transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
