@@ -1423,3 +1423,104 @@ fn locale_dependent_number_formats_require_an_explicit_code() {
         }
     }
 }
+
+#[test]
+fn native_sheet_print_and_protection_round_trip() {
+    use litchi_ops::{Key, PropValue::Null};
+    let mut builder = litchi_xls::Builder::new();
+    let other = builder.add_worksheet("Other").unwrap();
+    builder.write_number(other, 3, 3, 42.0).unwrap();
+    let data = builder.add_worksheet("Print me").unwrap();
+    builder.write_string(data, 70, 2, "tail").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let path = "/sheet[2]";
+    for eager in [true, false] {
+        let source = open_owner(&bytes, eager);
+        let edit = source
+            .edit(|tx| {
+                tx.set(
+                    path,
+                    props! {
+                        Key::wire("printArea") => "$A$1:D80",
+                        Key::wire("printTitleRows") => "$1:$2",
+                        Key::wire("printTitleCols") => "A:B",
+                        Key::wire("header") => "&C年報",
+                        Key::wire("footer") => "&R&P",
+                        Key::wire("protect") => true,
+                        Key::wire("tabColor") => "#123456",
+                        Key::wire("password") => "review",
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let saved = open_owner(&edit.file().to_bytes().unwrap(), !eager);
+        for (key, expected) in [
+            ("printArea", "A1:D80"),
+            ("printTitleRows", "1:2"),
+            ("printTitleCols", "A:B"),
+            ("header", "&C年報"),
+            ("footer", "&R&P"),
+            ("protect", "true"),
+            ("tabColor", "#123456"),
+        ] {
+            assert_eq!(
+                property(&saved, path, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+            assert_eq!(property(&saved, "/Other", key), None);
+        }
+        assert_eq!(property(&saved, path, "password"), None);
+        assert_eq!(text(&saved, "/Other/D4"), "42");
+        assert_eq!(text(&saved, "/sheet[2]/C71"), "tail");
+        let changed = saved
+            .set(
+                path,
+                props! {Key::wire("printTitleCols") => Null,Key::wire("password") => Null},
+            )
+            .unwrap();
+        assert_eq!(property(&changed, path, "printTitleCols"), None);
+        assert_eq!(
+            property(&changed, path, "printTitleRows").as_deref(),
+            Some("1:2")
+        );
+        assert_eq!(property(&changed, path, "protect").as_deref(), Some("true"));
+        let cleared = changed.set(path,props! {
+            Key::wire("printArea") => Null, Key::wire("printTitleRows") => Null,
+            Key::wire("header") => Null, Key::wire("footer") => Null,Key::wire("protect") => Null,Key::wire("tabColor") => Null,
+        }).unwrap();
+        for key in [
+            "printArea",
+            "printTitleRows",
+            "header",
+            "footer",
+            "protect",
+            "tabColor",
+        ] {
+            assert_eq!(property(&cleared, path, key), None, "{key}");
+        }
+        for (key, bad) in [
+            ("printArea", "A1:IW2"),
+            ("printTitleCols", "B:A"),
+            ("printTitleRows", "1:65537"),
+            ("header", &"a".repeat(256)),
+        ] {
+            assert_eq!(
+                source
+                    .set(path, Props::new().with(Key::wire(key), bad))
+                    .unwrap_err()
+                    .code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}

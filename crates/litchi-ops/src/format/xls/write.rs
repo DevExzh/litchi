@@ -10,7 +10,7 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
-use litchi_xls::sheet_features::edit::CellAppearance;
+use litchi_xls::sheet_features::edit::{CellAppearance, PageChange};
 
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
@@ -117,6 +117,7 @@ impl CellTarget {
 
 #[derive(Debug, Clone)]
 enum SheetAssignment {
+    Page(PageChange),
     Name(String),
     Visibility(litchi_xls::SheetVisibility),
     View {
@@ -267,6 +268,15 @@ fn set_sheet_with_limits(
         return Err(operation_limit(1, limits.max_operations()));
     }
     let name = match assignment {
+        SheetAssignment::Page(page) => {
+            use super::feature_write::native;
+            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+            let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
+            for sheet in positions {
+                edit.set_sheet_page(sheet, &page).map_err(native)?;
+            }
+            return file.publish_features(edit.commit().map_err(native)?, limits);
+        },
         SheetAssignment::Name(name) => name,
         SheetAssignment::View { zoom, rtl } => {
             use super::feature_write::native;
@@ -443,11 +453,30 @@ fn set_cells_with_limits(
     finish_commit(file, native, 1, limits)
 }
 
+fn title_band(text: &str, rows: bool) -> Option<(u16, u16)> {
+    let index = |s: &str| {
+        if rows {
+            let s = s.strip_prefix('$').unwrap_or(s);
+            if !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            u16::try_from(s.parse::<u32>().ok()?.checked_sub(1)?).ok()
+        } else {
+            let col = litchi_sheet::Column::from_a1(s).ok()?.get();
+            u8::try_from(col).ok().map(u16::from)
+        }
+    };
+    let (a, b) = text.split_once(':')?;
+    let (a, b) = (index(a)?, index(b)?);
+    (a <= b).then_some((a, b))
+}
+
 fn admit_sheet_property(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(SheetAssignment, usize)> {
     let mut assignment = None;
+    let mut seen = [false; super::spec::SHEET_PROPS.len() + 1];
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -458,6 +487,71 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SheetSetter::Page(i) => {
+                    if std::mem::replace(&mut seen[i], true) {
+                        return Err(duplicate_sheet_property().with_property_wire(entry.spec.name));
+                    }
+                    let SheetAssignment::Page(page) = assignment
+                        .get_or_insert_with(|| SheetAssignment::Page(PageChange::default()))
+                    else {
+                        return Err(mixed_view_properties());
+                    };
+                    let invalid = || {
+                        Error::new(Code::InvalidValue, "invalid XLS page setting")
+                            .with_property_wire(entry.spec.name)
+                    };
+                    if i == 14 {
+                        page.tab_color = Some(
+                            value
+                                .map(|v| super::style::rgb(Some(v)).ok_or_else(invalid))
+                                .transpose()?,
+                        );
+                        return Ok(());
+                    }
+                    let s = match value {
+                        Some(Scalar::Bool(flag)) if i == 4 => {
+                            page.protect = Some(flag);
+                            return Ok(());
+                        },
+                        Some(Scalar::Text(s)) => s,
+                        None => "",
+                        _ => return Err(invalid()),
+                    };
+                    staged_bytes = staged_bytes.saturating_add(s.len());
+                    if staged_bytes > limits.max_staged_bytes() {
+                        return Err(staged_limit(staged_bytes, limits.max_staged_bytes()));
+                    }
+                    match i {
+                        4 => page.protect = Some(false),
+                        9 => {
+                            page.areas = Some(if s.is_empty() {
+                                Vec::new()
+                            } else {
+                                s.split(',')
+                                    .map(|r| {
+                                        super::feature_write::parse_area(r).ok_or_else(invalid)
+                                    })
+                                    .collect::<Result<_>>()?
+                            })
+                        },
+                        10 | 11 => {
+                            let band = if s.is_empty() {
+                                None
+                            } else {
+                                Some(title_band(s, i == 10).ok_or_else(invalid)?)
+                            };
+                            if i == 10 {
+                                page.rows = Some(band);
+                            } else {
+                                page.columns = Some(band);
+                            }
+                        },
+                        12 => page.header = Some(s.into()),
+                        13 => page.footer = Some(s.into()),
+                        _ => page.set_password(s).map_err(super::feature_write::native)?,
+                    }
+                    Ok(())
+                },
                 SheetSetter::Zoom | SheetSetter::Direction => {
                     let SheetAssignment::View { zoom, rtl } =
                         assignment.get_or_insert(SheetAssignment::View {

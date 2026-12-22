@@ -29,6 +29,15 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &[
     PropSpec::new("direction", ValueType::Token(&DIRECTION)),
     PropSpec::new("gridlines", ValueType::Bool),
     PropSpec::new("headings", ValueType::Bool),
+    PropSpec::new("printArea", ValueType::Text),
+    PropSpec::new("printTitleRows", ValueType::Text),
+    PropSpec::new("printTitleCols", ValueType::Text),
+    PropSpec::new("header", ValueType::Text),
+    PropSpec::new("footer", ValueType::Text),
+    PropSpec::new(
+        "tabColor",
+        ValueType::Color(crate::value::ColorContext::Spreadsheet),
+    ),
 ];
 
 /// The cell properties projected by the native BIFF reader: the type, the
@@ -313,9 +322,23 @@ pub(crate) enum SheetSetter {
     Visibility,
     Zoom,
     Direction,
+    Page(usize),
 }
 
-pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 5, 1> = Table::new(
+const fn page_entry(index: usize) -> Entry<SheetSetter> {
+    Entry {
+        spec: if index == SHEET_PROPS.len() {
+            write_only("password", ValueType::Text)
+        } else {
+            SHEET_PROPS[index]
+        },
+        access: Access::Set(SheetSetter::Page(index)),
+        constraint: Constraint::None,
+        clear: true,
+    }
+}
+
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 13, 1> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -347,6 +370,14 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 5, 1> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        page_entry(4),
+        page_entry(9),
+        page_entry(10),
+        page_entry(11),
+        page_entry(12),
+        page_entry(13),
+        page_entry(14),
+        page_entry(SHEET_PROPS.len()),
     ],
     [Alias {
         name: "zoomscale",
@@ -405,8 +436,8 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 4] {
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &cell_capability_array();
 
 /// Sheet read properties with their corresponding mutation flags.
-const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len()] {
-    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len()];
+const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 1];
     let mut index = 0;
     while index < SHEET_PROPS.len() {
         let mut prop = SHEET_PROPS[index];
@@ -423,6 +454,7 @@ const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len()] {
         props[index] = prop;
         index += 1;
     }
+    props[SHEET_PROPS.len()] = SHEET_WRITE_PROPS[SHEET_WRITE_PROPS.len() - 1];
     props
 }
 
