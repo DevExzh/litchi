@@ -549,7 +549,12 @@ impl Scanner<'_> {
 }
 
 /// Where the root group's `\info` group and its members are.
-struct InfoLayout {
+pub(super) struct InfoLayout {
+    pub(super) font_end: Option<usize>,
+    pub(super) color_end: Option<usize>,
+    pub(super) font_at: usize,
+    pub(super) color_at: usize,
+    pub(super) next_font: usize,
     /// The `\info` group, `{` through `}`, when the root has one.
     group: Option<Range<usize>>,
     /// The members: their control word and full byte range (a group, or a
@@ -609,7 +614,7 @@ pub(super) const HEADER_CONTROLS: [&[u8]; 16] = [
     b"fbidis",
 ];
 
-fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
+pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     let malformed = || Error::unsupported_source("the RTF root group could not be scanned");
     let mut scanner = Scanner { bytes, pos: 0 };
     // Find the root group and the end of its `\rtfN` control.
@@ -635,6 +640,10 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // directly follow it. Before the first table, RTF 1.9.1 lets document
     // properties occur among the header's own controls, so every header
     // control there extends the header.
+    let (mut font_end, mut color_end, mut file_end) = (None, None, None);
+    let mut font_at = insertion;
+    // Slot zero is also the implicit font when there is no table.
+    let mut next_font = 1;
     let mut extending = true;
     let mut seen_table = false;
     let mut depth = 1usize;
@@ -668,6 +677,14 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     let start = group_start.take().unwrap_or(range.start);
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
+                    if !starred {
+                        match name {
+                            Some(b"fonttbl") => font_end = Some(range.start),
+                            Some(b"filetbl") => file_end = Some(range.end),
+                            Some(b"colortbl") => color_end = Some(range.start),
+                            _ => {},
+                        }
+                    }
                     if info == Some((start, None)) {
                         info = Some((start, Some(range.end)));
                         header_open = false;
@@ -690,6 +707,13 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
             },
             Item::Word { word } => {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
+                // Include flat font tables and references to undefined fonts.
+                if matches!(name, b"f" | b"deff" | b"af" | b"adeff")
+                    && let Ok(digits) = std::str::from_utf8(&bytes[word.1..range.end])
+                    && let Ok(id) = digits.trim_end().parse::<u16>()
+                {
+                    next_font = next_font.max(usize::from(id) + 1);
+                }
                 if depth == 2 && group_start.is_some() && keyword.is_none() {
                     if name == b"info" && info.is_none() {
                         info = group_start.map(|start| (start, None));
@@ -710,6 +734,9 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     if BODY_RESETS.contains(&name) {
                         extending = false;
                     } else if HEADER_CONTROLS.contains(&name) {
+                        if !seen_table {
+                            font_at = range.end;
+                        }
                         insertion = range.end;
                     } else if seen_table {
                         extending = false;
@@ -732,6 +759,13 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         None => None,
     };
     Ok(InfoLayout {
+        font_end,
+        color_end,
+        font_at,
+        next_font,
+        color_at: file_end
+            .or_else(|| font_end.map(|end| end + 1))
+            .unwrap_or(font_at),
         group,
         members,
         insertion,

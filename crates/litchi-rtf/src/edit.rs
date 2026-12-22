@@ -35,6 +35,8 @@ mod layout_source;
 mod marks;
 mod picture_payload;
 mod producer_paragraphs;
+mod resources;
+pub use resources::RunTables;
 mod transfer;
 pub use composition::{
     Composition, CompositionConflict, CompositionError, CompositionLimits, ConflictSet,
@@ -9173,6 +9175,29 @@ fn ordinary_run_group_is_destination(
 /// fallback tokens. Visible inline structure, binary data, and dependent
 /// destinations still fail closed because they have no ordinary run byte
 /// range that this operation can safely address.
+// The lexer indexes the UTF-8 encoding of the reader's byte-valued view.
+// Map ordered insertion points back to the original transport in one walk.
+fn run_transport(bytes: &[u8]) -> Result<Option<String>, Error> {
+    if bytes.is_ascii() {
+        Ok(None)
+    } else {
+        Ok(Some(crate::document::Tree::decode_latin1_transport(bytes)?))
+    }
+}
+
+fn byte_offsets<'a>(view: &str, offsets: impl Iterator<Item = &'a mut usize>) -> Result<(), Error> {
+    let (mut from, mut to) = (0, 0);
+    for offset in offsets {
+        let part = view
+            .get(from..*offset)
+            .ok_or(Error::unsupported_source("invalid RTF run byte boundary"))?;
+        to += part.chars().count();
+        from = *offset;
+        *offset = to;
+    }
+    Ok(())
+}
+
 fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
@@ -9209,6 +9234,8 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
     // cannot cover a leading Unicode control or a grouped run, so always use
     // the destination-aware scanner here; it keeps root defaults in scope and
     // skips header/opaque groups while retaining every body source byte.
+    let transport = run_transport(source_bytes)?;
+    let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
     let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
     if body_span.start > body_span.end || body_span.end > source_bytes.len() {
         return Err(Error::unsupported_source(
@@ -9647,6 +9674,14 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
             "ordinary run source map does not cover the complete body story",
         ));
     }
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(
+            view,
+            result
+                .iter_mut()
+                .flat_map(|run| [&mut run.source.start, &mut run.source.end]),
+        )?;
+    }
     Ok(result)
 }
 
@@ -9664,6 +9699,8 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
             "run insertion refuses compressed RTF",
         ));
     }
+    let transport = run_transport(source_bytes)?;
+    let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
     let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
     let body_bytes = source_bytes
         .get(body_span.clone())
@@ -9730,6 +9767,9 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
         return Err(Error::unsupported_source(
             "ordinary run paragraph source boundaries do not cover the body story",
         ));
+    }
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(view, boundaries.iter_mut())?;
     }
     Ok(boundaries)
 }
@@ -12940,7 +12980,15 @@ fn body_opaque_source_offsets(source: &Package) -> Result<Vec<usize>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
-    let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
+    let transport = run_transport(source_bytes)?;
+    let mut body_span = ordinary_run_body_source_span(
+        transport.as_ref().map_or(source_bytes, String::as_bytes),
+        source.text(),
+        source.options(),
+    )?;
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(view, [&mut body_span.start, &mut body_span.end].into_iter())?;
+    }
     let mut search_start = body_span.start;
     let mut offsets = Vec::new();
     for node in source

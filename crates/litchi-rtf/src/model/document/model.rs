@@ -577,7 +577,7 @@ impl<'a> Tree<'a> {
     /// size before writing so a failed allocation is reported by the parser.
     // Keep the conversion loop out of the ASCII transport path.
     #[inline(never)]
-    fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
+    pub(crate) fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
         // Latin-1 needs exactly one extra UTF-8 byte per high byte.
         // Reserve once, including for large binary picture destinations.
         let requested = bytes.len() + bytes.iter().filter(|byte| !byte.is_ascii()).count();
