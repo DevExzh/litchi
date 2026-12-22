@@ -737,6 +737,7 @@ PropertyKey: TypeAlias = Literal[
     "firstSliceAngle",
     "firstSlideNum",
     "firstslidenumber",
+    "fitText",
     "fitToPage",
     "fldLock",
     "flip",
@@ -1733,6 +1734,7 @@ __all__ = [
     "WatermarkProps",
     "WorkbookProps",
     "ZoomProps",
+    "DocxCellProps",
     "PptxRunProps",
     "RtfParagraphProps",
     "RtfRunProps",
@@ -1974,9 +1976,11 @@ CellProps = TypedDict(
         "border.right": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
         "border.right.color": Union[str, RGBColor],
         "border.right.style": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
+        "border.tl2br": str,
         "border.top": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
         "border.top.color": Union[str, RGBColor],
         "border.top.style": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
+        "border.tr2bl": str,
         "clear": bool,
         "color": Union[str, RGBColor],
         "dir": Literal["0", "1", "2", "context", "contextdependent", "lefttoright", "ltr", "righttoleft", "rtl"],
@@ -2009,11 +2013,13 @@ CellProps = TypedDict(
         "formula": str,
         "formulahidden": bool,
         "halign": Literal["center", "centerContinuous", "centeracrossselection", "distributed", "fill", "general", "justify", "left", "right"],
+        "hideMark": bool,
         "indent": int,
         "italic": bool,
         "link": str,
         "locked": bool,
         "merge": str,
+        "nowrap": bool,
         "numberformat": str,
         "numfmt": str,
         "protection.hidden": bool,
@@ -2031,6 +2037,7 @@ CellProps = TypedDict(
         "style": str,
         "subscript": bool,
         "superscript": bool,
+        "tcFitText": bool,
         "text": Union[bool, int, float, str],
         "textrotation": int,
         "tooltip": str,
@@ -3709,6 +3716,23 @@ WorkbookProps = TypedDict("WorkbookProps", {}, total=False)
 
 ZoomProps = TypedDict("ZoomProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Zoom``."""
+
+DocxCellProps = TypedDict(
+    "DocxCellProps",
+    {
+        "border.all": str,
+        "border.tl2br": str,
+        "border.tr2bl": str,
+        "direction": Literal["ltr", "rtl"],
+        "hideMark": bool,
+        "nowrap": bool,
+        "tcFitText": bool,
+        "text": str,
+        "width": str,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Cell in DOCX``."""
 
 PptxRunProps = TypedDict(
     "PptxRunProps",
