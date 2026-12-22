@@ -54,7 +54,7 @@ pub struct PageChange {
     pub header: Option<String>,
     /// Primary footer text. Empty clears it.
     pub footer: Option<String>,
-    /// Protect the grid, scenarios and objects together.
+    /// Enabling protection also protects scenarios and objects on an unprotected sheet.
     pub protect: Option<bool>,
     password: Option<u16>,
 }
@@ -178,20 +178,21 @@ impl PrintSettings {
             *slot = crate::page_setup::parse_header_footer(r.payload(bytes), r.kind)
                 .unwrap_or_default();
         }
-        if let Some(r) = records.iter().find(|r| r.kind == SHEET_EXT_RECORD_TYPE)
-            && let Ok(ext) = crate::SheetExt::parse(r.payload(bytes))
-            && let Some(index) = ext.tab_color()
-        {
-            out.tab_color = ext
-                .optional()
-                .filter(|opt| {
-                    opt.tab_color_12() == Some(index) && stream::u32_at(opt.color(), 0) == 2
-                })
-                .map(|opt| crate::Color::new(opt.color()[4], opt.color()[5], opt.color()[6]))
-                .or_else(|| read::palette(bytes, g).color(index.into()));
-        }
+        out.tab_color = records
+            .iter()
+            .find(|r| r.kind == SHEET_EXT_RECORD_TYPE)
+            .and_then(|r| crate::SheetExt::parse(r.payload(bytes)).ok())
+            .and_then(|ext| tab_rgb(&ext, bytes, g));
         out
     }
+}
+
+fn tab_rgb(ext: &crate::SheetExt, bytes: &[u8], g: &Globals) -> Option<crate::Color> {
+    let index = ext.tab_color()?;
+    ext.optional()
+        .filter(|opt| opt.tab_color_12() == Some(index) && stream::u32_at(opt.color(), 0) == 2)
+        .map(|opt| crate::Color::new(opt.color()[4], opt.color()[5], opt.color()[6]))
+        .or_else(|| read::palette(bytes, g).color(index.into()))
 }
 
 fn tab_color(
@@ -210,8 +211,13 @@ fn tab_color(
     );
     let mut out = Vec::new();
     let mut payload = if let Some(r) = old {
-        crate::SheetExt::parse(r.payload(bytes))?;
+        let ext = crate::SheetExt::parse(r.payload(bytes))?;
+        if tab_rgb(&ext, bytes, g) == color {
+            return Ok(());
+        }
         r.payload(bytes).to_vec()
+    } else if color.is_none() {
+        return Ok(());
     } else {
         crate::SheetExt::from_tab_color(None).to_payload()
     };
@@ -264,12 +270,6 @@ fn write_name(
 ) -> Result<()> {
     let g = globals(bytes)?;
     let itab = u16::try_from(sheet + 1).map_err(|_| invalid("invalid worksheet index"))?;
-    if unique(&g.records, PROTECT_TYPE)?.is_some_and(|r| u16_at(r.payload(bytes), 0) != 0) {
-        return Err(refused(
-            RefusalKind::Protected,
-            "the workbook structure is protected",
-        ));
-    }
     let mut old = None;
     let mut count = 0;
     let mut bands = PrintSettings::default();
@@ -279,17 +279,10 @@ fn write_name(
         if print_code(p) != Some(code) || u16_at(p, 8) != itab {
             continue;
         }
-        if old.is_some()
-            || p[0] & 0x0e != 0
-            || p.len() != 16 + usize::from(p[14] & 1) + usize::from(u16_at(p, 4))
-            || continued(&g.records, i)
-            || g.records
-                .get(i + 1)
-                .is_some_and(|r| names::companion(r.kind))
-        {
-            return Err(unsupported("ambiguous or extended print name"));
+        if old.is_some() {
+            return Err(unsupported("ambiguous print name"));
         }
-        old = Some((count, *r));
+        old = Some((i, count, *r));
         if code == PRINT_TITLES {
             bands = decode(p, bytes, &g, sheet)
                 .and_then(|a| titles(&a))
@@ -300,9 +293,26 @@ fn write_name(
     }
     let mut repeat = Vec::new();
     let areas = if code == PRINT_AREA {
-        change.areas.as_deref().unwrap_or_default()
+        let requested = change.areas.as_deref().unwrap_or_default();
+        if let Some((_, _, r)) = old {
+            match decode(r.payload(bytes), bytes, &g, sheet) {
+                Some(current) if current == requested => return Ok(()),
+                None if requested.is_empty() => {
+                    return Err(unsupported(
+                        "cannot clear a print area with an unrecognized formula",
+                    ));
+                },
+                _ => {},
+            }
+        }
+        requested
     } else {
-        if let Some((a, b)) = change.columns.unwrap_or(bands.columns) {
+        let columns = change.columns.unwrap_or(bands.columns);
+        let rows = change.rows.unwrap_or(bands.rows);
+        if columns == bands.columns && rows == bands.rows {
+            return Ok(());
+        }
+        if let Some((a, b)) = columns {
             repeat.push(Area {
                 first_row: 0,
                 last_row: u16::MAX,
@@ -310,7 +320,7 @@ fn write_name(
                 last_column: b,
             });
         }
-        if let Some((a, b)) = change.rows.unwrap_or(bands.rows) {
+        if let Some((a, b)) = rows {
             repeat.push(Area {
                 first_row: a,
                 last_row: b,
@@ -325,13 +335,29 @@ fn write_name(
         }
         &repeat
     };
+    if areas.is_empty() && old.is_none() {
+        return Ok(());
+    }
+    if let Some((i, _, r)) = old {
+        let p = r.payload(bytes);
+        if p[0] & 0x0e != 0
+            || p.len() != 16 + usize::from(p[14] & 1) + usize::from(u16_at(p, 4))
+            || continued(&g.records, i)
+            || g.records
+                .get(i + 1)
+                .is_some_and(|r| names::companion(r.kind))
+        {
+            return Err(unsupported("extended or continued print name"));
+        }
+    }
+    if unique(&g.records, PROTECT_TYPE)?.is_some_and(|r| u16_at(r.payload(bytes), 0) != 0) {
+        return Err(refused(
+            RefusalKind::Protected,
+            "the workbook structure is protected",
+        ));
+    }
     if areas.is_empty() {
-        if let Some((ordinal, r)) = old {
-            if code == PRINT_AREA && decode(r.payload(bytes), bytes, &g, sheet).is_none() {
-                return Err(unsupported(
-                    "cannot clear a print area with an unrecognized formula",
-                ));
-            }
+        if let Some((_, ordinal, r)) = old {
             // Revision formulas can refer to historical Lbl slots. Their
             // ordinal space cannot be certified from the Workbook stream.
             if package.package_entry_exists(&[crate::REVISION_LOG_STREAM_NAME])? {
@@ -369,7 +395,7 @@ fn write_name(
         }
     }
     // Keep existing name flags and the original compressed or wide identifier.
-    let mut payload = if let Some((_, r)) = old {
+    let mut payload = if let Some((_, _, r)) = old {
         let p = r.payload(bytes);
         p[..16 + usize::from(p[14] & 1)].to_vec()
     } else {
@@ -432,52 +458,77 @@ impl Edit {
             let current = unique(records, PROTECT_TYPE)?;
             let on = current.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0);
             let was_password = unique(records, PASSWORD_TYPE)?;
-            let password = change
-                .password
-                .unwrap_or_else(|| was_password.map_or(0, |r| u16_at(r.payload(&bytes), 0)));
+            let stored = was_password.map_or(0, |r| u16_at(r.payload(&bytes), 0));
+            let password = change.password.unwrap_or(stored);
             let enabled = change.protect.unwrap_or(on || password != 0);
             if !enabled && change.password.is_some_and(|p| p != 0) {
                 return Err(invalid("a password requires sheet protection"));
             }
-            let mut replacement = Vec::new();
-            if enabled {
-                for kind in [PROTECT_TYPE, SCENPROTECT_TYPE, OBJECTPROTECT_TYPE] {
-                    if !on
-                        || change.protect == Some(true)
-                        || kind == PROTECT_TYPE
-                        || unique(records, kind)?.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0)
-                    {
+            if enabled != on {
+                let mut at = records
+                    .iter()
+                    .find(|r| matches!(r.kind, 0x55 | 0x7d | 0xae | 0x90 | 0x9b | 0x9d))
+                    .map_or(layout.records[layout.dimensions].start, |r| r.start);
+                for r in records.iter().rev().filter(|r| {
+                    matches!(
+                        r.kind,
+                        PROTECT_TYPE | SCENPROTECT_TYPE | OBJECTPROTECT_TYPE | PASSWORD_TYPE
+                    )
+                }) {
+                    unique(records, r.kind)?;
+                    at = r.start;
+                    changes.push((r.start, r.end, Vec::new()));
+                }
+                if enabled {
+                    let mut replacement = Vec::new();
+                    for kind in [PROTECT_TYPE, SCENPROTECT_TYPE, OBJECTPROTECT_TYPE] {
                         replacement.extend(stream::record(kind, &1u16.to_le_bytes())?);
                     }
+                    if password != 0 {
+                        replacement.extend(stream::record(PASSWORD_TYPE, &password.to_le_bytes())?);
+                    }
+                    changes.push((at, at, replacement));
                 }
-                if password != 0 {
-                    replacement.extend(stream::record(PASSWORD_TYPE, &password.to_le_bytes())?);
-                }
+            } else if on && password != stored {
+                // Updating only the verifier must preserve the producer's object
+                // and scenario permissions, including absent or zero flags.
+                let at = if let Some(r) = was_password {
+                    r.start
+                } else {
+                    records
+                        .iter()
+                        .rev()
+                        .find(|r| {
+                            matches!(r.kind, PROTECT_TYPE | SCENPROTECT_TYPE | OBJECTPROTECT_TYPE)
+                        })
+                        .ok_or_else(|| unsupported("missing sheet protection record"))?
+                        .end
+                };
+                let out = if password == 0 {
+                    Vec::new()
+                } else {
+                    stream::record(PASSWORD_TYPE, &password.to_le_bytes())?
+                };
+                changes.push((at, was_password.map_or(at, |r| r.end), out));
             }
-            let mut at = records
-                .iter()
-                .find(|r| matches!(r.kind, 0x55 | 0x7d | 0xae | 0x90 | 0x9b | 0x9d))
-                .map_or(layout.records[layout.dimensions].start, |r| r.start);
-            for r in records.iter().rev().filter(|r| {
-                matches!(
-                    r.kind,
-                    PROTECT_TYPE | SCENPROTECT_TYPE | OBJECTPROTECT_TYPE | PASSWORD_TYPE
-                )
-            }) {
-                unique(records, r.kind)?;
-                at = r.start;
-                changes.push((r.start, r.end, Vec::new()));
-            }
-            changes.push((at, at, replacement));
         }
         for (kind, text) in [(FOOTER, &change.footer), (HEADER, &change.header)] {
             if let Some(text) = text {
+                let old = unique(records, kind)?;
+                if old
+                    .and_then(|r| {
+                        crate::page_setup::parse_header_footer(r.payload(&bytes), kind).ok()
+                    })
+                    .unwrap_or_default()
+                    == *text
+                {
+                    continue;
+                }
                 if text.contains('\0') || text.encode_utf16().count() > 255 {
                     return Err(invalid(
                         "header and footer allow up to 255 UTF-16 units without NUL",
                     ));
                 }
-                let old = unique(records, kind)?;
                 let at = if let Some(record) = old {
                     record.start
                 } else {
@@ -498,7 +549,9 @@ impl Edit {
                         .end
                 };
                 let mut out = Vec::new();
-                if !text.is_empty() || records.iter().any(|r| r.kind == 0xa1) {
+                if text.is_empty() {
+                    out = stream::record(kind, &[])?;
+                } else {
                     crate::writer::biff::write_header_footer(&mut out, kind, text)?;
                 }
                 changes.push((at, old.map_or(at, |r| r.end), out));
@@ -628,5 +681,63 @@ mod tests {
         };
         let err = edit.set_sheet_page(0, &change).unwrap_err();
         assert!(matches!(err,Error::Refused(r) if r.reason().contains("unrecognized formula")));
+    }
+
+    #[test]
+    fn empty_page_text_uses_excel_records_and_noop_clears_keep_them() {
+        let package = crate::Package::from_bytes(include_bytes!(
+            "../../../../../test-data/ole/xls/SimpleWithPrintArea.xls"
+        ))
+        .unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        let mut change = PageChange {
+            header: Some("&CReport".into()),
+            footer: Some("&R&P".into()),
+            ..Default::default()
+        };
+        edit.set_sheet_page(0, &change).unwrap();
+        change.header = Some(String::new());
+        change.footer = Some(String::new());
+        edit.set_sheet_page(0, &change).unwrap();
+        let (_, layout) = edit.sheet(0).unwrap();
+        for kind in [HEADER, FOOTER] {
+            assert!(
+                unique(&layout.records, kind)
+                    .unwrap()
+                    .unwrap()
+                    .payload(&edit.stream)
+                    .is_empty()
+            );
+        }
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+
+    #[test]
+    fn equal_tab_rgb_preserves_an_indexed_color() {
+        let mut edit = book();
+        let mut page = PageChange {
+            tab_color: Some(Some(crate::Color::new(18, 52, 86))),
+            ..Default::default()
+        };
+        edit.set_sheet_page(0, &page).unwrap();
+        let (g, layout) = edit.sheet(0).unwrap();
+        let ext = unique(&layout.records, SHEET_EXT_RECORD_TYPE)
+            .unwrap()
+            .unwrap();
+        let p = &mut edit.stream[ext.start + 4..ext.end];
+        let index = p[16] & 0x7f;
+        p[24..28].copy_from_slice(&1u32.to_le_bytes());
+        p[28..32].copy_from_slice(&u32::from(index).to_le_bytes());
+        let before = edit.stream.clone();
+        let reported = PrintSettings::read(&before, &g, 0, &layout.records);
+        assert!(reported.tab_color.is_some());
+        page.tab_color = Some(reported.tab_color);
+        page.header = Some("Different".into());
+        edit.set_sheet_page(0, &page).unwrap();
+        let (_, after) = edit.sheet(0).unwrap();
+        let color = unique(&after.records, SHEET_EXT_RECORD_TYPE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(color.payload(&edit.stream), ext.payload(&before));
     }
 }

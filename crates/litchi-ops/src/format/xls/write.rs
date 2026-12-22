@@ -616,15 +616,21 @@ fn admit_sheet_property(
                     match i {
                         4 => page.protect = Some(false),
                         9 => {
-                            page.areas = Some(if s.is_empty() {
-                                Vec::new()
-                            } else {
-                                s.split(',')
-                                    .map(|r| {
-                                        super::feature_write::parse_area(r).ok_or_else(invalid)
-                                    })
-                                    .collect::<Result<_>>()?
-                            })
+                            let s = s.trim();
+                            page.areas = Some(
+                                if s.is_empty()
+                                    || s.eq_ignore_ascii_case("none")
+                                    || s.eq_ignore_ascii_case("false")
+                                {
+                                    Vec::new()
+                                } else {
+                                    s.split(',')
+                                        .map(|r| {
+                                            super::feature_write::parse_area(r).ok_or_else(invalid)
+                                        })
+                                        .collect::<Result<_>>()?
+                                },
+                            )
                         },
                         10 | 11 => {
                             let band = if s.is_empty() {

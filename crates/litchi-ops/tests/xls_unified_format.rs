@@ -2011,3 +2011,74 @@ fn dump_skips_a_header_the_sheet_writer_refuses() {
         Some("&RPage &P")
     );
 }
+
+#[test]
+fn setting_reported_sheet_values_is_byte_exact() {
+    use litchi_ops::{Key, PropValue};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "poi/test-data/spreadsheet/59858.xls",
+            "/sheet[1]",
+            &["protect"],
+        ),
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[1]",
+            &["printArea", "printTitleRows", "header", "footer"],
+        ),
+        (
+            "poi/test-data/spreadsheet/15228.xls",
+            "/sheet[9]",
+            &["printArea", "printTitleCols"],
+        ),
+        (
+            "microsoft-office/excel/excel-interaction-print.xls",
+            "/sheet[1]",
+            &["printArea", "printTitleRows", "printTitleCols", "protect"],
+        ),
+        (
+            "ole/xls/SimpleWithPrintArea.xls",
+            "/sheet[1]",
+            &["header", "footer"],
+        ),
+    ];
+    for &(name, path, keys) in cases {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        for eager in [true, false] {
+            let source = open_owner(&bytes, eager);
+            for &key in keys {
+                let value = match property(&source, path, key) {
+                    Some(value) => PropValue::from(value),
+                    None if matches!(key, "header" | "footer") => PropValue::Null,
+                    _ => panic!("missing {key} in {name}"),
+                };
+                let out = source
+                    .set(path, Props::new().with(Key::wire(key), value))
+                    .unwrap();
+                assert!(out.to_bytes().unwrap() == bytes, "{key} in {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn print_area_clear_spellings_preserve_other_names() {
+    use litchi_ops::Key;
+    let file = open_owner(&fixture(), true)
+        .set(
+            "/Data",
+            props! {Key::wire("printArea")=>"A1:B2",Key::wire("printTitleRows")=>"1:1"},
+        )
+        .unwrap();
+    for clear in ["none", "FaLsE", ""] {
+        let updated = file
+            .set("/Data", props! {Key::wire("printArea")=>clear})
+            .unwrap();
+        assert_eq!(property(&updated, "/Data", "printArea"), None);
+        assert_eq!(
+            property(&updated, "/Data", "printTitleRows").as_deref(),
+            Some("1:1")
+        );
+    }
+}
