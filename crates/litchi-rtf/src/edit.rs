@@ -234,12 +234,11 @@ impl Script {
     }
 }
 
-// Keep the patch at 16 bytes. The staged-byte limits charge the size of
-// each run update, including for edits that use no document resources.
+// Presence is independent of the value, so an explicit false clears a flag.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct RunFlags {
-    present: u8,
-    values: u8,
+    present: u16,
+    values: u16,
 }
 
 enum Flag {
@@ -251,6 +250,11 @@ enum Flag {
     AllCaps,
     SmallCaps,
     Outline,
+    Shadow,
+    Emboss,
+    Imprint,
+    NoProof,
+    Rtl,
 }
 
 impl RunFlags {
@@ -273,7 +277,7 @@ impl RunFlags {
         }
     }
 
-    fn only(self, mask: u8) -> Self {
+    fn only(self, mask: u16) -> Self {
         Self {
             present: self.present & mask,
             values: self.values & mask,
@@ -330,13 +334,15 @@ pub struct RunFormatPatch {
     font: Option<NonZeroU16>,
     color: Option<NonZeroU16>,
     highlight: Option<NonZeroU16>,
+    underline_color: Option<NonZeroU16>,
+    fill: Option<NonZeroU16>,
     underline: Option<UnderlineStyle>,
     size: Option<NonZeroU16>,
     script: Option<Script>,
     expansion: Option<CharacterExpansion>,
 }
 
-const _: () = assert!(size_of::<RunFormatPatch>() <= 16);
+const _: () = assert!(size_of::<RunFormatPatch>() <= 24);
 
 impl RunFormatPatch {
     /// Resolve this patch's primary font name against its source package.
@@ -362,6 +368,16 @@ impl RunFormatPatch {
     #[must_use]
     pub fn highlight(self, source: &Package) -> Option<crate::color::Value> {
         source.colors().resolve(self.highlight?.get() - 1)
+    }
+
+    /// Resolve the underline color requested by this patch.
+    pub fn underline_paint(self, source: &Package) -> Option<crate::color::Value> {
+        source.colors().resolve(self.underline_color?.get() - 1)
+    }
+
+    /// Resolve the character shading background requested by this patch.
+    pub fn fill(self, source: &Package) -> Option<crate::color::Value> {
+        source.colors().resolve(self.fill?.get() - 1)
     }
 
     /// Select an existing, unambiguous primary font name in the package being edited.
@@ -408,11 +424,73 @@ impl RunFormatPatch {
             font: None,
             color: None,
             highlight: None,
+            underline_color: None,
+            fill: None,
             underline: None,
             size: None,
             script: None,
             expansion: None,
         }
+    }
+
+    /// Set the shadow flag.
+    #[must_use]
+    pub const fn with_shadow(mut self, value: bool) -> Self {
+        self.flags.set(Flag::Shadow, value);
+        self
+    }
+
+    /// The requested shadow flag.
+    pub const fn shadow(self) -> Option<bool> {
+        self.flags.get(Flag::Shadow)
+    }
+
+    /// Set the emboss flag.
+    #[must_use]
+    pub const fn with_emboss(mut self, value: bool) -> Self {
+        self.flags.set(Flag::Emboss, value);
+        self
+    }
+
+    /// The requested emboss flag.
+    pub const fn emboss(self) -> Option<bool> {
+        self.flags.get(Flag::Emboss)
+    }
+
+    /// Set the imprint flag.
+    #[must_use]
+    pub const fn with_imprint(mut self, value: bool) -> Self {
+        self.flags.set(Flag::Imprint, value);
+        self
+    }
+
+    /// The requested imprint flag.
+    pub const fn imprint(self) -> Option<bool> {
+        self.flags.get(Flag::Imprint)
+    }
+
+    /// Set the no proof flag.
+    #[must_use]
+    pub const fn with_no_proof(mut self, value: bool) -> Self {
+        self.flags.set(Flag::NoProof, value);
+        self
+    }
+
+    /// The requested no proof flag.
+    pub const fn no_proof(self) -> Option<bool> {
+        self.flags.get(Flag::NoProof)
+    }
+
+    /// Set the rtl flag.
+    #[must_use]
+    pub const fn with_rtl(mut self, value: bool) -> Self {
+        self.flags.set(Flag::Rtl, value);
+        self
+    }
+
+    /// The requested rtl flag.
+    pub const fn rtl(self) -> Option<bool> {
+        self.flags.get(Flag::Rtl)
     }
 
     /// Sets the bold facet.
@@ -532,6 +610,8 @@ impl RunFormatPatch {
             && self.font.is_none()
             && self.color.is_none()
             && self.highlight.is_none()
+            && self.underline_color.is_none()
+            && self.fill.is_none()
             && self.underline.is_none()
             && self.size.is_none()
             && self.script.is_none()
@@ -618,6 +698,11 @@ impl RunFormatPatch {
             font: slot(formatting.font_ref),
             color: slot(formatting.color_ref),
             highlight: formatting.highlight_color.and_then(slot),
+            underline_color: formatting.underline_color.and_then(slot),
+            fill: formatting
+                .character_shading
+                .and_then(|s| s.background_color)
+                .and_then(slot),
             underline: Some(formatting.underline),
             size: Some(formatting.font_size),
             script: Some(Script::from_baseline(effective_baseline(formatting))),
@@ -631,7 +716,19 @@ impl RunFormatPatch {
         .with_all_caps(formatting.all_caps)
         .with_small_caps(formatting.smallcaps)
         .with_outline(formatting.outline)
+        .with_shadow(formatting.shadow)
+        .with_emboss(formatting.emboss)
+        .with_imprint(formatting.imprint)
+        .with_no_proof(formatting.no_proof)
+        .with_direction(formatting.direction)
         .with_expansion(formatting.character_positioning.expansion)
+    }
+
+    fn with_direction(self, direction: Option<crate::TextDirection>) -> Self {
+        match direction {
+            Some(d) => self.with_rtl(d == crate::TextDirection::RightToLeft),
+            None => self,
+        }
     }
 
     fn from_format(formatting: &crate::types::Formatting, requested: Self) -> Self {
@@ -641,6 +738,8 @@ impl RunFormatPatch {
             font: requested.font.and(current.font),
             color: requested.color.and(current.color),
             highlight: requested.highlight.and(current.highlight),
+            underline_color: requested.underline_color.and(current.underline_color),
+            fill: requested.fill.and(current.fill),
             underline: requested.underline.and(current.underline),
             size: requested.size.and(current.size),
             script: requested.script.and(current.script),
@@ -650,7 +749,7 @@ impl RunFormatPatch {
 
     fn all_from_format(formatting: &crate::types::Formatting, patch: Option<Self>) -> Self {
         let mut requested = patch.unwrap_or_default();
-        requested.flags.present = u8::MAX;
+        requested.flags.present |= u16::from(u8::MAX);
         requested.underline = Some(formatting.underline);
         requested.size = Some(formatting.font_size);
         Self::from_format(formatting, requested)
@@ -663,6 +762,10 @@ impl RunFormatPatch {
                 .only((before.flags.values ^ after.flags.values) | !before.flags.present),
             font: after.font.filter(|_| before.font != after.font),
             color: after.color.filter(|_| before.color != after.color),
+            underline_color: after
+                .underline_color
+                .filter(|_| before.underline_color != after.underline_color),
+            fill: after.fill.filter(|_| before.fill != after.fill),
             highlight: after
                 .highlight
                 .filter(|_| before.highlight != after.highlight),
@@ -685,6 +788,15 @@ impl RunFormatPatch {
         }
         if let Some(value) = self.color {
             formatting.color_ref = value.get() - 1;
+        }
+        if let Some(value) = self.underline_color {
+            formatting.underline_color = Some(value.get() - 1);
+        }
+        if let Some(value) = self.fill {
+            formatting
+                .character_shading
+                .get_or_insert_default()
+                .background_color = Some(value.get() - 1);
         }
         if let Some(value) = self.highlight {
             formatting.highlight_color = Some(value.get() - 1);
@@ -727,6 +839,25 @@ impl RunFormatPatch {
                 CharacterExpansion::None => 0,
                 CharacterExpansion::QuarterPoints(n) | CharacterExpansion::Twips(n) => i32::from(n),
             };
+        }
+        if let Some(value) = self.rtl() {
+            formatting.direction = Some(if value {
+                crate::TextDirection::RightToLeft
+            } else {
+                crate::TextDirection::LeftToRight
+            });
+        }
+        if let Some(value) = self.shadow() {
+            formatting.shadow = value;
+        }
+        if let Some(value) = self.emboss() {
+            formatting.emboss = value;
+        }
+        if let Some(value) = self.imprint() {
+            formatting.imprint = value;
+        }
+        if let Some(value) = self.no_proof() {
+            formatting.no_proof = value;
         }
         if let Some(value) = self.outline() {
             formatting.outline = value;
@@ -959,6 +1090,11 @@ pub struct ParagraphLayout {
     keep_together: bool,
     keep_with_next: bool,
     page_break_before: bool,
+    contextual_spacing: bool,
+    automatic_after: bool,
+    automatic_before: bool,
+    outline_level: Option<u8>,
+    widow_control: bool,
     frame: Option<ParagraphFrame>,
 }
 
@@ -973,6 +1109,11 @@ impl ParagraphLayout {
         paragraph.keep_together = self.keep_together;
         paragraph.keep_next = self.keep_with_next;
         paragraph.page_break_before = self.page_break_before;
+        paragraph.spacing_policy.contextual_spacing = self.contextual_spacing;
+        paragraph.spacing_policy.automatic_after = self.automatic_after;
+        paragraph.spacing_policy.automatic_before = self.automatic_before;
+        paragraph.outline_level = self.outline_level;
+        paragraph.widow_control = self.widow_control;
         paragraph.frame = self.frame;
     }
 
@@ -986,6 +1127,11 @@ impl ParagraphLayout {
             keep_together: paragraph.keep_together,
             keep_with_next: paragraph.keep_next,
             page_break_before: paragraph.page_break_before,
+            contextual_spacing: paragraph.spacing_policy.contextual_spacing,
+            automatic_after: paragraph.spacing_policy.automatic_after,
+            automatic_before: paragraph.spacing_policy.automatic_before,
+            outline_level: paragraph.outline_level,
+            widow_control: paragraph.widow_control,
             frame: paragraph.frame,
         }
     }
@@ -1038,6 +1184,31 @@ impl ParagraphLayout {
         self.page_break_before
     }
 
+    /// Paragraph widow control.
+    pub const fn widow_control(self) -> bool {
+        self.widow_control
+    }
+
+    /// Paragraph outline level.
+    pub const fn outline_level(self) -> Option<u8> {
+        self.outline_level
+    }
+
+    /// Paragraph automatic before.
+    pub const fn automatic_before(self) -> bool {
+        self.automatic_before
+    }
+
+    /// Paragraph automatic after.
+    pub const fn automatic_after(self) -> bool {
+        self.automatic_after
+    }
+
+    /// Paragraph contextual spacing.
+    pub const fn contextual_spacing(self) -> bool {
+        self.contextual_spacing
+    }
+
     /// Positioned frame attached to the paragraph, when present.
     #[must_use]
     pub const fn frame(self) -> Option<ParagraphFrame> {
@@ -1059,6 +1230,11 @@ pub struct ParagraphLayoutPatch {
     keep_together: Option<bool>,
     keep_with_next: Option<bool>,
     page_break_before: Option<bool>,
+    contextual_spacing: Option<bool>,
+    automatic_after: Option<bool>,
+    automatic_before: Option<bool>,
+    outline_level: Option<u8>,
+    widow_control: Option<bool>,
     frame: Option<Option<ParagraphFrame>>,
 }
 
@@ -1075,6 +1251,11 @@ impl ParagraphLayoutPatch {
             keep_together: None,
             keep_with_next: None,
             page_break_before: None,
+            contextual_spacing: None,
+            automatic_after: None,
+            automatic_before: None,
+            outline_level: None,
+            widow_control: None,
             frame: None,
         }
     }
@@ -1175,6 +1356,41 @@ impl ParagraphLayoutPatch {
         self.with_page_break_before(false)
     }
 
+    /// Set paragraph widow control.
+    #[must_use]
+    pub const fn with_widow_control(mut self, value: bool) -> Self {
+        self.widow_control = Some(value);
+        self
+    }
+
+    /// Set paragraph outline level.
+    #[must_use]
+    pub const fn with_outline_level(mut self, value: u8) -> Self {
+        self.outline_level = Some(value);
+        self
+    }
+
+    /// Set paragraph automatic before.
+    #[must_use]
+    pub const fn with_automatic_before(mut self, value: bool) -> Self {
+        self.automatic_before = Some(value);
+        self
+    }
+
+    /// Set paragraph automatic after.
+    #[must_use]
+    pub const fn with_automatic_after(mut self, value: bool) -> Self {
+        self.automatic_after = Some(value);
+        self
+    }
+
+    /// Set paragraph contextual spacing.
+    #[must_use]
+    pub const fn with_contextual_spacing(mut self, value: bool) -> Self {
+        self.contextual_spacing = Some(value);
+        self
+    }
+
     /// Replaces the positioned frame attached to the paragraph.
     #[must_use]
     pub const fn with_frame(mut self, frame: ParagraphFrame) -> Self {
@@ -1218,7 +1434,29 @@ impl ParagraphLayoutPatch {
         if self.frame.is_some() {
             fields |= LayoutFields::FRAME;
         }
+        if self.widow_control.is_some() {
+            fields |= LayoutFields::WIDOW_CONTROL;
+        }
+        if self.outline_level.is_some() {
+            fields |= LayoutFields::OUTLINE_LEVEL;
+        }
+        if self.automatic_before.is_some() {
+            fields |= LayoutFields::AUTOMATIC_BEFORE;
+        }
+        if self.automatic_after.is_some() {
+            fields |= LayoutFields::AUTOMATIC_AFTER;
+        }
+        if self.contextual_spacing.is_some() {
+            fields |= LayoutFields::CONTEXTUAL_SPACING;
+        }
         LayoutFields(fields)
+    }
+
+    /// Whether this delta changes the supplied layout.
+    pub fn changes(self, current: ParagraphLayout) -> bool {
+        let mut next = current;
+        self.apply(&mut next);
+        current != next
     }
 
     fn apply(self, layout: &mut ParagraphLayout) {
@@ -1245,6 +1483,21 @@ impl ParagraphLayoutPatch {
         }
         if let Some(value) = self.page_break_before {
             layout.page_break_before = value;
+        }
+        if let Some(value) = self.widow_control {
+            layout.widow_control = value;
+        }
+        if let Some(value) = self.outline_level {
+            layout.outline_level = Some(value);
+        }
+        if let Some(value) = self.automatic_before {
+            layout.automatic_before = value;
+        }
+        if let Some(value) = self.automatic_after {
+            layout.automatic_after = value;
+        }
+        if let Some(value) = self.contextual_spacing {
+            layout.contextual_spacing = value;
         }
         if let Some(value) = self.frame {
             layout.frame = value;
@@ -1288,6 +1541,11 @@ impl LayoutFields {
     const KEEP_TOGETHER: u16 = 1 << 5;
     const KEEP_WITH_NEXT: u16 = 1 << 6;
     const PAGE_BREAK_BEFORE: u16 = 1 << 7;
+    const WIDOW_CONTROL: u16 = 1 << 9;
+    const OUTLINE_LEVEL: u16 = 1 << 10;
+    const AUTOMATIC_BEFORE: u16 = 1 << 11;
+    const AUTOMATIC_AFTER: u16 = 1 << 12;
+    const CONTEXTUAL_SPACING: u16 = 1 << 13;
     const FRAME: u16 = 1 << 8;
 
     const fn is_empty(self) -> bool {
@@ -1310,6 +1568,11 @@ fn layout_effect_keys(position: usize, fields: LayoutFields) -> Vec<String> {
         (LayoutFields::KEEP_TOGETHER, "keep-together"),
         (LayoutFields::KEEP_WITH_NEXT, "keep-with-next"),
         (LayoutFields::PAGE_BREAK_BEFORE, "page-break-before"),
+        (LayoutFields::WIDOW_CONTROL, "widow-control"),
+        (LayoutFields::OUTLINE_LEVEL, "outline-level"),
+        (LayoutFields::AUTOMATIC_BEFORE, "automatic-before"),
+        (LayoutFields::AUTOMATIC_AFTER, "automatic-after"),
+        (LayoutFields::CONTEXTUAL_SPACING, "contextual-spacing"),
         (LayoutFields::FRAME, "frame"),
     ] {
         if fields.0 & bit != 0 {
@@ -6743,7 +7006,13 @@ fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit,
             })?;
         source_run_index = source_run_index.saturating_add(1);
         let changed = RunFormatPatch::changed_from(*before, *after);
-        if changed.font.is_some() || changed.color.is_some() || changed.highlight.is_some() {
+        if changed.font.is_some()
+            || changed.color.is_some()
+            || changed.highlight.is_some()
+            || changed.underline_color.is_some()
+            || changed.fill.is_some()
+            || changed.rtl().is_some()
+        {
             // A group restores even an omitted highlight and an implicit
             // foreground, neither of which a zero-valued control can express.
             let mut prefix = BoundedVec::new(edit.source.limits().max_input_bytes());
@@ -7413,9 +7682,25 @@ fn encoded_run_format_controls(
         ("f", patch.font),
         ("cf", patch.color),
         ("highlight", patch.highlight),
+        ("ulc", patch.underline_color),
+        ("chcbpat", patch.fill),
     ] {
         if let Some(slot) = value {
             write!(output, "\\{word}{} ", slot.get() - 1)
+                .map_err(|error| output.map_io_error(error))?;
+        }
+    }
+    if let Some(rtl) = patch.rtl() {
+        output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
+    }
+    for (word, flag) in [
+        ("shad", patch.shadow()),
+        ("embo", patch.emboss()),
+        ("impr", patch.imprint()),
+        ("noproof", patch.no_proof()),
+    ] {
+        if let Some(value) = flag {
+            write!(output, "\\{word}{} ", u8::from(value))
                 .map_err(|error| output.map_io_error(error))?;
         }
     }
@@ -10338,6 +10623,21 @@ fn apply_layout_to_raw(
     }
     if fields.0 & LayoutFields::PAGE_BREAK_BEFORE != 0 {
         paragraph.page_break_before = layout.page_break_before;
+    }
+    if fields.0 & LayoutFields::WIDOW_CONTROL != 0 {
+        paragraph.widow_control = layout.widow_control;
+    }
+    if fields.0 & LayoutFields::OUTLINE_LEVEL != 0 {
+        paragraph.outline_level = layout.outline_level;
+    }
+    if fields.0 & LayoutFields::AUTOMATIC_BEFORE != 0 {
+        paragraph.spacing_policy.automatic_before = layout.automatic_before;
+    }
+    if fields.0 & LayoutFields::AUTOMATIC_AFTER != 0 {
+        paragraph.spacing_policy.automatic_after = layout.automatic_after;
+    }
+    if fields.0 & LayoutFields::CONTEXTUAL_SPACING != 0 {
+        paragraph.spacing_policy.contextual_spacing = layout.contextual_spacing;
     }
     if fields.0 & LayoutFields::FRAME != 0 {
         paragraph.frame = layout.frame;

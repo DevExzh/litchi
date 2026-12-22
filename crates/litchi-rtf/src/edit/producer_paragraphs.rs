@@ -662,6 +662,11 @@ pub(super) enum Property {
     KeepTogether,
     KeepWithNext,
     PageBreakBefore,
+    Contextual,
+    AutoAfter,
+    AutoBefore,
+    OutlineLevel,
+    Widow,
     Frame,
 }
 
@@ -679,6 +684,11 @@ impl Property {
             Self::KeepTogether => &[b"keep"],
             Self::KeepWithNext => &[b"keepn"],
             Self::PageBreakBefore => &[b"pagebb"],
+            Self::Widow => &[b"widctlpar", b"nowidctlpar"],
+            Self::OutlineLevel => &[b"outlinelevel"],
+            Self::AutoBefore => &[b"sbauto"],
+            Self::AutoAfter => &[b"saauto"],
+            Self::Contextual => &[b"contextualspace"],
             Self::Frame => &[
                 b"absw",
                 b"absh",
@@ -745,7 +755,15 @@ impl Property {
             Self::LeftIndent => Some(br"\li0"),
             Self::RightIndent => Some(br"\ri0"),
             Self::FirstLineIndent => Some(br"\fi0"),
-            Self::KeepTogether | Self::KeepWithNext | Self::PageBreakBefore | Self::Frame => None,
+            Self::KeepTogether
+            | Self::KeepWithNext
+            | Self::PageBreakBefore
+            | Self::Widow
+            | Self::OutlineLevel
+            | Self::AutoBefore
+            | Self::AutoAfter
+            | Self::Contextual
+            | Self::Frame => None,
         }
     }
 
@@ -772,6 +790,11 @@ impl Property {
             Self::KeepTogether => style.keep_together,
             Self::KeepWithNext => style.keep_next,
             Self::PageBreakBefore => style.page_break_before,
+            Self::Widow => style.widow_control,
+            Self::OutlineLevel => style.outline_level.is_some(),
+            Self::AutoBefore => style.spacing_policy.automatic_before,
+            Self::AutoAfter => style.spacing_policy.automatic_after,
+            Self::Contextual => style.spacing_policy.contextual_spacing,
             Self::Frame => style.frame.is_some(),
         }
     }
@@ -829,12 +852,18 @@ pub(super) fn check_layout_change(
     before: super::ParagraphLayout,
     after: super::ParagraphLayout,
 ) -> Result<(), Error> {
-    if before.space_before() != after.space_before() && raw.spacing_policy.automatic_before {
+    if before.space_before() != after.space_before()
+        && raw.spacing_policy.automatic_before
+        && after.automatic_before
+    {
         return Err(Error::unsupported_source(
             "the paragraph's space before is automatic (\\sbauto), which overrides \\sb",
         ));
     }
-    if before.space_after() != after.space_after() && raw.spacing_policy.automatic_after {
+    if before.space_after() != after.space_after()
+        && raw.spacing_policy.automatic_after
+        && after.automatic_after
+    {
         return Err(Error::unsupported_source(
             "the paragraph's space after is automatic (\\saauto), which overrides \\sa",
         ));
@@ -956,6 +985,51 @@ fn layout_controls(
     expected.keep_together = after.keep_together();
     expected.keep_next = after.keep_with_next();
     expected.page_break_before = after.page_break_before();
+    if before.widow_control != after.widow_control {
+        expected.widow_control = after.widow_control;
+        changes.push(PropertyChange {
+            property: Property::Widow,
+            control: if after.widow_control {
+                br"\widctlpar".to_vec()
+            } else {
+                br"\nowidctlpar".to_vec()
+            },
+        });
+    }
+    if before.outline_level != after.outline_level {
+        expected.outline_level = after.outline_level;
+        changes.push(PropertyChange {
+            property: Property::OutlineLevel,
+            control: after
+                .outline_level
+                .map_or_else(Vec::new, |level| number("outlinelevel", i32::from(level))),
+        });
+    }
+    if before.automatic_before != after.automatic_before {
+        expected.spacing_policy.automatic_before = after.automatic_before;
+        changes.push(PropertyChange {
+            property: Property::AutoBefore,
+            control: number("sbauto", i32::from(after.automatic_before)),
+        });
+    }
+    if before.automatic_after != after.automatic_after {
+        expected.spacing_policy.automatic_after = after.automatic_after;
+        changes.push(PropertyChange {
+            property: Property::AutoAfter,
+            control: number("saauto", i32::from(after.automatic_after)),
+        });
+    }
+    if before.contextual_spacing != after.contextual_spacing {
+        expected.spacing_policy.contextual_spacing = after.contextual_spacing;
+        changes.push(PropertyChange {
+            property: Property::Contextual,
+            control: if after.contextual_spacing {
+                br"\contextualspace".to_vec()
+            } else {
+                Vec::new()
+            },
+        });
+    }
     if before.frame() != after.frame() {
         if raw.drop_cap.is_some() {
             return Err(Error::unsupported_source(

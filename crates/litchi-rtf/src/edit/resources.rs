@@ -51,6 +51,11 @@ impl RunTables {
             .ok_or(Error::Internal("missing RTF header"))
     }
 
+    /// Bytes of new font and color definitions staged for this document.
+    pub fn staged_bytes(&self) -> usize {
+        self.names.len().saturating_add(self.palette.len())
+    }
+
     /// Whether any new entries are needed.
     pub fn is_empty(&self) -> bool {
         self.names.is_empty() && self.palette.is_empty()
@@ -143,6 +148,32 @@ impl RunTables {
         Ok(patch)
     }
 
+    /// Select an underline color.
+    ///
+    /// # Errors
+    /// Refuses a full palette.
+    pub fn underline(
+        &mut self,
+        mut patch: RunFormatPatch,
+        paint: Value,
+    ) -> Result<RunFormatPatch, Error> {
+        patch.underline_color = Some(self.color(paint)?);
+        Ok(patch)
+    }
+
+    /// Select a character shading background.
+    ///
+    /// # Errors
+    /// Refuses a full palette.
+    pub fn fill(
+        &mut self,
+        mut patch: RunFormatPatch,
+        paint: Value,
+    ) -> Result<RunFormatPatch, Error> {
+        patch.fill = Some(self.color(paint)?);
+        Ok(patch)
+    }
+
     pub(super) fn extend(mut self) -> Result<Package, Error> {
         self.layout()?;
         let layout = self.layout.ok_or(Error::Internal("missing RTF header"))?;
@@ -211,6 +242,7 @@ impl RunTables {
         if self.is_empty() {
             return publish(edit);
         }
+        edit.charge_replacement(self.staged_bytes())?;
         let before = self.source.clone();
         edit.source = self.extend()?;
         let expanded = edit.source.clone();
