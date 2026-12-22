@@ -540,3 +540,40 @@ fn paragraph_style_direction_makes_inherited_alignment_explicit() {
         assert!(count(&saved) > count(&file));
     }
 }
+
+#[test]
+fn run_style_color_can_be_overridden_with_auto() {
+    let path = "/body/p[3]/r[1]";
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-text-structure.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    let linked = file
+        .set(path, props! {Key::wire("rStyle")=>"Hyperlink"})
+        .unwrap();
+    assert!(prop(&linked, path, "color").is_some());
+    for (source, props) in [
+        (&linked, Props::new().with(Key::wire("color"), "auto")),
+        (
+            &file,
+            Props::new()
+                .with(Key::wire("rStyle"), "Hyperlink")
+                .with(Key::wire("color"), "auto"),
+        ),
+        (
+            &file,
+            Props::new()
+                .with(Key::wire("color"), "auto")
+                .with(Key::wire("rStyle"), "Hyperlink"),
+        ),
+    ] {
+        let saved = reopen(&source.set(path, props.clone()).unwrap());
+        assert_eq!(prop(&saved, path, "rStyle").as_deref(), Some("Hyperlink"));
+        assert_eq!(prop(&saved, path, "color"), None);
+        assert_eq!(
+            saved.to_bytes().unwrap(),
+            saved.set(path, props).unwrap().to_bytes().unwrap()
+        );
+    }
+}

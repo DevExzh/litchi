@@ -69,8 +69,8 @@ pub enum CharacterValue<'a> {
     /// Font size in half-points (`sprmCHps`), from 2 through 3276.
     Size(u16),
     /// Direct RGB text color (`sprmCCv`, plus `sprmCIco` when the color is
-    /// one of the sixteen Word 97 palette colors); `None` clears the direct
-    /// color so the text is automatic again.
+    /// one of the sixteen Word 97 palette colors). `None` requests automatic
+    /// color, overriding any inherited text color on an ordinary run.
     Color(Option<[u8; 3]>),
     /// The ASCII font (`sprmCRgFtc0`), named exactly as the document's font
     /// table (`SttbfFfn`) names it. An absent name is refused, since adding a
@@ -423,6 +423,45 @@ impl Edit {
         Ok(fragment)
     }
 
+    // Use the same cascade as the reader, with only the direct color removed.
+    // In the usual uncolored style, clearing still removes the override entirely.
+    fn inherits_color(&self, range: crate::CpRange) -> Result<bool> {
+        use super::properties;
+        use crate::parts::chp::CharacterProperties;
+        use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
+
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let papx = self
+            .editor
+            .paragraph_grpprl(range.start)
+            .map_err(Error::Invalid)?;
+        let style = properties::papx_style(&papx)?;
+        let baseline = sheet
+            .resolve_paragraph_style_sprms(style)
+            .map_err(Error::Invalid)?
+            .2;
+        for group in self
+            .editor
+            .character_groups(range.start, range.end)
+            .map_err(Error::Invalid)?
+        {
+            let direct =
+                properties::grpprl_without(group, CharacterValueProperty::Color.opcodes())?;
+            let resolved = cascade_character_properties_with_table(
+                Some(&sheet),
+                &[],
+                &baseline,
+                &CharacterProperties::default(),
+                &direct,
+            )
+            .map_err(Error::Invalid)?;
+            if resolved.color.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     // sprmCIstd resets earlier overrides. A matching direct operand must
     // still be written after a style staged for this same run.
     pub(super) fn staged_character_style(&self, target: TextTarget) -> bool {
@@ -499,6 +538,17 @@ impl Edit {
             .uniform_character_sprms(span.start_cp, span.end_cp, property.opcodes())
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
+        // Removing direct color alone can reveal a color supplied by a
+        // character style. sprmCIco 0 overrides it ([MS-DOC] 2.6.1).
+        if !explicit
+            && property == CharacterValueProperty::Color
+            && fragment.is_empty()
+            && matches!(target, TextTarget::BodySpan { .. })
+            && self.inherits_color(range)?
+        {
+            fragment.extend_from_slice(&SPRM_C_ICO.to_le_bytes());
+            fragment.push(0);
+        }
         // Identical effect bytes may still have to move past a style switch.
         if request.is_none()
             && before == fragment
