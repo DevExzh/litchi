@@ -93,9 +93,24 @@ fn adds_unattached_connectors_with_strokes_and_generated_ids() {
             .prop(Key::wire("tailEnd"), "triangle")
             .prop(Key::wire("color"), "889900")
     };
-    let first = file.add("/slide[1]", authored("straight", "0pt")).unwrap();
+    let first = file
+        .edit(|edit| {
+            edit.add("/slide[1]", authored("straight", "0pt"))?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        first
+            .patch()
+            .inverse()
+            .apply(first.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == file.to_bytes().unwrap()
+    );
     let next = first
-        .file
+        .file()
         .add("/slide[1]", authored("elbow", "72pt"))
         .unwrap();
     let reopened = litchi_ops::open_bytes(next.file.to_bytes().unwrap()).unwrap();
