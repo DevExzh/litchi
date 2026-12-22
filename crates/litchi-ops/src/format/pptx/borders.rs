@@ -123,6 +123,12 @@ pub(super) fn set_cells(
             "table dividers require a rectangular grid",
         ));
     }
+    if rows == 1 && fills[1].is_some() {
+        return Err(
+            Error::new(Code::InvalidValue, "the table has no body rows to fill")
+                .with_property_wire("bodyFill"),
+        );
+    }
     for (axis, count, name) in [(0, rows, "border.horizontal"), (1, cols, "border.vertical")] {
         if dividers[axis].is_some() && count < 2 {
             return Err(Error::new(
@@ -186,12 +192,6 @@ pub(super) fn set_cells(
                 props,
             ));
         }
-    }
-    if assignments.is_empty() {
-        return Err(Error::new(
-            Code::InvalidValue,
-            "the table has no body rows to fill",
-        ));
     }
     let chunks = assignments
         .chunks(MAX_SHAPE_PROPERTIES_REPLACEMENTS)

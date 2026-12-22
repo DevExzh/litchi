@@ -1407,6 +1407,33 @@ impl Pptx {
             edits.push(TextAssignment::new(*target, properties));
         }
         self.commit_story_text_edits(&groups, &notes_groups, limits)
+            .map_err(|err| {
+                let crate::error::Source::Pptx(litchi_pptx::Error::Refused(refusal)) = err.leaf()
+                else {
+                    return err;
+                };
+                let axis = match refusal.operation() {
+                    "merge_table_rows" => 1,
+                    "merge_table_columns" => 0,
+                    _ => return err,
+                };
+                // Report the caller's span key, including the neighbour-count spelling.
+                let axis = if values.span[axis].is_some() {
+                    axis
+                } else {
+                    1 - axis
+                };
+                for (key, _) in props.iter() {
+                    if let Some((_, entry)) = CELL_WRITE_TABLE.lookup(key.as_str())
+                        && let crate::registry::Access::Set(TextSetter::Span(i)) = entry.access
+                        && usize::from(i % 2) == axis
+                    {
+                        return error(err.code(), refusal.reason())
+                            .with_property_wire(key.as_str());
+                    }
+                }
+                err
+            })
     }
 
     /// Publish slide-grouped text edits through one native edit.

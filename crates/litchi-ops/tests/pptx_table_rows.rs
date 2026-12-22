@@ -457,3 +457,48 @@ fn cell_spans_cover_a_rectangle_without_dropping_cell_text() {
         assert!(file.set(path, props! {Key::wire("colspan") => 3}).is_err());
     }
 }
+
+#[test]
+fn table_failures_identify_the_requested_fill_or_span() {
+    use litchi_ops::Key;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let err = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("table")
+                    .prop(Key::wire("rows"), 1)
+                    .prop(Key::wire("headerFill"), "FF0000")
+                    .prop(Key::wire("bodyFill"), "00FF00"),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("bodyFill"));
+        assert!(err.message().contains("no body rows"));
+        let merged = file.set(cell, props! {Key::wire("colspan") => 2}).unwrap();
+        for (key, count) in [
+            ("colspan", 3),
+            ("rowspan", 3),
+            ("merge.right", 2),
+            ("merge.down", 3),
+        ] {
+            let err = file
+                .set(cell, props! {Key::wire(key) => count})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.to_string().contains("extends past"), "{err}");
+            let err = merged
+                .set(cell, props! {Key::wire(key) => count})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.to_string().contains("overlaps"), "{err}");
+        }
+        let err = file
+            .set(
+                cell,
+                props! {Key::wire("colspan") => 2, Key::wire("merge.down") => 3},
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("merge.down"));
+    }
+}

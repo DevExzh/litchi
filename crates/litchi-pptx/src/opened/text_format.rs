@@ -3582,15 +3582,27 @@ impl TableCells {
         let mut changed = false;
         let width = columns.to_string();
         let height = rows.to_string();
+        let refused = |vertical, reason| {
+            Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                if vertical {
+                    "merge_table_rows"
+                } else {
+                    "merge_table_columns"
+                },
+                reason,
+            )
+        };
         for y in 0..usize::from(rows) {
+            let Some(target) = self.index.rows.get(row.saturating_add(y)) else {
+                return Err(refused(true, "the merge extends past the last table row"));
+            };
             for x in 0..usize::from(columns) {
-                let Some(span) = self
-                    .index
-                    .rows
-                    .get(row.saturating_add(y))
-                    .and_then(|r| r.cells.get(column.saturating_add(x)))
-                else {
-                    return Err(invalid_property_value("the merge extends past the table"));
+                let Some(span) = target.cells.get(column.saturating_add(x)) else {
+                    return Err(refused(
+                        false,
+                        "the merge extends past the last table column",
+                    ));
                 };
                 let cell = self
                     .rewritten
@@ -3605,8 +3617,9 @@ impl TableCells {
                     continue;
                 }
                 if old.h_merge || old.v_merge || old.grid_span != 1 || old.row_span != 1 {
-                    return Err(invalid_property_value(
-                        "the requested merge overlaps an existing merge",
+                    return Err(refused(
+                        y > 0 || (x == 0 && old.grid_span == u32::from(columns)),
+                        "the requested merge overlaps an existing merge, which cannot be resized or removed",
                     ));
                 }
                 changed = true;
