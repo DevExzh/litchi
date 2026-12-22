@@ -12,7 +12,7 @@ mod doc;
 mod document;
 #[cfg(feature = "docx")]
 mod docx;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
+#[cfg(any(document_view, presentation_view, workbook_view))]
 mod inline;
 #[cfg(any(feature = "pages", feature = "keynote"))]
 mod iwork;

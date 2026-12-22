@@ -34,6 +34,7 @@ pub(super) struct RtfContext {
     placed_cells: RefCell<HashSet<usize>>,
     /// What the fields after the last paragraph mark show.
     trailing: Vec<Segment>,
+    trailing_images: String,
 }
 
 /// A part of what a field shows.
@@ -70,6 +71,7 @@ enum Insert {
     Result(Vec<Segment>),
     /// A note reference.
     Note(NoteKey),
+    Image(super::inline::EmbeddedImage),
 }
 
 impl RtfContext {
@@ -82,10 +84,12 @@ impl RtfContext {
     /// hold, a hyperlink inside another hyperlink and a hyperlink whose shown
     /// text spans lines.
     pub(super) fn new(
-        document: &litchi_rtf::raw::Tree<'_>,
+        rtf: &crate::format::rtf::Rtf,
+        images: &super::inline::ImageBudget,
         style: LineBreakStyle,
         omit_empty: bool,
     ) -> Result<Self> {
+        let document = rtf.document();
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
         let place = |inserts: &mut HashMap<usize, Vec<(usize, Insert)>>,
@@ -219,6 +223,55 @@ impl RtfContext {
                 "Markdown export cannot place an RTF field result in a note it does not export",
             ));
         }
+        let mut trailing_images = String::new();
+        if images.export.is_some() {
+            use litchi_rtf::{ImageType, PictureCompatibilityKind};
+            let mut wrappers = document.picture_compatibility_records().iter().peekable();
+            let mut preferred = None;
+            for (index, picture) in document.pictures().iter().enumerate() {
+                // Word may follow a preferred picture with an older rendering
+                // of the same object at the very same text offset.
+                let wrapper = wrappers.next_if(|record| record.picture_index == index);
+                if let Some(record) = wrapper
+                    && record.kind == PictureCompatibilityKind::NonShapePicture
+                    && preferred.take() == Some(record.position)
+                {
+                    continue;
+                }
+                preferred = None;
+                let Some(position) = rtf
+                    .picture_offset(index)
+                    .or_else(|| wrapper.map(|r| r.position))
+                else {
+                    continue;
+                };
+                let hint = match picture.image_type {
+                    ImageType::Png => "png",
+                    ImageType::Jpeg => "jpg",
+                    ImageType::Wmf => "wmf",
+                    ImageType::Emf => "emf",
+                    ImageType::Pict => "pict",
+                    ImageType::Dib => "dib",
+                    ImageType::Unknown => "",
+                };
+                if let Some(image) = images.picture(hint, picture.data(), "") {
+                    if !image.is_placeholder()
+                        && wrapper.is_some_and(|r| r.kind == PictureCompatibilityKind::ShapePicture)
+                    {
+                        preferred = Some(position);
+                    }
+                    if let Some((index, offset)) = locate(&ranges, position) {
+                        inserts
+                            .entry(index)
+                            .or_default()
+                            .push((offset, Insert::Image(image)));
+                    } else {
+                        image.write(&mut trailing_images);
+                        trailing_images.push_str("\n\n");
+                    }
+                }
+            }
+        }
         for paragraph in inserts.values_mut() {
             paragraph.sort_by_key(|(offset, _)| *offset);
         }
@@ -228,6 +281,7 @@ impl RtfContext {
             cells,
             placed_cells: RefCell::new(HashSet::new()),
             trailing,
+            trailing_images,
         })
     }
 
@@ -237,6 +291,7 @@ impl RtfContext {
             && self.notes.is_empty()
             && self.cells.is_empty()
             && self.trailing.is_empty()
+            && self.trailing_images.is_empty()
     }
 
     /// The pieces of the body paragraph at `index` whose runs show `texts`,
@@ -255,7 +310,10 @@ impl RtfContext {
         let Some(inserts) = self.inserts.get(&index) else {
             return Ok(None);
         };
-        if inserts.iter().any(|(offset, _)| *offset < skip) {
+        if inserts
+            .iter()
+            .any(|(offset, item)| *offset < skip && !matches!(item, Insert::Image(_)))
+        {
             return Err(unrepresentable(
                 "Markdown export cannot keep an RTF hyperlink or note reference inside a list marker",
             ));
@@ -383,6 +441,7 @@ impl RtfContext {
         if !markdown.is_empty() {
             markdown.push_str("\n\n");
         }
+        markdown.push_str(&self.trailing_images);
         markdown
     }
 
@@ -651,6 +710,7 @@ fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
             }
         },
         Insert::Note(key) => pieces.push((run, Piece::Note(*key))),
+        Insert::Image(image) => pieces.push((run, Piece::Image(image.clone()))),
     }
 }
 

@@ -1,4 +1,4 @@
-//! Inline semantics the word-processing formats share in Markdown: embedded
+//! Inline semantics shared across Markdown projections: embedded
 //! images, note references and note definitions.
 //!
 //! By default an image is written `![alt](<data URI> "title")` with its bytes as a
@@ -8,21 +8,16 @@
 //! definition `[^label]: text` after the document body, as `CommonMark`
 //! extensions with footnotes (GitHub Flavored Markdown, Pandoc) read them.
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-#[cfg(any(feature = "doc", feature = "docx"))]
 use litchi_markdown::escape;
-#[cfg(any(feature = "doc", feature = "docx"))]
-use std::{cell::Cell, rc::Rc};
-#[cfg(any(feature = "doc", feature = "docx"))]
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     hash::{BuildHasher as _, RandomState},
+    rc::Rc,
 };
 
-/// An image of a paragraph or table cell.
-#[cfg(any(feature = "doc", feature = "docx"))]
+/// An image in the exported document.
 #[derive(Clone, Debug)]
 pub(super) struct EmbeddedImage<T = Rc<String>> {
     /// The alternative text.
@@ -33,7 +28,6 @@ pub(super) struct EmbeddedImage<T = Rc<String>> {
     source: Option<T>,
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl<T> EmbeddedImage<T> {
     /// The alternative-text placeholder of an image whose bytes are not
     /// available.
@@ -46,22 +40,29 @@ impl<T> EmbeddedImage<T> {
     }
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(
+    test,
+    feature = "doc",
+    feature = "rtf",
+    feature = "odt",
+    feature = "pages",
+    presentation_view,
+    workbook_view
+))]
 impl EmbeddedImage {
-    #[cfg(any(feature = "doc", test))]
     /// Append the image's Markdown to `output`.
     pub(super) fn write(&self, output: &mut String) {
         self.write_to(output, |output, uri| output.push_str(uri));
     }
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl<T> EmbeddedImage<T> {
     /// Whether the image is its alternative-text placeholder.
     pub(super) fn is_placeholder(&self) -> bool {
         self.source.is_none()
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(super) fn is_empty(&self) -> bool {
         self.is_placeholder() && self.alt.trim().is_empty()
     }
@@ -115,7 +116,6 @@ impl EmbeddedImage {
 /// spent, an image is written as its alternative-text placeholder, so a
 /// picture referenced many times, or many large pictures, cannot make the
 /// export unbounded.
-#[cfg(any(feature = "doc", feature = "docx"))]
 pub(super) struct ImageBudget {
     remaining: Cell<u64>,
     pub(super) export: Option<super::MarkdownExport>,
@@ -128,7 +128,6 @@ pub(super) struct ImageBudget {
     hashers: (RandomState, RandomState),
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl ImageBudget {
     /// The budget of one export: the default ceiling of a text conversion's
     /// output.
@@ -172,7 +171,15 @@ impl ImageBudget {
         }
     }
 
-    #[cfg(any(feature = "doc", test))]
+    #[cfg(any(
+        test,
+        feature = "doc",
+        feature = "rtf",
+        feature = "odt",
+        feature = "pages",
+        presentation_view,
+        workbook_view
+    ))]
     /// The image of the stored bytes `source`, of MIME type `mime`, with
     /// `load` making the bytes to embed from them (inflating them, or
     /// adding a file header; it spends what it inflates). Bytes stored once
@@ -267,6 +274,7 @@ impl ImageBudget {
             "image/png" => "png",
             "image/bmp" => "bmp",
             "image/gif" => "gif",
+            "image/webp" => "webp",
             _ => "bin",
         };
         let path = format!("assets/image{}.{ext}", assets.len() + 1);
@@ -281,7 +289,6 @@ impl ImageBudget {
 }
 
 /// The length of the `data:` URI of `len` bytes of MIME type `mime`.
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn data_uri_len(mime: &str, len: usize) -> u64 {
     let encoded = u64::try_from(len.div_ceil(3))
         .unwrap_or(u64::MAX)
@@ -293,7 +300,6 @@ fn data_uri_len(mime: &str, len: usize) -> u64 {
 }
 
 /// A base64 `data:` URI of `bytes`, of MIME type `mime`.
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn data_uri(mime: &str, bytes: &[u8]) -> String {
     let mut uri = String::with_capacity(
         mime.len()
@@ -304,12 +310,132 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
     uri
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn write_data_uri(uri: &mut String, mime: &str, bytes: &[u8]) {
     uri.push_str("data:");
     uri.push_str(mime);
     uri.push_str(";base64,");
     BASE64.encode_string(bytes, uri);
+}
+
+#[cfg(any(
+    feature = "rtf",
+    feature = "odt",
+    feature = "pages",
+    presentation_view,
+    workbook_view
+))]
+impl ImageBudget {
+    /// Resolve only known image types. In particular, never interpolate an
+    /// arbitrary package content type into a Markdown data URI.
+    pub(super) fn picture(&self, hint: &str, data: &[u8], alt: &str) -> Option<EmbeddedImage> {
+        let ext = hint.rsplit('.').next().unwrap_or_default();
+        let mime = match data {
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            [0xff, 0xd8, ..] => "image/jpeg",
+            [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            [b'B', b'M', ..] => "image/bmp",
+            [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => "image/tiff",
+            _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => "image/webp",
+            _ if data.starts_with(b"\xd7\xcd\xc6\x9a") => "image/x-wmf",
+            _ if data.get(40..44) == Some(b" EMF") => "image/x-emf",
+            _ if data.starts_with(b"<svg") => "image/svg+xml",
+            _ if ext.len() <= 5 => match ext.to_ascii_lowercase().as_str() {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "gif" => "image/gif",
+                "svg" => "image/svg+xml",
+                "tiff" | "tif" => "image/tiff",
+                "wmf" => "image/x-wmf",
+                "emf" => "image/x-emf",
+                "pict" | "pct" => "image/x-pict",
+                "bmp" | "dib" => "image/bmp",
+                _ => "",
+            },
+            _ => "",
+        };
+        let mut image = if mime.is_empty() || data.is_empty() {
+            EmbeddedImage::placeholder(alt.to_owned())
+        } else {
+            self.image(alt.to_owned(), None, mime, data, |_, data| {
+                #[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+                if ext == "dib" && !data.starts_with(b"BM") {
+                    return bmp(data).map(std::borrow::Cow::Owned);
+                }
+                Some(std::borrow::Cow::Borrowed(data))
+            })
+        };
+        if image.is_placeholder() && image.alt.trim().is_empty() {
+            if self.export.is_some_and(|e| e.omit_empty) {
+                return None;
+            }
+            image.alt = "Image".into();
+        }
+        Some(image)
+    }
+
+    #[cfg(any(feature = "xls", feature = "ppt"))]
+    pub(super) fn remaining(&self) -> u64 {
+        self.remaining.get()
+    }
+}
+
+#[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+/// A BMP file of the packed device-independent bitmap `dib`: the 14-byte
+/// `BITMAPFILEHEADER` in front of it.
+pub(super) fn bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    let read_u32 = |at: usize| {
+        dib.get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let header = read_u32(0)?;
+    if header < 12 {
+        return None;
+    }
+    let (bit_count, compression, used) = if header == 12 {
+        // BITMAPCOREHEADER: 3-byte palette entries.
+        (
+            u32::from(u16::from_le_bytes(dib.get(10..12)?.try_into().ok()?)),
+            0,
+            0,
+        )
+    } else {
+        (
+            u32::from(u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?)),
+            read_u32(16)?,
+            read_u32(32)?,
+        )
+    };
+    let entries = if used != 0 {
+        used
+    } else if bit_count <= 8 {
+        1u32.checked_shl(bit_count)?
+    } else {
+        0
+    };
+    let entry_size = if header == 12 { 3 } else { 4 };
+    // BI_BITFIELDS with a BITMAPINFOHEADER: three colour masks follow it.
+    let masks = if header == 40 && compression == 3 {
+        12
+    } else {
+        0
+    };
+    let offset = 14u32
+        .checked_add(header)?
+        .checked_add(masks)?
+        .checked_add(entries.checked_mul(entry_size)?)?;
+    let total = u32::try_from(dib.len()).ok()?.checked_add(14)?;
+    if offset > total {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(dib.len().checked_add(14)?).ok()?;
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&total.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&offset.to_le_bytes());
+    bytes.extend_from_slice(dib);
+    Some(bytes)
 }
 
 /// A DOCX image already lives in the package. Charge its complete URI
@@ -496,6 +622,7 @@ fn windows_1252(code: u32) -> Option<char> {
     char::from_u32(code)
 }
 
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
 /// A footnote or endnote a paragraph refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum NoteKey {
@@ -505,6 +632,7 @@ pub(super) enum NoteKey {
     Endnote(u32),
 }
 
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
 impl NoteKey {
     /// The Markdown footnote label: `fn-N` or `en-N`.
     pub(super) fn label(self) -> String {
@@ -582,7 +710,6 @@ pub(super) enum Piece {
     /// A note reference.
     Note(NoteKey),
     /// A picture.
-    #[cfg(feature = "doc")]
     Image(EmbeddedImage),
 }
 

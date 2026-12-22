@@ -18,22 +18,12 @@ pub(super) fn convert(
     options: &MarkdownOptions,
     export: Option<&super::MarkdownExport>,
 ) -> Result<super::MarkdownOutput> {
-    #[cfg(any(feature = "doc", feature = "docx"))]
     let images = super::inline::ImageBudget::new(export);
-    let text = convert_in_format(
-        view,
-        options,
-        export.is_some_and(|e| e.omit_empty),
-        #[cfg(any(feature = "doc", feature = "docx"))]
-        &images,
-    )
-    .map_err(|error| super::in_format(error, view.format()))?;
+    let text = convert_in_format(view, options, export.is_some_and(|e| e.omit_empty), &images)
+        .map_err(|error| super::in_format(error, view.format()))?;
     Ok(super::MarkdownOutput {
         text,
-        #[cfg(any(feature = "doc", feature = "docx"))]
         assets: images.into_assets(),
-        #[cfg(not(any(feature = "doc", feature = "docx")))]
-        assets: Vec::new(),
     })
 }
 
@@ -48,7 +38,7 @@ fn convert_in_format(
     view: &DocumentView<'_>,
     options: &MarkdownOptions,
     omit_empty: bool,
-    #[cfg(any(feature = "doc", feature = "docx"))] images: &super::inline::ImageBudget,
+    images: &super::inline::ImageBudget,
 ) -> Result<String> {
     #[cfg(feature = "odt")]
     #[allow(
@@ -56,7 +46,7 @@ fn convert_in_format(
         reason = "an ODT-only build has one document variant"
     )]
     if let Inner::Odt(odt) = view.inner() {
-        return finish_odt(odt.owner(), odt_markdown(odt, options, omit_empty));
+        return finish_odt(odt.owner(), odt_markdown(odt, options, omit_empty, images));
     }
     validate_projection(view)?;
 
@@ -83,7 +73,8 @@ fn convert_in_format(
     #[cfg(feature = "rtf")]
     let rtf_context = match view.inner() {
         Inner::Rtf(rtf) => Some(super::rtf::RtfContext::new(
-            rtf.document(),
+            rtf,
+            images,
             options.line_break_style,
             omit_empty,
         )?)
@@ -384,6 +375,7 @@ fn odt_markdown(
     odt: &crate::format::odt::Odt,
     options: &MarkdownOptions,
     omit_empty: bool,
+    budget: &super::inline::ImageBudget,
 ) -> Result<String> {
     use crate::view::document::{Paragraph, Table};
     use litchi_odt::elements::parser::OrderElement;
@@ -399,14 +391,76 @@ fn odt_markdown(
             "Markdown export cannot preserve ODT {kind} without its source placement context"
         ))
     };
-    if let Some(feature) = content.placement_feature().map_err(super::odt_error)? {
-        use litchi_odt::PlacementFeature;
-        return Err(unsupported(match feature {
-            PlacementFeature::Hyperlinks => "hyperlinks",
-            PlacementFeature::Footnotes => "footnotes",
-            PlacementFeature::Images => "images",
-        }));
+    use litchi_odt::PlacementFeature;
+    let mut pictures = match content.placement_feature().map_err(super::odt_error)? {
+        Some(PlacementFeature::Hyperlinks) => return Err(unsupported("hyperlinks")),
+        Some(PlacementFeature::Footnotes) => return Err(unsupported("footnotes")),
+        Some(PlacementFeature::Images) if budget.export.is_none() => {
+            return Err(unsupported("images"));
+        },
+        Some(PlacementFeature::Images) => {
+            // The image inventory includes styles and alternate encodings.
+            // Place the first representation of each body frame after its
+            // containing paragraph or table.
+            use litchi_odt::body::Kind;
+            let images = match odt.owner() {
+                OdtOwner::Eager(doc) => doc.images(),
+                #[cfg(any(unix, windows))]
+                OdtOwner::Source(doc) => doc.images(),
+            }
+            .map_err(super::odt_error)?;
+            let mut images = images
+                .into_iter()
+                .filter(|image| image.part != litchi_odf_common::drawing::Part::Styles);
+            let mut block = 0;
+            let mut end = 0;
+            let mut pictures = Vec::new();
+            for node in odt.body()?.nodes() {
+                match node.kind() {
+                    Kind::Paragraph | Kind::Heading | Kind::Table if node.range().start >= end => {
+                        block += 1;
+                        end = node.range().end;
+                    },
+                    Kind::Image => {
+                        if let Some(image) = images.next()
+                            && image.alternative_index == 0
+                        {
+                            pictures.push((block, image));
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            pictures
+        },
+        None => Vec::new(),
     }
+    .into_iter()
+    .peekable();
+    let mut block = 0;
+    let mut write_pictures = |writer: &mut MarkdownWriter, block: usize| {
+        while let Some((_, picture)) = pictures.next_if(|(at, _)| *at <= block) {
+            let bytes = match odt.owner() {
+                OdtOwner::Eager(doc) => doc.image_bytes(&picture),
+                #[cfg(any(unix, windows))]
+                OdtOwner::Source(doc) => doc.image_bytes(&picture),
+            }
+            .ok()
+            .flatten();
+            let alt = picture
+                .frame
+                .as_ref()
+                .and_then(|frame| frame.description.as_deref())
+                .unwrap_or_default();
+            if let Some(image) = budget.picture(
+                picture.package_path().unwrap_or_default(),
+                bytes.as_deref().unwrap_or_default(),
+                alt,
+            ) {
+                writer.write_odt_picture(&image);
+            }
+        }
+    };
 
     let mut writer = MarkdownWriter::new(*options);
     writer.omit_empty = omit_empty;
@@ -415,6 +469,8 @@ fn odt_markdown(
     }
     let mut levels = Vec::new();
     for (element, label) in content.labeled_elements().map_err(super::odt_error)? {
+        write_pictures(&mut writer, block);
+        block += 1;
         let (paragraph, level) = match element {
             OrderElement::Paragraph(p) => (p, None),
             OrderElement::NumberedParagraph(p) => (p.into_paragraph(), None),
@@ -437,7 +493,10 @@ fn odt_markdown(
                 writer.write_table(&Table::Odt(Box::new(t)))?;
                 continue;
             },
-            OrderElement::List(_) => continue,
+            OrderElement::List(_) => {
+                block -= 1;
+                continue;
+            },
         };
         let list = if let Some(label) = label {
             Some(ListItemInfo::odt(
@@ -462,6 +521,7 @@ fn odt_markdown(
             None,
         )?;
     }
+    write_pictures(&mut writer, usize::MAX);
     Ok(writer.finish())
 }
 

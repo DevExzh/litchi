@@ -1939,7 +1939,6 @@ impl MarkdownWriter {
                     self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
                     self.begin_inline_object();
@@ -2518,6 +2517,13 @@ impl MarkdownWriter {
         if !trailing.is_empty() {
             self.write_normalized_literal(trailing);
         }
+    }
+
+    #[cfg(feature = "odt")]
+    pub(super) fn write_odt_picture(&mut self, image: &super::inline::EmbeddedImage) {
+        self.finish_code_block();
+        image.write(&mut self.buffer);
+        self.end_block();
     }
 
     /// Write a table to the buffer.
