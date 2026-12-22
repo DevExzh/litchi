@@ -393,6 +393,7 @@ impl Request {
                                 | TextSetter::SpaceBefore
                                 | TextSetter::SpaceAfter
                                 | TextSetter::BodyDirection
+                                | TextSetter::Wrap
                                 | TextSetter::Baseline
                                 | TextSetter::Border(_)
                         )
@@ -568,6 +569,7 @@ impl Request {
                 "x" | "y" | "width" | "height" => {},
                 "link" | "tooltip" => self.add(Owner::Hyperlink, bytes),
                 "name" | "alt" => self.add(Owner::Frame, bytes),
+                "from" | "to" if kind == Kind::Connector => self.add(Owner::Frame, bytes),
                 "text" => self.add(Owner::Body, bytes),
                 key => {
                     format = true;
@@ -618,7 +620,7 @@ impl Request {
                 self.add(Owner::Hyperlink, bytes);
             } else if frame::owns(kind, k) {
                 frame = true;
-                if matches!(k, "name" | "alt") {
+                if matches!(k, "name" | "alt" | "from" | "to") {
                     self.add(Owner::Frame, bytes);
                 }
             } else if matches!(
