@@ -603,3 +603,47 @@ fn chart_readback_uses_last_label_font_and_first_series_gradient() {
     assert_eq!(format.labels.bold, Some(true));
     assert!(matches!(format.series.as_slice(), [Fill::Linear(_, 1)]));
 }
+
+#[test]
+fn plot_edits_preserve_unrelated_markup_and_follow_chart_sequences() {
+    use super::formatting::{Formatting, PlotChange as P};
+    use crate::chart::BarShape;
+    let alternate = r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="c14"><c14:style val="102"/></m:Choice><m:Fallback><c:style val="2"/></m:Fallback></m:AlternateContent>"#;
+    let extension = r#"<c:extLst><c:ext uri="future"><c16:shape xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="cone"/></c:ext></c:extLst>"#;
+    let input = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("barChart", "bar3DChart")
+        .replace(r#"<c:style val="2"/>"#, alternate)
+        .replace("</c:bar3DChart>", &format!("{extension}</c:bar3DChart>"))
+        .replace(
+            "</c:plotArea>",
+            "<x:shape val='kept'/><c:spPr/></c:plotArea>",
+        );
+    for xml in [
+        input.clone(),
+        input.replace(
+            "schemas.openxmlformats.org/drawingml/2006",
+            "purl.oclc.org/ooxml/drawingml",
+        ),
+    ] {
+        let options = Formatting {
+            plot_options: vec![
+                P::Shape(BarShape::Cylinder),
+                P::GapDepth(123),
+                P::VisibleOnly(false),
+                P::DataTable(true),
+            ],
+            ..Default::default()
+        };
+        let out = options.apply(xml.as_bytes()).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(text.contains(r#"<c:gapDepth val="123"/><c:shape val="cylinder"/><c:axId"#));
+        assert!(text.contains("</c:dTable><c:spPr/></c:plotArea>"));
+        assert!(text.contains(r#"<c:plotVisOnly val="0"/><c:dispBlanksAs"#));
+        for blob in [alternate, extension, "<x:shape val='kept'/>"] {
+            assert!(text.contains(blob));
+        }
+        assert_eq!(options.apply(&out).unwrap(), out);
+        Package::from_xml(out).unwrap();
+    }
+}

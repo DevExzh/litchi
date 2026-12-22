@@ -61,6 +61,39 @@ pub struct Area {
     pub border: Option<Option<Border>>,
 }
 
+/// A classic chart setting, applied to every compatible plot group.
+/// For lines and bars, the outer option controls visibility and the
+/// inner option supplies styling. Enabling preserves any existing style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlotChange {
+    /// How blank cells are plotted.
+    Blanks(crate::chart::types::DisplayBlanks),
+    /// Plot only visible cells.
+    VisibleOnly(bool),
+    /// Show a table beneath the plot.
+    DataTable(bool),
+    /// Drop lines from data points to the category axis.
+    DropLines(Option<Option<Border>>),
+    /// Lines joining the highest and lowest values.
+    HighLowLines(Option<Option<Border>>),
+    /// Up/down bars with optional gap percentage and up/down colors.
+    UpDownBars(Option<Option<(u16, Rgb, Rgb)>>),
+    /// Lines connecting corresponding bars or pie sections.
+    SeriesLines(bool),
+    /// Leader lines on pie and doughnut data labels.
+    LeaderLines(bool),
+    /// Depth gap in percent (0 to 500).
+    GapDepth(u16),
+    /// Shape of 3-D bars.
+    Shape(crate::chart::BarShape),
+    /// Bubble area or width scale in percent.
+    BubbleScale(crate::chart::bubble::Scale),
+    /// Include negative bubble values.
+    ShowNegative(bool),
+    /// Interpret values as bubble areas or widths.
+    Size(crate::chart::bubble::Size),
+}
+
 /// Formatting changes to a classic chart. Omitted values stay unchanged.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Formatting {
@@ -90,6 +123,8 @@ pub struct Formatting {
     pub rotate_y: Option<u16>,
     /// Perspective in half degrees.
     pub perspective: Option<u8>,
+    /// Chart and group plot settings to apply in order.
+    pub plot_options: Vec<PlotChange>,
 }
 
 // These fragments are retained by the chart reader. Project just the
@@ -175,6 +210,37 @@ impl Fill {
                     .unwrap_or(0);
                 Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
             },
+        }
+    }
+}
+
+impl crate::chart::Lines {
+    /// The solid outline of a drop line or high-low line.
+    #[must_use]
+    pub fn stroke(&self) -> Option<Border> {
+        let mut reader = fragment(self.shape_properties.as_ref()?.as_xml())?;
+        let line = child(&mut reader, &[b"ln"])?;
+        let width = attribute(&line, b"w", reader.decoder())
+            .ok()?
+            .map(|w| w.parse())
+            .transpose()
+            .ok()?
+            .unwrap_or(9525);
+        child(&mut reader, &[b"solidFill"])?;
+        let color = color(&mut reader, false)?;
+        let dash = child(&mut reader, &[b"prstDash"])
+            .and_then(|e| attribute(&e, b"val", reader.decoder()).ok()??.parse().ok());
+        Some(Border { color, width, dash })
+    }
+
+    /// The solid RGB fill of an up or down bar.
+    #[must_use]
+    pub fn fill_color(&self) -> Option<Rgb> {
+        let mut reader = fragment(self.shape_properties.as_ref()?.as_xml())?;
+        child(&mut reader, &[b"solidFill"])?;
+        match color(&mut reader, false)? {
+            Color::Rgb(rgb) => Some(rgb),
+            Color::Scheme(_) => None,
         }
     }
 }
