@@ -441,7 +441,6 @@ const LINE: usize = 1;
 #[derive(Debug)]
 pub(crate) enum Patch {
     Text(litchi_pages::section::text::Patch),
-    DrawingText(litchi_pages::drawable::text::Patch),
     Paragraphs(litchi_pages::section::paragraphs::Patch),
     Name(litchi_pages::section::name::Patch),
     HeaderFooter(litchi_pages::header_footer::text::Patch),
@@ -469,7 +468,6 @@ impl Patch {
     pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::Text(patch) => patch.is_noop(),
-            Self::DrawingText(patch) => patch.is_noop(),
             Self::Paragraphs(patch) => patch.is_noop(),
             Self::Name(patch) => patch.is_noop(),
             Self::HeaderFooter(patch) => patch.is_noop(),

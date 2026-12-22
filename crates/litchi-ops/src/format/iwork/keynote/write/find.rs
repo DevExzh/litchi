@@ -1,8 +1,8 @@
-use super::super::super::find::{Search, record};
+use super::super::super::find::{Search, record, reject_noop};
 use super::{
-    Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Patch,
-    Pending, Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal,
-    failure, push, refusal, resolve,
+    Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Pending,
+    Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal, failure,
+    refusal, resolve,
 };
 
 /// Search placeholder and notes storage once, independently of the run
@@ -45,11 +45,10 @@ pub(crate) fn find(
                         let error = |e| failure(LeafError::KeynoteNotes(e));
                         let mut edit = chain.package.edit_slide_notes(selector).map_err(error)?;
                         edit.replace(span, &change.text).map_err(error)?;
-                        let (package, patch) = edit
-                            .commit_replacements(&change.spans)
-                            .map_err(error)?
-                            .into_parts();
-                        push(&mut chain, package, Patch::Notes(patch));
+                        let commit = edit.commit_replacements(&change.spans).map_err(error)?;
+                        reject_noop(commit.patch().is_noop())?;
+                        chain.package = commit.into_package();
+                        chain.changed = true;
                     } else {
                         let error = |e| failure(LeafError::KeynoteText(e));
                         let role = if role as usize == TITLE {
@@ -62,13 +61,11 @@ pub(crate) fn find(
                             .edit_slide_text(selector, role)
                             .map_err(error)?;
                         edit.replace(span, &change.text).map_err(error)?;
-                        let (package, patch) = edit
-                            .commit_replacements(&change.spans)
-                            .map_err(error)?
-                            .into_parts();
-                        push(&mut chain, package, Patch::Text(patch));
+                        let commit = edit.commit_replacements(&change.spans).map_err(error)?;
+                        reject_noop(commit.patch().is_noop())?;
+                        chain.package = commit.into_package();
+                        chain.changed = true;
                     }
-                    record(&mut chain.patches)?;
                 }
             },
             "run" | "paragraph" => return Err(element_refusal("find", &node)),

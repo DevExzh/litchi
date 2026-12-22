@@ -72,14 +72,25 @@ pub(super) struct Change {
 /// releasing its intermediate archive. The unified patch already retains
 /// both immutable endpoints for exact undo and redo.
 pub(super) fn record(patches: &mut Vec<LeafPatch>) -> Result<()> {
-    if patches.last().is_none_or(LeafPatch::is_noop) {
+    reject_noop(patches.last().is_none_or(LeafPatch::is_noop))?;
+    patches.clear();
+    Ok(())
+}
+
+pub(super) fn reject_noop(noop: bool) -> Result<()> {
+    if noop {
         return Err(Error::new(
             Code::UnsupportedCapability,
             "a matched text could not be replaced",
         ));
     }
-    patches.clear();
     Ok(())
+}
+
+// Share the UTF-16 counter across matches, gaps and storage fragments.
+#[inline(never)]
+fn units_in(text: &str) -> usize {
+    text.encode_utf16().count()
 }
 
 impl Search<'_> {
@@ -115,6 +126,7 @@ impl Search<'_> {
 
     /// Cells and header slots require complete values. A text storage
     /// accepts a splice, so copy only the gaps between selected matches.
+    #[inline(never)]
     fn plan(
         &mut self,
         source: &str,
@@ -141,7 +153,7 @@ impl Search<'_> {
                 }
                 if spans.is_empty() {
                     first = found.start;
-                    start = source[..first].encode_utf16().count();
+                    start = units_in(&source[..first]);
                     cursor = first;
                 }
             }
@@ -153,8 +165,8 @@ impl Search<'_> {
             )?;
             text.push_str(gap);
             text.push_str(self.replacement);
-            units += gap.encode_utf16().count();
-            let end = units + source[found.clone()].encode_utf16().count();
+            units += units_in(gap);
+            let end = units + units_in(&source[found.clone()]);
             spans.push(units..end);
             units = end;
             cursor = found.end;
@@ -202,6 +214,7 @@ const STORAGE: u8 = 0;
 impl Search<'_> {
     /// Coalesce paragraph selectors by storage before opening an editor.
     /// Pages records (section, line), Keynote (slide, placeholder, line).
+    #[inline(never)]
     pub(super) fn paragraphs(nodes: &mut Vec<super::Node<'_>>, position: usize) -> Scope {
         let mut groups = Scope::new();
         nodes.retain(|node| {
@@ -218,6 +231,7 @@ impl Search<'_> {
 
     /// Keep native attachment and note markers outside each splice. Publish
     /// in reverse order so every span uses the original storage coordinates.
+    #[inline(never)]
     pub(super) fn storage(
         &mut self,
         text: &str,
@@ -227,7 +241,7 @@ impl Search<'_> {
         let mut line = 0;
         let mut edits = Vec::new();
         for part in text.split(['\u{fffc}', '\u{e}']) {
-            let end = start + part.encode_utf16().count();
+            let end = start + units_in(part);
             let mut scanned = 0;
             let change = self.plan(
                 part,
