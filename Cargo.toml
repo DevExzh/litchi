@@ -84,7 +84,8 @@ criterion     = { version = "0.8.2", default-features = false, features = ["carg
 encoding_rs   = "0.8.44"
 fast-float2   = "0.2.4"
 # flate2 1.1.10 makes zlib-rs CPU dispatch opt-in when defaults are disabled.
-# The vendored rust_backend feature also selects zlib-rs for transitive users.
+# ZIP writers select zlib-rs. Preserve flate2's default backend for the
+# standalone equation renderer so its PNG bytes stay reproducible.
 flate2        = { version = "1.1.10", path = "vendor/flate2", features = ["zlib-rs", "runtime_detection"], default-features = false }
 font-kit      = "0.14.3"
 hmac          = "0.13.0"
