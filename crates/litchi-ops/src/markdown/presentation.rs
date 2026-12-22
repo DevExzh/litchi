@@ -166,7 +166,9 @@ fn convert_in_format(
                     if let Some(group) = shape.as_group() {
                         pending.extend(group.children().iter().rev());
                     } else if let Some(picture) = shape.as_picture() {
-                        let file = picture.extract_image(deck).ok().flatten();
+                        let file = picture
+                            .blip_id()
+                            .and_then(|id| deck.image(id).ok().flatten());
                         let data = file
                             .as_ref()
                             .and_then(|f| f.file_data_within(images.remaining()).ok().flatten());
@@ -187,33 +189,23 @@ fn convert_in_format(
         if let Some(images) = images
             && let Inner::Odp(odp) = view.inner()
         {
-            use crate::format::odp::OdpOwner;
-            if let Ok(Some(slide)) = odp.slide(i)
-                && let Ok(shapes) = slide.shapes()
-            {
-                let mut pending: Vec<_> = shapes.iter().rev().collect();
+            if let Some(page) = odp.scene().ok().and_then(|scene| scene.pages().get(i)) {
+                let mut pending: Vec<_> = page.objects().iter().rev().collect();
                 while let Some(shape) = pending.pop() {
                     pending.extend(shape.children().iter().rev());
-                    let Some(href) = shape.image_href() else {
+                    if shape.content() != litchi_odp::scene::FrameContent::Image {
                         continue;
-                    };
+                    }
+                    let href = shape.href().unwrap_or_default();
                     let data = (|| {
                         let media = litchi_odp::model::Reference::new(href).ok()?;
-                        let path = media.package_path()?;
-                        match odp.owner() {
-                            OdpOwner::Eager { presentation, .. } => {
-                                presentation.member_data(path).ok()?
-                            },
-                            #[cfg(any(unix, windows))]
-                            OdpOwner::Source { presentation, .. } => {
-                                presentation.member_data(path).ok()?
-                            },
-                            OdpOwner::Flat(_) => None,
-                        }
+                        odp.member(media.package_path()?).ok()?
                     })();
-                    if let Some(image) =
-                        images.picture(href, data.as_deref().unwrap_or_default(), "")
-                    {
+                    if let Some(image) = images.picture(
+                        href,
+                        data.as_deref().unwrap_or_default(),
+                        shape.description().unwrap_or_default(),
+                    ) {
                         image.write(&mut content_md);
                         content_md.push_str("\n\n");
                     }

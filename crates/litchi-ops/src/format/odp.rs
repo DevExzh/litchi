@@ -343,7 +343,7 @@ impl Odp {
     }
 
     /// The retained leaf owner.
-    #[cfg(any(test, feature = "markdown"))]
+    #[cfg(test)]
     pub(crate) fn owner(&self) -> &OdpOwner {
         &self.0.owner
     }
