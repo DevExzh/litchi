@@ -671,10 +671,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Err(_) => 0,
     };
     let mut doc = Doc {
-        runs: out
-            .capabilities
-            .element(ElementKind::Run)
-            .is_some_and(|run| run.operations().add),
+        // DOC replay needs whole paragraphs before layout. Adding runs
+        // individually splits the text pieces and inherits adjacent formatting.
+        runs: format != FileFormat::Doc
+            && out
+                .capabilities
+                .element(ElementKind::Run)
+                .is_some_and(|run| run.operations().add),
         existing,
         styles: Vec::new(),
         paragraph_sets: format != FileFormat::Rtf,

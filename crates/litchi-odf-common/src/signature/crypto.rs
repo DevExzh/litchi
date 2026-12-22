@@ -1,6 +1,9 @@
 //! Safe, trust-neutral ODF document-signature cryptography.
 
 use super::model::{DOCUMENT_SIGNATURE_PATH, DigitalSignature, parse_signature_container};
+use super::{
+    CanonicalizationAlgorithm, SignatureAlgorithm, SignatureValidity, SignatureVerification,
+};
 use crate::value::{Timestamp, format_date_time};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use bergshamra_c14n::{C14nMode, canonicalize};
@@ -35,13 +38,6 @@ const C14N_INCLUSIVE_URI: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-2001031
 const C14N_EXCLUSIVE_URI: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const SIGNED_PROPERTIES_TYPE: &str = "http://uri.etsi.org/01903#SignedProperties";
 
-/// Supported XMLDSIG signature algorithms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignatureAlgorithm {
-    RsaSha256,
-    EcdsaP256Sha256,
-}
-
 impl SignatureAlgorithm {
     fn uri(self) -> &'static str {
         match self {
@@ -57,13 +53,6 @@ impl SignatureAlgorithm {
             _ => None,
         }
     }
-}
-
-/// Supported XML canonicalization modes, always without comments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CanonicalizationAlgorithm {
-    InclusiveXml10,
-    ExclusiveXml10,
 }
 
 impl CanonicalizationAlgorithm {
@@ -88,31 +77,6 @@ impl CanonicalizationAlgorithm {
             Self::ExclusiveXml10 => C14nMode::Exclusive,
         }
     }
-}
-
-/// Trust-neutral cryptographic result for one embedded signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignatureVerification {
-    pub signature_id: Option<String>,
-    pub algorithm: Option<SignatureAlgorithm>,
-    pub canonicalization: Option<CanonicalizationAlgorithm>,
-    pub validity: SignatureValidity,
-    pub signing_time: Option<Timestamp>,
-    pub certificate_chain_der: Vec<Vec<u8>>,
-    /// Certificate whose public key verified the signature, if any.
-    pub signing_certificate_index: Option<usize>,
-    /// URI whose digest failed, when validity is `ReferenceDigestMismatch`.
-    pub failed_reference_uri: Option<String>,
-}
-
-/// This reports mathematical/package validity only and never PKI trust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignatureValidity {
-    Valid,
-    ReferenceDigestMismatch,
-    InvalidSignature,
-    UnsupportedAlgorithm,
-    MissingCertificate,
 }
 
 /// A validated document signer retaining PKCS#8 key bytes in zeroizing storage.

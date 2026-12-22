@@ -140,6 +140,13 @@ OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
 When adding a DOC paragraph, supply non-empty `text` for character formatting.
 Layout settings alone also work on an empty paragraph.
 
+To add a run to a DOC body paragraph, use `add` at `/body/p[N]` with a
+`run` node and non-empty `text`. The default placement appends the text.
+Use `rStyle` to select an existing character style and supply direct
+formatting such as `bold`, `size` or `highlight` on the same node.
+Adjacent runs with identical formatting can merge. The returned path
+identifies the saved run containing the inserted text.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
