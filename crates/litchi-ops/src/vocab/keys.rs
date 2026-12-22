@@ -2022,7 +2022,7 @@ pub mod alignment {
     /// `alignment.shrinkToFit` (bool): cell, range in xls, xlsb, xlsx.
     pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
 
-    /// `alignment.textRotation` (int): cell, range in xlsb, xlsx.
+    /// `alignment.textRotation` (int): cell, range in xls, xlsb, xlsx.
     pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
 
     /// `alignment.wrapText` (bool): cell, range in ods, xls, xlsb, xlsx.
@@ -2360,13 +2360,13 @@ pub mod border {
     /// `border.between` (string): paragraph in doc, docx.
     pub const BETWEEN: PropKey<Text> = PropKey::new("border.between");
 
-    /// `border.color` (color): cell, range in xlsx.
+    /// `border.color` (color): cell, range in xls, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("border.color");
 
-    /// `border.diagonalDown` (bool): cell, range in xlsb, xlsx.
+    /// `border.diagonalDown` (bool): cell, range in xls, xlsb, xlsx.
     pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
 
-    /// `border.diagonalUp` (bool): cell, range in xlsb, xlsx.
+    /// `border.diagonalUp` (bool): cell, range in xls, xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.horizontal` (string): table in docx, pptx.
@@ -2385,7 +2385,7 @@ pub mod border {
     pub mod all {
         use super::*;
 
-        /// `border.all.color` (color): cell, range in xlsb, xlsx.
+        /// `border.all.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
     }
 
@@ -2393,7 +2393,7 @@ pub mod border {
     pub mod bottom {
         use super::*;
 
-        /// `border.bottom.color` (color): cell, range in xlsb, xlsx.
+        /// `border.bottom.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.bottom.color");
     }
 
@@ -2401,7 +2401,7 @@ pub mod border {
     pub mod diagonal {
         use super::*;
 
-        /// `border.diagonal.color` (color): cell, range in xlsb, xlsx.
+        /// `border.diagonal.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.diagonal.color");
     }
 
@@ -2409,7 +2409,7 @@ pub mod border {
     pub mod left {
         use super::*;
 
-        /// `border.left.color` (color): cell, range in xlsb, xlsx.
+        /// `border.left.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.left.color");
     }
 
@@ -2417,7 +2417,7 @@ pub mod border {
     pub mod right {
         use super::*;
 
-        /// `border.right.color` (color): cell, range in xlsb, xlsx.
+        /// `border.right.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.right.color");
     }
 
@@ -2425,7 +2425,7 @@ pub mod border {
     pub mod top {
         use super::*;
 
-        /// `border.top.color` (color): cell, range in xlsb, xlsx.
+        /// `border.top.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.top.color");
     }
 }
@@ -2485,7 +2485,7 @@ pub mod cell {
     pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
     /// `border` (enum), scoped to the `cell` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const BORDER: PropKey<tokens::cell::BorderStyle> = PropKey::new("border");
 
     /// `cachedValue` (scalar | string), scoped to the `cell` element.
@@ -2665,7 +2665,7 @@ pub mod cell {
     pub const JUSTIFY_LAST_LINE: PropKey<bool> = PropKey::new("alignment.justifyLastLine");
 
     /// `alignment.readingOrder` (enum), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const READING_ORDER: PropKey<tokens::cell::ReadingOrder> = PropKey::new("alignment.readingOrder");
 
     /// `alignment.relativeIndent` (int), scoped to the `cell` element.
@@ -2677,7 +2677,7 @@ pub mod cell {
     pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
 
     /// `alignment.textRotation` (int), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
 
     /// `alignment.vertical` (enum), scoped to the `cell` element.
@@ -2689,11 +2689,11 @@ pub mod cell {
     pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
 
     /// `border.all` (enum), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ALL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
 
     /// `border.bottom` (enum), scoped to the `cell` element.
@@ -2701,15 +2701,15 @@ pub mod cell {
     pub const BOTTOM: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DIAGONAL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.diagonal");
 
     /// `border.diagonalDown` (bool), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
 
     /// `border.diagonalUp` (bool), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.left` (enum), scoped to the `cell` element.
