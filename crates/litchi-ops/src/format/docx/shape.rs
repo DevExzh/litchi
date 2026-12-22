@@ -429,19 +429,7 @@ impl Docx {
                 }
             })?;
         }
-        let commit = edit.commit(self)?;
-        if let Some(text) = &change.text {
-            let boxes = super::marks::text_boxes(commit.file())?;
-            for node in nodes {
-                let index = node.address.steps().last().ok_or_else(invalid)?.ordinal as usize;
-                if boxes.get(index).is_none_or(|item| item.text() != *text) {
-                    return Err(refusal(
-                        "cannot represent the requested text in this text box",
-                    ));
-                }
-            }
-        }
-        Ok(commit)
+        edit.commit(self)
     }
 
     pub(super) fn add_shape(

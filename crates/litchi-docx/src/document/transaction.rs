@@ -11369,7 +11369,7 @@ fn is_preserved_paragraph_marker(
         && is_fragment_word_element(namespace, fragment_prefix)
         && matches!(
             name.local_name().as_ref(),
-            b"bookmarkStart" | b"bookmarkEnd"
+            b"bookmarkStart" | b"bookmarkEnd" | b"proofErr"
         )
 }
 

@@ -1,9 +1,13 @@
 //! Text replacement in a DrawingML or VML text story.
 
 use super::{
-    Child, Edits, Error, Properties, Result, Tree, check, escape, only_child, refusal, unsupported,
+    Edits, Error, Properties, Result, Tree, check, escape, only_child, refusal, unsupported,
     validate_authored_text,
 };
+
+use super::super::{rewrite_text_owner, scan_paragraph_text_owner, staging_add};
+use crate::part_scan::{Bindings, wrap};
+use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
 
 // Reuse the paragraph text splice independently on the two stories. Prefixes,
 // run boundaries and formatting can differ even when the text is identical.
@@ -18,10 +22,12 @@ pub(super) fn rewrite(
     let story = only_child(tree, owner, b"txbxContent", w)?;
     let el = &tree.elements;
     let e = &el[story];
-    let mut lines = text.split('\n');
+    let mut lines = text.split('\n').peekable();
+    let mut last = None;
     let mut after = Vec::new();
     let mut cursor = e.tag_end;
     for i in tree.children(story) {
+        last = Some(i);
         let p = &el[i];
         if !p.is(b"p") {
             return Err(unsupported());
@@ -50,10 +56,39 @@ pub(super) fn rewrite(
             continue;
         };
         validate_authored_text(line).map_err(refusal)?;
-        match super::super::scan_paragraph_text_owner(old) {
-            Ok(owner) if owner.text == line => after.extend_from_slice(old),
-            Ok(owner) => {
-                after.extend_from_slice(&super::super::rewrite_text_owner(old, &owner, line)?)
+        match scan_paragraph_text_owner(old) {
+            Ok(mut current) => {
+                // LF represents both a paragraph boundary and a soft break.
+                // Keep as many of this paragraph's line breaks as the input
+                // supplies. Distribute each line over its own formatted runs.
+                let mut value = std::borrow::Cow::Borrowed(line);
+                let mut start = 0;
+                let mut chars = line.chars().count();
+                for end in 0..current.slots.len() {
+                    if !matches!(current.slots[end].local_name.as_slice(), b"br" | b"cr") {
+                        continue;
+                    }
+                    let Some(next) = lines.next() else { break };
+                    validate_authored_text(next).map_err(refusal)?;
+                    if let Some((last, prior)) = current.slots[start..end].split_last_mut() {
+                        for slot in prior {
+                            slot.characters = slot.characters.min(chars);
+                            chars -= slot.characters;
+                        }
+                        last.characters = chars;
+                    } else {
+                        current.slots[end].characters = chars + 1;
+                    }
+                    value.to_mut().push('\n');
+                    value.to_mut().push_str(next);
+                    chars = next.chars().count();
+                    start = end + 1;
+                }
+                if current.text == value {
+                    after.extend_from_slice(old);
+                } else {
+                    after.extend_from_slice(&rewrite_text_owner(old, &current, &value)?);
+                }
             },
             Err(_)
                 if super::super::is_plain_text_block(old)
@@ -84,18 +119,105 @@ pub(super) fn rewrite(
     if e.empty {
         return Err(unsupported());
     }
-    for line in lines {
-        validate_authored_text(line).map_err(refusal)?;
-        after.extend_from_slice(
-            format!(
-                r#"<w:p xmlns:w="{w}"><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                escape(line)
-            )
-            .as_bytes(),
-        );
+    if lines.peek().is_some() {
+        let mut template = format!(r#"<w:p xmlns:w="{w}">"#).into_bytes();
+        if let Some(i) = last {
+            copy_properties(xml, tree, i, b"pPr", w, &mut template)?;
+        }
+        template.extend_from_slice(b"<w:r>");
+        if let Some(run) = last.and_then(|i| tree.children(i).filter(|&r| el[r].is(b"r")).last()) {
+            copy_properties(xml, tree, run, b"rPr", w, &mut template)?;
+        }
+        for line in lines {
+            validate_authored_text(line).map_err(refusal)?;
+            staging_add(after.len(), template.len())?;
+            after.extend_from_slice(&template);
+            after.extend_from_slice(
+                format!(
+                    r#"<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                    escape(line)
+                )
+                .as_bytes(),
+            );
+        }
     }
     after.extend_from_slice(&xml[cursor..e.close]);
     let changed = xml[e.tag_end..e.close] != after;
-    edits.push((e.tag_end..e.close, after));
+    if changed {
+        // Validate just the rewritten story. The selector has already walked
+        // the document's text boxes to find the drawing.
+        let content = wrap(&e.prefix, "txbxContent", &after);
+        let drawing = wrap(&e.prefix, "drawing", &content);
+        let fragment = scoped(tree.bindings(story), &drawing)?;
+        let boxes = crate::textbox::load_text_boxes(&fragment).map_err(Error::Document)?;
+        if !matches!(boxes.as_slice(), [item] if item.text()==text) {
+            return Err(unsupported());
+        }
+        edits.push((e.tag_end..e.close, after));
+    }
     Ok(changed)
+}
+
+fn scoped(bindings: Bindings, xml: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    let scope = InScopeNamespaces::from_declarations(
+        bindings
+            .into_iter()
+            .map(|(name, uri)| {
+                (
+                    name.unwrap_or_default().into_boxed_slice(),
+                    uri.into_boxed_slice(),
+                )
+            })
+            .collect(),
+    );
+    scope
+        .make_self_contained(xml, &Limits::default())
+        .map_err(|_| unsupported())
+}
+
+// Copy only paragraph and final run formatting. Duplicating the paragraph
+// itself would also duplicate its identifiers, range marks and content.
+fn copy_properties(
+    xml: &[u8],
+    tree: &Tree,
+    parent: usize,
+    name: &[u8],
+    w: &str,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    if let Some(i) = tree.child(parent, name) {
+        check(tree, i, w)?;
+        let el = &tree.elements;
+        let props = &el[i];
+        if el[i + 1..]
+            .iter()
+            .take_while(|e| e.depth > props.depth)
+            .any(|e| {
+                matches!(
+                    e.local.as_ref(),
+                    b"sectPr"
+                        | b"pPrChange"
+                        | b"rPrChange"
+                        | b"ins"
+                        | b"del"
+                        | b"moveFrom"
+                        | b"moveTo"
+                )
+            })
+        {
+            return Err(unsupported());
+        }
+        let mut bindings = el[parent].declarations.clone();
+        if name == b"rPr"
+            && let Some(p) = el[parent].parent
+        {
+            for decl in &el[p].declarations {
+                if !bindings.iter().any(|(prefix, _)| *prefix == decl.0) {
+                    bindings.push(decl.clone());
+                }
+            }
+        }
+        out.extend_from_slice(&scoped(bindings, &xml[props.start..props.end])?);
+    }
+    Ok(())
 }
