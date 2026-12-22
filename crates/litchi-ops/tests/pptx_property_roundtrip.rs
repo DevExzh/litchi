@@ -2287,13 +2287,23 @@ fn unnamed_shapes_replay_with_a_generated_name() {
 
 #[test]
 fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
-    let bytes = fixture("ooxml/pptx/connectorConnection.pptx");
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            replace(
+                xml,
+                "</p:spTree>",
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Extra"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree>"#,
+            )
+        },
+    );
     for file in owners(&bytes) {
         let first = "/slide[1]/connector[1]";
         let retargeted = file
             .set(
                 first,
-                props! { Key::wire("from") => "3", Key::wire("fromIdx") => 1 },
+                props! { Key::wire("from") => "4", Key::wire("fromIdx") => 1 },
             )
             .unwrap();
         // Compare the complete slide element, excluding the XML declaration.
@@ -2303,7 +2313,7 @@ fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
             replace(
                 &root(slide_xml(&file)),
                 r#"<a:stCxn id="8" idx="0"/>"#,
-                r#"<a:stCxn id="9" idx="1"/>"#
+                r#"<a:stCxn id="10" idx="1"/>"#
             )
         );
         let added = file
@@ -2462,6 +2472,21 @@ fn connector_ids_take_priority_over_positions_and_reapply_exactly() {
             .unwrap();
         assert_eq!(value(&changed, path, "startShape").as_deref(), Some("2"));
         assert_eq!(value(&changed, path, "endShape").as_deref(), Some("3"));
+        let err = file
+            .set(path, props! { Key::wire("from") => 2 })
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("from"));
+        assert!(err.message().contains("same drawing"));
+        let err = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("from"), 3)
+                    .prop(Key::wire("to"), SHAPE),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("to"));
+        assert!(err.message().contains("same drawing"));
         let added = file.add("/slide[1]", NewNode::wire("connector")).unwrap();
         for key in ["fromIdx", "toIdx"] {
             let err = added

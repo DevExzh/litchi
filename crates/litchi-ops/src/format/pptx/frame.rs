@@ -211,6 +211,8 @@ impl Connections {
                 }
             }
         }
+        let mut ids = current.map(|end| end.map(|site| site.0));
+        let mut retargeted = None;
         for (i, previous) in current.into_iter().enumerate() {
             let invalid = || {
                 error(
@@ -224,7 +226,7 @@ impl Connections {
             let id = match (reference, number) {
                 // An existing endpoint may refer into a group or to a missing
                 // drawing. Its reported ID is never a positional selector.
-                (_, Some(id)) if previous.is_some_and(|site| site.0 == id) => id,
+                (_, Some(id)) if ids[i] == Some(id) => id,
                 (Some(reference), number) => {
                     let handle = if let Some(n) = number {
                         let mut by_id = None;
@@ -275,9 +277,23 @@ impl Connections {
             let idx = self.indices[i]
                 .or_else(|| previous.filter(|p| p.0 == id).map(|p| p.1))
                 .unwrap_or(0);
+            if ids[i] != Some(id) {
+                ids[i] = Some(id);
+                retargeted = Some(i);
+            }
             if previous != Some((id, idx)) {
                 endpoints.sites[i] = Some((id, idx));
             }
+        }
+        // Check the final pair so both ends can be swapped in one request.
+        if let Some(i) = retargeted
+            && ids[0] == ids[1]
+        {
+            return Err(error(
+                Code::InvalidValue,
+                "a connector cannot attach both ends to the same drawing",
+            )
+            .with_property_wire(["from", "to"][i]));
         }
         Ok(endpoints)
     }
