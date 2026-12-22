@@ -87,6 +87,7 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 mod equations;
 mod picture;
 pub(super) mod pivot;
+pub(super) mod sparkline;
 
 /// Reserve both package endpoints before admitting a part-family patch. The
 /// patch editor then checks its own exact semantic payload before constructing
@@ -319,6 +320,12 @@ impl Xlsx {
         }
         let parent = parent(parent_node)?;
         match kind {
+            Kind::Sparkline if parent.reference.is_none() => self.sparkline(
+                parent.sheet,
+                xlsx::sheet::sparklines::Target::Add,
+                Some(node.props()),
+                limits,
+            ),
             Kind::Comment => self.add_comment(&parent, node.props(), limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), limits),
             Kind::Picture => self.add_picture(&parent, node.props(), limits),
@@ -435,6 +442,9 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
+        if let Some(commit) = self.try_sparkline(target, Some(props), limits)? {
+            return Ok(Some(commit));
+        }
         let Some(node) = self.feature_target(target)? else {
             return Ok(None);
         };
@@ -462,6 +472,9 @@ impl Xlsx {
         target: &TargetArg<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
+        if let Some(commit) = self.try_sparkline(target, None, limits)? {
+            return Ok(Some(commit));
+        }
         let Some(node) = self.feature_target(target)? else {
             return Ok(None);
         };
@@ -555,7 +568,9 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
-            Data::Pivot(_) | Data::Object(_) | Data::Detected(_) => return Ok(None),
+            Data::Sparkline(..) | Data::Pivot(_) | Data::Object(_) | Data::Detected(_) => {
+                return Ok(None);
+            },
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

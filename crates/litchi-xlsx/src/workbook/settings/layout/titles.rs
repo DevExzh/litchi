@@ -59,7 +59,7 @@ impl SheetLayout {
 
 // A quoted qualifier can contain separators and doubled apostrophes.
 // A bare qualifier must be one identifier, never a formula expression.
-fn qualifier(input: &str) -> Result<(String, &str)> {
+pub(crate) fn qualifier(input: &str) -> Result<(String, &str)> {
     let (name, rest) = if let Some(mut tail) = input.strip_prefix('\'') {
         let mut name = String::new();
         loop {

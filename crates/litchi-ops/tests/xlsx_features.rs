@@ -11,6 +11,9 @@ use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, prop
 #[path = "xlsx_features/picture.rs"]
 mod picture;
 
+#[path = "xlsx_features/sparklines.rs"]
+mod sparklines;
+
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()
