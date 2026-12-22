@@ -6,6 +6,11 @@ Examples with test=false are built under the test profile; examples with
  test=true run as test harnesses. Only Cargo-reported executable artifacts are
 removed, after their command finishes. Libraries and build scripts are kept.
 
+GATE_KEEP_TESTS_GB=N keeps the executables while the target directory is
+smaller than N GiB and at least 150 GiB of disk are free, because cargo
+compiles a test again when its executable is gone. The default, 0, always
+removes them.
+
 --part and --partition split the plan across runners. Every command keeps the
 same package selection and feature arguments, so Cargo's feature unification
 is identical in every part and partition.
@@ -16,8 +21,17 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
+
+try:
+    from target_headroom import target_bytes
+except ImportError:  # imported as part of the `tools.gate` package
+    from tools.gate.target_headroom import target_bytes
+
+GIB = 1024**3
+MIN_FREE_GB = 150
 
 
 def plan(packages, selection, enabled_features, chunk_size, lib_tests_only):
@@ -102,6 +116,16 @@ def selected_features(selection):
     return features
 
 
+def keeps_executables(target_dir):
+    """Whether GATE_KEEP_TESTS_GB and the disk leave room for them."""
+    limit = int(os.environ.get('GATE_KEEP_TESTS_GB') or 0) * GIB
+    return (
+        limit > 0
+        and shutil.disk_usage(target_dir).free >= MIN_FREE_GB * GIB
+        and target_bytes(target_dir) < limit
+    )
+
+
 def execute(command, target_dir):
     print('+ ' + shlex.join(command), flush=True)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -127,6 +151,9 @@ def execute(command, target_dir):
         elif message['reason'] == 'compiler-message':
             print(message['message'].get('rendered') or message['message']['message'], end='', flush=True)
     status = process.wait()
+    if artifacts and keeps_executables(target_dir):
+        print(f'command_status={status}; executable_artifacts_kept={len(artifacts)}', flush=True)
+        return status
     for path in artifacts:
         if path.is_relative_to(target_dir) and path.suffix not in ('.so', '.dylib', '.dll'):
             path.unlink(missing_ok=True)

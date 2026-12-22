@@ -93,6 +93,8 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
+
 ## PPTX shape fills and effects
 
 Use these properties when adding a shape or editing one at a path such as
