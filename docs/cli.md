@@ -112,9 +112,10 @@ links at the directory or file destinations.
   `--keep-empty` to retain empty links and unlabeled image placeholders.
 - By default, when an embedded DOC or DOCX equation renders as LaTeX,
   the CLI skips its preview image. Use `--keep-equation-previews` to include
-  both. If the equation cannot be converted or produces empty LaTeX, its
-  preview stays. Other pictures are unaffected, even if they reuse the same
-  image. Skipped previews do not count toward creating a ZIP.
+  both. If the equation cannot be converted, produces empty LaTeX or
+  exceeds the export budget, the CLI keeps its preview or a placeholder.
+  Other pictures are unaffected, even if they reuse the same image.
+  Skipped previews do not count toward creating a ZIP.
 - `--math dollar` is the default. It writes inline math as `$x$` and puts
   display math between lines containing `$$`. Use `--math latex` for
   `\(x\)` and `\[x\]`.

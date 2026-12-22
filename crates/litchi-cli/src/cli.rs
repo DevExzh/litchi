@@ -145,7 +145,7 @@ pub(crate) struct Markdown {
     /// Retain empty links and image placeholders.
     #[arg(long)]
     pub(crate) keep_empty: bool,
-    /// Keep preview images alongside equations rendered as LaTeX.
+    /// Keep the preview image of an equation written as LaTeX (skipped by default).
     #[arg(long)]
     pub(crate) keep_equation_previews: bool,
     /// Select inline and display math delimiters.
