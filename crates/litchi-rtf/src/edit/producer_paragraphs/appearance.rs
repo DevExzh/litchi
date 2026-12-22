@@ -300,17 +300,22 @@ fn scope(
     range: Range<usize>,
 ) -> Result<(usize, Option<usize>), Error> {
     let arena = Bump::new();
-    let segment = &input[range.clone()];
+    let segment = input
+        .get(range.clone())
+        .ok_or(Error::unsupported_source("invalid RTF paragraph span"))?;
     let mut lexer = Lexer::new_with_limits(segment, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let mark = tokens
         .iter()
         .rposition(|token| matches!(token, Token::Control(ControlWord::Par)));
-    let end = mark.map_or(segment.len(), |i| spans[i].end);
+    let end = mark
+        .and_then(|i| spans.get(i))
+        .map_or(segment.len(), |span| span.end);
     let mut depth = mark.map_or(0, |i| {
-        tokens[i + 1..]
+        tokens
             .iter()
+            .skip(i + 1)
             .filter(|t| matches!(t, Token::CloseBrace))
             .count()
     });
@@ -322,7 +327,9 @@ fn scope(
     for (token, span) in tokens.iter().zip(spans) {
         match token {
             Token::OpenBrace if depth > 0 => depth -= 1,
-            Token::Control(_) if super::sets_state(&segment.as_bytes()[span.clone()]) => {},
+            Token::Control(_)
+                if super::sets_state(segment.as_bytes().get(span.clone()).unwrap_or_default()) => {
+            },
             Token::Text(s) if s.trim().is_empty() => {},
             _ => break,
         }
@@ -348,7 +355,7 @@ impl Edit {
         if !self.operations.is_empty()
             || !self.marks.is_empty()
             || positions.is_empty()
-            || positions.windows(2).any(|w| w[0] >= w[1])
+            || !positions.is_sorted_by(|a, b| a < b)
         {
             return Err(Error::unsupported_operation(
                 "expected distinct ordered RTF paragraph targets on a fresh edit",
@@ -412,7 +419,9 @@ impl Edit {
             if let Some(end) = close {
                 inserts.push((end..end, b"}".to_vec()));
             }
-            order[*i] = Slot::Styled(*i, p, run);
+            *order
+                .get_mut(*i)
+                .ok_or(Error::Internal("missing RTF paragraph"))? = Slot::Styled(*i, p, run);
         }
         let output = edit::splice_body_ranges(bytes, &inserts, source.limits())?;
         let snapshot = Package::from_bytes_with_options(&output, source.options())?;

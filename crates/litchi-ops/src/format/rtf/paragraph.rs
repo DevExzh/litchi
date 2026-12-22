@@ -119,7 +119,7 @@ pub(super) fn get(file: &Rtf, p: ParagraphFormat<'_>, i: usize) -> Option<Value<
         ),
         21..=26 => {
             let b = p.borders();
-            let side = [&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar][i - 21];
+            let side = *[&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar].get(i - 21)?;
             if !side.is_visible() || side.width > 75 || side.space % 20 != 0 || side.space > 31680 {
                 return None;
             }
@@ -185,19 +185,22 @@ pub(super) fn assign(
         (19, None) => patch.shading = Some(Shading::default()),
         (20, Some(Scalar::Color(c))) => patch.fill = Some(Some(tables.color_index(paint(c)?)?)),
         (20, None) => patch.fill = Some(None),
-        (21..=26, None) => patch.borders[i - 21] = Some(Default::default()),
+        (21..=26, None) => {
+            *patch.borders.get_mut(i - 21).ok_or_else(invalid)? = Some(Default::default())
+        },
         (21..=26, Some(Scalar::Text(s))) => {
             let b = table::border(file, s, Some(tables))?;
-            patch.borders[i - 21] = Some(if b.style == litchi_rtf::BorderStyle::None {
-                if s.contains(';') {
+            *patch.borders.get_mut(i - 21).ok_or_else(invalid)? =
+                Some(if b.style == litchi_rtf::BorderStyle::None {
+                    if s.contains(';') {
+                        return Err(invalid());
+                    }
+                    Default::default()
+                } else if !b.is_visible() {
                     return Err(invalid());
-                }
-                Default::default()
-            } else if !b.is_visible() {
-                return Err(invalid());
-            } else {
-                b
-            });
+                } else {
+                    b
+                });
         },
         (27, value) => patch.tabs = Some(tabs::parse(value)?),
         (28, Some(Scalar::Token(d))) => {
