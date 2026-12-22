@@ -197,3 +197,28 @@ fn first_flat_style_add_preserves_the_original_body_and_undo() {
         source
     );
 }
+
+#[test]
+fn display_references_and_line_multiples_preserve_source_spelling() {
+    use litchi_ops::Key;
+    let file = ruby_doc(
+        r#"<style:style style:name="Parent" style:family="paragraph" style:display-name="My Parent"/>
+           <style:style style:name="Child" style:family="paragraph"
+            style:parent-style-name='Parent' style:next-style-name='Parent'>
+            <style:paragraph-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:line-height='115%'/>
+           </style:style>"#,
+        "",
+        "text",
+    );
+    let unchanged = file
+        .set(
+            "/styles/Child",
+            props! {
+                Key::wire("basedOn")=>"My Parent",
+                Key::wire("next")=>"My Parent",
+                Key::wire("lineSpacing")=>"1.15x"
+            },
+        )
+        .unwrap();
+    assert_eq!(file.to_bytes().unwrap(), unchanged.to_bytes().unwrap());
+}

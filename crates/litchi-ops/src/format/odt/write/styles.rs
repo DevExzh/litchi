@@ -208,6 +208,17 @@ fn update(
                             .with_property_wire(key)
                     })?
                 };
+                // A display name can resolve to the ID already stored in the tag.
+                let existing = held.and_then(|style| {
+                    if index == 6 {
+                        style.parent_name()
+                    } else {
+                        style.next_name()
+                    }
+                });
+                if existing.as_deref() == Some(&target) {
+                    continue;
+                }
                 if index == 6 {
                     change.parent = Some(target);
                 } else {
@@ -218,10 +229,24 @@ fn update(
                 // Word accepts both "1.5x" and "1.5" for a proportional line height.
                 let value = label()?;
                 let raw = value.trim();
-                if let Ok(factor) = raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>() {
-                    formatting.push(crate::Key::wire(key), format!("{}%", factor * 100.0));
+                let height = if let Ok(factor) =
+                    raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>()
+                {
+                    let percent = factor * 100.0;
+                    let rounded = percent.round();
+                    let percent = if (percent - rounded).abs() <= f64::EPSILON * percent.abs() {
+                        rounded
+                    } else {
+                        percent
+                    };
+                    format!("{percent}%")
                 } else {
-                    formatting.push(crate::Key::wire(key), value);
+                    value
+                };
+                let parsed = super::typed(&height, key)?;
+                if held.and_then(|style| style.paragraph_properties().line_height()) != Some(parsed)
+                {
+                    change.paragraph.line_height = Some(parsed);
                 }
             },
             18 => formatting.push(crate::Key::wire("underline"), label()? == "single"),
@@ -248,7 +273,7 @@ fn update(
     }
     let staged = translate(Kind::Paragraph, &formatting, body)?;
     change.text = staged.text_properties;
-    change.paragraph = staged.paragraph_properties;
+    change.paragraph.merge(&staged.paragraph_properties);
     Ok(change)
 }
 

@@ -104,12 +104,7 @@ impl BodyEdits {
         let update = match (change, held) {
             (NamedStyleEdit::Add(u), None) => {
                 crate::ruby_family::validate_style_name(name, "style identifier")?;
-                if body
-                    .automatic_style(name)
-                    .and_then(Style::family)
-                    .as_deref()
-                    == Some(family)
-                {
+                if body.style_in_family(name, family).is_some() {
                     return Err(invalid("an automatic style has this identifier"));
                 }
                 u
