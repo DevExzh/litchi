@@ -360,7 +360,7 @@ fn builtin_number_format(code: &str) -> Option<u16> {
 
 /// Apply `format` to the cell XF `old` of the styles stream `styles`,
 /// interning every changed record. Returns the resulting XF index.
-pub(super) fn restyle(
+pub(crate) fn restyle(
     styles: &mut Vec<u8>,
     old: u32,
     format: &Format,

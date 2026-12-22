@@ -10,6 +10,8 @@ use litchi_sheet::{
 };
 use std::ops::Range;
 
+mod dimensions;
+pub use dimensions::Layout;
 mod page;
 pub(crate) mod print;
 pub use print::{HeaderFooter, HeaderFooterSettings, PrintContent};
