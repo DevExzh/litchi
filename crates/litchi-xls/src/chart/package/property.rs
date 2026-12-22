@@ -5,7 +5,8 @@ use crate::chart::wire::{
     AREA_FORMAT, AXIS, AXIS_LINE, BAR, BEGIN, CAT_SER_RANGE, CHART_FORMAT, END, FONT_X,
     LINE_FORMAT, TICK, VALUE_RANGE, record, u16_at,
 };
-use crate::chart::{AxisKind, Kind};
+use crate::chart::{AxisKind, AxisLineKind, Kind};
+use crate::chart_property_stream::{SHAPE_PROPS_STREAM_RECORD_TYPE, TEXT_PROPS_STREAM_RECORD_TYPE};
 use crate::{Error, Result};
 use litchi_core::edit::RefusalKind;
 
@@ -17,6 +18,8 @@ pub enum Property<'a> {
     Title(&'a str),
     /// Plain literal title of the specified axis.
     AxisTitle(AxisKind, &'a str),
+    /// Remove a plain literal axis title and its attached label.
+    RemoveAxisTitle(AxisKind),
     /// Space between bar clusters as a percentage of bar width (0 to 500).
     GapWidth(u16),
     /// Series overlap in percent (−100 to 100). Positive values overlap.
@@ -59,22 +62,25 @@ pub(crate) fn replacement(
         Ok::<_, Error>(word(at, if on { bits | mask } else { bits & !mask }))
     };
     let (range, bytes) = match property {
-        Title(text) => title::replacement(input, &records, c.title.as_deref(), 1, text)?,
-        AxisTitle(kind, text) => {
+        Title(text) => title::replacement(input, &records, c.title.as_deref(), 1, Some(text))?,
+        AxisTitle(kind, _) | RemoveAxisTitle(kind) => {
             if c.axes.iter().filter(|a| a.kind == kind).count() != 1 {
                 return Err(unsupported());
             }
-            let (index, link) = match kind {
-                AxisKind::CategoryOrHorizontal => (0, 3),
-                AxisKind::ValueOrVertical => (1, 2),
-                AxisKind::Series => (2, 7),
+            let link = match kind {
+                AxisKind::CategoryOrHorizontal => 3,
+                AxisKind::ValueOrVertical => 2,
+                AxisKind::Series => 7,
             };
             title::replacement(
                 input,
                 &records,
-                chart.details.axis_titles[index].as_deref(),
+                chart.details.axis_title(kind),
                 link,
-                text,
+                match property {
+                    AxisTitle(_, text) => Some(text),
+                    _ => None,
+                },
             )?
         },
         GapWidth(_) | Overlap(_) | VaryColors(_) => {
@@ -102,6 +108,13 @@ pub(crate) fn replacement(
                 }
                 match property {
                     GapWidth(n @ 0..=500) => word(family.body_start + 2, n),
+                    Overlap(_) if c.is_3d() => {
+                        return Err(Error::refused(
+                            RefusalKind::UnsupportedTarget,
+                            "set chart overlap",
+                            "overlap requires a two-dimensional bar or column chart",
+                        ));
+                    },
                     // Excel stores separation in Bar.pcOverlap, with the opposite sign to DrawingML.
                     Overlap(n @ -100..=100) => word(family.body_start, (-n) as u16),
                     _ => {
@@ -116,7 +129,7 @@ pub(crate) fn replacement(
         },
         Reversed(kind, _) | MajorGridlines(kind, _) | MinorGridlines(kind, _) => {
             let mut axes = c.axes.iter().enumerate().filter(|(_, a)| a.kind == kind);
-            let (index, _) = axes.next().ok_or_else(unsupported)?;
+            let (index, axis) = axes.next().ok_or_else(unsupported)?;
             let (i, _) = records
                 .iter()
                 .enumerate()
@@ -135,11 +148,14 @@ pub(crate) fn replacement(
                     _ => return Err(unsupported()),
                 }
             } else {
-                let (id, on) = match property {
-                    MajorGridlines(_, on) => (1, on),
-                    MinorGridlines(_, on) => (2, on),
+                let (id, line, on) = match property {
+                    MajorGridlines(_, on) => (1, AxisLineKind::MajorGridlines, on),
+                    MinorGridlines(_, on) => (2, AxisLineKind::MinorGridlines, on),
                     _ => return Err(unsupported()),
                 };
+                if axis.has_visible_line(line) == on {
+                    return Ok(None);
+                }
                 gridlines(input, rest, id, on)?
             }
         },
@@ -164,6 +180,18 @@ fn gridlines(input: &[u8], records: &[Range], id: u16, on: bool) -> Result<Repla
         .position(|r| r.kind == END)
         .ok_or_else(unsupported)?;
     let mut at = records[end].start;
+    if records[..end].iter().any(|r| {
+        matches!(
+            r.kind,
+            SHAPE_PROPS_STREAM_RECORD_TYPE | TEXT_PROPS_STREAM_RECORD_TYPE
+        )
+    }) {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedContent,
+            "set chart gridlines",
+            "changing gridlines would conflict with extended line formatting from Excel 2007 or later",
+        ));
+    }
     let mut found = None;
     let mut last = None;
     for (i, r) in records[..end].iter().enumerate() {
@@ -179,7 +207,7 @@ fn gridlines(input: &[u8], records: &[Range], id: u16, on: bool) -> Result<Repla
                 }
                 last = Some(role);
                 if role == id {
-                    found = Some((r.start..line.end, line));
+                    found = Some(r.start..line.end);
                 } else if role > id {
                     at = at.min(r.start);
                 }
@@ -190,17 +218,8 @@ fn gridlines(input: &[u8], records: &[Range], id: u16, on: bool) -> Result<Repla
             _ => return Err(unsupported()),
         }
     }
-    if let Some((range, line)) = &found {
-        let visible = u16_at(input, line.body_start + 8)? & 1 != 0
-            || u16_at(input, line.body_start + 4)? != 5;
-        if visible == on {
-            return Ok((at..at, Vec::new()));
-        }
-        if !on {
-            return Ok((range.clone(), Vec::new()));
-        }
-    } else if !on {
-        return Ok((at..at, Vec::new()));
+    if !on {
+        return Ok((found.ok_or_else(unsupported)?, Vec::new()));
     }
     // Automatic solid hairline with the chart foreground color.
     let mut bytes = record(AXIS_LINE, &id.to_le_bytes())?;
@@ -208,5 +227,5 @@ fn gridlines(input: &[u8], records: &[Range], id: u16, on: bool) -> Result<Repla
         LINE_FORMAT,
         &[0, 0, 0, 0, 0, 0, 255, 255, 9, 0, 77, 0],
     )?);
-    Ok((found.map_or(at..at, |(range, _)| range), bytes))
+    Ok((found.unwrap_or(at..at), bytes))
 }

@@ -348,6 +348,7 @@ fn set_chart(
                 match key {
                     CatTitle => Property::AxisTitle(CategoryOrHorizontal, text),
                     Title if axis.is_none() => Property::Title(text),
+                    Title if text.eq_ignore_ascii_case("none") => Property::RemoveAxisTitle(role),
                     _ => Property::AxisTitle(role, text),
                 }
             },

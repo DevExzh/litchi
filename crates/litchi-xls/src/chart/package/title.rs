@@ -1,8 +1,9 @@
-//! Admission of a literal title at its existing SeriesText record.
+//! Replace a literal SeriesText or remove its plain axis label.
 
 use super::Range;
 use crate::chart::wire::{
-    BEGIN, BRAI, END, FONT_X, OBJECT_LINK, SERIES_TEXT, TEXT, parse_short_text, record, short_text,
+    BEGIN, BRAI, CHART_FORMAT, END, FONT_X, OBJECT_LINK, PLOT_AREA, SERIES_TEXT, TEXT,
+    parse_short_text, record, short_text,
 };
 use crate::{Error, Result};
 use litchi_core::edit::RefusalKind;
@@ -20,13 +21,26 @@ fn unsupported() -> Error {
 /// Locate the unique title link, then admit just the plain ATTACHEDLABEL
 /// production ([MS-XLS] 2.1.7.20.1, 2.4.29 and 2.4.254). Formatting runs and
 /// future records can contain offsets into the old text.
-fn literal(input: &[u8], records: &[Range], current: &str, target: u8) -> Result<Range> {
+fn literal(
+    input: &[u8],
+    records: &[Range],
+    current: Option<&str>,
+    target: u8,
+    remove: bool,
+) -> Result<std::ops::Range<usize>> {
     let body = |r: &Range| &input[r.body_start..r.body_end];
     let mut links = records
         .iter()
         .enumerate()
         .filter(|(_, r)| r.kind == OBJECT_LINK && body(r).starts_with(&[target, 0]));
-    let (index, link) = links.next().ok_or_else(unsupported)?;
+    let Some((index, link)) = links.next() else {
+        return if remove && current.is_none() {
+            Ok(0..0)
+        } else {
+            Err(unsupported())
+        };
+    };
+    let current = current.ok_or_else(unsupported)?;
     if links.next().is_some()
         || body(link) != [target, 0, 0, 0, 0, 0]
         || records.get(index + 1).is_none_or(|r| r.kind != END)
@@ -40,7 +54,7 @@ fn literal(input: &[u8], records: &[Range], current: &str, target: u8) -> Result
         [rest @ .., font] if font.kind == FONT_X => rest,
         _ => prefix,
     };
-    let [.., label, begin, pos] = prefix else {
+    let [before @ .., label, begin, pos] = prefix else {
         return Err(unsupported());
     };
     if label.kind != TEXT || body(label).len() != 32
@@ -51,7 +65,20 @@ fn literal(input: &[u8], records: &[Range], current: &str, target: u8) -> Result
     {
         return Err(unsupported());
     }
-    Ok(*text)
+    if !remove {
+        return Ok(text.start..text.end);
+    }
+    // In AXES the optional labels follow the last axis and precede the
+    // plot area or first chart group. Leave any enclosing wrappers intact.
+    if before.last().is_none_or(|r| r.kind != END)
+        || !matches!(
+            records.get(index + 2).map(|r| r.kind),
+            Some(TEXT | PLOT_AREA | CHART_FORMAT)
+        )
+    {
+        return Err(unsupported());
+    }
+    Ok(label.start..records[index + 1].end)
 }
 
 pub(super) fn replacement(
@@ -59,8 +86,12 @@ pub(super) fn replacement(
     records: &[Range],
     current: Option<&str>,
     link: u8,
-    title: &str,
+    title: Option<&str>,
 ) -> Result<(std::ops::Range<usize>, Vec<u8>)> {
+    let Some(title) = title else {
+        let block = literal(input, records, current, link, true)?;
+        return Ok((block, Vec::new()));
+    };
     let current = current.ok_or_else(unsupported)?;
     if current == title {
         return Ok((0..0, Vec::new()));
@@ -73,11 +104,8 @@ pub(super) fn replacement(
             "a chart title needs 1 to 255 UTF-16 code units without control characters",
         ));
     }
-    let text = literal(input, records, current, link)?;
-    Ok((
-        text.start..text.end,
-        record(SERIES_TEXT, &short_text(title)?)?,
-    ))
+    let text = literal(input, records, Some(current), link, false)?;
+    Ok((text, record(SERIES_TEXT, &short_text(title)?)?))
 }
 
 #[cfg(test)]
@@ -174,7 +202,13 @@ mod tests {
         };
         for input in [label(2), [label(1), label(1)].concat()] {
             assert!(matches!(
-                literal(&input, &ranges_with(&input, 20).unwrap(), "Test", 1),
+                literal(
+                    &input,
+                    &ranges_with(&input, 20).unwrap(),
+                    Some("Test"),
+                    1,
+                    false
+                ),
                 Err(Error::Refused(_))
             ));
         }

@@ -281,8 +281,9 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
     let unique = |kind: AxisKind| counts[kind as usize] == 1;
     let title = |kind| {
         unique(kind)
-            .then(|| details.axis_titles[kind as usize].clone())
+            .then(|| details.axis_title(kind))
             .flatten()
+            .map(str::to_owned)
             .map(owned)
     };
     let orientation = |i, axis: &chart::Axis| {
@@ -291,11 +292,6 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
             .map(|s| s.flags & 0x40 != 0)
             .or_else(|| details.category_ranges.get(&i).map(|r| r.reversed))
             .map(|reversed| super::text(if reversed { "maxMin" } else { "minMax" }))
-    };
-    let visible = |axis: &chart::Axis, kind| {
-        axis.lines.iter().any(|line| {
-            line.kind == kind && (line.format.flags & 1 != 0 || line.format.pattern != 5)
-        })
     };
     let mut value = None;
     for (i, axis) in c.axes.iter().enumerate() {
@@ -326,8 +322,8 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
                 max,
                 caption,
                 orientation(i, axis),
-                Some(Value::Bool(visible(axis, MajorGridlines))),
-                Some(Value::Bool(visible(axis, MinorGridlines))),
+                Some(Value::Bool(axis.has_visible_line(MajorGridlines))),
+                Some(Value::Bool(axis.has_visible_line(MinorGridlines))),
             ],
             parent,
             vec![],
@@ -338,16 +334,24 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
         children.push(child);
     }
     let [min, max, major, minor] = scale(value.map(|(_, a)| a));
-    let grid =
-        |kind| value.map(|(_, a)| super::text(if visible(a, kind) { "true" } else { "none" }));
+    let grid = |kind| {
+        value.map(|(_, a)| {
+            super::text(if a.has_visible_line(kind) {
+                "true"
+            } else {
+                "none"
+            })
+        })
+    };
     let group = match c.groups.as_slice() {
         [group] => Some(group),
         _ => None,
     };
     let (gap, overlap) = match group.map(|g| &g.kind) {
-        Some(GroupKind::Bar { gap, overlap, .. }) => {
-            (Some(int(*gap)), Some(int(-i64::from(*overlap))))
-        },
+        Some(GroupKind::Bar { gap, overlap, .. }) => (
+            Some(int(*gap)),
+            (!c.is_3d()).then(|| int(-i64::from(*overlap))),
+        ),
         _ => (None, None),
     };
     let vary = group

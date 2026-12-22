@@ -1094,6 +1094,104 @@ fn chart_and_axis_edits_reopen_and_undo_on_both_hosts() {
 }
 
 #[test]
+fn none_removes_only_an_axis_path_title() {
+    let file = crate::open(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
+    let chart = "/sheet[2]/chart[1]";
+    let axis = "/sheet[2]/chart[1]/axis[@role=value]";
+    let named = file
+        .set(
+            chart,
+            props! {
+                Key::wire("title") => "none",
+                Key::wire("catTitle") => "none",
+                Key::wire("axisTitle") => "none"
+            },
+        )
+        .unwrap();
+    for key in ["title", "catTitle", "axisTitle"] {
+        assert_eq!(property(&named, chart, key).as_deref(), Some("none"));
+    }
+    let clear = crate::Props::new().with(Key::wire("title"), "NoNe");
+    exercise_set(&named, axis, &clear);
+    let bytes = named.set(axis, &clear).unwrap().to_bytes().unwrap();
+    let reopened = open_bytes(bytes.clone()).unwrap();
+    assert!(property(&reopened, axis, "title").is_none());
+    assert!(property(&reopened, chart, "axisTitle").is_none());
+    assert_eq!(
+        property(&reopened, chart, "catTitle").as_deref(),
+        Some("none")
+    );
+    assert_eq!(property(&reopened, chart, "title").as_deref(), Some("none"));
+    assert_eq!(
+        reopened.set(axis, clear).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn deleted_axis_caption_is_retained_but_hidden_from_both_paths() {
+    let mut bytes = std::fs::read(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
+    // The value title is the only Text record rotated by 90 degrees.
+    let at = bytes
+        .windows(36)
+        .position(|r| r.starts_with(&[0x25, 0x10, 32, 0]) && r.ends_with(&90u16.to_le_bytes()))
+        .unwrap();
+    bytes[at + 4 + 24] |= 0x40;
+    let details = litchi_xls::Package::from_bytes(&bytes)
+        .unwrap()
+        .sheet_charts_with_details(1)
+        .unwrap();
+    assert!(details[0].1.axis_titles[1].is_some());
+    let file = open_bytes(bytes).unwrap();
+    let chart = "/sheet[2]/chart[1]";
+    let axis = "/sheet[2]/chart[1]/axis[@role=value]";
+    assert!(property(&file, chart, "axisTitle").is_none());
+    assert!(property(&file, axis, "title").is_none());
+    assert!(property(&file, axis, "axisTitle").is_none());
+    assert!(property(&file, chart, "catTitle").is_some());
+    assert!(property(&file, chart, "title").is_some());
+}
+
+#[test]
+fn extended_gridlines_accept_identity_and_explain_changes() {
+    let file = crate::open(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let before = file.to_bytes().unwrap();
+    for (path, key) in [
+        ("/sheet[1]/chart[1]", "gridlines"),
+        ("/sheet[1]/chart[1]", "minorGridlines"),
+        ("/sheet[1]/chart[1]/axis[@role=value]", "majorGridlines"),
+        ("/sheet[1]/chart[1]/axis[@role=category]", "minorGridlines"),
+    ] {
+        let value = property(&file, path, key).unwrap();
+        let same = file.set(path, props! { Key::wire(key) => value }).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+    }
+    let error = file
+        .set(
+            "/sheet[1]/chart[1]",
+            props! { Key::wire("gridlines") => "hide" },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::UnsupportedCapability);
+    assert!(error.message().contains("extended line formatting"));
+}
+
+#[test]
+fn three_dimensional_bars_have_gap_width_but_no_overlap() {
+    let file = crate::open(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let path = "/sheet[10]/chart[1]";
+    assert!(property(&file, path, "overlap").is_none());
+    let error = file
+        .set(path, props! { Key::wire("overlap") => 50 })
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::UnsupportedType);
+    let edited = file
+        .set(path, props! { Key::wire("gapWidth") => 125 })
+        .unwrap();
+    assert_eq!(property(&edited, path, "gapWidth").as_deref(), Some("125"));
+}
+
+#[test]
 fn chart_plot_fields_follow_excel_overlap_sign_and_leave_extensions_intact() {
     let path = "/sheet[1]/chart[1]";
     let file = crate::open(fixture(
