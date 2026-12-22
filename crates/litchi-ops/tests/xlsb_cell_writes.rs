@@ -274,6 +274,25 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
 }
 
 #[test]
+fn blank_workbook_keeps_bottom_alignment_when_setting_only_horizontal() {
+    let edited = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            A1,
+            props! { litchi_ops::Key::wire("alignment.horizontal") => "center" },
+        )
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            cell_property(&file, A1, "alignment.vertical").as_deref(),
+            Some("bottom")
+        );
+    }
+}
+
+#[test]
 fn cell_add_refuses_covered_addresses_but_allows_the_anchor_and_unrelated_cells() {
     use litchi_ops::{Key, NewNode};
     let sheet = "/sheet[1]";
