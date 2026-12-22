@@ -10,15 +10,97 @@ use quick_xml::{
 };
 
 use super::{
-    CellProperties, CellStyleNode, FO, OFFICE, STYLE, TextProperties, cell_style_node_markup,
-    invalid_error, merge_cell_properties, merge_text_properties, parse_style_switch,
-    push_optional_attribute,
+    CellProperties, CellStyleNode, FO, OFFICE, STYLE, TextProperties, invalid_error,
+    merge_cell_properties, merge_text_properties, parse_style_switch, push_optional_attribute,
 };
 use crate::model::protection::optional_attribute_resolved;
+
+/// Additional native properties of a table-cell style, grouped by their ODF element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CellAttribute {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    DiagonalDown,
+    DiagonalUp,
+    AlignSource,
+    Shrink,
+    Rotation,
+    Protection,
+    Align,
+    Margin,
+    WritingMode,
+    UnderlineType,
+    Strike,
+    Position,
+}
+
+use CellAttribute as A;
+static ATTRIBUTES: &[(A, &str)] = &[
+    (A::Top, "fo:border-top"),
+    (A::Bottom, "fo:border-bottom"),
+    (A::Left, "fo:border-left"),
+    (A::Right, "fo:border-right"),
+    (A::DiagonalDown, "style:diagonal-tl-br"),
+    (A::DiagonalUp, "style:diagonal-bl-tr"),
+    (A::AlignSource, "style:text-align-source"),
+    (A::Shrink, "style:shrink-to-fit"),
+    (A::Rotation, "style:rotation-angle"),
+    (A::Protection, "style:cell-protect"),
+    (A::Align, "fo:text-align"),
+    (A::Margin, "fo:margin-left"),
+    (A::WritingMode, "style:writing-mode"),
+    (A::UnderlineType, "style:text-underline-type"),
+    (A::Strike, "style:text-line-through-style"),
+    (A::Position, "style:text-position"),
+];
+
+fn group(key: A) -> &'static [u8] {
+    match key {
+        A::Align | A::Margin | A::WritingMode => b"paragraph-properties",
+        A::UnderlineType | A::Strike | A::Position => b"text-properties",
+        _ => b"table-cell-properties",
+    }
+}
+
+fn lookup(attrs: &[(A, String)], key: A) -> Option<&str> {
+    attrs.iter().find(|a| a.0 == key).map(|a| a.1.as_str())
+}
+
+pub(super) fn markup(
+    node: &CellStyleNode,
+    padding: &str,
+    attrs: &[(A, String)],
+) -> litchi_core::Result<String> {
+    let mut output = super::cell_style_open(node)?;
+    let mut cell = padding.to_owned();
+    let mut para = String::new();
+    let mut text = String::new();
+    for &(key, name) in ATTRIBUTES {
+        let target = match group(key) {
+            b"paragraph-properties" => &mut para,
+            b"text-properties" => &mut text,
+            _ => &mut cell,
+        };
+        push_optional_attribute(target, name, lookup(attrs, key));
+    }
+    super::write_cell_properties(&mut output, &node.cell, &cell)?;
+    if !para.is_empty() {
+        output.push_str("<style:paragraph-properties");
+        output.push_str(&para);
+        output.push_str("/>");
+    }
+    super::write_text_attributes(&mut output, &node.text, &text)?;
+    output.push_str("</style:style>");
+    Ok(output)
+}
 
 #[derive(Debug)]
 struct Style {
     node: CellStyleNode,
+    attrs: Vec<(A, String)>,
     padding: String,
     range: Range<usize>,
 }
@@ -31,7 +113,7 @@ impl Style {
         let Some(source) = xml.get(self.range.clone()) else {
             return Ok(false);
         };
-        let authored = cell_style_node_markup(&self.node, &self.padding)?;
+        let authored = markup(&self.node, &self.padding, &self.attrs)?;
         if source == authored {
             return Ok(true);
         }
@@ -48,12 +130,57 @@ impl Style {
     }
 }
 
+// Translate only formats representable by a single ODF data style.
+static CODES: &[&str] = &[
+    "0",
+    "0.0",
+    "0.00",
+    "0.000",
+    "#,##0",
+    "#,##0.00",
+    "0%",
+    "0.0%",
+    "0.00%",
+    "yyyy-mm-dd",
+    "hh:mm:ss",
+];
+
+fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
+    use super::DataStyleNode;
+    let name = name.to_owned();
+    let decimal_places =
+        u8::try_from(code.matches('0').count().saturating_sub(1)).unwrap_or_default();
+    match code {
+        "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
+        "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {
+            name,
+            decimal_places: 0,
+        }),
+        _ if code.ends_with('%') => super::data_style_markup(&DataStyleNode::Percentage {
+            name,
+            decimal_places,
+            min_integer_digits: 1,
+        }),
+        _ => super::decimal_markup(
+            &super::NumberStyleNode {
+                name,
+                decimal_places,
+                min_integer_digits: 1,
+                prefix: None,
+                suffix: None,
+            },
+            code.starts_with('#'),
+        ),
+    }
+}
+
 /// Common and automatic cell styles, indexed by ODF name.
 #[derive(Debug, Default)]
 pub struct CellFormats {
     automatic: BTreeMap<String, usize>,
     common: BTreeMap<String, usize>,
     styles: Vec<Style>,
+    numbers: BTreeMap<String, Option<&'static str>>,
 }
 
 impl CellFormats {
@@ -102,6 +229,14 @@ impl CellFormats {
             if styles.styles.get(1)?.node.parent.is_some() {
                 return None;
             }
+        }
+        if styles.styles.iter().any(|s| {
+            s.node
+                .data_style
+                .as_deref()
+                .is_some_and(|s| s.starts_with("LitchiNumber"))
+        }) {
+            return None;
         }
         Some(styles)
     }
@@ -223,6 +358,26 @@ impl CellFormats {
                             _ => None,
                         };
                     } else if depth == 2
+                        && family.is_some()
+                        && local.ends_with(b"-style")
+                        && resolver.resolve_element(tag.name()).0
+                            == ResolveResult::Bound(Namespace(super::NUMBER.as_bytes()))
+                        && let Some(name) = get(STYLE, b"name")?
+                        && name.starts_with("LitchiNumber")
+                    {
+                        // The name narrows the candidate. Verify the definition before reporting a code.
+                        let start = offset(at)?;
+                        let code = name
+                            .strip_prefix("LitchiNumber")
+                            .and_then(|v| v.split_once('_'))
+                            .and_then(|(n, _)| CODES.get(n.parse::<usize>().ok()?))
+                            .copied()
+                            .filter(|code| {
+                                data_markup(&name, code)
+                                    .is_ok_and(|markup| xml[start..].starts_with(&markup))
+                            });
+                        self.numbers.insert(name, code);
+                    } else if depth == 2
                         && style
                         && local == b"style"
                         && let Some(automatic) = family
@@ -253,6 +408,7 @@ impl CellFormats {
                         };
                         self.styles.push(Style {
                             node,
+                            attrs: Vec::new(),
                             padding: String::new(),
                             range: offset(at)?..offset(after)?,
                         });
@@ -265,6 +421,20 @@ impl CellFormats {
                         && depth == 3
                         && let Some(entry) = self.styles.last_mut()
                     {
+                        for &(key, qname) in ATTRIBUTES {
+                            if group(key) != local {
+                                continue;
+                            }
+                            let (uri, name) = match qname.strip_prefix("fo:") {
+                                Some(name) => (FO, name),
+                                None => (STYLE, &qname[6..]),
+                            };
+                            if tag.windows(name.len()).any(|w| w == name.as_bytes())
+                                && let Some(value) = get(uri, name.as_bytes())?
+                            {
+                                entry.attrs.push((key, value));
+                            }
+                        }
                         match local {
                             b"table-cell-properties" => {
                                 let cell = &mut entry.node.cell;
@@ -376,6 +546,14 @@ impl CellFormats {
         Ok(())
     }
 
+    /// Spreadsheet format code for a recognized generated ODF data style.
+    pub fn number_format(&self, name: &str) -> Option<&'static str> {
+        let data = self
+            .lineage(name)
+            .find_map(|style| style.data_style.as_ref())?;
+        *self.numbers.get(data)?
+    }
+
     /// Direct cell style, with automatic styles taking precedence.
     pub fn get(&self, name: &str) -> Option<&CellStyleNode> {
         let i = self.automatic.get(name).or_else(|| self.common.get(name))?;
@@ -385,13 +563,28 @@ impl CellFormats {
     /// The selected style and its parents, nearest first. A malformed
     /// cycle cannot extend the search beyond the number of declarations.
     pub fn lineage(&self, name: &str) -> impl Iterator<Item = &CellStyleNode> {
-        std::iter::successors(self.get(name), |style| {
-            let parent = style.parent.as_ref()?;
+        self.styles_for(name).map(|style| &style.node)
+    }
+
+    /// Effective native attribute, with a border shorthand applying to each edge.
+    pub fn attribute(&self, name: &str, key: CellAttribute) -> Option<&str> {
+        self.styles_for(name).find_map(|style| {
+            lookup(&style.attrs, key).or(match key {
+                A::Top | A::Bottom | A::Left | A::Right => style.node.cell.border.as_deref(),
+                _ => None,
+            })
+        })
+    }
+
+    fn styles_for(&self, name: &str) -> impl Iterator<Item = &Style> {
+        let first = self.automatic.get(name).or_else(|| self.common.get(name));
+        std::iter::successors(first.map(|i| &self.styles[*i]), |style| {
+            let parent = style.node.parent.as_ref()?;
             let index = self
                 .common
                 .get(parent)
                 .or_else(|| self.automatic.get(parent))?;
-            Some(&self.styles[*index].node)
+            Some(&self.styles[*index])
         })
         .take(self.styles.len())
     }
@@ -421,6 +614,8 @@ impl CellFormats {
         base: Option<&str>,
         cell: &CellProperties,
         text: &TextProperties,
+        changes: &[(A, String)],
+        number_format: Option<&str>,
     ) -> litchi_core::Result<(String, Option<String>)> {
         super::validate_cell_properties(cell)?;
         super::validate_text_properties(text)?;
@@ -431,6 +626,7 @@ impl CellFormats {
             cell: CellProperties::default(),
             text: TextProperties::default(),
         };
+        let mut inherited = &[][..];
         let mut padding = "";
         if let Some(name) = base {
             if let Some(&i) = self.automatic.get(name) {
@@ -440,6 +636,7 @@ impl CellFormats {
                 }
                 node = base.node.clone();
                 padding = &base.padding;
+                inherited = &base.attrs;
             } else if self.common.contains_key(name) {
                 node.parent = Some(name.to_owned());
             } else {
@@ -447,6 +644,45 @@ impl CellFormats {
             }
         } else if self.common.contains_key("Default") {
             node.parent = Some("Default".to_owned());
+        }
+        let mut data = String::new();
+        if let Some(code) = number_format {
+            let index = CODES
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(code))
+                .ok_or_else(|| invalid_error("unsupported ODS number format"))?;
+            for i in 1..=self.numbers.len() + 1 {
+                let name = format!("LitchiNumber{index}_{i}");
+                match self.numbers.get(&name) {
+                    Some(Some(held)) if *held == CODES[index] => {},
+                    Some(_) => continue,
+                    None => data = data_markup(&name, CODES[index])?,
+                }
+                node.data_style = Some(name);
+                break;
+            }
+        }
+        // Expand a shorthand only when writing individual edges. An inherited
+        // shorthand remains on the parent unless the direct edges override it.
+        let side = |key| matches!(key, A::Top | A::Bottom | A::Left | A::Right);
+        let border = if changes.iter().any(|a| side(a.0)) {
+            node.cell.border.take()
+        } else {
+            None
+        };
+        let mut attrs = Vec::new();
+        for &(key, _) in ATTRIBUTES {
+            let value = if let Some(value) = lookup(changes, key) {
+                super::validate_token(value, "cell attribute")?;
+                Some(value)
+            } else if cell.border.is_some() && side(key) {
+                None
+            } else {
+                lookup(inherited, key).or_else(|| border.as_deref().filter(|_| side(key)))
+            };
+            if let Some(value) = value {
+                attrs.push((key, value.to_owned()));
+            }
         }
         merge_cell_properties(&mut node.cell, cell);
         merge_text_properties(&mut node.text, text);
@@ -457,6 +693,7 @@ impl CellFormats {
                 && held.node.parent == node.parent
                 && held.node.data_style == node.data_style
                 && held.padding == padding
+                && held.attrs == attrs
                 && held.reproducible(xml)?
             {
                 return Ok((held.node.name.clone(), None));
@@ -468,7 +705,7 @@ impl CellFormats {
                 break;
             }
         }
-        let markup = cell_style_node_markup(&node, padding)?;
-        Ok((node.name, Some(markup)))
+        data.push_str(&markup(&node, padding, &attrs)?);
+        Ok((node.name, Some(data)))
     }
 }

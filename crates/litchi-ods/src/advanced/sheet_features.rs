@@ -1843,6 +1843,46 @@ fn retag_runs<K: PartialEq + Clone>(
 /// Normalized column spans of one row.
 type Columns = Vec<(u32, u32)>;
 
+/// Use the validation writer's run splitter for a direct style assignment.
+/// It edits canonical table attributes. Other prefixes need the worksheet writer.
+pub(crate) fn style_cells(
+    source: &[u8],
+    sheet: &str,
+    rect: Rect,
+    style: &str,
+    max: usize,
+) -> Result<Option<Vec<u8>>> {
+    let (xml, spans) = content(source)?;
+    let table = select_sheet(&xml, &spans, sheet)?;
+    for span in &spans[table..] {
+        if span.start >= spans[table].end {
+            break;
+        }
+        if span.namespace.as_deref() != Some(TABLE) {
+            continue;
+        }
+        let tag = &xml[span.start..span.tag_end];
+        if !tag.starts_with("<table:")
+            || (tag.contains("-repeated") || tag.contains("style-name"))
+                && tag_parts(tag)?.1.iter().any(|(name, _)| {
+                    (name.ends_with("-repeated") || name.ends_with(":style-name"))
+                        && !name.starts_with("table:")
+                })
+        {
+            return Ok(None);
+        }
+    }
+    let edits = set_cell_attribute(
+        &xml,
+        &spans,
+        table,
+        &[rect],
+        "table:style-name",
+        Some(style),
+    )?;
+    splice_part(source, "content.xml", edits, max).map(Some)
+}
+
 /// Set (or clear) attribute `name` on every cell of `rects`, splitting the
 /// row and cell runs that hold them.
 fn set_cell_attribute(
