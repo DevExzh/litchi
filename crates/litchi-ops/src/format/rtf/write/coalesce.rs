@@ -232,24 +232,9 @@ impl SourceIndex {
                     Inline::Text(run) => {
                         let run_start_offset = body_offset;
                         let run_end_offset = run_start_offset.saturating_add(run.text().len());
-                        let run_format = run.format();
                         runs.push(RunMeta {
                             text: run_start_offset..run_end_offset,
-                            format: RunFormatPatch::new()
-                                .with_bold(run_format.bold())
-                                .with_italic(run_format.italic())
-                                .with_underline(run_format.underline())
-                                .with_size(run_format.size())
-                                .with_strike(run_format.strike())
-                                .with_double_strike(run_format.double_strike())
-                                .with_hidden(run_format.hidden())
-                                .with_all_caps(run_format.all_caps())
-                                .with_small_caps(run_format.small_caps())
-                                .with_outline(run_format.outline())
-                                .with_script(litchi_rtf::edit::Script::from_baseline(
-                                    run_format.baseline(),
-                                ))
-                                .with_expansion(run_format.expansion()),
+                            format: RunFormatPatch::from_run(run),
                         });
                         body_offset = run_end_offset;
                     },
@@ -834,10 +819,10 @@ fn make_plan(
         Target::Run { paragraph, run } => {
             let meta = source.get()?.run(paragraph, run)?;
             let text = run_text(props)?;
-            let format = run_format_patch(props)?;
+            let format = run_format_patch(file, props)?;
             let current_text = source_text(file, &meta.text);
             let text_changed = text.is_some_and(|value| value != current_text);
-            let format_changed = patch_changes(meta.format, format);
+            let format_changed = format.changes(meta.format);
             let family = if text.is_some() {
                 Family::RunText
             } else if format.is_empty() {
@@ -921,45 +906,6 @@ fn layout_intent(props: &Props<'_>) -> Result<LayoutIntent> {
         intent.page_break_before = Some(super::paragraph_bool(value, "pageBreakBefore")?);
     }
     Ok(intent)
-}
-
-fn patch_changes(current: RunFormatPatch, requested: RunFormatPatch) -> bool {
-    requested
-        .bold()
-        .is_some_and(|value| Some(value) != current.bold())
-        || requested
-            .italic()
-            .is_some_and(|value| Some(value) != current.italic())
-        || requested
-            .underline()
-            .is_some_and(|value| Some(value) != current.underline())
-        || requested
-            .size()
-            .is_some_and(|value| Some(value) != current.size())
-        || requested
-            .strike()
-            .is_some_and(|value| Some(value) != current.strike())
-        || requested
-            .double_strike()
-            .is_some_and(|value| Some(value) != current.double_strike())
-        || requested
-            .hidden()
-            .is_some_and(|value| Some(value) != current.hidden())
-        || requested
-            .all_caps()
-            .is_some_and(|value| Some(value) != current.all_caps())
-        || requested
-            .small_caps()
-            .is_some_and(|value| Some(value) != current.small_caps())
-        || requested
-            .outline()
-            .is_some_and(|value| Some(value) != current.outline())
-        || requested
-            .script()
-            .is_some_and(|value| current.script().is_none_or(|old| value.resolve(old) != old))
-        || requested
-            .expansion()
-            .is_some_and(|value| Some(value) != current.expansion())
 }
 
 fn stage_native(edit: &mut litchi_rtf::edit::Edit, base: &Rtf, items: &[Item]) -> Result<()> {

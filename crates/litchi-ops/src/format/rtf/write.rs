@@ -198,7 +198,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     }
     let props = node.props();
     let mut run = RunFormatPatch::new();
-    let properties = paragraph_fields(props, Some(&mut run))?;
+    let properties = paragraph_fields(props, Some((file, &mut run)))?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -298,7 +298,7 @@ fn add_run_with_limits<'n>(
         )
         .with_format(FileFormat::Rtf));
     };
-    let (text, patch) = run_add_properties(node.props())?;
+    let (text, patch) = run_add_properties(file, node.props())?;
     let count = source_paragraph.runs().count();
     let run = run_add_position(file, paragraph, count, node.placement())?;
 
@@ -353,7 +353,7 @@ fn add_run_with_limits<'n>(
     ))
 }
 
-fn run_add_properties<'a>(props: &'a Props<'_>) -> Result<(&'a str, RunFormatPatch)> {
+fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, RunFormatPatch)> {
     let text = run_text(props)?.ok_or_else(|| {
         Error::new(
             Code::MissingProperty,
@@ -362,7 +362,7 @@ fn run_add_properties<'a>(props: &'a Props<'_>) -> Result<(&'a str, RunFormatPat
         .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })?;
-    Ok((text, run_format_patch(props)?))
+    Ok((text, run_format_patch(file, props)?))
 }
 
 fn run_add_position(
@@ -503,7 +503,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
             return publish_run_updates(
                 file,
                 targets.as_slice(),
-                run_format_patch(&props)?,
+                run_format_patch(file, &props)?,
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
@@ -1011,7 +1011,7 @@ fn run_text<'a>(props: &'a Props<'_>) -> Result<Option<&'a str>> {
     Ok(text)
 }
 
-fn run_format_patch(props: &Props<'_>) -> Result<RunFormatPatch> {
+fn run_format_patch(file: &Rtf, props: &Props<'_>) -> Result<RunFormatPatch> {
     if props.is_empty() {
         return Ok(RunFormatPatch::new());
     }
@@ -1021,12 +1021,13 @@ fn run_format_patch(props: &Props<'_>) -> Result<RunFormatPatch> {
         if name.eq_ignore_ascii_case("text") {
             continue;
         }
-        patch = run_property(patch, name, value)?;
+        patch = run_property(file, patch, name, value)?;
     }
     Ok(patch)
 }
 
 fn run_property(
+    file: &Rtf,
     patch: RunFormatPatch,
     name: &str,
     value: &PropValue<'_>,
@@ -1045,7 +1046,55 @@ fn run_property(
         .find(|p| p.access.add && p.name.eq_ignore_ascii_case(name))
         .ok_or_else(unsupported)?;
     let flag = || run_bool(value, spec.name);
+    let source = &file.0.package;
     Ok(match spec.name {
+        "font" => {
+            let name = value.as_text().ok_or_else(|| {
+                Error::new(Code::InvalidValue, "expected an RTF font name")
+                    .with_property_wire(spec.name)
+                    .with_format(FileFormat::Rtf)
+            })?;
+            patch.with_font(source, name).ok_or_else(|| {
+                Error::new(
+                    Code::UnsupportedCapability,
+                    "use a unique primary font name from the RTF font table",
+                )
+                .with_property_wire(spec.name)
+                .with_format(FileFormat::Rtf)
+            })?
+        },
+        "color" | "highlight" => value
+            .with_coerced(spec.ty, |v| {
+                use crate::value::{Base, Color};
+                use litchi_rtf::color::{Color as Rgb, Value};
+                let Some(Scalar::Color(color)) = v else {
+                    return Err(Error::new(Code::InvalidValue, "expected an RTF color"));
+                };
+                let paint = match color.base() {
+                    Base::Auto if color == Color::AUTO => Value::Automatic,
+                    Base::Rgb(c) if color == Color::rgb(c.red(), c.green(), c.blue()) => {
+                        Value::Rgb(Rgb::new(c.red(), c.green(), c.blue()))
+                    },
+                    _ => {
+                        return Err(Error::new(
+                            Code::UnsupportedCapability,
+                            "RTF requires automatic or opaque RGB color",
+                        ));
+                    },
+                };
+                if spec.name == "color" {
+                    patch.with_foreground(source, paint)
+                } else {
+                    patch.with_highlight(source, paint)
+                }
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::UnsupportedCapability,
+                        "use a color from the RTF color table",
+                    )
+                })
+            })
+            .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
         "size" => patch.with_size(run_size(value)?),
         "bold" => patch.with_bold(flag()?),
         "italic" => patch.with_italic(flag()?),
@@ -1608,7 +1657,7 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
 
 fn paragraph_fields<'a>(
     props: &'a Props<'_>,
-    mut initial: Option<&mut RunFormatPatch>,
+    mut initial: Option<(&Rtf, &mut RunFormatPatch)>,
 ) -> Result<ParagraphProperties<'a>> {
     let mut has_text = false;
     for (key, value) in props.iter() {
@@ -1629,10 +1678,10 @@ fn paragraph_fields<'a>(
         if spec.is_some_and(|p| p.access.set) {
             continue;
         }
-        if let Some(run) = initial.as_deref_mut()
+        if let Some((file, run)) = initial.as_mut()
             && spec.is_some_and(|p| p.access.add)
         {
-            *run = run_property(*run, key.as_str(), value)?;
+            **run = run_property(file, **run, key.as_str(), value)?;
             continue;
         }
         return Err(Error::new(

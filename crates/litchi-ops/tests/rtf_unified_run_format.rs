@@ -614,3 +614,83 @@ fn unicode_fallback_widths_surrogates_and_control_symbols_keep_native_text() {
         assert_eq!(source.to_bytes().unwrap(), input);
     }
 }
+
+const RESOURCES: &[u8] = br"{\rtf1\ansi{\fonttbl{\f0\fnil Arial;}{\f9\froman Georgia;}}{\colortbl;\red255\green0\blue0;\red255\green255\blue0;}{\*\vendor Keep me}\f0\cf1 First\i Second\i0 Third}";
+
+#[test]
+fn resource_selections_scope_the_run_and_keep_the_original_tables() {
+    use litchi_ops::Key;
+    let source = open_bytes(RESOURCES).unwrap();
+    let path = "/body/p[1]/r[2]";
+    let values = props! {Key::wire("font") => "Georgia", Key::wire("color") => "auto", Key::wire("highlight") => "#FFFF00"};
+    let commit = source.edit(|e| e.set(path, values.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let original = std::str::from_utf8(RESOURCES).unwrap();
+    assert_eq!(
+        bytes,
+        original
+            .replace("Second", r"{\f9 \cf0 \highlight2 Second}")
+            .as_bytes()
+    );
+    let reopened = open_bytes(&bytes).unwrap();
+    assert_eq!(property(&reopened, path, "font"), "Georgia");
+    assert_eq!(property(&reopened, path, "color"), "auto");
+    assert_eq!(property(&reopened, path, "highlight"), "#FFFF00");
+    assert_eq!(property(&reopened, "/body/p[1]/r[3]", "color"), "#FF0000");
+    assert_eq!(
+        reopened.set(path, values).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        RESOURCES
+    );
+    let changed = source
+        .set(
+            query("r[italic=false]"),
+            props! {Key::wire("highlight")=>"#FF0000"},
+        )
+        .unwrap();
+    assert_eq!(changed.query("r[highlight=#FF0000]").unwrap().count(), 2);
+}
+
+#[test]
+fn inserted_and_replaced_text_can_select_existing_resources() {
+    use litchi_ops::{Key, NewNode};
+    let source = open_bytes(RESOURCES).unwrap();
+    for (parent, kind, run) in [
+        ("/body", "p", "/body/p[2]/r[1]"),
+        ("/body/p[1]", "r", "/body/p[1]/r[4]"),
+    ] {
+        let added = source
+            .add(
+                parent,
+                NewNode::wire(kind)
+                    .prop(Key::wire("text"), "Added 水")
+                    .prop(Key::wire("font"), "Georgia")
+                    .prop(Key::wire("color"), "#FFFF00")
+                    .prop(Key::wire("highlight"), "#FF0000"),
+            )
+            .unwrap();
+        let reopened = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&reopened, run, "font"), "Georgia");
+        assert_eq!(property(&reopened, run, "color"), "#FFFF00");
+        assert_eq!(property(&reopened, run, "highlight"), "#FF0000");
+    }
+    let path = "/body/p[1]/r[2]";
+    let replaced = source.set(path, props! {Key::wire("text")=>"new", Key::wire("font")=>"Georgia", Key::wire("color")=>"#FFFF00"}).unwrap();
+    assert_eq!(property(&replaced, path, "color"), "#FFFF00");
+    assert_eq!(property(&replaced, path, "font"), "Georgia");
+    let duplicate = open_bytes(br"{\rtf1{\fonttbl{\f1 Arial;}{\f3 Arial;}}\f1 X}").unwrap();
+    assert!(
+        duplicate
+            .set("/body/p[1]/r[1]", props! {Key::wire("font")=>"Arial"})
+            .is_err()
+    );
+}

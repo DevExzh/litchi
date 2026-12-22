@@ -256,6 +256,26 @@
           "set": false,
           "get": true
         },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "highlight": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "bold": {
           "type": "bool",
           "add": true,
@@ -409,8 +429,8 @@
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
@@ -435,8 +455,8 @@
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -545,8 +565,8 @@
         "highlight": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },

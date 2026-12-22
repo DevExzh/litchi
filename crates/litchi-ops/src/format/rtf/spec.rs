@@ -399,6 +399,9 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("outlineLvl", ValueType::Int, Access::READ),
     prop("widowControl", ValueType::Bool, Access::READ),
     // Character properties apply to the initial run of an added paragraph.
+    prop("font", ValueType::Text, ADD_ONLY),
+    prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
+    prop("highlight", ValueType::Color(ColorContext::Word), ADD_ONLY),
     prop("bold", ValueType::Bool, ADD_ONLY),
     prop("italic", ValueType::Bool, ADD_ONLY),
     prop("size", ValueType::Length(LengthSpec::FONT_SIZE), ADD_ONLY),
@@ -418,9 +421,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
 /// Local character properties for a native RTF run.  The scalar types follow
 /// the common word-processing run registry, while the native RTF projection
 /// keeps its own exact underline token vocabulary.  The format facets are
-/// writable through the native omission-preserving run patch; font and
-/// foreground colour remain read-only until their resource-preserving editors
-/// exist.
+/// writable through the native run patch using existing fonts and colors.
 pub(crate) static RUN_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "text",
@@ -436,7 +437,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "font",
         ty: ValueType::Text,
-        access: Access::READ,
+        access: READ_SET_ADD,
         raw: false,
         admission: crate::registry::Admission::NONE,
     },
@@ -476,7 +477,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "color",
         ty: ValueType::Color(ColorContext::Word),
-        access: Access::READ,
+        access: READ_SET_ADD,
         raw: false,
         admission: crate::registry::Admission::NONE,
     },
@@ -569,7 +570,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop(
         "highlight",
         ValueType::Color(ColorContext::Word),
-        Access::READ,
+        READ_SET_ADD,
     ),
 ];
 
