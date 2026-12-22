@@ -419,8 +419,22 @@ impl Edit {
         location: &crate::chart::Location,
         title: &str,
     ) -> Result<()> {
+        self.set_chart_property(location, crate::chart::Property::Title(title))
+    }
+
+    /// Change one property on an existing embedded chart or chart sheet.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous targets, incompatible chart families, out-of-range
+    /// values and edits that cannot preserve linked text or extended styling.
+    pub fn set_chart_property(
+        &mut self,
+        location: &crate::chart::Location,
+        property: crate::chart::Property<'_>,
+    ) -> Result<()> {
         self.ensure_ready()?;
-        let replacement = crate::chart::title_replacement(&self.stream, location, title)?;
+        let replacement = crate::chart::replacement(&self.stream, location, property)?;
         let operations = self.next_operation()?;
         if let Some((range, bytes)) = replacement {
             if let crate::chart::Location::Embedded {
