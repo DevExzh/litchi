@@ -470,12 +470,19 @@ def apply_dispositions(delta: "FormatDelta", dispositions: Dispositions) -> list
             delta.elements[index] = (name, litchi, TRIAGED, follow_up)
     delta.property_dispositions = [None] * len(delta.properties)
     for index, row in enumerate(delta.properties):
+        name, key = row[0], row[1]
+        own_key = property_key(fmt, name, key)
+        # Verb flags alone cannot describe a setter that accepts only
+        # some operations, such as creating a merge but never resizing it.
+        if row[WRITE_STATUS] == "supported":
+            match = dispositions.entries.best(own_key, mark=False)
+            if match and match[1].get("partialWrite"):
+                row = (*row[:5], match[1]["reason"], row[6], "partial")
+                delta.properties[index] = row
         if not property_is_gap(row):
             continue
-        name, key = row[0], row[1]
         label = f"{fmt} {name}.{key}"
         parent = by_element.get(name)
-        own_key = property_key(fmt, name, key)
         resolution = None
         if parent is not None:
             # A gap element's properties share its disposition unless an
@@ -1038,7 +1045,7 @@ def render(
         "| Status | Meaning |",
         "|---|---|",
         "| supported | Litchi offers every write verb OfficeCLI offers for it |",
-        "| partial | Litchi offers some of OfficeCLI's write verbs (compare the two `asg` columns) |",
+        "| partial | Litchi supports some write verbs or has a write limitation described in the follow-up |",
         "| gap | OfficeCLI writes it and Litchi does not (including properties of gap or missing elements) |",
         "| pending | the format's adapter has not landed |",
         "| litchi-only | Litchi writes it and OfficeCLI offers no write verb, or its schema lacks it |",

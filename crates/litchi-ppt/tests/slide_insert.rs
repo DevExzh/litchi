@@ -83,6 +83,86 @@ fn blank_slides_insert_at_every_position_of_powerpoint_decks() {
 }
 
 #[test]
+fn appended_text_uses_native_paragraph_marks_and_preserves_soft_breaks() {
+    use litchi_ppt::{Anchor, writer::ShapeKind};
+    let source = Package::from_bytes(&fixture(DECKS[0])).unwrap();
+    let mut edit = source.edit().unwrap();
+    let anchor = Anchor::small(10, 20, 500, 400).unwrap();
+    let mut append = |text: &str| {
+        edit.append_shape(
+            Position::new(0),
+            ShapeKind::TextBox,
+            anchor,
+            text.to_owned(),
+        )
+    };
+    for invalid in ["a\nb", "a\r\nb", "a\0b"] {
+        assert!(append(invalid).is_err());
+    }
+    let text = "First\rSecond\twith\u{b}break";
+    let target = append(text).unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(texts(&reopened)[0][target.shape().get()], text);
+}
+
+#[test]
+fn a_shape_needs_only_its_own_drawing_and_cluster_to_be_exclusive() {
+    use litchi_ppt::{Anchor, writer::ShapeKind};
+    let source = fixture(DECKS[0]);
+    let append = |bytes: &[u8]| {
+        let package = Package::from_bytes(bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        edit.append_shape(
+            Position::new(0),
+            ShapeKind::Rectangle,
+            Anchor::small(10, 20, 500, 400).unwrap(),
+            "Added".into(),
+        )?;
+        edit.commit()
+    };
+    // The first slide owns cluster three. Move one notes shape into
+    // another cluster, well beyond the used IDs in either case.
+    let notes = [0x12, 0, 0x0a, 0xf0, 8, 0, 0, 0, 2, 16, 0, 0];
+    let at = source
+        .windows(notes.len())
+        .position(|h| h == notes)
+        .unwrap()
+        + 8;
+    let mut broken = source.clone();
+    broken[at..at + 4].copy_from_slice(&(5 * 1024 + 200u32).to_le_bytes());
+    let added = append(&broken).unwrap();
+    assert_eq!(texts(added.package())[0].last().unwrap(), "Added");
+    broken[at..at + 4].copy_from_slice(&(3 * 1024 + 200u32).to_le_bytes());
+    let error = append(&broken).unwrap_err().to_string();
+    assert!(
+        error.contains("another drawing") && error.contains("PPTX"),
+        "{error}"
+    );
+
+    let own = [0x12, 0, 0x0a, 0xf0, 8, 0, 0, 0, 2, 12, 0, 0];
+    let at = source.windows(own.len()).position(|h| h == own).unwrap() + 8;
+    let mut outside = source.clone();
+    outside[at..at + 4].copy_from_slice(&(5 * 1024 + 200u32).to_le_bytes());
+    let error = append(&outside).unwrap_err().to_string();
+    assert!(
+        error.contains("outside") && error.contains("PPTX"),
+        "{error}"
+    );
+
+    // A duplicate drawing ID matters even when the notes shapes are disjoint.
+    let fdg = [0x40, 0, 8, 0xf0, 8, 0, 0, 0];
+    let at = source.windows(fdg.len()).position(|h| h == fdg).unwrap();
+    let mut duplicate = source;
+    duplicate[at] = 0x30;
+    let error = append(&duplicate).unwrap_err().to_string();
+    assert!(
+        error.contains("unique drawing ID") && error.contains("PPTX"),
+        "{error}"
+    );
+}
+
+#[test]
 fn several_inserted_slides_receive_distinct_drawings() {
     let source = Package::from_bytes(&fixture("ole/ppt/SampleShow.ppt")).unwrap();
     let count = texts(&source).len();
