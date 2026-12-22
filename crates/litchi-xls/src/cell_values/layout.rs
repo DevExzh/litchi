@@ -9,6 +9,9 @@
 //! follows `DefColWidth`.  Axis shifts, which renumber rows and columns, are
 //! never staged together with a layout change of the same worksheet.
 
+mod edit;
+pub(super) mod patch;
+
 use super::{Error, Result};
 use litchi_biff::Records;
 use litchi_core::binary;
