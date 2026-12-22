@@ -1713,6 +1713,8 @@ __all__ = [
     "WorkbookProps",
     "ZoomProps",
     "PptxRunProps",
+    "OdfParagraphProps",
+    "OdfRunProps",
 ]
 
 AbstractNumProps = TypedDict(
@@ -2898,7 +2900,7 @@ ParagraphProps = TypedDict(
         "halign": Literal["center", "ctr", "dist", "distributed", "just", "justLow", "justify", "l", "left", "r", "right", "thaiDist"],
         "hangingChars": int,
         "hangingIndent": Union[int, float, str, Length],
-        "highlight": Union[str, RGBColor],
+        "highlight": Literal["black", "blue", "cyan", "darkBlue", "darkCyan", "darkGray", "darkGreen", "darkMagenta", "darkRed", "darkYellow", "green", "lightGray", "magenta", "none", "red", "white", "yellow"],
         "imprint": bool,
         "indent": Union[int, float, str, Length],
         "italic": bool,
@@ -2993,7 +2995,7 @@ ParagraphProps = TypedDict(
         "textDirection": Literal["btLr", "lr", "lrTb", "lrTbV", "lrV", "rl", "rlV", "tb", "tbLrV", "tbRl", "tbRlV", "tbV"],
         "textboxTightWrap": Literal["allLines", "firstAndLastLine", "firstLineOnly", "lastLineOnly", "none"],
         "topLinePunct": bool,
-        "underline": Union[bool, Literal["dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleWave", "false", "hairline", "heavy", "heavyWave", "longDash", "none", "single", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"]],
+        "underline": Literal["dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleWave", "false", "hairline", "heavy", "heavyWave", "longDash", "none", "single", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"],
         "underline.color": Union[str, RGBColor],
         "vanish": bool,
         "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
@@ -3164,7 +3166,7 @@ RunProps = TypedDict(
         "fontFamily": str,
         "fontname": str,
         "fontsize": Union[int, float, str, Length],
-        "highlight": Union[str, RGBColor],
+        "highlight": Literal["black", "blue", "cyan", "darkBlue", "darkCyan", "darkGray", "darkGreen", "darkMagenta", "darkRed", "darkYellow", "green", "lightGray", "magenta", "none", "red", "white", "yellow"],
         "imprint": bool,
         "italic": bool,
         "italic.cs": bool,
@@ -3187,7 +3189,7 @@ RunProps = TypedDict(
         "subscript": bool,
         "superscript": bool,
         "text": str,
-        "underline": Union[bool, Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleAccounting", "doubleWave", "doubleacct", "false", "hairline", "heavy", "heavyWave", "longDash", "no", "none", "off", "on", "single", "singleAccounting", "singleacct", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words", "yes"]],
+        "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleAccounting", "doubleWave", "doubleacct", "false", "hairline", "heavy", "heavyWave", "longDash", "no", "none", "off", "on", "single", "singleAccounting", "singleacct", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words", "yes"],
         "underline.color": Union[str, RGBColor],
         "vanish": bool,
         "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
@@ -3637,3 +3639,59 @@ PptxRunProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Run in PPTX``."""
+
+OdfParagraphProps = TypedDict(
+    "OdfParagraphProps",
+    {
+        "align": Literal["center", "justify", "left", "right"],
+        "bold": bool,
+        "caps": bool,
+        "color": Union[str, RGBColor],
+        "firstLineIndent": Union[int, float, str, Length],
+        "font": str,
+        "highlight": Union[str, RGBColor],
+        "indent": Union[int, float, str, Length],
+        "italic": bool,
+        "keepLines": bool,
+        "keepNext": bool,
+        "lineSpacing": str,
+        "pageBreakBefore": bool,
+        "rightIndent": Union[int, float, str, Length],
+        "shading": Union[str, RGBColor],
+        "size": Union[int, float, str, Length],
+        "smallcaps": bool,
+        "spaceAfter": Union[int, float, str, Length],
+        "spaceBefore": Union[int, float, str, Length],
+        "strike": bool,
+        "style": str,
+        "subscript": bool,
+        "superscript": bool,
+        "text": str,
+        "underline": bool,
+        "widowControl": bool,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Paragraph in ODT, ODM and OTH``."""
+
+OdfRunProps = TypedDict(
+    "OdfRunProps",
+    {
+        "bold": bool,
+        "caps": bool,
+        "color": Union[str, RGBColor],
+        "font": str,
+        "highlight": Union[str, RGBColor],
+        "italic": bool,
+        "size": Union[int, float, str, Length],
+        "smallcaps": bool,
+        "strike": bool,
+        "style": str,
+        "subscript": bool,
+        "superscript": bool,
+        "text": str,
+        "underline": bool,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Run in ODT, ODM and OTH``."""
