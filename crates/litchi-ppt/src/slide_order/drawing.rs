@@ -14,6 +14,25 @@ use crate::record_wire as wire;
 use crate::shapes::ShapeEnum;
 use crate::text_edit::Target;
 
+/// A side of a table or cell, or a set of interior table dividers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableEdge {
+    /// Left boundary.
+    Left,
+    /// Top boundary.
+    Top,
+    /// Right boundary.
+    Right,
+    /// Bottom boundary.
+    Bottom,
+    /// Lines between rows.
+    Horizontal,
+    /// Lines between columns.
+    Vertical,
+    /// All sides, including interior dividers when applied to a table.
+    All,
+}
+
 /// A direct OfficeArt property change. Fixed-point values use signed 16.16
 /// units. Insets and stroke widths are in EMUs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +48,13 @@ pub enum DrawingChange {
     Fill(Option<[u8; 3]>),
     /// A solid RGB stroke or no stroke.
     Line(Option<[u8; 3]>),
+    /// Restyle existing lines on this table or cell edge. A stroke gives
+    /// RGB, width in EMUs and the OfficeArt dash code. None hides the line.
+    TableBorder(TableEdge, Option<([u8; 3], i32, u8)>),
+    /// Set each column's width in master units, keeping the left edge fixed.
+    ColumnWidths(Vec<i32>),
+    /// Give every row this height in master units, keeping the top edge fixed.
+    RowHeight(i32),
     /// A native preset shape type. Only simple presets with no custom path
     /// or adjustment handles can be switched.
     Preset(u16),
@@ -94,10 +120,16 @@ impl Transaction {
         } else {
             crate::text_edit::native_shape_id(shape)
         };
+        let mut grid = false;
         let mut current_name = shape.name();
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
+                ColumnWidths(_) | RowHeight(_) if cell.is_some() => false,
+                TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
+                    grid = true;
+                    shape.as_table().is_some()
+                },
                 Name(text) if cell.is_none() => {
                     if current_name != Some(text.as_str())
                         && (matches!(shape, ShapeEnum::Placeholder(_) | ShapeEnum::Table(_))
@@ -110,9 +142,6 @@ impl Transaction {
                     }
                     current_name = Some(text);
                     true
-                },
-                Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
-                    return Err(unsupported("table descriptions are lost on import"));
                 },
                 Name(_) => false,
                 Description(_) => cell.is_none(),
@@ -201,10 +230,24 @@ impl Transaction {
                 .slide
                 .ok_or_else(|| unsupported("the slide has no drawing"))?
                 .bytes;
-            let updated =
+            let mut apply = |bytes: &[u8], edits: &[DrawingChange]| {
+                rewrite(bytes, edits, limits, &defaults, attached)
+            };
+            let updated = if grid {
+                super::table::format_grid(
+                    original,
+                    shape
+                        .as_table()
+                        .ok_or_else(|| unsupported("expected a table"))?,
+                    cell,
+                    changes,
+                    &mut apply,
+                )?
+            } else {
                 crate::hyperlink::edit::rewrite_slide_shape(original, id, &mut |bytes| {
-                    rewrite(bytes, changes, limits, &defaults, attached)
-                })?;
+                    apply(bytes, changes)
+                })?
+            };
             Ok(Replacement {
                 slide: (updated != original).then_some(updated),
                 document: None,
@@ -488,6 +531,9 @@ impl Fields<'_> {
                     return Ok(());
                 }
                 self.bit(terminal, mask, rgb.is_some())
+            },
+            TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
+                Err(unsupported("a table border needs a grid"))
             },
             Preset(_) => Ok(()),
             Scalar(id, n) => {
