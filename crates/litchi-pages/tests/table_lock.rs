@@ -6,13 +6,13 @@ use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{
     Archive, ArchiveObject, FieldInfo, Limits as ArchiveLimits, RawMessage, SnappyStream,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsp, tst, tswp};
 use litchi_pages::table::lock::State;
 use litchi_pages::{
     BodyTableSelector, Package, table::lock::Error as BodyTableLockError,
     table::lock::LimitKind as BodyTableLockLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const BODY_IDENTIFIER: u64 = 42;
@@ -1324,8 +1324,9 @@ fn cross_table_role_alias_is_rejected_by_read_and_noop_resolution() -> TestResul
             .iter()
             .position(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
             .ok_or("missing second table-info message")?;
-        let mut table_info =
-            tst::TableInfoArchive::decode(second_drawable.messages[message_index].data.as_slice())?;
+        let mut table_info = tst::TableInfoArchive::decode_from_slice(
+            second_drawable.messages[message_index].data.as_slice(),
+        )?;
         table_info.table_model = reference(ATTACHMENT_IDENTIFIER);
         second_drawable.messages[message_index].data = table_info.encode_to_vec();
         second_drawable.archive_info.message_infos[message_index].object_references =
@@ -1354,7 +1355,7 @@ fn body_table_lock_ignores_valid_unrelated_section_paths() -> TestResult<()> {
             .position(|message| message.type_ == BODY_MESSAGE_TYPE)
             .ok_or("missing body message")?;
         let mut storage =
-            tswp::StorageArchive::decode(body.messages[message_index].data.as_slice())?;
+            tswp::StorageArchive::decode_from_slice(body.messages[message_index].data.as_slice())?;
         let text = storage.text.first_mut().ok_or("missing body text")?;
         text.replace_range(..1, "\u{0004}");
         storage.table_section = Some(tswp::ObjectAttributeTable {
@@ -1431,7 +1432,7 @@ fn stale_body_table_metadata_is_not_reported_as_a_missing_table() -> TestResult<
             .position(|message| message.type_ == BODY_MESSAGE_TYPE)
             .ok_or("missing body message")?;
         let mut storage =
-            tswp::StorageArchive::decode(body.messages[message_index].data.as_slice())?;
+            tswp::StorageArchive::decode_from_slice(body.messages[message_index].data.as_slice())?;
         storage.table_attachment = Some(tswp::ObjectAttributeTable { entries: vec![] });
         body.messages[message_index].data = storage.encode_to_vec();
         Ok(())
@@ -1466,7 +1467,7 @@ fn missing_rooted_table_edge_fails_closed_at_the_table_lock_adapter() -> TestRes
         .position(|message| message.type_ == BODY_MESSAGE_TYPE)
         .ok_or("missing body message")?;
     let mut storage =
-        tswp::StorageArchive::decode(body.messages[body_message_index].data.as_slice())?;
+        tswp::StorageArchive::decode_from_slice(body.messages[body_message_index].data.as_slice())?;
     storage
         .table_attachment
         .as_mut()

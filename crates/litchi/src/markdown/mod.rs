@@ -40,3 +40,6 @@ pub use litchi_markdown::{
     EquationStyle, LineBreakStyle, MarkdownOptions, ScriptStyle, StrikethroughStyle, TableStyle,
     ToMarkdown, unicode,
 };
+
+#[cfg(litchi_unified)]
+pub use litchi_ops::markdown::{ImageConverter, MarkdownExport, MarkdownOutput};

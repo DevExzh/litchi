@@ -12,12 +12,12 @@ use std::{collections::BTreeSet, env, fs, io, path::PathBuf};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp};
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector,
     slide::media::lifecycle::Error as SlideMediaLifecycleError,
 };
-use prost::Message as _;
 
 #[path = "support/slide_media_fixture.rs"]
 #[allow(
@@ -82,7 +82,7 @@ fn metadata(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
         .find(|message| message.type_ == PACKAGE_METADATA_MESSAGE_TYPE)
         .map(|message| message.data.as_slice())
         .ok_or_else(|| io::Error::other("missing PackageMetadata payload"))?;
-    Ok(tsp::PackageMetadata::decode(payload)?)
+    Ok(tsp::PackageMetadata::decode_from_slice(payload)?)
 }
 
 fn watermark(source: &[u8]) -> TestResult<u64> {
@@ -190,7 +190,7 @@ fn media_ids(source: &[u8]) -> TestResult<Vec<u64>> {
         .find(|message| message.type_ == SLIDE_MESSAGE_TYPE)
         .map(|message| message.data.as_slice())
         .ok_or_else(|| io::Error::other("missing fixture slide payload"))?;
-    Ok(kn::SlideArchive::decode(payload)?
+    Ok(kn::SlideArchive::decode_from_slice(payload)?
         .owned_drawables
         .into_iter()
         .map(|reference| reference.identifier)
@@ -213,7 +213,7 @@ fn native_media_ids(source: &[u8]) -> TestResult<Vec<u64>> {
                 if message.type_ != SLIDE_MESSAGE_TYPE {
                     continue;
                 }
-                let slide = kn::SlideArchive::decode(message.data.as_slice())?;
+                let slide = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
                 if !slide.owned_drawables.is_empty() {
                     return Ok(slide
                         .owned_drawables
@@ -324,7 +324,7 @@ fn add_high_movie(source: &[u8], movie_identifier: u64) -> TestResult<Vec<u8>> {
         .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("missing fixture slide payload"))?;
     let mut slide_payload =
-        kn::SlideArchive::decode(slide.messages[message_index].data.as_slice())?;
+        kn::SlideArchive::decode_from_slice(slide.messages[message_index].data.as_slice())?;
     slide_payload
         .owned_drawables
         .push(reference(movie_identifier));

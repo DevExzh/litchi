@@ -9,6 +9,7 @@ use std::{io, path::PathBuf};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::cell::{
     Value,
@@ -17,7 +18,6 @@ use litchi_numbers::cell::{
 use litchi_numbers::table::cells::Storage;
 use litchi_numbers::{At, Package};
 use litchi_numbers_wire::{BncCell, CachedScalar, StoredValue};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -99,7 +99,7 @@ fn native_duration_cell(source: &[u8]) -> TestResult<Vec<u8>> {
         .flat_map(|object| object.messages.iter())
         .filter(|message| message.type_ == 6_002)
         .find_map(|message| {
-            tst::Tile::decode(message.data.as_slice())
+            tst::Tile::decode_from_slice(message.data.as_slice())
                 .ok()
                 .filter(|tile| {
                     tile.row_infos

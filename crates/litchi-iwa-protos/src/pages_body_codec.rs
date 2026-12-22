@@ -1204,7 +1204,7 @@ fn take_exact<'source>(
 #[cfg(test)]
 mod tests {
     use buffa::DecodeOptions as BuffaOptions;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::*;
     use crate::{tp, tsp, tswp};
@@ -1282,7 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_document_matches_the_strict_projection()
+    fn canonical_native_document_matches_the_strict_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let source = tp::DocumentArchive {
             body_storage: Some(reference(42)),
@@ -1437,7 +1437,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_boundary_matches_the_strict_projection()
+    fn canonical_native_boundary_matches_the_strict_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let source = tswp::object_attribute_table::ObjectAttribute {
             character_index: 65_535,

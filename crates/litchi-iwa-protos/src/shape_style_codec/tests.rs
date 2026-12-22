@@ -1,6 +1,6 @@
-//! Prost-differential tests of the straight-line codec (test-only oracle).
+//! Buffa-differential tests of the straight-line codec (test-only oracle).
 
-use prost::Message;
+use buffa::Message;
 
 use super::{Error, Geometry, LINE_FLAGS, Limits, line, rewrite_line};
 use crate::{tsd, tsp, tswp};
@@ -118,7 +118,7 @@ fn a_scaled_straight_path_keeps_its_local_points() -> TestResult {
     assert_eq!(updated.geometry, geometry);
     assert!(updated.horizontal_flip);
     let points = |data: &[u8]| -> Result<tsp::Path, Box<dyn std::error::Error>> {
-        Ok(tswp::ShapeInfoArchive::decode(data)?
+        Ok(tswp::ShapeInfoArchive::decode_from_slice(data)?
             .super_
             .pathsource
             .and_then(|path| path.bezier_path_source)
@@ -141,7 +141,7 @@ fn rewriting_a_line_patches_in_place() -> TestResult {
     let output = rewrite_line(&data, geometry, 80.0, Limits::DEFAULT)?;
     assert!(output.changed());
     assert_eq!(output.as_bytes().len(), data.len());
-    let decoded = tswp::ShapeInfoArchive::decode(output.as_bytes())?;
+    let decoded = tswp::ShapeInfoArchive::decode_from_slice(output.as_bytes())?;
     let stored = decoded.super_.super_.geometry.ok_or("geometry")?;
     assert_eq!(stored.position, Some(tsp::Point { x: 5.0, y: 7.0 }));
     assert_eq!(stored.angle, Some(45.0));
@@ -376,7 +376,7 @@ fn stroke_merges_keep_unknown_fields() -> TestResult {
     }
     .encode_to_vec();
     let merged = merge(&existing, &replacement, schema::STROKE, Limits::DEFAULT)?;
-    let decoded = tsd::StrokeArchive::decode(merged.as_slice())?;
+    let decoded = tsd::StrokeArchive::decode_from_slice(merged.as_slice())?;
     assert_eq!((decoded.width, decoded.cap), (Some(3.0), Some(1)));
     assert_eq!(decoded.color.and_then(|color| color.r), Some(0.9));
     assert!(

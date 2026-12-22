@@ -28,7 +28,7 @@ fn assert_rich_text_payload_rejected(source: &[u8]) {
 #[test]
 fn rich_text_projection_matches_generated_oracle_and_reports_bounded_work() {
     let source = rich_text_payload(42);
-    let oracle = tst::RichTextPayloadArchive::decode(source.as_slice())
+    let oracle = tst::RichTextPayloadArchive::decode_from_slice(source.as_slice())
         .unwrap_or_else(|error| panic!("generated oracle rejected valid payload: {error}"));
     let (storage, report) = super::preflight_rich_text_payload(&source)
         .unwrap_or_else(|error| panic!("strict rich-text projection rejected payload: {error}"));
@@ -110,7 +110,7 @@ fn rich_text_projection_preserves_unknown_fields_and_matches_oracle() {
     append_varint_field(&mut source, 101, u64::MAX)
         .unwrap_or_else(|error| panic!("unknown scalar should encode: {error}"));
 
-    let oracle = tst::RichTextPayloadArchive::decode(source.as_slice())
+    let oracle = tst::RichTextPayloadArchive::decode_from_slice(source.as_slice())
         .unwrap_or_else(|error| panic!("generated oracle rejected unknown fields: {error}"));
     let (storage, report) = super::preflight_rich_text_payload(&source)
         .unwrap_or_else(|error| panic!("unknown fields changed projection semantics: {error}"));

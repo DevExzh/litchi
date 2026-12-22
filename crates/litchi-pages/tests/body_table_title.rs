@@ -6,10 +6,10 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsp, tss, tst, tswp};
 use litchi_pages::table::title::{Error, Settings};
 use litchi_pages::{BodyTableSelector, Package};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const BODY_IDENTIFIER: u64 = 42;

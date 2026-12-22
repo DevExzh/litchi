@@ -1159,8 +1159,8 @@ fn map_text(error: RewriteError) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{tsp, tst, tswp};
-    use prost::Message;
 
     use super::*;
 
@@ -1264,7 +1264,8 @@ mod tests {
             ReplacementKind::StorageArchive
         );
         let rewritten =
-            tswp::StorageArchive::decode(changed.replacements()[0].payload.as_slice()).unwrap();
+            tswp::StorageArchive::decode_from_slice(changed.replacements()[0].payload.as_slice())
+                .unwrap();
         assert_eq!(rewritten.text, ["Changed"]);
 
         let equal = plan_text(source, "Original", Limits::default()).unwrap();
@@ -1325,7 +1326,7 @@ mod tests {
     #[test]
     fn unique_storage_proves_and_preserves_local_style_ownership() {
         let (storage, payload) = fixture_bytes("Styled");
-        let mut decoded = tswp::StorageArchive::decode(storage.as_slice()).unwrap();
+        let mut decoded = tswp::StorageArchive::decode_from_slice(storage.as_slice()).unwrap();
         decoded.style_sheet = Some(tsp::Reference {
             identifier: 40,
             ..Default::default()
@@ -1363,7 +1364,7 @@ mod tests {
     #[test]
     fn weak_native_metadata_uses_only_exact_aggregate_storage_ownership() {
         let (storage, payload) = fixture_bytes("Styled");
-        let mut decoded = tswp::StorageArchive::decode(storage.as_slice()).unwrap();
+        let mut decoded = tswp::StorageArchive::decode_from_slice(storage.as_slice()).unwrap();
         decoded.style_sheet = Some(tsp::Reference {
             identifier: 40,
             ..Default::default()

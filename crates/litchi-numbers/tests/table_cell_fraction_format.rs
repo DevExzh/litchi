@@ -14,6 +14,7 @@ use litchi_iwa_common::{
     varint::encode_varint,
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsce, tsk, tst};
 use litchi_numbers::cell::data_format::{
     Fraction, FractionAccuracy,
@@ -25,7 +26,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -211,14 +211,14 @@ fn add_formula_entry(source: &[u8], key: u32) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| {
                 message.type_ == fixture::TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| {
                             list.list_type == tst::table_data_list::ListType::Formula as i32
                         })
                         .unwrap_or(false)
             })
             .ok_or_else(|| io::Error::other("formula list message is missing"))?;
-        let mut list = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         list.entries.push(tst::table_data_list::ListEntry {
             key,
             refcount: 1,
@@ -530,7 +530,7 @@ fn all_nine_fraction_accuracies_roundtrip_and_preserve_the_sibling() -> TestResu
         let key = fixture::format_keys(&commit.package().exact_bytes())?[0]
             .ok_or_else(|| io::Error::other("Fraction key is missing"))?;
         let payload = fixture::format_payload_by_key(&commit.package().exact_bytes(), key)?;
-        let native = tsk::FormatStructArchive::decode(payload.as_slice())?;
+        let native = tsk::FormatStructArchive::decode_from_slice(payload.as_slice())?;
         assert_eq!(
             native.format_type,
             Some(fixture::NATIVE_FRACTION_FORMAT_TYPE)
@@ -733,7 +733,7 @@ fn fraction_does_not_reuse_a_number_or_percentage_entry() -> TestResult {
         fixture::format_payload_by_key(&target, fixture::FIRST_FORMAT_KEY)?,
         before_number_payload
     );
-    let new_native = tsk::FormatStructArchive::decode(
+    let new_native = tsk::FormatStructArchive::decode_from_slice(
         fixture::format_payload_by_key(&target, new_key)?.as_slice(),
     )?;
     assert_eq!(
@@ -879,7 +879,7 @@ fn fraction_unknown_wire_bytes_and_nested_extensions_survive_rewrite() -> TestRe
             "unknown field {field_number} was not retained"
         );
     }
-    let decoded = tsk::FormatStructArchive::decode(target_nested.as_slice())?;
+    let decoded = tsk::FormatStructArchive::decode_from_slice(target_nested.as_slice())?;
     assert_eq!(
         decoded.format_type,
         Some(fixture::NATIVE_FRACTION_FORMAT_TYPE)
@@ -1373,8 +1373,9 @@ fn fraction_reopened_package_keeps_family_and_selector_equivalence() -> TestResu
     assert_eq!(by_name, by_index);
     let key = fixture::format_keys(&bytes)?[0]
         .ok_or_else(|| io::Error::other("reopened Fraction key is missing"))?;
-    let native =
-        tsk::FormatStructArchive::decode(fixture::format_payload_by_key(&bytes, key)?.as_slice())?;
+    let native = tsk::FormatStructArchive::decode_from_slice(
+        fixture::format_payload_by_key(&bytes, key)?.as_slice(),
+    )?;
     assert_eq!(
         native.format_type,
         Some(fixture::NATIVE_FRACTION_FORMAT_TYPE)

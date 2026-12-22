@@ -790,8 +790,8 @@ pub(super) fn map_write(error: WriteError) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{tsce, tsp};
-    use prost::Message as _;
 
     use super::*;
 
@@ -1086,7 +1086,8 @@ mod tests {
             .iter()
             .find(|(identifier, _)| *identifier == OWNER_OBJECT)
             .map(|(_, payload)| {
-                tsce::FormulaOwnerDependenciesArchive::decode(payload.as_slice()).unwrap()
+                tsce::FormulaOwnerDependenciesArchive::decode_from_slice(payload.as_slice())
+                    .unwrap()
             })
             .unwrap();
         let records = owner.cell_dependencies.unwrap().cell_record;
@@ -1122,7 +1123,8 @@ mod tests {
             .iter()
             .find(|(identifier, _)| *identifier == OWNER_OBJECT)
             .map(|(_, payload)| {
-                tsce::FormulaOwnerDependenciesArchive::decode(payload.as_slice()).unwrap()
+                tsce::FormulaOwnerDependenciesArchive::decode_from_slice(payload.as_slice())
+                    .unwrap()
             })
             .unwrap();
         // The emptied inline envelope stays, as the host keeps it.

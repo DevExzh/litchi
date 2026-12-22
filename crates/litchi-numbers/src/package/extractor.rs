@@ -38,6 +38,8 @@ use litchi_iwa_common::formula::render::{FormulaExpr, FormulaRenderer};
 use litchi_iwa_common::table::model::FormulaResult;
 use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
+#[cfg(test)]
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::group_node_category_codec::{self, CategoryValueView, GroupNodeView};
 use litchi_iwa_protos::table_info_codec;
@@ -56,8 +58,6 @@ use litchi_numbers_wire::formula_render::{
     FormulaRenderCodecVisitor, FormulaTablePrefix, ReferenceResolver,
 };
 use litchi_numbers_wire::table_data_list as shared_table_data_list;
-#[cfg(test)]
-use prost::Message as _;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -1514,7 +1514,7 @@ fn decode_projected_legacy_candidate<T>(
 /// Require the parse-relevant required fields that distinguish a historical
 /// type-6000 `TableModelArchive` from its modern `TableInfoArchive` owner.
 ///
-/// Prost supplies defaults for absent proto2 required fields, so a successful
+/// Buffa supplies defaults for absent proto2 required fields, so a successful
 /// generated decode alone is not evidence that the payload is a table model.
 /// In particular, protobuf's permissive unknown-field handling lets ordinary
 /// table-info metadata decode into a mostly default model. Scanning only the
@@ -1577,7 +1577,7 @@ enum TableModelCompatibilityShape {
 }
 
 fn table_model_compatibility_shape(data: &[u8]) -> Option<TableModelCompatibilityShape> {
-    // `prost::Message::encode_to_vec` emits proto2 required message fields
+    // `litchi_iwa_protos::Message::encode_to_vec` emits proto2 required message fields
     // even when their generated value is the empty/default message. A few
     // historical and archive-free Numbers producers therefore serialize all
     // native style references as `Reference { identifier: 0 }` while still
@@ -1614,7 +1614,7 @@ fn table_model_compatibility_shape(data: &[u8]) -> Option<TableModelCompatibilit
         // two shapes without decoding or indexing it.
         if visit.path() == [4] {
             let field = visit.field();
-            // Prost emits an empty required message as the canonical
+            // Buffa emits an empty required message as the canonical
             // default scalar (`08 00`) in the synthetic/legacy sparse
             // envelopes. Treat that representation (and a truly omitted
             // payload) as sparse; any other metadata bytes make this a
@@ -2143,7 +2143,7 @@ impl<'a> TableDataExtractor<'a> {
     }
 
     /// Strictly project the model and its embedded datastore without
-    /// constructing generated Prost values.
+    /// constructing generated Buffa values.
     ///
     /// The model codec already walks the datastore once while validating the
     /// model envelope.  The second datastore pass is deliberately retained
@@ -3001,7 +3001,7 @@ impl<'a> TableDataExtractor<'a> {
         projection_budget: &mut ProjectionBudget,
         table: &mut Table,
     ) -> Result<()> {
-        // Prost materializes an omitted TileStorage message as its generated
+        // Buffa materializes an omitted TileStorage message as its generated
         // default. Preserve that historical compatibility behavior while
         // keeping the native strict path's required-envelope validation.
         if compatibility_defaults && source.is_empty() {
@@ -6598,7 +6598,7 @@ fn decode_legacy_table_candidate<T>(
         Err(error) => return Err(error),
     }
     admit()?;
-    let table_model = tst::TableModelArchive::decode(data).map_err(Error::protobuf)?;
+    let table_model = tst::TableModelArchive::decode_from_slice(data).map_err(Error::protobuf)?;
     parse(table_model).map(Some)
 }
 
@@ -6626,6 +6626,7 @@ mod tests {
     use litchi_iwa_common::comment::{Comment, StorageId};
     use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
     use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tsce::ast_node_array_archive::ast_colon_tract_archive::AstColonTractAbsoluteRangeArchive;
     use litchi_iwa_protos::tsce::ast_node_array_archive::{
         AstColonTractArchive, AstColumnCoordinateArchive, AstCrossTableCellReferenceNodeArchive,
@@ -6635,7 +6636,6 @@ mod tests {
     use litchi_iwa_protos::{numbers_table_cell_storage_codec, tn, tsce, tsd, tsp, tst};
     use litchi_numbers_wire::Error as WireError;
     use litchi_numbers_wire::cell_value::DecodeError as CellValueDecodeError;
-    use prost::Message as _;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::result::Result as StdResult;
@@ -8223,8 +8223,8 @@ mod tests {
         let second = tile_row(1, 3, vec![0; 8], vec![0, 0], None, None, None).encode_to_vec();
         let source = tile_source(
             vec![
-                tst::TileRowInfo::decode(first.as_slice()).map_err(Error::protobuf)?,
-                tst::TileRowInfo::decode(second.as_slice()).map_err(Error::protobuf)?,
+                tst::TileRowInfo::decode_from_slice(first.as_slice()).map_err(Error::protobuf)?,
+                tst::TileRowInfo::decode_from_slice(second.as_slice()).map_err(Error::protobuf)?,
             ],
             4,
             2,
@@ -9235,16 +9235,18 @@ mod tests {
         // The generated archive remains a test-only differential oracle; the
         // production cell path traverses the retained bytes through the
         // generated-free compatibility reader.
-        let decoded = tsce::FormulaArchive::decode(raw.bytes.as_ref()).map_err(Error::protobuf)?;
+        let decoded =
+            tsce::FormulaArchive::decode_from_slice(raw.bytes.as_ref()).map_err(Error::protobuf)?;
         assert_eq!(decoded.ast_node_array.ast_node.len(), 1);
         Ok(())
     }
 
     #[test]
-    fn raw_empty_formula_archive_preserves_default_prost_renderer() -> super::Result<()> {
+    fn raw_empty_formula_archive_preserves_default_native_renderer() -> super::Result<()> {
         let mut budget = ProjectionBudget::new(SemanticLimits::default());
         let raw = FormulaArchiveBytes::from_wire(&[], &mut budget)?;
-        let decoded = tsce::FormulaArchive::decode(raw.bytes.as_ref()).map_err(Error::protobuf)?;
+        let decoded =
+            tsce::FormulaArchive::decode_from_slice(raw.bytes.as_ref()).map_err(Error::protobuf)?;
 
         assert!(decoded.ast_node_array.ast_node.is_empty());
         assert_eq!(
@@ -9720,7 +9722,7 @@ mod tests {
     #[test]
     fn scalar_formula_visitor_falls_back_for_opaque_nested_fields() -> super::Result<()> {
         // The strict envelope accepts an unknown field as opaque, matching
-        // Prost's forward-compatible behavior.  It is nevertheless outside
+        // Buffa's forward-compatible behavior.  It is nevertheless outside
         // the generated-free scalar representation and must not be admitted
         // to that route merely because the known number fields are scalar.
         let mut node = number_node(1.25).encode_to_vec();
@@ -9991,7 +9993,7 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_stream_matches_prost_for_legacy_edge_shapes() -> super::Result<()> {
+    fn compatibility_stream_matches_native_for_legacy_edge_shapes() -> super::Result<()> {
         fn render_pair(
             input: tsce::FormulaArchive,
             references: &FormulaReferenceMaps,
@@ -10014,7 +10016,7 @@ mod tests {
             Ok(actual)
         }
 
-        // Prost's enum accessor maps an unknown raw value to its default
+        // Buffa's enum accessor maps an unknown raw value to its default
         // AdditionNode.  The generated-free compatibility path must retain
         // that historical behavior after the strict wire preflight.
         let unknown_type = AstNodeArchive {
@@ -10149,7 +10151,7 @@ mod tests {
             "=#CATEGORY![Absolute]"
         );
 
-        // The compatibility renderer intentionally preserves Prost's
+        // The compatibility renderer intentionally preserves Buffa's
         // historical nonfinite fixed64 formatting; the strict scalar path
         // declines the nonfinite value before this fallback is entered.
         assert_eq!(
@@ -10199,7 +10201,7 @@ mod tests {
     #[test]
     fn raw_nonempty_formula_archive_requires_root_ast_field() -> super::Result<()> {
         // A non-empty message containing only an optional host field was
-        // accepted by Prost, but is not a valid FormulaArchive envelope for
+        // accepted by Buffa, but is not a valid FormulaArchive envelope for
         // the strict sidecar preflight.
         let mut source = Vec::new();
         append_varint_field(&mut source, 2, 1)?;

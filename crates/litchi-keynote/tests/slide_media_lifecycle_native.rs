@@ -13,9 +13,9 @@ use std::{collections::BTreeMap, io, time::Duration};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, package_metadata_media_codec, tsa, tsd, tsp, tswp};
 use litchi_keynote::{MovieSelector, Package, SlideSelector, slide::media::data::MediaPart};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -127,7 +127,7 @@ fn object_message(archive: &Archive, identifier: u64, type_: u32) -> TestResult<
 
 fn slide_archive(source: &[u8]) -> TestResult<kn::SlideArchive> {
     let (_, archive) = component_containing_object(source, SLIDE_COMPONENT)?;
-    Ok(kn::SlideArchive::decode(object_message(
+    Ok(kn::SlideArchive::decode_from_slice(object_message(
         &archive,
         SLIDE_COMPONENT,
         SLIDE_MESSAGE_TYPE,
@@ -136,7 +136,7 @@ fn slide_archive(source: &[u8]) -> TestResult<kn::SlideArchive> {
 
 fn movie_archive(source: &[u8], identifier: u64) -> TestResult<tsd::MovieArchive> {
     let (_, archive) = component_containing_object(source, identifier)?;
-    Ok(tsd::MovieArchive::decode(object_message(
+    Ok(tsd::MovieArchive::decode_from_slice(object_message(
         &archive,
         identifier,
         MOVIE_MESSAGE_TYPE,
@@ -158,7 +158,7 @@ fn caption_text(source: &[u8], movie_identifier: u64) -> TestResult<Option<Strin
         return Ok(None);
     };
     let (_, archive) = component_containing_object(source, caption_identifier)?;
-    let caption = tsa::CaptionInfoArchive::decode(object_message(
+    let caption = tsa::CaptionInfoArchive::decode_from_slice(object_message(
         &archive,
         caption_identifier,
         CAPTION_INFO_MESSAGE_TYPE,
@@ -176,7 +176,7 @@ fn caption_text(source: &[u8], movie_identifier: u64) -> TestResult<Option<Strin
 
 fn tsa_storage_text(source: &[u8], storage_identifier: u64) -> TestResult<Option<String>> {
     let (_, archive) = component_containing_object(source, storage_identifier)?;
-    Ok(tswp::StorageArchive::decode(object_message(
+    Ok(tswp::StorageArchive::decode_from_slice(object_message(
         &archive,
         storage_identifier,
         STORAGE_MESSAGE_TYPE,
@@ -242,7 +242,7 @@ fn metadata_payload(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn metadata(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
     let payload = metadata_payload(source)?;
-    let metadata = tsp::PackageMetadata::decode(payload.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(payload.as_slice())?;
     Ok(metadata)
 }
 
@@ -267,7 +267,7 @@ fn data_metadata_map_payload(source: &[u8], identifier: u64) -> TestResult<Vec<u
 }
 
 fn metadata_from_payload(payload: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    let metadata = tsp::PackageMetadata::decode(payload)?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(payload)?;
     Ok(metadata)
 }
 
@@ -326,11 +326,13 @@ fn refs(references: &[tsp::Reference]) -> Vec<u64> {
 
 fn build_drawable(source: &[u8], identifier: u64) -> TestResult<Option<u64>> {
     let (_, archive) = component_containing_object(source, identifier)?;
-    Ok(
-        kn::BuildArchive::decode(object_message(&archive, identifier, BUILD_MESSAGE_TYPE)?)?
-            .drawable
-            .map(|reference| reference.identifier),
-    )
+    Ok(kn::BuildArchive::decode_from_slice(object_message(
+        &archive,
+        identifier,
+        BUILD_MESSAGE_TYPE,
+    )?)?
+    .drawable
+    .map(|reference| reference.identifier))
 }
 
 fn assert_semantic_inventory(

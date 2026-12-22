@@ -1685,7 +1685,7 @@ fn take_exact<'source>(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::*;
     use crate::{kn, tsp};
@@ -1839,10 +1839,10 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_show_matches_projection() -> Result<(), Box<dyn std::error::Error>> {
+    fn canonical_native_show_matches_projection() -> Result<(), Box<dyn std::error::Error>> {
         let expected = show(&[30, 10, 20]);
         let source = expected.encode_to_vec();
-        let native = kn::ShowArchive::decode(source.as_slice())?;
+        let native = kn::ShowArchive::decode_from_slice(source.as_slice())?;
         let snapshot = decode_show(&source, options(&source, 3))?;
         let (references, report) = decode_references_with_report(&source, options(&source, 3))?;
         let settings_only = decode_settings(&source, options(&source, 3))?;
@@ -2034,7 +2034,7 @@ mod tests {
     fn native_show_oracle_preserves_exact_scalars_and_order()
     -> Result<(), Box<dyn std::error::Error>> {
         let snapshot = decode_show(&NATIVE_SHOW, options(&NATIVE_SHOW, 1))?;
-        let native = kn::ShowArchive::decode(NATIVE_SHOW.as_slice())?;
+        let native = kn::ShowArchive::decode_from_slice(NATIVE_SHOW.as_slice())?;
         assert_eq!(snapshot.slide_node_identifiers(), [2_652_149]);
         assert_eq!(
             native.soundtrack.map(|reference| reference.identifier),

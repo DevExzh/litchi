@@ -10,6 +10,7 @@ mod axis;
 pub(crate) mod codec;
 pub use axis::AxisChange;
 use codec::axis::set as set_axis_change;
+pub mod formatting;
 mod model;
 mod transaction;
 mod validation;

@@ -15,9 +15,9 @@ use litchi_iwa_common::{
     wire::WireView,
 };
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{movie_playback_codec as codec, tsd};
 use litchi_pages::{DrawableSelector, Package};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -61,7 +61,7 @@ fn audio_payload(source: &[u8]) -> TestResult<AudioPayload> {
                 if message.type_ != MOVIE_MESSAGE_TYPE {
                     continue;
                 }
-                let movie = match tsd::MovieArchive::decode(message.data.as_slice()) {
+                let movie = match tsd::MovieArchive::decode_from_slice(message.data.as_slice()) {
                     Ok(movie) => movie,
                     Err(_) => continue,
                 };

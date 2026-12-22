@@ -16,14 +16,14 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_archive::{Limits as ArchiveLimits, package::to_bytes};
+use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message;
+use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{
     OpenOptions, Package, Position, SemanticLimits, SourceLimits,
     soundtrack::items::{AudioSource, Error as ItemError, Item, ItemSelector, OperationKind},
 };
-use litchi_iwa_archive::{Limits as ArchiveLimits, package::to_bytes};
-use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::{kn, tsa, tsk, tsp};
-use prost::Message;
 
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 const OVERSIZED_INPUT_BYTES: usize = MAX_INPUT_BYTES as usize + 1;
@@ -564,11 +564,15 @@ fn object(identifier: u64, type_: u32, data: Vec<u8>) -> FixtureResult<ArchiveOb
     Ok(ArchiveObject::new(
         identifier,
         vec![RawMessage { type_, data }],
-     Default::default(),)?)
+        Default::default(),
+    )?)
 }
 
 fn component(objects: Vec<ArchiveObject>) -> FixtureResult<Vec<u8>> {
-    Ok(SnappyStream::compress(&Archive { objects }.to_bytes(Default::default())?, Default::default())?)
+    Ok(SnappyStream::compress(
+        &Archive { objects }.to_bytes(Default::default())?,
+        Default::default(),
+    )?)
 }
 
 type FixtureResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -610,7 +614,11 @@ fn build_fixture(count: usize, rooted: bool) -> FixtureResult<Vec<u8>> {
 
     let mut root = object(ROOT_OBJECT, 1, document.encode_to_vec())?;
     root.archive_info.message_infos[0].object_references = vec![SHOW_OBJECT];
-    let mut root_show_field = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![2], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+    let mut root_show_field = FieldInfo::new(
+        litchi_iwa_core::FieldPath::new(vec![2], litchi_iwa_core::Limits::default()).unwrap(),
+        litchi_iwa_core::Limits::default(),
+    )
+    .unwrap();
     root_show_field.r#type = Some(FieldType::ObjectReference);
     root_show_field.object_references = vec![SHOW_OBJECT];
     root.archive_info.message_infos[0]
@@ -624,7 +632,11 @@ fn build_fixture(count: usize, rooted: bool) -> FixtureResult<Vec<u8>> {
         vec![THEME_OBJECT, STYLESHEET_OBJECT]
     };
     if rooted {
-        let mut show_soundtrack_field = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![17], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+        let mut show_soundtrack_field = FieldInfo::new(
+            litchi_iwa_core::FieldPath::new(vec![17], litchi_iwa_core::Limits::default()).unwrap(),
+            litchi_iwa_core::Limits::default(),
+        )
+        .unwrap();
         show_soundtrack_field.r#type = Some(FieldType::ObjectReference);
         show_soundtrack_field.object_references = vec![SOUNDTRACK_OBJECT];
         show_object.archive_info.message_infos[0]
@@ -635,7 +647,11 @@ fn build_fixture(count: usize, rooted: bool) -> FixtureResult<Vec<u8>> {
     let document_component = if rooted {
         let mut soundtrack_object = object(SOUNDTRACK_OBJECT, 21, soundtrack.encode_to_vec())?;
         soundtrack_object.archive_info.message_infos[0].data_references = data_ids.to_vec();
-        let mut soundtrack_media_field = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![3], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+        let mut soundtrack_media_field = FieldInfo::new(
+            litchi_iwa_core::FieldPath::new(vec![3], litchi_iwa_core::Limits::default()).unwrap(),
+            litchi_iwa_core::Limits::default(),
+        )
+        .unwrap();
         soundtrack_media_field.r#type = Some(FieldType::DataReference);
         soundtrack_media_field.data_references = data_ids.to_vec();
         soundtrack_object.archive_info.message_infos[0]

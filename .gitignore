@@ -27,7 +27,6 @@ target
 .cursorignore
 .cursorindexingignore
 
-
 ########### macOS ###########
 
 # General
@@ -316,8 +315,3 @@ __marimo__/
 # Linux perf captures.
 /perf.data*
 
-# The evidence trees were removed from the repository (see AGENTS.md). Copies
-# still on disk in older checkouts stay untracked.
-/docs/performance/
-/docs/report/
-/docs/unified-ops/

@@ -10,6 +10,7 @@ use std::{io, path::PathBuf};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsd;
 use litchi_numbers::cell::Value;
 use litchi_numbers::shape::image::adjustments::Error as SheetImageAdjustmentsError;
@@ -17,7 +18,6 @@ use litchi_numbers::{
     ImageAdjustment, ImageAdjustments, ImageEnhancement, Package, SheetSelector,
     shape::image::ImageSelector,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -66,7 +66,7 @@ fn image_payload(source: &[u8]) -> TestResult<ImagePayload> {
                 if message.type_ != IMAGE_MESSAGE_TYPE {
                     continue;
                 }
-                let image = match tsd::ImageArchive::decode(message.data.as_slice()) {
+                let image = match tsd::ImageArchive::decode_from_slice(message.data.as_slice()) {
                     Ok(image) => image,
                     Err(_) => continue,
                 };
@@ -204,7 +204,7 @@ fn sharpness_wire(source: &[u8]) -> TestResult<Vec<Vec<u8>>> {
 }
 
 fn sharpness_value(source: &[u8]) -> TestResult<Option<f32>> {
-    let image = tsd::ImageArchive::decode(source)?;
+    let image = tsd::ImageArchive::decode_from_slice(source)?;
     Ok(image
         .image_adjustments
         .as_ref()

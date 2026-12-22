@@ -154,9 +154,9 @@ fn refusals_are_typed() -> TestResult {
 fn dangling_formula_cache_string_is_not_an_absent_result() -> TestResult {
     use litchi_iwa_archive::package::{Catalog, EntryEdit};
     use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tst;
     use litchi_pages::table::formula::{FormulaCachedValue, FormulaExpression};
-    use prost::Message as _;
 
     let package = Package::from_bytes(include_bytes!(
         "../../../test-data/iwork/pages/body-table-catalog-native.pages"
@@ -188,7 +188,7 @@ fn dangling_formula_cache_string_is_not_an_absent_result() -> TestResult {
                 if message.type_ != 6_005 {
                     continue;
                 }
-                let mut list = tst::TableDataList::decode(message.data.as_slice())?;
+                let mut list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
                 let Some(at) = list
                     .entries
                     .iter()
