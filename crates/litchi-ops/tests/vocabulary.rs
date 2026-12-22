@@ -630,6 +630,12 @@ impl Namespace {
     }
 }
 
+// The shared cell constants already name font.bold, font.italic, font.size
+// and border.all.color. Keep the bare Word spellings format-qualified.
+fn cell_shortcut(element: &str, name: &str) -> bool {
+    element == "cell" && matches!(name, "bold" | "italic" | "size" | "color")
+}
+
 fn render_keys(registry: &Registry) -> String {
     let (_, property_enum) = token_enums(registry);
     let mut root = Namespace::default();
@@ -700,7 +706,7 @@ fn render_keys(registry: &Registry) -> String {
         for (name, property) in scoped_properties {
             // keys::LOCKED already names the write-only spelling. Preserve
             // keys::cell::LOCKED for reading and writing protection.locked.
-            if element == "cell" && name == "locked" {
+            if (element == "cell" && name == "locked") || cell_shortcut(element, name) {
                 continue;
             }
             let ty = scoped_rust_type(
@@ -777,7 +783,10 @@ fn render_keys(registry: &Registry) -> String {
                         scoped_key_type(element, name, property, property_enum.get(name)),
                     )
                 };
-                if merged_type == format_type && !(format == "odp" && name == "underline") {
+                if merged_type == format_type
+                    && !(format == "odp" && name == "underline")
+                    && !cell_shortcut(element, name)
+                {
                     continue;
                 }
                 let last = name.rsplit('.').next().unwrap();
@@ -926,6 +935,20 @@ fn the_deprecated_line_width_key_keeps_its_type() {
 fn cell_lock_keys_keep_their_wire_names() {
     assert_eq!(litchi_ops::keys::LOCKED.name(), "locked");
     assert_eq!(litchi_ops::keys::cell::LOCKED.name(), "protection.locked");
+}
+
+#[test]
+fn word_cell_shortcuts_keep_existing_cell_wire_names() {
+    use litchi_ops::keys::{cell, docx::cell as word};
+
+    assert_eq!(cell::BOLD.name(), "font.bold");
+    assert_eq!(cell::ITALIC.name(), "font.italic");
+    assert_eq!(cell::SIZE.name(), "font.size");
+    assert_eq!(cell::COLOR.name(), "border.all.color");
+    assert_eq!(word::BOLD.name(), "bold");
+    assert_eq!(word::ITALIC.name(), "italic");
+    assert_eq!(word::SIZE.name(), "size");
+    assert_eq!(word::COLOR.name(), "color");
 }
 
 #[test]
