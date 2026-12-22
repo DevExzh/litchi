@@ -500,7 +500,7 @@ fn resolve_targets<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     if let Some(path) = target.path() {
-        nodes.push(crate::path::resolve::get(&Nav::new(file), path)?);
+        nodes.push(crate::path::resolve::get(&Nav::writing(file), path)?);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::new(file), query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -1000,7 +1000,7 @@ fn metadata_error(error: litchi_odf_common::Error) -> Error {
 
 /// The unified node at a body-backed path.
 fn body_node<'f>(file: &'f Odt, path: &PathArg<'_>) -> Result<Node<'f>> {
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
     if node.id().is_none() {
         return Err(refusal(
             Code::UnsupportedType,
@@ -1704,7 +1704,7 @@ pub(crate) fn plan(
     if props.is_empty() {
         return Ok(None);
     }
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };

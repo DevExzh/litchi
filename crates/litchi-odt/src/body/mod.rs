@@ -38,6 +38,7 @@ mod index;
 #[cfg(test)]
 mod inheritance_tests;
 mod kept;
+mod names;
 pub mod parts;
 mod properties;
 mod size;
@@ -179,6 +180,7 @@ pub enum StylePart {
 #[derive(Clone, Debug)]
 struct StyleData {
     effective: std::sync::OnceLock<Box<properties::Resolved>>,
+    family: names::Family,
     part: StylePart,
     start: u32,
     open_end: u32,
@@ -201,6 +203,7 @@ pub struct Tree {
     automatic_names: Vec<(Box<str>, u32)>,
     /// Common style indexes sorted by name.
     common_names: Vec<(Box<str>, u32)>,
+    display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
@@ -241,9 +244,7 @@ impl Tree {
     /// The number of automatic styles; common styles follow them.
     fn automatic_count(&self) -> u32 {
         self.styles
-            .iter()
-            .take_while(|style| style.part == StylePart::Automatic)
-            .count() as u32
+            .partition_point(|s| s.part == StylePart::Automatic) as u32
     }
 
     /// Index `content` (`content.xml`) and the common styles of `styles`
@@ -839,7 +840,11 @@ impl<'a> Style<'a> {
     /// `style:family`.
     #[must_use]
     pub fn family(self) -> Option<Cow<'a, str>> {
-        self.attribute(Ns::Style, "family")
+        match self.data().family {
+            names::Family::Text => Some(Cow::Borrowed("text")),
+            names::Family::Paragraph => Some(Cow::Borrowed("paragraph")),
+            names::Family::Other => self.attribute(Ns::Style, "family"),
+        }
     }
 
     /// `style:parent-style-name`.

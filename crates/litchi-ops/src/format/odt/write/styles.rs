@@ -11,15 +11,12 @@ use super::{
 use litchi_odt::body::{Body, NamedStyleEdit, NamedStyleUpdate, Style};
 
 #[cold]
-fn resolve(body: Body<'_>, family: &str, key: &str) -> Option<String> {
-    body.common_style_in(family, key)
-        .or_else(|| {
-            body.common_styles().find(|s| {
-                s.family().as_deref() == Some(family) && s.display_name().as_deref() == Some(key)
-            })
-        })
-        .and_then(Style::name)
-        .map(|id| id.into_owned())
+fn resolve(body: Body<'_>, family: &str, key: &str) -> Result<Option<String>> {
+    let (style, count) = body.common_matches(key, Some(family), false);
+    if count > 1 {
+        return Err(refusal(Code::InvalidValue, "ambiguous ODT style reference"));
+    }
+    Ok(style.and_then(Style::name).map(|id| id.into_owned()))
 }
 
 pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<String> {
@@ -31,7 +28,7 @@ pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<Stri
     if body.style_in_family(name, family).is_some() {
         return Ok(name.to_owned());
     }
-    if let Some(id) = resolve(body, family, name) {
+    if let Some(id) = resolve(body, family, name)? {
         return Ok(id);
     }
     super::check_style(body, name, kind)?;
@@ -203,7 +200,7 @@ fn update(
                 let target = if label == id {
                     label
                 } else {
-                    resolve(body, family, &label).ok_or_else(|| {
+                    resolve(body, family, &label)?.ok_or_else(|| {
                         refusal(Code::InvalidValue, "missing style in this family")
                             .with_property_wire(key)
                     })?
@@ -274,6 +271,16 @@ fn update(
     let staged = translate(Kind::Paragraph, &formatting, body)?;
     change.text = staged.text_properties;
     change.paragraph.merge(&staged.paragraph_properties);
+    if change.display_name.is_some() || held.is_none() {
+        let name = change.display_name.as_deref().unwrap_or(id);
+        let (other, count) = body.common_matches(name, Some(family), true);
+        if count > 1 || other.is_some_and(|s| held.is_none_or(|h| h.ordinal() != s.ordinal())) {
+            return Err(refusal(
+                Code::DuplicateName,
+                "the ODT style display name is already in use",
+            ));
+        }
+    }
     Ok(change)
 }
 
