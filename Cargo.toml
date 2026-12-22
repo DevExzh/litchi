@@ -176,12 +176,16 @@ serde         = { version = "1.0.230", features = ["derive"] }
 serde-saphyr  = { version = "2.2.0", default-features = false, features = ["serialize"] }
 # `float_roundtrip`: correctly rounded decimal-to-f64 parsing, so a JSON number
 # (batch payloads, property values) round-trips exactly.
-serde_json    = { version = "1.0.157", features = ["float_roundtrip"] }
+# `raw_value`: set here, not in the crates that need it, so that every feature
+# selection builds the same serde_json and does not rebuild litchi-core.
+serde_json    = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 sha1          = { version = "0.11.0", features = ["zeroize"] }
 sha2          = "0.11.2"
 signature     = "3.0.0"
 siphasher     = { version = "1.0.4", default-features = false }
-smallvec      = "1.16.6"
+# `const_generics` comes with `url` in some feature selections; set it for all,
+# so that they share one build of smallvec and litchi-core.
+smallvec      = { version = "1.16.6", features = ["const_generics"] }
 snap          = "1.1.2"
 soapberry-zip       = { version = "0.1.0", path = "crates/soapberry-zip" }
 statrs        = { version = "0.19.1", default-features = false }
