@@ -1482,6 +1482,8 @@ fn scan(
             1 => true,
             2 => word && local == container,
             3 => parent_records && word && nested.contains(&local),
+            // Clearing a cell border must see any extension inside the edge.
+            4 if container == b"tcPr" => parent_records && word && stack[2].0.is("tcBorders"),
             _ => false,
         };
         let node = Node {

@@ -3858,6 +3858,31 @@ fn cell_span_changes_only_in_free_trailing_grid_columns() {
 }
 
 #[test]
+fn cell_clear_keeps_unrelated_markup() {
+    use litchi_ops::{Key, PropValue};
+    let file = layout_file(
+        SourceMode::Auto,
+        r#"<w:tcPr><w:tcBorders><w:top w:val="single"><v:extra xmlns:v="urn:vendor"/></w:top></w:tcBorders><w:shd w:val="clear"/></w:tcPr><w:p><w:r><w:t>fitText</w:t></w:r></w:p>"#,
+    );
+    let bytes = file.to_bytes().unwrap();
+    for key in ["fitText", "fill"] {
+        let cleared = file
+            .set(CELL_PATH, props! { Key::wire(key) => PropValue::Null })
+            .unwrap();
+        assert_eq!(cleared.to_bytes().unwrap(), bytes, "{key}");
+    }
+    // A side containing an unmodelled extension cannot be deleted safely.
+    assert!(
+        file.set(
+            CELL_PATH,
+            props! { Key::wire("border.top") => PropValue::Null }
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
 fn cell_shortcuts_respect_paragraph_and_run_boundaries() {
     use litchi_ops::{Key, PropValue};
     let nested = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";

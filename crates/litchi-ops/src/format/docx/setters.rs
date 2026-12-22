@@ -864,6 +864,15 @@ impl Setter {
                 Ok(())
             },
             Self::ParagraphShadingFill => {
+                // An explicit shading pattern can override a table style
+                // even when the cell has no fill of its own.
+                if value.is_none()
+                    && cell
+                        .shading
+                        .is_none_or(|s| s.fill.is_none() && s.theme_fill.is_none())
+                {
+                    return Ok(());
+                }
                 let mut p = direct::Paragraph::default();
                 p.shading = cell.shading;
                 self.apply_paragraph(&mut p, value)?;
