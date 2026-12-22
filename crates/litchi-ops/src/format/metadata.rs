@@ -3,9 +3,9 @@
 //!
 //! `set("/metadata", props)` stages document properties through each
 //! format's leaf `metadata` transaction. OfficeCLI's spelling, a set on the
-//! root `/` (`set / title=...`), routes to the same writer for DOCX, XLSX
-//! and PPTX; [`is_root`] and [`names_metadata`] decide it. The keys are the 22 OfficeCLI
-//! root-metadata spellings the legacy OLE formats accept on the same path (matched ASCII
+//! root `/` (`set / title=...`), routes to the same writer for all four formats.
+//! The legacy OLE formats accept the same 22 OfficeCLI root-metadata keys
+//! on this path (matched ASCII
 //! case-insensitively), plus `custom.<name>` for custom properties. `null` removes a
 //! property. `keywords` takes a list, or text split at `;` and `,`. A key no OOXML part
 //! stores (`contentType`) is refused by the leaf with a typed `UnsupportedProperty`
@@ -164,7 +164,6 @@ pub(crate) fn is_target(target: &TargetArg<'_>) -> bool {
 
 /// Whether `target` is the document root `/`: OfficeCLI's spelling of a
 /// metadata set.
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(crate) fn is_root(target: &TargetArg<'_>) -> bool {
     target.path().is_some_and(|path| {
         let path = path.path();
@@ -183,7 +182,6 @@ pub(crate) fn names_metadata(props: &Props<'_>) -> bool {
 
 /// Whether `name` is one of the metadata keys, ASCII case-insensitively
 /// (usable in `const` tables).
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 const fn is_key(name: &str) -> bool {
     let mut index = 0;
     while index < KEYS.len() {
@@ -198,7 +196,6 @@ const fn is_key(name: &str) -> bool {
 /// `props` with every metadata key settable: the root element's capability
 /// table, whose set route is the metadata writer. The keys stay in their
 /// read order; only `access.set` changes.
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(crate) const fn root_capability<const N: usize>(
     props: &[crate::node::spec::PropSpec],
 ) -> [crate::node::spec::PropSpec; N] {

@@ -8,4 +8,4 @@ mod semantic;
 mod validation;
 mod xml;
 
-pub use xml::read;
+pub use xml::{read, read_with_header};

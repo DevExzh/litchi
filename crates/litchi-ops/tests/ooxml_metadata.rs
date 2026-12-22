@@ -22,6 +22,32 @@ fn metadata(file: &File) -> Metadata {
 }
 
 #[test]
+fn xlsb_root_metadata_uses_the_same_writer_as_the_metadata_path() {
+    let file = create(FileFormat::Xlsb).unwrap();
+    let props = props! {
+        litchi_ops::Key::wire("title") => "Budget",
+        litchi_ops::Key::wire("author") => "Ada",
+        litchi_ops::Key::wire("extended.company") => "Litchi",
+        litchi_ops::Key::wire("keywords") => "costs;forecast"
+    };
+    let root = file.set("/", props.clone()).unwrap();
+    let explicit = file.set("/metadata", props).unwrap();
+    let bytes = root.to_bytes().unwrap();
+    assert_eq!(bytes, explicit.to_bytes().unwrap());
+    let reopened = litchi_ops::open_bytes(bytes).unwrap();
+    assert_eq!(metadata(&reopened).keywords, ["costs", "forecast"]);
+    assert_eq!(metadata(&reopened).company.as_deref(), Some("Litchi"));
+    let cleared = reopened
+        .set(
+            "/",
+            props! { litchi_ops::Key::wire("title") => PropValue::Null },
+        )
+        .unwrap();
+    assert_eq!(metadata(&cleared).title, None);
+    assert_eq!(metadata(&cleared).author.as_deref(), Some("Ada"));
+}
+
+#[test]
 fn root_sets_write_core_and_app_properties_and_survive_reopen() {
     for format in FORMATS {
         let file = create(format).expect("create");
@@ -195,13 +221,7 @@ fn capabilities_name_the_set_only_metadata_path_and_the_root_reads() {
             let property = root
                 .property(litchi_ops::Key::wire(key))
                 .unwrap_or_else(|| panic!("{format:?} {key}"));
-            // XLSX and PPTX also set them on the root, as OfficeCLI spells
-            // it; XLSB writes them through `/metadata` only.
-            let root_set = format != FileFormat::Xlsb;
-            assert!(
-                property.get() && property.set() == root_set,
-                "{format:?} {key}"
-            );
+            assert!(property.get() && property.set(), "{format:?} {key}");
         }
     }
 }
