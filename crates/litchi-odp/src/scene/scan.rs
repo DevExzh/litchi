@@ -257,13 +257,13 @@ struct TableBuilder {
     style_name: Option<String>,
     columns: usize,
     rows: Vec<Row>,
-    row: Option<(usize, Vec<Cell>, bool)>,
+    row: Option<(usize, Vec<Cell>, u32)>,
 }
 
 struct CellBuilder {
     start: usize,
     covered: bool,
-    repeated: bool,
+    repeat: u32,
     column_span: u32,
     row_span: u32,
 }
@@ -1163,7 +1163,7 @@ impl Scanner<'_> {
             b"table-row" => {
                 let repeated = self
                     .attribute(element, TABLE_NS, b"number-rows-repeated")?
-                    .is_some_and(|s| s.trim() != "1");
+                    .map_or(1, |s| s.trim().parse().unwrap_or(0));
                 if let Some(table) = &mut self.table {
                     if table.rows.len() >= MAX_ITEMS {
                         return Err(invalid("ODP table exceeds the scene row limit"));
@@ -1200,9 +1200,9 @@ impl Scanner<'_> {
         self.cells.push(CellBuilder {
             start,
             covered: local == b"covered-table-cell",
-            repeated: self
+            repeat: self
                 .attribute(element, TABLE_NS, b"number-columns-repeated")?
-                .is_some_and(|s| s.trim() != "1"),
+                .map_or(1, |s| s.trim().parse().unwrap_or(0)),
             column_span: span(self.attribute(element, TABLE_NS, b"number-columns-spanned")?),
             row_span: span(self.attribute(element, TABLE_NS, b"number-rows-spanned")?),
         });
@@ -1303,9 +1303,10 @@ impl Scanner<'_> {
             },
             Frame::Row => {
                 if let Some(table) = &mut self.table
-                    && let Some((row_start, cells, _)) = table.row.take()
+                    && let Some((row_start, cells, repeat)) = table.row.take()
                 {
                     table.rows.push(Row {
+                        repeat,
                         range: row_start..end,
                         cells,
                     });
@@ -1321,7 +1322,8 @@ impl Scanner<'_> {
                         cells.push(Cell {
                             range: cell.start..end,
                             covered: cell.covered,
-                            repeated: cell.repeated || *repeated,
+                            repeated: cell.repeat != 1 || *repeated != 1,
+                            column_repeat: cell.repeat,
                             column_span: cell.column_span,
                             row_span: cell.row_span,
                             story,

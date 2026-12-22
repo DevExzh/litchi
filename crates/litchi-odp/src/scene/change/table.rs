@@ -1,7 +1,7 @@
 //! Framed table edits reuse the scene's checked tags and automatic style copies.
 use super::{
-    Change, Fragment, ObjectRef, Planner, Range, Result, escape_attribute, fresh_style_name,
-    invalid, missing, unsupported,
+    Attribute, Change, Fragment, ObjectRef, Planner, Range, Result, escape_attribute,
+    fresh_style_name, invalid, missing, unsupported,
 };
 use crate::scene::{AutomaticStyles, Cell, Object, Row, TableAttribute as Attr, parts};
 
@@ -91,6 +91,7 @@ impl<'a> Planner<'a> {
         styles: &AutomaticStyles,
         definitions: &mut String,
         taken: &mut Vec<String>,
+        requests: &[Change],
     ) -> Result<()> {
         let prefixes = &self.scene.prefixes;
         let t = self.prefix(prefixes.table.as_ref(), "table")?;
@@ -101,6 +102,9 @@ impl<'a> Planner<'a> {
         let start = |r| parts::start_tag(xml, r).ok_or_else(|| missing("table start tag"));
         let mut columns = Vec::new();
         let mut column_owner = None;
+        // A selector may visit many owners of the same style. Only the
+        // family, parent and overrides determine the copy.
+        let mut copies = Vec::new();
         for change in std::mem::take(&mut self.tables) {
             let Change::SetTableProperties { target, properties } = change else {
                 unreachable!("only table properties are deferred here")
@@ -109,23 +113,32 @@ impl<'a> Planner<'a> {
             let table = frame.table().ok_or_else(|| missing("table"))?;
             let mut derive = |planner: &mut Self,
                               tag: Range<usize>,
-                              family: &str,
-                              default: Option<String>,
-                              changes: &[(String, Option<String>)]|
-             -> Result<String> {
-                let parent = attr(&tag, "style-name").or(default);
-                let base = parent.as_deref().and_then(|n| styles.get(family, n));
-                let name = fresh_style_name(styles, family, taken);
-                let style = planner.prefix(prefixes.style.as_ref(), "style")?;
-                let mut derived =
-                    planner.derive_style(base, family, parent.as_deref(), &name, changes, style)?;
-                if family == "table-cell" && base.is_some() {
-                    planner.impress_overrides(&mut derived, changes)?;
-                }
-                definitions.push_str(&derived);
-                planner.tag(&tag, format!("{t}:style-name"), Some(name.clone()));
-                taken.push(name.clone());
-                Ok(name)
+                              family: &'static str,
+                              parent: Option<String>,
+                              overrides: Vec<(String, Option<String>)>|
+             -> Result<()> {
+                let signature = (family, parent, overrides);
+                let index = if let Some(index) =
+                    copies.iter().position(|existing| existing == &signature)
+                {
+                    index
+                } else {
+                    let parent = signature.1.as_deref();
+                    let base = parent.and_then(|n| styles.get(family, n));
+                    let name = fresh_style_name(styles, family, taken);
+                    let style = planner.prefix(prefixes.style.as_ref(), "style")?;
+                    let mut derived =
+                        planner.derive_style(base, family, parent, &name, &signature.2, style)?;
+                    if family == "table-cell" && base.is_some() {
+                        planner.impress_overrides(&mut derived, &signature.2)?;
+                    }
+                    definitions.push_str(&derived);
+                    copies.push(signature);
+                    taken.push(name);
+                    copies.len() - 1
+                };
+                planner.tag(&tag, format!("{t}:style-name"), Some(taken[index].clone()));
+                Ok(())
             };
             if let Some((row, col)) = target.cell {
                 let (row, cell) = self.table_cell(&target.object, row, col)?;
@@ -165,22 +178,25 @@ impl<'a> Planner<'a> {
                         }
                     }
                 }
-                let mut default = attr(&start(row.range())?, "default-cell-style-name");
-                if default.is_none() && attr(&tag, "style-name").is_none() {
+                let mut parent = attr(&tag, "style-name")
+                    .or(attr(&start(row.range())?, "default-cell-style-name"));
+                if parent.is_none() {
                     if column_owner != Some(table.range.start) {
                         columns = parts::table_columns(xml, table);
                         column_owner = Some(table.range.start);
                     }
-                    let mut index = col;
+                    let mut index = row.cells()[..col].iter().fold(0usize, |index, cell| {
+                        index.saturating_add(cell.column_repeat as usize)
+                    });
                     for column in &columns {
                         if index < column.repeat() as usize {
-                            default = attr(&column.range(), "default-cell-style-name");
+                            parent = attr(&column.range(), "default-cell-style-name");
                             break;
                         }
                         index -= column.repeat() as usize;
                     }
                 }
-                derive(self, tag, "table-cell", default, &changes)?;
+                derive(self, tag, "table-cell", parent, changes)?;
                 continue;
             }
             for (key, value) in properties {
@@ -189,66 +205,118 @@ impl<'a> Planner<'a> {
                     Attr::ColumnWidth | Attr::RowHeight => {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;
-                        let mut sizes = value.split(',');
-                        // Consecutive declarations with the same base and size
-                        // can keep sharing one copy of their original style.
-                        let mut previous: Option<(Option<String>, String, String)> = None;
-                        let mut resize = |tag: Range<usize>, size: &str| -> Result<()> {
+                        let (family, optimal, conflicting, axis, old) = if column {
+                            (
+                                "table-column",
+                                "use-optimal-column-width",
+                                "rel-column-width",
+                                Attribute::Width,
+                                frame.width(),
+                            )
+                        } else {
+                            (
+                                "table-row",
+                                "use-optimal-row-height",
+                                "min-row-height",
+                                Attribute::Height,
+                                frame.height(),
+                            )
+                        };
+                        let mut total = 0u32;
+                        let mut resized = false;
+                        let mut resize = |tag: Range<usize>,
+                                          size: &str,
+                                          repeat: u32|
+                         -> Result<()> {
+                            let emu = parts::table_length(size)
+                                .ok_or_else(|| invalid("invalid ODP table dimension"))?;
+                            total = emu
+                                .checked_mul(repeat)
+                                .and_then(|n| total.checked_add(n))
+                                .filter(|&n| repeat > 0 && n <= i32::MAX as u32)
+                                .ok_or_else(|| {
+                                    invalid("ODP table dimensions exceed the frame range")
+                                })?;
                             let parent = attr(&tag, "style-name");
-                            if let Some((base, dimension, name)) = &previous
-                                && *base == parent
-                                && dimension == size
+                            if let Some(current) = parent
+                                .as_deref()
+                                .and_then(|name| self.scene.dimension(xml, styles, name, *key))
+                                && parts::table_length(&current) == Some(emu)
                             {
-                                self.tag(&tag, format!("{t}:style-name"), Some(name.clone()));
                                 return Ok(());
                             }
-                            let (family, optimal, conflicting) = if column {
-                                (
-                                    "table-column",
-                                    "use-optimal-column-width",
-                                    "rel-column-width",
-                                )
-                            } else {
-                                ("table-row", "use-optimal-row-height", "min-row-height")
-                            };
-                            let changes = [
-                                (format!("{style}:{}", key.as_str()), Some(size.to_owned())),
-                                (format!("{style}:{optimal}"), Some("false".to_string())),
-                                (format!("{style}:{conflicting}"), None),
-                            ];
-                            let name = derive(self, tag, family, None, &changes)?;
-                            previous = Some((parent, size.to_owned(), name));
-                            Ok(())
+                            resized = true;
+                            derive(
+                                self,
+                                tag,
+                                family,
+                                parent,
+                                vec![
+                                    (format!("{style}:{}", key.as_str()), Some(size.to_owned())),
+                                    (format!("{style}:{optimal}"), Some("false".to_string())),
+                                    (format!("{style}:{conflicting}"), None),
+                                ],
+                            )
                         };
                         if column {
-                            let columns = parts::table_columns(xml, table);
-                            if columns.len() != sizes.clone().count() {
-                                return Err(invalid("supply one width per ODP table column"));
-                            }
-                            for (col, size) in columns.iter().zip(&mut sizes) {
-                                if attr(&col.range(), "number-columns-repeated")
-                                    .is_some_and(|n| n.trim() != "1")
-                                {
-                                    return Err(unsupported(
-                                        "repeated ODP columns cannot be sized separately",
-                                    ));
+                            let mut sizes = value.split(',');
+                            let mismatch = || invalid("supply one width per ODP table column");
+                            for col in parts::table_columns(xml, table) {
+                                let size = sizes.next().ok_or_else(mismatch)?;
+                                for _ in 1..col.repeat() {
+                                    if sizes.next() != Some(size) {
+                                        return Err(unsupported(
+                                            "repeated ODP columns cannot be sized separately",
+                                        ));
+                                    }
                                 }
-                                resize(col.range(), size)?;
+                                resize(col.range(), size, col.repeat())?;
+                            }
+                            if sizes.next().is_some() {
+                                return Err(mismatch());
                             }
                         } else {
                             if table.rows().is_empty() {
                                 return Err(unsupported("this ODP table has no rows to resize"));
                             }
                             for row in table.rows() {
-                                resize(start(row.range())?, value)?;
+                                resize(start(row.range())?, value, row.repeat())?;
                             }
                         }
+                        for request in requests {
+                            if let Change::SetAttribute {
+                                object,
+                                attribute,
+                                value,
+                            } = request
+                                && *attribute == axis
+                                && object == &target.object
+                                && value.as_deref().and_then(parts::table_length) != Some(total)
+                            {
+                                return Err(invalid(
+                                    "ODP frame extent conflicts with the requested table dimensions",
+                                ));
+                            }
+                        }
+                        // Impress fits the grid to this frame. Preserve producer rounding
+                        // when the grid itself was already the requested size.
+                        if resized && old.and_then(parts::table_length) != Some(total) {
+                            let length = format!("{:.6}cm", f64::from(total) / 360000.);
+                            self.set_attribute(&target.object, axis, Some(&length))?;
+                        }
                     },
-                    _ if key.as_str().starts_with("use-") => self.tag(
-                        &start(table.range())?,
-                        format!("{t}:{}", key.as_str()),
-                        Some(value.clone()),
-                    ),
+                    _ if key.as_str().starts_with("use-") => {
+                        let tag = start(table.range())?;
+                        let old = attr(&tag, key.as_str());
+                        let current = match old.as_deref().map(str::trim) {
+                            Some("true" | "1") => Some("true"),
+                            Some("false" | "0") => Some("false"),
+                            _ => None,
+                        };
+                        if current != Some(value) {
+                            self.tag(&tag, format!("{t}:{}", key.as_str()), Some(value.clone()));
+                        }
+                    },
                     _ => return Err(unsupported("this ODP property requires a cell")),
                 }
             }

@@ -586,7 +586,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
     for change in changes {
         planner.change(change)?;
     }
-    planner.finish_formats()?;
+    planner.finish_formats(changes)?;
     let mut edits = planner.edits;
     for (_, (range, attributes)) in planner.tags {
         let raw = &xml[range.clone()];
@@ -1347,7 +1347,9 @@ impl<'a> Planner<'a> {
         if run.is_some() && properties.align.is_some() {
             return Err(unsupported("alignment requires a paragraph"));
         }
-        if let Some((row, col)) = story.cell {
+        if (properties.strike.is_some() || properties.align.is_some())
+            && let Some((row, col)) = story.cell
+        {
             self.table_cell(&story.object, row, col)?;
         }
         let paragraph = self.paragraph(story, index)?;
@@ -1414,7 +1416,7 @@ impl<'a> Planner<'a> {
 
     /// Derive one automatic style per formatted node, point the node at
     /// it, and insert the new styles into `office:automatic-styles`.
-    fn finish_formats(&mut self) -> Result<()> {
+    fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
         let formats = std::mem::take(&mut self.formats);
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
@@ -1423,7 +1425,7 @@ impl<'a> Planner<'a> {
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
-            self.table_properties(&styles, &mut definitions, &mut taken)?;
+            self.table_properties(&styles, &mut definitions, &mut taken, changes)?;
         }
         for format in formats {
             let deleted = format.pointer == Pointer::Wrap

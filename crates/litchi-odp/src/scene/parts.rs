@@ -971,6 +971,7 @@ impl super::Scene {
 /// A table cell's direct formatting, borrowed from its automatic style.
 #[derive(Debug)]
 pub struct CellProperties<'a> {
+    fill: Option<litchi_core::RGBColor>,
     prefixes: &'a super::Prefixes,
     tag: &'a str,
     graphic: &'a str,
@@ -1007,10 +1008,12 @@ impl CellProperties<'_> {
     #[must_use]
     pub fn get(&self, key: super::TableAttribute) -> Option<String> {
         use super::TableAttribute::*;
+        if key == Fill {
+            return self.fill.map(|color| color.to_hex_string());
+        }
         let prefix = key.cell_prefix(self.prefixes)?;
         let read = |k: super::TableAttribute| {
             property(self.tag, prefix, k.as_str()).or_else(|| match k {
-                Fill => property(self.graphic, self.prefixes.draw.as_deref()?, "fill-color"),
                 VerticalAlign => property(
                     self.graphic,
                     self.prefixes.draw.as_deref()?,
@@ -1049,20 +1052,50 @@ impl super::Scene {
         styles: &AutomaticStyles,
         cell: &super::Cell,
     ) -> Option<CellProperties<'a>> {
+        self.cell_properties_with_common(xml, styles, &super::CommonStyles::default(), cell)
+    }
+
+    /// Direct cell overrides and the solid fill inherited from named parents.
+    #[must_use]
+    pub fn cell_properties_with_common<'a>(
+        &'a self,
+        xml: &'a str,
+        styles: &AutomaticStyles,
+        common: &super::CommonStyles,
+        cell: &super::Cell,
+    ) -> Option<CellProperties<'a>> {
         let tag = xml.get(start_tag(xml, cell.range())?)?;
         let name = property_value(tag, self.prefixes.table.as_deref()?, "style-name")?;
-        let base = styles.get("table-cell", &name)?;
+        let base = styles.get("table-cell", &name);
         let tag = |kind| {
-            self.properties_tag(xml, base.start_tag.end..base.range.end, kind)
-                .and_then(|tag| xml.get(tag))
+            base.and_then(|b| self.properties_tag(xml, b.start_tag.end..b.range.end, kind))
+                .and_then(|r| xml.get(r))
                 .unwrap_or_default()
         };
         Some(CellProperties {
+            fill: styles.cell_fill(common, &name),
             prefixes: &self.prefixes,
             tag: tag("table-cell-properties"),
             graphic: tag("loext:graphic-properties"),
             paragraph: tag("paragraph-properties"),
         })
+    }
+
+    pub(super) fn dimension<'a>(
+        &self,
+        xml: &'a str,
+        styles: &AutomaticStyles,
+        name: &str,
+        key: super::TableAttribute,
+    ) -> Option<Cow<'a, str>> {
+        let (family, kind) = if key == super::TableAttribute::ColumnWidth {
+            ("table-column", "table-column-properties")
+        } else {
+            ("table-row", "table-row-properties")
+        };
+        let base = styles.get(family, name)?;
+        let tag = self.properties_tag(xml, base.start_tag.end..base.range.end, kind)?;
+        property_value(xml.get(tag)?, self.prefixes.style.as_deref()?, key.as_str())
     }
 
     /// Explicit template switches and dimensions. Mixed row heights have no single value.
@@ -1086,30 +1119,23 @@ impl super::Scene {
                     if !widths.is_empty() {
                         widths.push(',');
                     }
-                    widths.push_str(&column.width(xml, styles)?);
+                    widths.push_str(&self.dimension(xml, styles, column.style_name()?, key)?);
                 }
                 (!widths.is_empty()).then_some(widths)
             },
             RowHeight => {
-                let mut height = None;
+                let mut height: Option<Cow<'_, str>> = None;
                 for row in table.rows() {
                     let name = property_value(
                         xml.get(start_tag(xml, row.range())?)?,
                         prefix,
                         "style-name",
                     )?;
-                    let base = styles.get("table-row", &name)?;
-                    let tag = self.properties_tag(
-                        xml,
-                        base.start_tag.end..base.range.end,
-                        "table-row-properties",
-                    )?;
-                    let value = property_value(
-                        xml.get(tag)?,
-                        self.prefixes.style.as_deref()?,
-                        key.as_str(),
-                    )?;
-                    if height.as_ref().is_some_and(|h| h != &value) {
+                    let value = self.dimension(xml, styles, &name, key)?;
+                    if height
+                        .as_deref()
+                        .is_some_and(|h| table_length(h) != table_length(&value))
+                    {
                         return None;
                     }
                     height = Some(value);
@@ -1123,4 +1149,18 @@ impl super::Scene {
             ),
         }
     }
+}
+
+// Compare physical lengths in EMUs so centimetre and point spellings agree.
+pub(super) fn table_length(raw: &str) -> Option<u32> {
+    let length = litchi_odf_common::value::length_or_none(raw.trim())?;
+    let emu = if length.unit() == litchi_odf_common::value::LengthUnit::Pixel {
+        length.value() * 9525.0
+    } else {
+        length.to_inches().ok()?.value() * 914400.0
+    }
+    .round();
+    (1.0..=f64::from(i32::MAX))
+        .contains(&emu)
+        .then_some(emu as u32)
 }

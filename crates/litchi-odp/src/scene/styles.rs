@@ -169,6 +169,9 @@ pub struct AutomaticStyle {
     pub(crate) text: TextProperties,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
+    cell_solid: Option<bool>,
+    cell_color: Option<RGBColor>,
+    cell_background: Option<Option<RGBColor>>,
     /// Local paragraph formatting is separate from style:text-properties.
     pub(crate) paragraph_align: Option<TextAlign>,
 }
@@ -299,6 +302,30 @@ impl AutomaticStyles {
         })
         .take(32)
         .chain(common.styles.get(family, ""))
+    }
+
+    // Impress paint takes precedence over a background at the same level.
+    // Paint mode and colour may be supplied by different parents.
+    pub(super) fn cell_fill(&self, common: &CommonStyles, name: &str) -> Option<RGBColor> {
+        let mut solid = None;
+        let mut color = None;
+        for style in self.chain(common, "table-cell", Some(name)) {
+            solid = solid.or(style.cell_solid);
+            color = color.or(style.cell_color);
+            if solid == Some(false) {
+                return None;
+            }
+            if solid.is_some() && color.is_some() {
+                return color;
+            }
+            if solid.is_none()
+                && color.is_none()
+                && let Some(bg) = style.cell_background
+            {
+                return bg;
+            }
+        }
+        None
     }
 
     /// The character properties a paragraph's style resolves to
@@ -499,6 +526,9 @@ pub(crate) fn parse(
                         text_insertion: end,
                         text: TextProperties::default(),
                         stroke: None,
+                        cell_solid: None,
+                        cell_color: None,
+                        cell_background: None,
                         paragraph_align: None,
                     };
                     for (slot, value) in attributes(&element)? {
@@ -517,6 +547,26 @@ pub(crate) fn parse(
                 } else if depth == 1
                     && let Some(current) = &mut open
                 {
+                    if current.family == "table-cell" {
+                        let tag = &xml[start..end];
+                        if let Some(prefix) = prefixes.loext.as_deref()
+                            && name.strip_prefix(prefix.as_bytes()) == Some(b":graphic-properties")
+                            && let Some(draw) = prefixes.draw.as_deref()
+                        {
+                            current.cell_solid = super::parts::property_value(tag, draw, "fill")
+                                .map(|v| v == "solid");
+                            current.cell_color =
+                                super::parts::property_value(tag, draw, "fill-color")
+                                    .and_then(|v| parse_color(&v).ok());
+                        } else if name.strip_prefix(style_prefix.as_bytes())
+                            == Some(b"table-cell-properties")
+                            && let Some(fo) = prefixes.fo.as_deref()
+                        {
+                            current.cell_background =
+                                super::parts::property_value(tag, fo, "background-color")
+                                    .map(|v| parse_color(&v).ok());
+                        }
+                    }
                     if name == names[1].as_bytes() {
                         if current.text_tag.is_none() {
                             current.text_tag = Some(start..end);

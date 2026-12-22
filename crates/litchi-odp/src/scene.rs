@@ -875,11 +875,18 @@ impl Table {
 /// A `table:table-row`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
+    pub(crate) repeat: u32,
     pub(crate) range: Range<usize>,
     pub(crate) cells: Vec<Cell>,
 }
 
 impl Row {
+    /// Number of grid rows represented by this declaration.
+    #[must_use]
+    pub fn repeat(&self) -> u32 {
+        self.repeat
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {
@@ -899,6 +906,7 @@ pub struct Cell {
     pub(crate) range: Range<usize>,
     pub(crate) covered: bool,
     pub(crate) repeated: bool,
+    pub(crate) column_repeat: u32,
     pub(crate) column_span: u32,
     pub(crate) row_span: u32,
     pub(crate) story: Story,
