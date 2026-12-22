@@ -2749,6 +2749,44 @@
           "set": true,
           "get": true
         },
+        "border.left": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "aliases": [
+            "border"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "data": {
           "type": "string",
           "add": true,

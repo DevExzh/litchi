@@ -99,13 +99,14 @@ pub(super) fn display(border: CellBorder) -> Option<String> {
     }
 }
 
-/// Set both sides of each requested interior divider in the same native edit.
+/// Apply interior dividers on both facing edges and perimeter strokes on
+/// the outside cells. The last assignment covers both sets of edges.
 pub(super) fn set_cells(
     edit: &mut litchi_pptx::opened::Edit,
     slide: usize,
     shape: litchi_core::Position,
     grid: &[u32],
-    dividers: [Option<Option<CellBorder>>; 2],
+    borders: [Option<Option<CellBorder>>; 7],
     fills: [Option<litchi_pptx::opened::CellFill>; 2],
     limits: &crate::transaction::SemanticLimits,
 ) -> Result<()> {
@@ -130,7 +131,7 @@ pub(super) fn set_cells(
         );
     }
     for (axis, count, name) in [(0, rows, "border.horizontal"), (1, cols, "border.vertical")] {
-        if dividers[axis].is_some() && count < 2 {
+        if borders[axis].is_some() && count < 2 {
             return Err(Error::new(
                 Code::UnsupportedProperty,
                 "the table has no interior divider on this axis",
@@ -150,20 +151,22 @@ pub(super) fn set_cells(
         limits.max_staged_bytes(),
     )?;
     let sides = [
-        CellEdge::Top,
-        CellEdge::Bottom,
         CellEdge::Left,
         CellEdge::Right,
+        CellEdge::Top,
+        CellEdge::Bottom,
     ];
     let templates: [Vec<_>; 16] = std::array::from_fn(|mask| {
         sides
             .iter()
             .enumerate()
             .filter_map(|(i, &edge)| {
-                (mask & (1 << i) != 0)
-                    .then_some(dividers[i / 2])
-                    .flatten()
-                    .map(|v| (edge, v))
+                let slot = if mask & (1 << i) != 0 {
+                    2 + i
+                } else {
+                    1 - i / 2
+                };
+                borders[6].or(borders[slot]).map(|v| (edge, v))
             })
             .collect()
     });
@@ -173,10 +176,19 @@ pub(super) fn set_cells(
         .map_err(|source| crate::transaction::Error::Allocation { source })?;
     for row in 0..rows {
         for col in 0..cols {
-            let mask = usize::from(row > 0)
-                | (usize::from(row + 1 < rows) << 1)
-                | (usize::from(col > 0) << 2)
-                | (usize::from(col + 1 < cols) << 3);
+            let mask = usize::from(col == 0)
+                | (usize::from(col + 1 == cols) << 1)
+                | (usize::from(row == 0) << 2)
+                | (usize::from(row + 1 == rows) << 3);
+            if !templates[mask].is_empty() && fills == [None; 2] {
+                assignments.push(TextAssignment::table_edges(
+                    shape,
+                    row.into(),
+                    col.into(),
+                    &templates[mask],
+                ));
+                continue;
+            }
             let mut props = TextProperties::default().with_cell_borders(&templates[mask]);
             if let Some(fill) = fills[usize::from(row != 0)] {
                 props = props.with_fill(Some(fill));

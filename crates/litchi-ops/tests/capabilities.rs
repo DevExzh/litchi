@@ -1227,6 +1227,11 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "rowHeight"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
             ) =>
         {
             true
@@ -1366,6 +1371,11 @@ fn pptx_text_add(element: &str, property: &str) -> bool {
                     | "bandedCols"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
                     | "headerFill"
                     | "bodyFill"
             ))

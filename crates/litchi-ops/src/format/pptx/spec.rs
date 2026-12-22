@@ -825,6 +825,11 @@ props! {
         RowHeight = "rowHeight": POSITION,
         HorizontalBorder = "border.horizontal": ValueType::Text,
         VerticalBorder = "border.vertical": ValueType::Text,
+        BorderLeft = "border.left": ValueType::Text,
+        BorderRight = "border.right": ValueType::Text,
+        BorderTop = "border.top": ValueType::Text,
+        BorderBottom = "border.bottom": ValueType::Text,
+        BorderAll = "border.all": ValueType::Text,
     }
 }
 
@@ -3520,8 +3525,7 @@ pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.read
 /// table` keys Litchi authors: `rows`, `cols`, `data`, `name` and the frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TableSetter {
-    HorizontalBorder,
-    VerticalBorder,
+    Border(u8),
     ColWidths,
     RowHeight,
     Name,
@@ -3560,10 +3564,12 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
             Some(TableSetter::Rows)
         } else if index == TableKey::Cols as usize {
             Some(TableSetter::Cols)
-        } else if index == TableKey::HorizontalBorder as usize {
-            Some(TableSetter::HorizontalBorder)
-        } else if index == TableKey::VerticalBorder as usize {
-            Some(TableSetter::VerticalBorder)
+        } else if index >= TableKey::HorizontalBorder as usize
+            && index <= TableKey::BorderAll as usize
+        {
+            Some(TableSetter::Border(
+                (index - TableKey::HorizontalBorder as usize) as u8,
+            ))
         } else if index == TableKey::ColWidths as usize {
             Some(TableSetter::ColWidths)
         } else if index == TableKey::RowHeight as usize {
@@ -3595,8 +3601,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 access: match setter {
                     TableSetter::Name
                     | TableSetter::Style
-                    | TableSetter::HorizontalBorder
-                    | TableSetter::VerticalBorder
+                    | TableSetter::Border(_)
                     | TableSetter::Switch(_)
                     | TableSetter::RowHeight
                     | TableSetter::ColWidths => Access::SetAndAdd(setter),
@@ -3608,10 +3613,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                     TableSetter::RowHeight => bounds_constraint("height", 1),
                     _ => bounds_constraint(spec.name, 1),
                 },
-                clear: matches!(
-                    setter,
-                    TableSetter::HorizontalBorder | TableSetter::VerticalBorder
-                ),
+                clear: matches!(setter, TableSetter::Border(_)),
             },
             None => Entry::read(spec),
         };
@@ -3635,7 +3637,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
     }
     entries
 }
-pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 2> =
+pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 3> =
     crate::registry::Table::new(
         table_write_entries(),
         [
@@ -3646,6 +3648,10 @@ pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_W
             crate::registry::Alias {
                 name: "h",
                 entry: TableKey::Height as usize,
+            },
+            crate::registry::Alias {
+                name: "border",
+                entry: TableKey::BorderAll as usize,
             },
         ],
     );

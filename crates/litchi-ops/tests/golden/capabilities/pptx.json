@@ -2193,6 +2193,36 @@
           "set": true,
           "get": true
         },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "data": {
           "type": "string",
           "add": true,

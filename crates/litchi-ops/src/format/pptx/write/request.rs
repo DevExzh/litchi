@@ -209,6 +209,21 @@ const RULES: &[Rules] = &[
         )],
     },
     Rules {
+        kinds: &[Kind::Table],
+        rules: &[Rule::Covers(
+            "border.all",
+            &[
+                "border.left",
+                "border.right",
+                "border.top",
+                "border.bottom",
+                "border.horizontal",
+                "border.vertical",
+            ],
+            Code::InvalidValue,
+        )],
+    },
+    Rules {
         kinds: &[Kind::Cell],
         rules: &[
             Rule::Covers(

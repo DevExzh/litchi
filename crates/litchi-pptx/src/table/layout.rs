@@ -23,6 +23,10 @@ pub struct Layout {
     pub uniform_height: Option<i64>,
     /// Horizontal and vertical dividers, when uniform on both facing edges.
     pub inner_borders: [Option<CellBorder>; 2],
+    /// Uniform perimeter strokes in left, right, top, bottom order.
+    pub outer_borders: [Option<CellBorder>; 4],
+    /// Common stroke of every exposed edge, excluding seams inside merged cells.
+    pub all_borders: Option<CellBorder>,
     /// Individually readable first row, first column, last row, last column,
     /// banded row and banded column switches. Unusable switches are absent.
     pub switches: [Option<bool>; 6],
@@ -67,6 +71,10 @@ struct Projection {
     row_cells: usize,
     ragged: bool,
     pending_bottom: Option<Option<CellBorder>>,
+    perimeter: [Option<Option<CellBorder>>; 4],
+    all: Option<Option<CellBorder>>,
+    above: Vec<Option<CellBorder>>,
+    covered: [bool; 2],
     pending_right: Option<Option<CellBorder>>,
     dividers: [Option<Option<CellBorder>>; 2],
     cell: [Option<CellBorder>; 4],
@@ -152,6 +160,13 @@ impl Projection {
             },
             (Some(Row), b"tc") => {
                 self.cell = [None; 4];
+                self.covered = match super::Merge::for_cell(tag, false) {
+                    Ok(m) => [m.h_merge, m.v_merge],
+                    Err(_) => {
+                        self.all = Some(None);
+                        [false; 2]
+                    },
+                };
                 Cell
             },
             (Some(Cell), b"tcPr") => CellProperties,
@@ -202,6 +217,22 @@ impl Projection {
             },
             Node::Cell => {
                 let [left, right, top, bottom] = self.cell;
+                if self.row_cells == 0 {
+                    include(&mut self.perimeter[0], left);
+                } else if !self.covered[0] {
+                    include(&mut self.all, self.pending_right.flatten());
+                    include(&mut self.all, left);
+                }
+                if self.layout.rows == 1 {
+                    include(&mut self.perimeter[2], top);
+                    self.above.push(bottom);
+                } else if let Some(previous) = self.above.get_mut(self.row_cells) {
+                    if !self.covered[1] {
+                        include(&mut self.all, *previous);
+                        include(&mut self.all, top);
+                    }
+                    *previous = bottom;
+                }
                 if let Some(previous) = self.pending_right {
                     include(&mut self.dividers[1], previous);
                     include(&mut self.dividers[1], left);
@@ -220,8 +251,14 @@ impl Projection {
                     ));
                 }
             },
-            Node::Row if self.layout.rows == 1 => self.layout.first_row_cells = self.row_cells,
-            Node::Row if self.layout.first_row_cells != self.row_cells => self.ragged = true,
+            Node::Row => {
+                include(&mut self.perimeter[1], self.pending_right.flatten());
+                if self.layout.rows == 1 {
+                    self.layout.first_row_cells = self.row_cells;
+                } else if self.layout.first_row_cells != self.row_cells {
+                    self.ragged = true;
+                }
+            },
             _ => {},
         }
         Ok(())
@@ -286,6 +323,12 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>, display: bool) 
     p.layout.uniform_height = p.heights.flatten();
     if !p.ragged {
         p.layout.inner_borders = p.dividers.map(Option::flatten);
+        p.perimeter[3] = p.pending_bottom;
+        p.layout.outer_borders = p.perimeter.map(Option::flatten);
+        for edge in p.layout.outer_borders {
+            include(&mut p.all, edge);
+        }
+        p.layout.all_borders = p.all.flatten();
     }
     Ok(p.layout)
 }

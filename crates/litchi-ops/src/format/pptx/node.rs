@@ -2218,9 +2218,19 @@ impl<'a> TableProps<'a> {
         let switch = |on: bool| on.then_some(Value::Bool(true));
         match key {
             TableKey::Name => Some(self.tree.name()),
-            TableKey::HorizontalBorder | TableKey::VerticalBorder => {
-                let border =
-                    layout.inner_borders[usize::from(matches!(key, TableKey::VerticalBorder))]?;
+            TableKey::HorizontalBorder
+            | TableKey::VerticalBorder
+            | TableKey::BorderLeft
+            | TableKey::BorderRight
+            | TableKey::BorderTop
+            | TableKey::BorderBottom
+            | TableKey::BorderAll => {
+                let border = match key {
+                    TableKey::HorizontalBorder => layout.inner_borders[0],
+                    TableKey::VerticalBorder => layout.inner_borders[1],
+                    TableKey::BorderAll => layout.all_borders,
+                    _ => layout.outer_borders[key as usize - TableKey::BorderLeft as usize],
+                }?;
                 super::borders::display(border).map(|value| Value::Text(Cow::Owned(value)))
             },
             TableKey::Alt => self.tree.alt(),
