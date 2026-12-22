@@ -1,6 +1,8 @@
 //! Staging row and column layout changes against a workbook snapshot.
 
-use crate::cell_values::{EOF, Edit, MAX_STAGED_CHANGES, Selector, layout, tabs};
+use crate::cell_values::{
+    EOF, Edit, MAX_STAGED_CHANGES, Selector, SourceProtectionPolicy, layout, tabs,
+};
 use crate::{Error, Result};
 use litchi_biff::Records;
 use litchi_core::{binary, edit::RefusalKind};
@@ -87,8 +89,39 @@ impl Edit {
         }
         self.stage_column_layout(selector, column, |state| {
             state.present = true;
+            if state.width != width {
+                state.best_fit = false;
+            }
             state.width = width;
             state.user_set = true;
+        })
+    }
+
+    pub(super) fn require_editable_outline(&self) -> Result<()> {
+        if self.source.inner.source_policy.protection != SourceProtectionPolicy::Unprotected {
+            return Err(Error::refused(
+                RefusalKind::Protected,
+                "edit worksheet layout",
+                "outlines and automatic widths require an unprotected workbook",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_column_best_fit(
+        &mut self,
+        selector: Selector<'_>,
+        column: u8,
+        best_fit: bool,
+    ) -> Result<()> {
+        self.require_editable_outline()?;
+        let width = self.default_column_width(selector)?;
+        self.stage_column_layout(selector, column, |state| {
+            if !state.present && best_fit {
+                state.width = width;
+                state.present = true;
+            }
+            state.best_fit = best_fit;
         })
     }
 
@@ -124,6 +157,7 @@ impl Edit {
         collapsed: Option<bool>,
     ) -> Result<()> {
         layout::Outline::validate(level)?;
+        self.require_editable_outline()?;
         self.stage_row_layout(selector, row, |state| {
             state.outline.update(level, collapsed);
             state.present |= state.outline != layout::Outline::default();
@@ -138,6 +172,7 @@ impl Edit {
         collapsed: Option<bool>,
     ) -> Result<()> {
         layout::Outline::validate(level)?;
+        self.require_editable_outline()?;
         let width = self.default_column_width(selector)?;
         self.stage_column_layout(selector, column, |state| {
             state.outline.update(level, collapsed);

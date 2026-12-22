@@ -53,6 +53,22 @@ impl Edit {
             .map_err(Error::from)
     }
 
+    /// Set the BIFF8 best-fit marker without changing the stored column width.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed selector, record-layout, axis-overlap or bound refusal.
+    pub fn set_column_best_fit<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        column: u8,
+        best_fit: bool,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_column_best_fit(selector.into(), column, best_fit)
+            .map_err(Error::from)
+    }
+
     /// Hide or show one column.
     ///
     /// # Errors

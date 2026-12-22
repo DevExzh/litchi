@@ -24,6 +24,7 @@ fn column_state_json(state: layout::ColumnState) -> serde_json::Value {
         "present": state.present,
         "width": state.width,
         "user_set": state.user_set,
+        "best_fit": state.best_fit,
         "hidden": state.hidden,
         "level": state.outline.level,
         "collapsed": state.outline.collapsed,
@@ -74,14 +75,19 @@ fn parse_row_state(
 
 fn parse_column_state(
     value: &serde_json::Value,
-    current: layout::Outline,
+    current: layout::ColumnState,
 ) -> Result<layout::ColumnState> {
     Ok(layout::ColumnState {
         present: json_bool(value, "present")?,
         width: json_u16(value, "width")?,
         user_set: json_bool(value, "user_set")?,
         hidden: json_bool(value, "hidden")?,
-        outline: parse_outline(value, current)?,
+        outline: parse_outline(value, current.outline)?,
+        best_fit: if value.get("best_fit").is_some() {
+            json_bool(value, "best_fit")?
+        } else {
+            current.best_fit
+        },
     })
 }
 
@@ -174,19 +180,25 @@ pub(in crate::cell_values) fn apply_layout_semantic(
                 });
             }
             let after = parse_row_state(&operation.value, observed.outline)?;
+            if observed.outline != after.outline {
+                transaction.require_editable_outline()?;
+            }
             transaction.stage_row_layout(selector, index, |state| *state = after)
         },
         ("column.layout", Some("column")) => {
             let column = u8::try_from(index)
                 .map_err(|_error| Error::InvalidData("layout patch column exceeds u8".into()))?;
             let observed = layout::column_state(stream, column)?;
-            if observed != parse_column_state(expected, observed.outline)? {
+            if observed != parse_column_state(expected, observed)? {
                 return Err(Error::PatchConflict {
                     operation: "edit cells",
                     reason: "column layout patch precondition is stale",
                 });
             }
-            let after = parse_column_state(&operation.value, observed.outline)?;
+            let after = parse_column_state(&operation.value, observed)?;
+            if observed.outline != after.outline || observed.best_fit != after.best_fit {
+                transaction.require_editable_outline()?;
+            }
             transaction.stage_column_layout(selector, column, |state| *state = after)
         },
         _ => Err(Error::InvalidData(

@@ -27,6 +27,7 @@ const ROW_HIDDEN: u16 = 0x0020;
 const ROW_CUSTOM_HEIGHT: u16 = 0x0040;
 const COLUMN_HIDDEN: u16 = 0x0001;
 const COLUMN_USER_SET: u16 = 0x0002;
+const COLUMN_BEST_FIT: u16 = 0x0004;
 /// BIFF8 default row height (12.75 pt) when no `DefaultRowHeight` exists.
 const FALLBACK_ROW_HEIGHT: u16 = 0x00ff;
 /// The largest row height Excel accepts, 409 pt.
@@ -88,6 +89,7 @@ pub(super) struct ColumnState {
     pub(super) present: bool,
     pub(super) width: u16,
     pub(super) user_set: bool,
+    pub(super) best_fit: bool,
     pub(super) hidden: bool,
     pub(super) outline: Outline,
 }
@@ -239,6 +241,7 @@ pub(super) fn column_state(stream: &[u8], column: u8) -> Result<ColumnState> {
         present: false,
         width: 0,
         user_set: false,
+        best_fit: false,
         hidden: false,
         outline: Outline::default(),
     })
@@ -328,14 +331,19 @@ impl ColInfo {
             present: true,
             width: self.width,
             user_set: self.flags & COLUMN_USER_SET != 0,
+            best_fit: self.flags & COLUMN_BEST_FIT != 0,
             hidden: self.flags & COLUMN_HIDDEN != 0,
             outline: Outline::decode(self.flags >> 8),
         }
     }
 
     fn with_state(&self, first: u16, last: u16, state: ColumnState) -> Self {
-        let mut flags = self.flags & !(COLUMN_HIDDEN | COLUMN_USER_SET | (Outline::MASK << 8));
+        let mut flags = self.flags
+            & !(COLUMN_HIDDEN | COLUMN_USER_SET | COLUMN_BEST_FIT | (Outline::MASK << 8));
         flags |= state.outline.flags() << 8;
+        if state.best_fit {
+            flags |= COLUMN_BEST_FIT;
+        }
         if state.hidden {
             flags |= COLUMN_HIDDEN;
         }
@@ -437,6 +445,7 @@ pub(super) fn apply_columns(between: &[u8], changes: &[&LayoutChange]) -> Result
                 present: false,
                 width: 0,
                 user_set: false,
+                best_fit: false,
                 hidden: false,
                 outline: Outline::default(),
             },
