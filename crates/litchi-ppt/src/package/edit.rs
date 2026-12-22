@@ -194,7 +194,7 @@ impl fmt::Display for Error {
             Self::Package(_) => formatter.write_str("PPT package operation failed"),
             Self::Native(slide_order::Error::Refused(
                 slide_order::Refusal::UnsupportedElement {
-                    element: "drawing",
+                    element: "drawing" | "theme",
                     reason,
                 },
             )) => formatter.write_str(reason),

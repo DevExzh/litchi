@@ -1,5 +1,7 @@
 //! The active SlideSchemeColorSchemeAtom follows the drawing. Instance six
 //! records on a main master are palette choices, never the active scheme.
+use std::collections::HashSet;
+
 use super::{Error, FormattingChange, Refusal, Result, Transaction, records};
 use crate::{
     Presentation, RecordType, record_wire as wire,
@@ -9,7 +11,7 @@ use crate::{
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "theme",
-        reason: "editing requires unambiguous slide schemes without round-trip themes or color mappings",
+        reason: "the presentation needs a single active color scheme on each master and overriding slide",
     })
 }
 
@@ -21,12 +23,12 @@ struct Page<'a> {
 }
 
 impl Presentation {
-    fn visit_schemes(
-        &self,
+    fn visit_schemes<'a>(
+        &'a self,
+        masters: &crate::master::Inventory<'_>,
         writing: bool,
-        visit: &mut dyn FnMut(Page<'_>) -> Result<()>,
+        visit: &mut dyn FnMut(Page<'a>) -> Result<()>,
     ) -> Result<()> {
-        let masters = self.masters()?;
         let owners = masters
             .masters()
             .map(|m| m.identity().persist().id())
@@ -36,8 +38,10 @@ impl Presentation {
                     .iter()
                     .map(|s| s.persist_id()),
             );
+        // masters() checked the source before this walk. All records below
+        // borrow the same immutable stream, so fence it again once at the end.
         for persist in owners {
-            let bytes = self.persisted_record_bytes(persist)?;
+            let bytes = self.record_bytes_in_snapshot(persist)?;
             let main = match wire::record_type(bytes)? {
                 t if t == RecordType::MainMaster.as_u16() => true,
                 t if t == RecordType::Slide.as_u16() => false,
@@ -51,7 +55,12 @@ impl Presentation {
                 let child = child?;
                 let kind = wire::record_type(child)?;
                 match kind {
-                    0x040e | 0x040f if writing => return Err(unsupported()),
+                    0x040e | 0x040f if writing => {
+                        return Err(Error::Refused(Refusal::UnsupportedElement {
+                            element: "theme",
+                            reason: "the presentation contains an embedded theme or color mapping. Edit theme colors in PPTX instead",
+                        }));
+                    },
                     0x040e => {
                         if package.replace(&child[8..]).is_some() {
                             return Err(unsupported());
@@ -88,6 +97,7 @@ impl Presentation {
                 package,
             })?;
         }
+        self.check_source()?;
         Ok(())
     }
 
@@ -98,38 +108,43 @@ impl Presentation {
     ///
     /// Returns an error for malformed schemes or embedded themes.
     pub fn uniform_theme(&self) -> Result<Option<Theme>> {
+        let masters = match self.masters() {
+            Ok(masters) => masters,
+            // Without a live master inventory retain the original embedded-only lookup.
+            Err(crate::Error::Corrupted(_) | crate::Error::InvalidFormat(_)) => {
+                return Ok(self.theme()?);
+            },
+            Err(error) => return Err(error.into()),
+        };
         let mut common: Option<Theme> = None;
-        self.visit_schemes(false, &mut |page| {
-            let next = if let Some(data) = page.package {
-                theme::from_package(&crate::slide_round_trip::parse_theme_package(data)?)?
-            } else {
-                Theme {
-                    colors: theme::SLIDE_SCHEME_SLOTS.map(|slot| {
-                        let i = page.offset + slot as usize * 4;
-                        Some([page.bytes[i], page.bytes[i + 1], page.bytes[i + 2]])
-                    }),
-                    ..Theme::default()
+        let mut packages = HashSet::new();
+        let mut last = None;
+        self.visit_schemes(&masters, false, &mut |page| {
+            let (partial, next) = if let Some(data) = page.package {
+                if !packages.insert(data) {
+                    return Ok(());
                 }
+                let Some((kind, part)) = theme::Part::read(&mut last, data)? else {
+                    return Ok(());
+                };
+                (
+                    kind == crate::slide_round_trip::ThemeKind::ThemeOverride,
+                    part,
+                )
+            } else {
+                (
+                    false,
+                    Theme {
+                        colors: theme::SLIDE_SCHEME_SLOTS.map(|slot| {
+                            let i = page.offset + slot as usize * 4;
+                            Some([page.bytes[i], page.bytes[i + 1], page.bytes[i + 2]])
+                        }),
+                        ..Theme::default()
+                    },
+                )
             };
             if let Some(first) = &mut common {
-                for (a, b) in first.colors.iter_mut().zip(next.colors) {
-                    if *a != b {
-                        *a = None;
-                    }
-                }
-                for (a, b) in [
-                    (&mut first.name, next.name),
-                    (&mut first.major.latin, next.major.latin),
-                    (&mut first.major.east_asian, next.major.east_asian),
-                    (&mut first.major.complex, next.major.complex),
-                    (&mut first.minor.latin, next.minor.latin),
-                    (&mut first.minor.east_asian, next.minor.east_asian),
-                    (&mut first.minor.complex, next.minor.complex),
-                ] {
-                    if *a != b {
-                        *a = None;
-                    }
-                }
+                first.retain_common(next, partial);
             } else {
                 common = Some(next);
             }
@@ -142,32 +157,35 @@ impl Presentation {
 impl Transaction {
     pub(crate) fn set_scheme_colors(&mut self, colors: [Option<[u8; 3]>; 8]) -> Result<()> {
         if !self.inserted_records.is_empty() {
-            return Err(unsupported());
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "theme",
+                reason: "commit pending slide insertions before editing scheme colors",
+            }));
         }
         let mut rewrites = Vec::new();
         let mut found = false;
-        self.working_presentation()?
-            .visit_schemes(true, &mut |page| {
-                found = true;
-                let mut after = None;
-                for (slot, color) in colors.iter().enumerate() {
-                    let at = page.offset + 4 * slot;
-                    if let Some(rgb) = color
-                        && page.bytes[at..at + 3] != *rgb
-                    {
-                        after.get_or_insert_with(|| page.bytes.to_vec())[at..at + 3]
-                            .copy_from_slice(rgb);
-                    }
+        let presentation = self.working_presentation()?;
+        presentation.visit_schemes(&presentation.masters()?, true, &mut |page| {
+            found = true;
+            let mut after = None;
+            for (slot, color) in colors.iter().enumerate() {
+                let at = page.offset + 4 * slot;
+                if let Some(rgb) = color
+                    && page.bytes[at..at + 3] != *rgb
+                {
+                    after.get_or_insert_with(|| page.bytes.to_vec())[at..at + 3]
+                        .copy_from_slice(rgb);
                 }
-                if let Some(after) = after {
-                    rewrites.push(records::Rewrite {
-                        owner: records::Owner::Persist(page.persist),
-                        before: page.bytes.into(),
-                        after: after.into(),
-                    });
-                }
-                Ok(())
-            })?;
+            }
+            if let Some(after) = after {
+                rewrites.push(records::Rewrite {
+                    owner: records::Owner::Persist(page.persist),
+                    before: page.bytes.into(),
+                    after: after.into(),
+                });
+            }
+            Ok(())
+        })?;
         if !found {
             return Err(unsupported());
         }

@@ -5,6 +5,9 @@
 //! `a:theme` part a PPTX file holds. This module reads its color scheme and
 //! font scheme; the package bytes stay exactly as stored.
 
+mod embedded;
+pub(crate) use embedded::Part;
+
 use crate::slide_round_trip::ThemeKind;
 use litchi_ole_common::xml_attributes::BytesStartExt as _;
 use litchi_opc::OpcPackage;
@@ -60,6 +63,29 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// A slide override can replace colors or typefaces. An omitted
+    /// value inherits, and an override never names the master scheme.
+    pub(crate) fn retain_common(&mut self, next: Self, partial: bool) {
+        for (a, b) in self.colors.iter_mut().zip(next.colors) {
+            if (!partial || b.is_some()) && *a != b {
+                *a = None;
+            }
+        }
+        for (a, b) in [
+            (&mut self.name, if partial { None } else { next.name }),
+            (&mut self.major.latin, next.major.latin),
+            (&mut self.major.east_asian, next.major.east_asian),
+            (&mut self.major.complex, next.major.complex),
+            (&mut self.minor.latin, next.minor.latin),
+            (&mut self.minor.east_asian, next.minor.east_asian),
+            (&mut self.minor.complex, next.minor.complex),
+        ] {
+            if (!partial || b.is_some()) && *a != b {
+                *a = None;
+            }
+        }
+    }
+
     /// The color of one slot of [`COLOR_SLOTS`].
     #[must_use]
     pub fn color(&self, slot: &str) -> Option<[u8; 3]> {
@@ -237,4 +263,27 @@ pub fn from_package(package: &crate::slide_round_trip::ThemePackage) -> Result<T
         }
     }
     Err(Error::Corrupted("theme package has no theme part".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ThemeKind, parse, read_part};
+
+    #[test]
+    fn an_override_only_compares_the_roles_it_defines() {
+        let mut master = parse(br#"<theme xmlns="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <themeElements>
+              <clrScheme name="Design"><lt1><srgbClr val="FFFFFF"/></lt1><folHlink><srgbClr val="666666"/></folHlink></clrScheme>
+              <fontScheme><majorFont><latin typeface="Heading"/></majorFont><minorFont><latin typeface="Body"/></minorFont></fontScheme>
+            </themeElements></theme>"#).unwrap();
+        let (kind, overlay) = read_part(br#"<themeOverride xmlns="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <clrScheme name=""><lt1><srgbClr val="FFFFFF"/></lt1><folHlink><srgbClr val="333333"/></folHlink></clrScheme>
+        </themeOverride>"#).unwrap();
+        master.retain_common(overlay, kind == ThemeKind::ThemeOverride);
+        assert_eq!(master.name.as_deref(), Some("Design"));
+        assert_eq!(master.major.latin.as_deref(), Some("Heading"));
+        assert_eq!(master.minor.latin.as_deref(), Some("Body"));
+        assert_eq!(master.color("lt1"), Some([255; 3]));
+        assert_eq!(master.color("folHlink"), None);
+    }
 }

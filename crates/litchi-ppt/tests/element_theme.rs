@@ -58,3 +58,16 @@ fn palette_choices_cannot_replace_the_active_colors_or_fonts() {
     assert_eq!(theme.color("accent1"), None);
     assert_eq!(theme.major.latin.as_deref(), Some("Heading"));
 }
+
+#[test]
+fn pending_slide_insertion_has_a_specific_scheme_refusal() {
+    use litchi_ppt::slide_order::Position;
+    let p = package("poi/test-data/slideshow/basic_test_ppt_file.ppt");
+    let mut edit = p.edit().unwrap();
+    edit.insert_slide(Position::new(0)).unwrap();
+    let err = edit.set_scheme_colors([Some([0, 1, 2]); 8]).unwrap_err();
+    assert!(
+        err.to_string().contains("pending slide insertions"),
+        "{err}"
+    );
+}
