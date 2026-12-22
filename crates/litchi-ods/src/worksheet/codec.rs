@@ -3359,6 +3359,16 @@ fn write_cell_inner(
     Ok(())
 }
 
+// A literal CR becomes LF during XML input normalization.
+fn escape_cell_text(text: &str) -> String {
+    let escaped = escape_xml(text);
+    if escaped.contains('\r') {
+        escaped.replace('\r', "&#13;")
+    } else {
+        escaped
+    }
+}
+
 /// Writes cell text as one `text:p` per line: the reader joins a cell's
 /// paragraphs with LF, so each LF starts a new paragraph. A hyperlink that
 /// spans a break is written as one anchor per paragraph.
@@ -3390,7 +3400,7 @@ fn write_cell_paragraphs(
             let to = range.end.min(end);
             bounded_push(
                 output,
-                &escape_xml(&text[cursor..range.start.max(cursor)]),
+                &escape_cell_text(&text[cursor..range.start.max(cursor)]),
                 max_bytes,
             )?;
             if range.start >= start && range.end <= end {
@@ -3406,7 +3416,7 @@ fn write_cell_paragraphs(
             }
             links.next();
         }
-        bounded_push(output, &escape_xml(&text[cursor..end]), max_bytes)?;
+        bounded_push(output, &escape_cell_text(&text[cursor..end]), max_bytes)?;
         bounded_push(output, "</text:p>", max_bytes)?;
         start = end + 1;
     }
@@ -3462,7 +3472,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
-    bounded_push(output, &escape_xml(&link.text), max_bytes)?;
+    bounded_push(output, &escape_cell_text(&link.text), max_bytes)?;
     bounded_push(output, "</text:a>", max_bytes)
 }
 
