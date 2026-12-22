@@ -86,6 +86,7 @@ pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
     Pivot(Arc<xlsx::pivot::Report>),
+    Sparkline(Arc<xlsx::sheet::sparklines::Group>, usize),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
     Drawing(Box<Element>),
@@ -134,6 +135,7 @@ impl Feature {
         Some(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline(group, member) => Cow::Borrowed(&group.sparklines[*member].location),
             Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -161,6 +163,7 @@ impl Feature {
         Some(Preview::Text(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline(group, member) => Cow::Borrowed(&group.sparklines[*member].location),
             Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
@@ -191,6 +194,9 @@ impl Feature {
             Data::Detected(block) => block.value(index),
             Data::Object(object) => object.value(index),
             Data::Pivot(report) => super::feature_write::pivot::value(report, index),
+            Data::Sparkline(group, member) => {
+                super::feature_write::sparkline::value(group, *member, index)
+            },
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => Some(owned(format!("/{sheet}/{}", note.reference))),
                 key => comment_value(note, key),
@@ -241,7 +247,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::MergeCell => objects::MERGE,
-        Kind::Sparkline => objects::SPARK,
+        Kind::Sparkline => super::feature_write::sparkline::PROPS,
         Kind::Slicer => objects::SLICER,
         Kind::PivotTable => super::feature_write::pivot::PROPS,
         Kind::Comment => COMMENT_PROPS,
@@ -600,13 +606,8 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
             groups
                 .into_iter()
                 .flat_map(|g| {
-                    g.sparklines.into_iter().map(move |s| {
-                        Data::Object(Object::Sparkline {
-                            location: s.location,
-                            kind: g.sparkline_type,
-                            data: Some(s.data_range),
-                        })
-                    })
+                    let group = Arc::new(g);
+                    (0..group.sparklines.len()).map(move |i| Data::Sparkline(Arc::clone(&group), i))
                 })
                 .collect()
         },
@@ -1893,6 +1894,7 @@ fn latex(equation: &xlsx::drawing::math::Equation) -> Option<String> {
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "namedrange",
+    "sparkline",
     "comment",
     "hyperlink",
     "picture",

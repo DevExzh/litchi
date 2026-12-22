@@ -1773,3 +1773,178 @@ fn pivot_blank_rows_follow_axis_order_and_layout_clears_classic_drop_zones() {
         assert!(pivot_definition(&changed, 4).contains(r#"gridDropZones="0""#));
     }
 }
+
+#[test]
+fn sparkline_members_share_formatting_and_keep_individual_ranges() {
+    use litchi_ops::Key;
+    for bytes in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsx")
+            .as_slice(),
+        include_bytes!(
+            "../../../test-data/microsoft-office/excel/excel-visual-analytics-strict.xlsx"
+        )
+        .as_slice(),
+    ] {
+        let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        let first = "/Sheet3/sparkline[1]";
+        let second = "/Sheet3/sparkline[2]";
+        for eager in [false, true] {
+            let file = reopen(&file, eager);
+            let before = file.to_bytes().unwrap();
+            let edit = file
+                .edit(|tx| {
+                    tx.set(second,props! {
+                    Key::wire("location") => "H4", Key::wire("dataRange") => "'Sheet1'!$C$2:$C$4",
+                    Key::wire("type") => "win-loss", Key::wire("color") => "accent2+tint-25",
+                    Key::wire("lineWeight") => 1.5, Key::wire("highPoint") => true
+                })?;
+                    Ok::<_, litchi_ops::Error>(())
+                })
+                .unwrap();
+            let changed = reopen(edit.file(), eager);
+            for path in [first, second] {
+                assert_eq!(prop(&changed, path, "type").as_deref(), Some("winloss"));
+                assert_eq!(
+                    prop(&changed, path, "color").as_deref(),
+                    Some("accent2+tint-25")
+                );
+                assert_eq!(prop(&changed, path, "lineWeight").as_deref(), Some("1.5"));
+            }
+            assert_eq!(prop(&changed, first, "location").as_deref(), Some("G2"));
+            assert_eq!(prop(&changed, second, "location").as_deref(), Some("H4"));
+            assert_eq!(
+                prop(&changed, first, "dataRange").as_deref(),
+                Some("Sheet3!B2:E2")
+            );
+            assert_eq!(
+                prop(&changed, second, "dataRange").as_deref(),
+                Some("'Sheet1'!$C$2:$C$4")
+            );
+            assert_eq!(
+                prop(&changed, "/Sheet3/sparkline[3]", "type").as_deref(),
+                Some("line")
+            );
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+            let one = changed.remove(first).unwrap();
+            assert_eq!(prop(&one, first, "location").as_deref(), Some("H4"));
+            let rest = one.remove(first).unwrap();
+            assert_eq!(prop(&rest, first, "location").as_deref(), Some("F2"));
+        }
+    }
+}
+
+#[test]
+fn sparkline_add_clear_and_remove() {
+    use litchi_ops::{Key, PropValue};
+    let file = workbook()
+        .set("/Sheet1", props! {Key::wire("name") => "O'Brien & Co"})
+        .unwrap();
+    let mut node = NewNode::wire("sparkline")
+        .prop(Key::wire("range"), "A1:A4")
+        .prop(Key::wire("cell"), "B1")
+        .prop(Key::wire("displayEmptyCellsAs"), "span");
+    let flags = [
+        "markers",
+        "highPoint",
+        "lowPoint",
+        "firstPoint",
+        "lastPoint",
+        "negative",
+        "displayXAxis",
+        "rightToLeft",
+        "dateAxis",
+    ];
+    let colors = [
+        "negativeColor",
+        "markersColor",
+        "firstMarkerColor",
+        "lastMarkerColor",
+        "highMarkerColor",
+        "lowMarkerColor",
+    ];
+    for name in flags {
+        node = node.prop(Key::wire(name), true);
+    }
+    for name in colors {
+        node = node.prop(Key::wire(name), "#AABBCC");
+    }
+    let add = file.add("/sheet[1]", node).unwrap();
+    let path = "/sheet[1]/sparkline[1]";
+    assert_eq!(add.path.to_string(), path);
+    let file = reopen(&add.file, false);
+    assert_eq!(
+        prop(&file, path, "dataRange").as_deref(),
+        Some("'O''Brien & Co'!A1:A4")
+    );
+    for name in flags {
+        assert_eq!(prop(&file, path, name).as_deref(), Some("true"), "{name}");
+    }
+    for name in colors {
+        assert_eq!(
+            prop(&file, path, name).as_deref(),
+            Some("#AABBCC"),
+            "{name}"
+        );
+    }
+    let add = |location| {
+        file.add(
+            "/sheet[1]",
+            NewNode::wire("sparkline")
+                .prop(Key::wire("location"), location)
+                .prop(Key::wire("dataRange"), "A4:C4"),
+        )
+    };
+    assert!(add("$b$1").is_err());
+    let two = add("G2").unwrap().file;
+    let cleared = two
+        .set(
+            path,
+            props! {Key::wire("color")=>PropValue::Null,Key::wire("markers")=>PropValue::Null},
+        )
+        .unwrap();
+    assert_eq!(prop(&cleared, path, "markers").as_deref(), Some("false"));
+    assert_eq!(prop(&cleared, path, "color"), None);
+    assert_eq!(
+        prop(&cleared, path, "markersColor").as_deref(),
+        Some("#AABBCC")
+    );
+    assert_eq!(
+        prop(&cleared, path, "displayEmptyCellsAs").as_deref(),
+        Some("span")
+    );
+    let removed = cleared
+        .remove("/sheet[1]/sparkline[last()]")
+        .unwrap()
+        .remove(path)
+        .unwrap();
+    assert_eq!(
+        reopen(&removed, true).query("sparkline").unwrap().count(),
+        0
+    );
+    for (k, v) in [
+        ("location", "G2"),
+        ("location", "A1:B2"),
+        ("dataRange", "A1:B2"),
+        ("dataRange", "A1:XFE1"),
+        ("dataRange", "'Unknown'!A1"),
+        ("dataRange", "'O'Brien & Co'!A1"),
+        ("dataRange", "A1:A0"),
+        ("type", "pie"),
+        ("lineWeight", "1585"),
+        ("color", "accent1+tint200"),
+    ] {
+        assert_eq!(
+            two.set(path, props! {Key::wire(k)=>v}).unwrap_err().code(),
+            Code::InvalidValue,
+            "{k}={v}"
+        );
+    }
+}

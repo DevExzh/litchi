@@ -17,6 +17,7 @@ pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("caption", ValueType::Text),
     PropSpec::new("columnCount", ValueType::Int),
 ];
+#[cfg(feature = "xlsb")]
 pub(crate) const SPARK: &[PropSpec] = &[
     PropSpec::new("location", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
@@ -38,6 +39,7 @@ pub(crate) enum Object {
         caption: Option<String>,
         columns: u32,
     },
+    #[cfg(feature = "xlsb")]
     Sparkline {
         location: String,
         kind: litchi_sheet::sparkline::SparklineType,
@@ -52,11 +54,13 @@ impl Object {
             #[cfg(feature = "xlsb")]
             Self::Pivot { name, .. } => name,
             Self::Slicer { name, .. } => name,
+            #[cfg(feature = "xlsb")]
             Self::Sparkline { location, .. } => location,
         }
     }
 
     pub(crate) fn value(&self, index: usize) -> Option<Value<'_>> {
+        #[cfg(feature = "xlsb")]
         use litchi_sheet::sparkline::SparklineType;
         if index == 0 {
             return Some(Value::Text(Cow::Borrowed(self.label())));
@@ -69,11 +73,13 @@ impl Object {
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
             (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),
+            #[cfg(feature = "xlsb")]
             (Self::Sparkline { kind, .. }, 1) => Value::Text(Cow::Borrowed(match kind {
                 SparklineType::Line => "line",
                 SparklineType::Column => "column",
                 SparklineType::WinLoss => "winloss",
             })),
+            #[cfg(feature = "xlsb")]
             (Self::Sparkline { data, .. }, 2) => Value::Text(Cow::Borrowed(data.as_deref()?)),
             _ => return None,
         })
