@@ -556,6 +556,18 @@ fn markdown_exports_flat_slide_pictures_and_keeps_alt_text_on_one_line() {
 }
 
 #[test]
+fn markdown_keeps_existing_cell_text_for_a_chart_without_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chart.fods");
+    std::fs::write(&file, br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+    <office:body><office:spreadsheet><table:table table:name="A"><table:table-row><table:table-cell office:value-type="string">
+    <text:p>x</text:p><draw:frame><draw:object/><svg:title>ctitle</svg:title><svg:desc>cdesc</svg:desc></draw:frame>
+    </table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#).unwrap();
+    let md = expect(0, ["markdown", arg(&file)]).stdout;
+    assert!(md.contains("xctitlecdesc"), "{md}");
+}
+
+#[test]
 fn markdown_exports_sheet_images_and_skips_unresolved_links() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("picture.fods");

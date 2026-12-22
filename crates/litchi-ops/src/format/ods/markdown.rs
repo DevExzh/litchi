@@ -223,21 +223,28 @@ impl Ods {
                 }
             }
         }
-        let inventory = std::cell::OnceCell::new();
         let sheets = self.worksheets()?;
-        // Keep the normal cell projection for library Markdown. Image exports
-        // use the same physical coordinates with drawing payloads excluded.
-        let display = if book.exporting_images()
-            && [
-                b"binary-data".as_slice(),
-                b":title",
-                b":desc",
-                b"<title",
-                b"<desc",
-            ]
-            .iter()
-            .any(|tag| memchr::memmem::find(content, tag).is_some())
-        {
+        // A title in a footer or a chart is not evidence of a picture.
+        // Flat sheets with only unlabelled file references have no media
+        // to load. They retain the normal placeholder policy.
+        let pictures = book.exporting_images()
+            && tabs
+                .values()
+                .flat_map(|tab| &tab.objects)
+                .any(|o| matches!(o, Object::Image(_)));
+        let picture_text = pictures
+            && [b"binary-data".as_slice(), b"title", b"desc"]
+                .iter()
+                .any(|tag| memchr::memmem::find(content, tag).is_some());
+        let inventory = if picture_text || (pictures && self.flat_bytes().is_none()) {
+            self.materialized()
+                .ok()
+                .and_then(|m| m.workbook().ok())
+                .and_then(|workbook| workbook.images().ok().map(|images| (workbook, images)))
+        } else {
+            None
+        };
+        let display = if picture_text {
             std::str::from_utf8(content).ok().and_then(|xml| {
                 litchi_ods::worksheet::display_sheets(xml, self.odf_options().xml_limits_value())
                     .ok()
@@ -271,13 +278,7 @@ impl Ods {
                 book.placeholder(match object {
                     Object::Image(index) if book.exporting_images() => {
                         let image = (|| {
-                            let (workbook, images) = inventory
-                                .get_or_init(|| {
-                                    let workbook = self.materialized().ok()?.workbook().ok()?;
-                                    let images = workbook.images().ok()?;
-                                    Some((workbook, images))
-                                })
-                                .as_ref()?;
+                            let (workbook, images) = inventory.as_ref()?;
                             let image = images.get(index)?;
                             let alt = image
                                 .frame
