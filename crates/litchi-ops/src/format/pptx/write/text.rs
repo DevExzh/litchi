@@ -162,6 +162,33 @@ pub(super) const fn border_charge(count: usize) -> usize {
 }
 
 impl TextValues {
+    // A new shape has no pre-existing color to modify. Name the missing
+    // opacity target so warning mode can retry the rest of the addition.
+    pub(in crate::format::pptx) fn check_new_paint(&self) -> Result<()> {
+        let Some(style) = self.style.as_ref().map(|s| &s.value) else {
+            return Ok(());
+        };
+        let key = if style.opacity.flatten().is_some()
+            && !matches!(self.shape_fill, Some(Some(ShapeFill::Solid(_))))
+            && !matches!(style.gradient, Some(Some(_)))
+            && !matches!(style.pattern, Some(Some(_)))
+        {
+            "opacity"
+        } else if style.line_opacity.flatten().is_some()
+            && !matches!(self.drawing.line_fill, Some(ShapeFill::Solid(_)))
+            && !matches!(style.line_gradient, Some(Some(_)))
+        {
+            "lineOpacity"
+        } else {
+            return Ok(());
+        };
+        Err(error(
+            Code::UnsupportedProperty,
+            "opacity requires a directly colored fill or outline",
+        )
+        .with_property_wire(key))
+    }
+
     pub(in crate::format::pptx) fn take_geometry(&mut self) -> Option<Preset> {
         self.geometry.take()
     }

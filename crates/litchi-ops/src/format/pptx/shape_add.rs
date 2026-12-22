@@ -148,6 +148,7 @@ impl Pptx {
             self.slide_scene(slide)?
                 .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
         }
+        format.check_new_paint()?;
         let preset = format.take_geometry();
         let assignment = |shape| {
             [litchi_pptx::opened::TextAssignment::new(

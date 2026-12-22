@@ -37,6 +37,12 @@ fn percent(text: &str) -> Result<u32> {
 }
 
 fn gradient(text: &str) -> Result<LinearGradient> {
+    if text.starts_with("radial:") || text.starts_with("path:") {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "only linear shape gradients are supported",
+        ));
+    }
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
