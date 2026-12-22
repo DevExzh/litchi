@@ -4,6 +4,7 @@ use super::Kind;
 
 // Basic cell records
 pub const ROW_HDR: Kind = Kind(0x0000);
+pub(crate) const RW_DESCENT: Kind = Kind(0x0400);
 pub const CELL_BLANK: Kind = Kind(0x0001);
 pub const CELL_RK: Kind = Kind(0x0002);
 pub const CELL_ERROR: Kind = Kind(0x0003);
