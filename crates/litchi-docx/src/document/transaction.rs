@@ -7302,6 +7302,35 @@ impl Patch {
         self.operations.as_slice()
     }
 
+    /// Whether a sequence of patches changes the package graph.
+    ///
+    /// Repeated replacements of the same part cancel when its final bytes
+    /// match its original bytes. Treat structural changes as changes even
+    /// when the main document XML is unchanged.
+    pub fn graph_changed<'a>(patches: impl IntoIterator<Item = &'a Self>) -> bool {
+        let mut parts = std::collections::BTreeMap::new();
+        for op in patches.into_iter().flat_map(Self::operations) {
+            let Operation::ChangeGraph { change, forward } = op else {
+                continue;
+            };
+            if !change.relationships.is_empty()
+                || !change.parts.is_empty()
+                || !change.part_relationships.is_empty()
+            {
+                return true;
+            }
+            for part in change.replaced.iter() {
+                let (before, after) = if *forward {
+                    (&part.before, &part.after)
+                } else {
+                    (&part.after, &part.before)
+                };
+                parts.entry(part.name.as_str()).or_insert((before, after)).1 = after;
+            }
+        }
+        parts.values().any(|(before, after)| before != after)
+    }
+
     /// Whether this patch preserves the exact main-document source.
     ///
     /// Staged operations can cancel each other; the final source/target identity
