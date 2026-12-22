@@ -88,7 +88,7 @@ pub(super) fn lookup(key: &str) -> Option<&'static PropSpec> {
         .find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
-pub(super) fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
+fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
     let result = match file.owner() {
         DocxOwner::Eager(p) => p.preferences(),
         DocxOwner::Source(p) => p.preferences(),
@@ -97,11 +97,18 @@ pub(super) fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
     file.owner().finish(Ok(result.ok().map(Box::new)))
 }
 
-pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
+pub(super) fn value(
+    file: &Docx,
+    cache: &std::sync::OnceLock<Option<Box<Preferences>>>,
+    index: usize,
+) -> Option<Value<'static>> {
     let spec = PROPS.get(index.checked_sub(DOCUMENT_PROPS.len())?)?;
     if !spec.access.get {
         return None;
     }
+    let p = cache
+        .get_or_init(|| preferences(file).ok().flatten())
+        .as_deref()?;
     Some(match spec.name {
         "protection" => Value::Token(p.protection.map_or("none", |mode| mode.to_xml())),
         "protectionEnforced" => Value::Bool(p.protection_enforced),
