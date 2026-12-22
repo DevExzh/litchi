@@ -368,3 +368,71 @@ fn ordered_effects_sections_and_explicit_master_flags_are_read_on_both_owners() 
         );
     }
 }
+
+#[test]
+fn slide_query_uses_each_original_transition_and_fill() {
+    use litchi_ops::Key;
+    for eager in [true, false] {
+        let file = open(&fixture(), eager);
+        let file = file
+            .set(
+                "/slide[1]",
+                props! {
+                    Key::wire("background")=>"003366",
+                    Key::wire("advanceTime")=>900,
+                    Key::wire("transition")=>"fade",
+                },
+            )
+            .unwrap()
+            .set(
+                "/slide[2]",
+                props! {
+                    Key::wire("transition")=>"wipe",
+                    Key::wire("advanceClick")=>false,
+                },
+            )
+            .unwrap();
+        let changes = || props! {Key::wire("advanceTime")=>900,Key::wire("background")=>"#003366"};
+        let changed = file.set(scoped_slide_query("slide"), changes()).unwrap();
+        let bytes = changed.to_bytes().unwrap();
+        let deck = open(&bytes, eager);
+        for i in 1..=3 {
+            let path = format!("/slide[{i}]");
+            assert_eq!(
+                property(&deck, &path, "background").as_deref(),
+                Some("#003366")
+            );
+            assert_eq!(
+                property(&deck, &path, "advanceTime").as_deref(),
+                Some("900")
+            );
+        }
+        assert_eq!(
+            property(&deck, "/slide[1]", "transition").as_deref(),
+            Some("fade")
+        );
+        assert_eq!(
+            property(&deck, "/slide[2]", "transition").as_deref(),
+            Some("wipe")
+        );
+        assert_eq!(
+            property(&deck, "/slide[2]", "advanceClick").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            deck.set(scoped_slide_query("slide"), changes())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let cleared = deck
+            .set("/slide[2]", props! {Key::wire("advanceTime")=>"none"})
+            .unwrap();
+        assert_eq!(property(&cleared, "/slide[2]", "advanceTime"), None);
+        assert_eq!(
+            property(&cleared, "/slide[2]", "transition").as_deref(),
+            Some("wipe")
+        );
+    }
+}

@@ -397,7 +397,7 @@ fn backgrounds_inherit_and_share_embedded_images() {
             }
             deck = deck.set(path, props! {bg.clone()=>"none"}).unwrap();
             assert_eq!(prop(&deck, path, "background"), None);
-            let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+            let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
             deck = deck.set(path, props! {bg.clone()=>src}).unwrap();
             assert_eq!(prop(&deck, path, "background").as_deref(), Some("image"));
         }
@@ -437,7 +437,7 @@ fn slide_background_and_timing_replay_on_add() {
 #[test]
 fn background_controls_use_the_requested_fill_in_both_key_orders() {
     use litchi_ops::{Key, props::wire_entries};
-    let src = "background=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let src = "background=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
     let file = open(&fixture(), false);
     for path in ["/slide[1]", "/slidemaster[1]", "/slidelayout[1]"] {
         let tiled = file
