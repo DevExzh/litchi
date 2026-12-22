@@ -118,7 +118,6 @@ fn native(error: litchi_rtf::edit::Error, name: &str) -> Error {
 }
 
 fn timestamp(name: &str, value: &PropValue<'_>) -> Result<Option<Timestamp>> {
-    use chrono::{Datelike, Timelike};
     let text = match value {
         PropValue::Null => return Ok(None),
         PropValue::Text(text) => text,
@@ -126,15 +125,14 @@ fn timestamp(name: &str, value: &PropValue<'_>) -> Result<Option<Timestamp>> {
     };
     let clock = litchi_core::metadata::Timestamp::parse(text)
         .map_err(|_| wrong_kind(name, "RFC 3339 or ISO 8601 date-time text"))?
-        .naive();
-    let component = |value: u32| i32::try_from(value).ok();
+        .clock();
     Ok(Some(Timestamp {
-        year: Some(clock.year()),
-        month: component(clock.month()),
-        day: component(clock.day()),
-        hour: component(clock.hour()),
-        minute: component(clock.minute()),
-        second: component(clock.second()),
+        year: Some(clock.year),
+        month: Some(clock.month.into()),
+        day: Some(clock.day.into()),
+        hour: Some(clock.hour.into()),
+        minute: Some(clock.minute.into()),
+        second: Some(clock.second.min(59).into()),
     }))
 }
 

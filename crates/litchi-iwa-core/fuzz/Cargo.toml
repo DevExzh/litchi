@@ -33,3 +33,8 @@ bench = false
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-core = { path = ".." }
+
+[patch.crates-io]
+allsorts = { path = "../../../vendor/allsorts" }
+flate2 = { path = "../../../vendor/flate2" }
+zlib-rs = { path = "../../../vendor/zlib-rs" }

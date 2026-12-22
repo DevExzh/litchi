@@ -103,9 +103,9 @@ FORBIDDEN_CRATES = frozenset(
 # Archive-free semantic value modules inside an otherwise forbidden crate.
 # `litchi-iwa-common` mixes wire helpers with the neutral table vocabulary
 # that Pages, Keynote and Numbers share, so the crate stays forbidden and only
-# these module prefixes are allowed. Each module imports nothing but `std` and
-# its siblings in this list (`tools/test_check_iwork_leaf_public_api.py`
-# verifies that from the sources).
+# these module prefixes are allowed. Each module, and each private module inside
+# it, imports nothing but `std` and the modules in this list
+# (`tools/test_check_iwork_leaf_public_api.py` verifies that from the sources).
 ALLOWED_SEMANTIC_MODULES: Mapping[tuple[str, ...], str] = {
     ("litchi_iwa_common", "table", "model"): (
         "shared sparse table model (Table, Builder, Cell, Grid, View, "

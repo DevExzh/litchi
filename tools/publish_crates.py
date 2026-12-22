@@ -18,26 +18,35 @@ so it needs no network write access and no token. A real publish runs
 `cargo publish -p <crate>` per crate, in order, and refuses a crate whose
 version is already on crates.io unless `--skip-published` is given (to resume
 an interrupted release).
+
+Publish `litchi-iwa-protos` only with this script. It adds the generated Rust
+sources to the package; a plain `cargo publish -p litchi-iwa-protos` leaves
+them out, and the users of that package would need `protoc`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SPARSE_INDEX = "https://index.crates.io"
+# The build script of litchi-iwa-protos writes it next to the generated sources.
+SCHEMA_DIGEST_FILE = "schemas.sha256"
 # crates.io answers HTTP 429 when the new-crate publication rate is exceeded.
 # Match the response wording rather than every occurrence of the number 429 in
 # compiler output, which can be an unrelated source line or diagnostic.
@@ -311,6 +320,76 @@ def is_rate_limited(output: str) -> bool:
     )
 
 
+class StagingError(RuntimeError):
+    """The generated sources cannot be added to the package."""
+
+
+def schema_digest(crate: Path) -> str:
+    """Digest the iWork schemas like `schema_digest` in `build/prebuilt.rs`."""
+    source = crate / "src"
+    files = sorted(
+        (path.relative_to(source).as_posix().encode(), path)
+        for directory in ("protos", "buffa-projections")
+        for path in (source / directory).rglob("*.proto")
+    )
+    digest = hashlib.sha256()
+    for name, path in files:
+        content = path.read_bytes().replace(b"\r\n", b"\n")
+        digest.update(name + b"\0" + hashlib.sha256(content).digest())
+    return digest.hexdigest()
+
+
+@contextmanager
+def staged_iwa_sources(
+    selection: Sequence[str], *, allow_dirty: bool, root: Path = ROOT
+) -> Iterator[None]:
+    """Package the checked generator output so consumers can build without protoc."""
+    crate = "litchi-iwa-protos"
+    directory = root / "crates" / crate
+    staging = directory / "prebuilt"
+    if staging.exists():
+        raise StagingError(
+            f"{staging} already exists, probably because an earlier run was stopped; "
+            "make sure no other publication is running, delete this directory and "
+            "run the command again"
+        )
+    output = subprocess.check_output(
+        ["cargo", "check", "-p", crate, "--message-format=json-render-diagnostics"],
+        cwd=root, text=True,
+    )
+    # Use Cargo's current build result, even when several profiles are cached.
+    (source,) = (
+        Path(event["out_dir"]) for event in map(json.loads, output.splitlines())
+        if event["reason"] == "build-script-executed"
+        and (Path(event["out_dir"]) / "iwa_protos.rs").is_file()
+    )
+    # Cargo decides by file times whether to generate again, so its result can
+    # be older than the schemas.
+    recorded = source / SCHEMA_DIGEST_FILE
+    if not recorded.is_file() or recorded.read_text().strip() != schema_digest(directory):
+        raise StagingError(
+            f"the generated sources of {crate} do not match its .proto files; run "
+            f"`cargo clean -p {crate}` and then this command again"
+        )
+    # Cargo counts even ignored files in an explicit package include list
+    # as dirty. Run its clean-tree check on the same selection before adding
+    # the generated files, which exist only for this invocation.
+    if not allow_dirty:
+        subprocess.run(
+            ["cargo", "package", "--list", *selection],
+            cwd=root, stdout=subprocess.DEVNULL, check=True,
+        )
+    staging.mkdir()
+    try:
+        for path in [recorded, *source.rglob("*.rs")]:
+            target = staging / path.relative_to(source)
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(path, target)
+        yield
+    finally:
+        shutil.rmtree(staging)
+
+
 def run_publish(
     order: Sequence[str],
     packages: Mapping[str, Package],
@@ -357,7 +436,11 @@ def run_publish(
             command.append("--allow-dirty")
         for attempt in range(max_retries + 1):
             print(f"publish {name} {version} (attempt {attempt + 1})", flush=True)
-            result = run(command)
+            if name == "litchi-iwa-protos":
+                with staged_iwa_sources(["-p", name], allow_dirty=allow_dirty):
+                    result = run(["cargo", "publish", "-p", name, "--allow-dirty"])
+            else:
+                result = run(command)
             print(result.stdout, end="", flush=True)
             if result.returncode == 0:
                 break
@@ -407,16 +490,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     order = publication_order(packages, args.exclude)
     if args.dry_run:
-        command = ["cargo", "publish", "--workspace", "--dry-run"]
+        selection = ["--workspace"]
         unpublishable = sorted(n for n, p in packages.items() if not p.publishable)
         for name in sorted(set(args.exclude) | set(unpublishable)):
-            command += ["--exclude", name]
+            selection += ["--exclude", name]
+        command = ["cargo", "publish", "--dry-run", *selection]
         if args.no_verify:
             command.append("--no-verify")
-        if args.allow_dirty:
+        if args.allow_dirty or "litchi-iwa-protos" in order:
             command.append("--allow-dirty")
         print("publication order: " + " ".join(order), flush=True)
         print("+ " + " ".join(command), flush=True)
+        if "litchi-iwa-protos" in order:
+            with staged_iwa_sources(selection, allow_dirty=args.allow_dirty):
+                return subprocess.run(command, cwd=ROOT).returncode
         return subprocess.run(command, cwd=ROOT).returncode
     return run_publish(
         order,
@@ -429,4 +516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except StagingError as error:
+        sys.exit(f"error: {error}")

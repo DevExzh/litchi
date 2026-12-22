@@ -131,11 +131,11 @@ impl DrawingFormat {
     }
 }
 
-fn empty(prefix: &[u8], name: &str) -> Vec<u8> {
+pub(super) fn empty(prefix: &[u8], name: &str) -> Vec<u8> {
     [b"<", qualified(prefix, name).as_slice(), b"/>"].concat()
 }
 
-fn line_rank(local: &[u8]) -> u8 {
+pub(super) fn line_rank(local: &[u8]) -> u8 {
     match local {
         b"noFill" | b"solidFill" | b"gradFill" | b"pattFill" => 0,
         b"prstDash" | b"custDash" => 1,

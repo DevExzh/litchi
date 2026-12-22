@@ -45,8 +45,8 @@ zerocopy           = { workspace = true }
 zeroize            = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
 flate2 = { workspace = true }
+jiff = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 

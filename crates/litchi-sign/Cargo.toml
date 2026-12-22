@@ -10,8 +10,8 @@ rust-version.workspace = true
 
 [dependencies]
 base64      = { workspace = true }
-chrono      = { workspace = true }
 litchi-cfb  = { workspace = true }
+litchi-core = { workspace = true }
 p256        = { workspace = true }
 quick-xml   = { workspace = true }
 rsa         = { workspace = true, features = ["sha1"] }
