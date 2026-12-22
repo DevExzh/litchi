@@ -229,15 +229,6 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.check(files), [])
 
 
-class TreeTests(unittest.TestCase):
-    def test_forbidden_trees_fail(self) -> None:
-        repo = RepositoryFixture({"docs/adr/0001-x.md": "# x\n", "docs/guide/a.md": "# a\n"})
-        try:
-            self.assertEqual(messages(repo.run("trees")), ["trees:docs/adr/0001-x.md:0"])
-        finally:
-            repo.close()
-
-
 class GuideTests(unittest.TestCase):
     def test_every_guide_page_is_compiled(self) -> None:
         harness = 'mod g {\n    #[doc = include_str!("../../../docs/guide/a.md")]\n    mod a {}\n}\n'

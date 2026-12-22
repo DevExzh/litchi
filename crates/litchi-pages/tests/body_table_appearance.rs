@@ -11,12 +11,12 @@ use std::error::Error as StdError;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsp, tst};
 use litchi_pages::table::appearance::{
     Appearance, Banding, GridlineVisibility, Gridlines, RowSizing,
 };
 use litchi_pages::{BodyTableSelector, Package, table::appearance::transaction::Error};
-use prost::Message as _;
 
 #[path = "body_table_header_settings.rs"]
 mod header_fixture;
@@ -30,8 +30,8 @@ mod body_fixture {
     };
     use litchi_iwa_common::wire::append_varint_field;
     use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{tsp, tss, tst};
-    use prost::Message as _;
 
     const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
     const FIRST_DRAWABLE_IDENTIFIER: u64 = 200;
@@ -210,8 +210,9 @@ mod body_fixture {
                     .position(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
                     .ok_or("missing table model message")?;
                 let message_type = model.messages[message_index].type_;
-                let mut native =
-                    tst::TableModelArchive::decode(model.messages[message_index].data.as_slice())?;
+                let mut native = tst::TableModelArchive::decode_from_slice(
+                    model.messages[message_index].data.as_slice(),
+                )?;
                 native.table_style = reference(style);
                 native.table_style_preset = preset.map(reference);
                 let mut data = native.encode_to_vec();
@@ -359,8 +360,9 @@ mod body_fixture {
             .position(|message| message.type_ == METADATA_MESSAGE_TYPE)
             .ok_or("missing metadata message")?;
         let message_type = metadata_object.messages[message_index].type_;
-        let mut metadata =
-            tsp::PackageMetadata::decode(metadata_object.messages[message_index].data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(
+            metadata_object.messages[message_index].data.as_slice(),
+        )?;
         mutate(&mut metadata)?;
         metadata_object.replace_message_preserving_header(
             message_index,
@@ -705,8 +707,9 @@ mod body_fixture {
                 .iter()
                 .position(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
                 .ok_or("missing table info message")?;
-            let mut native =
-                tst::TableInfoArchive::decode(info.messages[message_index].data.as_slice())?;
+            let mut native = tst::TableInfoArchive::decode_from_slice(
+                info.messages[message_index].data.as_slice(),
+            )?;
             native.super_.locked = Some(true);
             info.replace_message_preserving_header(
                 message_index,
@@ -1169,7 +1172,7 @@ fn missing_or_cyclic_ancestors_fail_even_when_child_is_fully_specified() -> Test
             .iter_mut()
             .find(|message| message.type_ == 6_003)
             .ok_or("missing child style message")?;
-        let mut native = tst::TableStyleArchive::decode(message.data.as_slice())?;
+        let mut native = tst::TableStyleArchive::decode_from_slice(message.data.as_slice())?;
         native.super_.parent = Some(tsp::Reference {
             identifier: 1_001,
             ..tsp::Reference::default()

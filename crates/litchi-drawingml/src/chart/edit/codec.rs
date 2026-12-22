@@ -7,6 +7,7 @@
 
 pub(crate) mod axis;
 mod order;
+mod paint;
 pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
@@ -418,6 +419,11 @@ pub(crate) fn set_style(xml: &[u8], style: Option<u32>) -> Result<Vec<u8>> {
     validation::validate_style(style)?;
     let document = Document::parse(xml)?;
     let node = document.child(document.root(), b"style", NamespaceKind::Chart)?;
+    if node.is_none()
+        && let Some(updated) = paint::alternate_style(xml, &document, style)?
+    {
+        return Ok(updated);
+    }
     match (node, style) {
         (Some(node), Some(style)) => {
             replace_attribute_if_changed(xml, &document, node, b"val", &style.to_string())
@@ -426,7 +432,12 @@ pub(crate) fn set_style(xml: &[u8], style: Option<u32>) -> Result<Vec<u8>> {
         (None, Some(style)) => {
             let prefix = document.prefix(document.root());
             let fragment = element(&prefix, "style", &format!(r#" val="{style}""#), "");
-            insert_before_child(xml, &document, document.root(), b"chart", &fragment)
+            Update {
+                xml,
+                doc: &document,
+                worksheet: false,
+            }
+            .insert(document.root(), "style", NamespaceKind::Chart, fragment)
         },
         (None, None) => Ok(xml.to_vec()),
     }

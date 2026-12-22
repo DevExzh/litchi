@@ -2503,7 +2503,7 @@ fn rewritten_nested_location_len(
     )
 }
 
-/// Rewrite one raw `TSWP.StorageArchive` without materializing its full Prost
+/// Rewrite one raw `TSWP.StorageArchive` without materializing its full Buffa
 /// model or surrendering unknown bytes to a generated encoder.
 ///
 /// Text positions use UTF-16 code units, matching native iWork tables. An
@@ -3639,6 +3639,7 @@ fn sorted_identifier_difference(before: &[u64], after: &[u64]) -> RewriteResult<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{
         tsp::{Range as NativeRange, Reference},
         tswp::{
@@ -3648,7 +3649,6 @@ mod tests {
             para_data_attribute_table::ParaDataAttribute, string_attribute_table::StringAttribute,
         },
     };
-    use prost::Message as _;
 
     fn reference(identifier: u64) -> Reference {
         Reference {
@@ -3718,8 +3718,8 @@ mod tests {
     }
 
     fn decode(bytes: &[u8]) -> StorageArchive {
-        StorageArchive::decode(bytes)
-            .unwrap_or_else(|error| panic!("test storage should decode through Prost: {error}"))
+        StorageArchive::decode_from_slice(bytes)
+            .unwrap_or_else(|error| panic!("test storage should decode through Buffa: {error}"))
     }
 
     fn rewrite(source: &[u8], range: Range<usize>, replacement: &str) -> StorageRewrite {
@@ -3992,7 +3992,7 @@ mod tests {
     }
 
     #[test]
-    fn prost_oracle_confirms_every_positional_table_policy() {
+    fn native_oracle_confirms_every_positional_table_policy() {
         let retained = object_table(&[(1, Some(101)), (3, Some(102)), (4, Some(103))]);
         let dropped = object_table(&[
             (1, Some(201)),
@@ -4758,17 +4758,17 @@ mod tests {
     }
 
     #[test]
-    fn validated_storage_matches_the_prost_semantic_oracle() {
+    fn validated_storage_matches_the_native_semantic_oracle() {
         let archive = StorageArchive {
             text: vec!["first".to_owned(), String::new(), "最後".to_owned()],
             ..StorageArchive::default()
         };
         let source = archive.encode_to_vec();
         let oracle = crate::from_archive(
-            StorageArchive::decode(source.as_slice())
-                .unwrap_or_else(|error| panic!("Prost should decode test storage: {error}")),
+            StorageArchive::decode_from_slice(source.as_slice())
+                .unwrap_or_else(|error| panic!("Buffa should decode test storage: {error}")),
         )
-        .unwrap_or_else(|error| panic!("Prost semantic oracle should convert: {error}"));
+        .unwrap_or_else(|error| panic!("Buffa semantic oracle should convert: {error}"));
         let decoded = decode_storage(&source, RewriteLimits::default())
             .unwrap_or_else(|error| panic!("strict storage decode should succeed: {error}"));
 

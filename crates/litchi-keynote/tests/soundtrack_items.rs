@@ -13,9 +13,9 @@ use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::encode_varint_into;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{Package, soundtrack::items::AudioSource};
-use prost::Message;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -274,7 +274,7 @@ where
 /// must not infer a soundtrack from orphaned physical records.
 fn fixture_without_soundtrack() -> TestResult<Vec<u8>> {
     rewrite_iwa_object(&fixture()?, SHOW_OBJECT, 2, |object, index| {
-        let mut show = kn::ShowArchive::decode(object.messages[index].data.as_slice())?;
+        let mut show = kn::ShowArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         show.soundtrack = None;
         let info = &mut object.archive_info.message_infos[index];
         info.object_references
@@ -296,7 +296,8 @@ fn fixture_without_soundtrack() -> TestResult<Vec<u8>> {
 /// Derive a source with an existing, but empty, soundtrack collection.
 fn fixture_with_empty_soundtrack() -> TestResult<Vec<u8>> {
     rewrite_iwa_object(&fixture()?, SOUNDTRACK_OBJECT, 21, |object, index| {
-        let mut soundtrack = kn::Soundtrack::decode(object.messages[index].data.as_slice())?;
+        let mut soundtrack =
+            kn::Soundtrack::decode_from_slice(object.messages[index].data.as_slice())?;
         soundtrack.movie_media.clear();
         let info = &mut object.archive_info.message_infos[index];
         info.data_references.clear();
@@ -323,7 +324,8 @@ fn fixture_with_empty_soundtrack() -> TestResult<Vec<u8>> {
 /// than accidentally testing global media garbage collection.
 fn fixture_with_shared_first_media() -> TestResult<Vec<u8>> {
     let source = rewrite_iwa_object(&fixture()?, SOUNDTRACK_OBJECT, 21, |object, index| {
-        let mut soundtrack = kn::Soundtrack::decode(object.messages[index].data.as_slice())?;
+        let mut soundtrack =
+            kn::Soundtrack::decode_from_slice(object.messages[index].data.as_slice())?;
         soundtrack.movie_media = vec![
             tsp::DataReference {
                 identifier: AUDIO_DATA_IDS[0],
@@ -349,7 +351,8 @@ fn fixture_with_shared_first_media() -> TestResult<Vec<u8>> {
     })?;
 
     rewrite_iwa_object(&source, METADATA_OBJECT, 11_006, |object, index| {
-        let mut metadata = tsp::PackageMetadata::decode(object.messages[index].data.as_slice())?;
+        let mut metadata =
+            tsp::PackageMetadata::decode_from_slice(object.messages[index].data.as_slice())?;
         let mut updated = false;
         for component in &mut metadata.components {
             for data_reference in &mut component.data_references {

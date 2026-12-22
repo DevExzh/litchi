@@ -9,11 +9,11 @@ use litchi_iwa_common::{
     wire::{WireView, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{
     Package, ReadError, SlideSelector, SlideSelectorError, edit::Error as EditError,
 };
-use prost::Message;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const FIRST_NODE: u64 = 3;

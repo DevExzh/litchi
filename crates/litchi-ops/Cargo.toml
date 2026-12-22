@@ -16,6 +16,7 @@ features = [
     "encryption",
     "equation",
     "eval",
+    "images",
     "keynote",
     "markdown",
     "numbers",
@@ -44,6 +45,32 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+odf-encryption = [
+    "litchi-odf-common?/encryption",
+    "litchi-odb?/encryption",
+    "litchi-odc?/encryption",
+    "litchi-odf-formula?/encryption",
+    "litchi-odg?/encryption",
+    "litchi-odi?/encryption",
+    "litchi-odm?/encryption",
+    "litchi-odp?/encryption",
+    "litchi-ods?/encryption",
+    "litchi-odt?/encryption",
+    "litchi-oth?/encryption",
+]
+odf-sign = [
+    "litchi-odf-common?/sign",
+    "litchi-odb?/sign",
+    "litchi-odc?/sign",
+    "litchi-odf-formula?/sign",
+    "litchi-odg?/sign",
+    "litchi-odi?/sign",
+    "litchi-odm?/sign",
+    "litchi-odp?/sign",
+    "litchi-ods?/sign",
+    "litchi-odt?/sign",
+    "litchi-oth?/sign",
+]
 conversion = [
     "doc",
     "docx",
@@ -95,7 +122,7 @@ doc     = [
     "dep:litchi-sign",
     "dep:litchi-vba",
 ]
-sign    = ["dep:litchi-sign", "litchi-ppt?/sign"]
+sign    = ["odf-sign", "dep:litchi-sign", "litchi-ppt?/sign"]
 docx    = [
     "dep:base64",
     "dep:litchi-docx",
@@ -172,8 +199,10 @@ numbers = ["iwork-adapter", "dep:litchi-numbers"]
 iwork-adapter = ["dep:litchi-iwa-archive", "dep:litchi-iwa-detect", "dep:soapberry-zip"]
 
 encryption = [
+    "odf-encryption",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
+    "litchi-crypto/ooxml",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",
     "litchi-ppt?/encryption",
@@ -186,6 +215,8 @@ encryption = [
 # (an XLS-only build with OPC enabled bounds its workbook path probe).
 opc = ["dep:litchi-opc"]
 
+images = ["dep:litchi-imgconv"]
+
 # `markdown` implements `litchi_markdown::ToMarkdown` for `File`, its
 # family views and the `compat` element wrappers: the facade's Markdown
 # adapter moved here, because the trait and `File` are both foreign to the
@@ -193,11 +224,15 @@ opc = ["dep:litchi-opc"]
 # and `yaml` writes document properties as YAML front matter; each mirrors
 # the facade feature of the same name, which turns it on.
 markdown = ["dep:base64", "dep:flate2", "dep:litchi-markdown"]
-equation = [
-    "dep:base64",
+# The CLI needs Word math rendering without enabling equation editing in other formats.
+markdown-equations = [
     "dep:litchi-equation",
     "litchi-doc?/equation",
     "litchi-docx?/equation",
+]
+equation = [
+    "dep:base64",
+    "markdown-equations",
     "litchi-ppt?/equation",
     "litchi-pptx?/equation",
     "litchi-xls?/equation",
@@ -224,12 +259,13 @@ litchi-biff         = { workspace = true, optional = true } # Typed Graph framin
 litchi-cfb          = { workspace = true, optional = true }
 litchi-convert = { workspace = true, optional = true }
 litchi-core         = { workspace = true }
-litchi-crypto       = { workspace = true, optional = true, features = ["ooxml"] }
+litchi-crypto       = { workspace = true, optional = true }
 litchi-doc          = { workspace = true, optional = true }
 litchi-docx         = { workspace = true, optional = true }
 litchi-drawingml    = { workspace = true, optional = true }
 litchi-equation     = { workspace = true, optional = true }
 litchi-eval         = { workspace = true, optional = true } # Formula evaluation
+litchi-imgconv      = { workspace = true, optional = true }
 litchi-iwa-archive  = { workspace = true, optional = true } # iWork physical error classification
 litchi-iwa-detect   = { workspace = true, optional = true } # iWork detection
 litchi-keynote      = { workspace = true, optional = true } # Keynote owner

@@ -19,12 +19,12 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp};
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector, slide::media::data::MediaPart,
     slide::media::lifecycle::Error as SlideMediaLifecycleError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -240,7 +240,7 @@ fn native_metadata(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
         .find(|message| message.type_ == PACKAGE_METADATA_MESSAGE_TYPE)
         .map(|message| message.data.as_slice())
         .ok_or_else(|| io::Error::other("missing native PackageMetadata payload"))?;
-    Ok(tsp::PackageMetadata::decode(payload)?)
+    Ok(tsp::PackageMetadata::decode_from_slice(payload)?)
 }
 
 fn native_external_edges(source: &[u8]) -> TestResult<BTreeSet<(u64, u64, Option<u64>)>> {
@@ -728,16 +728,14 @@ fn with_native_unselected_comment_reply_missing_target(source: &[u8]) -> TestRes
 
 fn native_movie_archive(source: &[u8], identifier: u64) -> TestResult<tsd::MovieArchive> {
     let (_, archive) = native_component_containing_object(source, identifier)?;
-    Ok(tsd::MovieArchive::decode(native_object_message(
-        &archive,
-        identifier,
-        NATIVE_MOVIE_MESSAGE_TYPE,
-    )?)?)
+    Ok(tsd::MovieArchive::decode_from_slice(
+        native_object_message(&archive, identifier, NATIVE_MOVIE_MESSAGE_TYPE)?,
+    )?)
 }
 
 fn native_slide_archive(source: &[u8]) -> TestResult<kn::SlideArchive> {
     let (_, archive) = native_component_containing_object(source, NATIVE_SLIDE)?;
-    Ok(kn::SlideArchive::decode(native_object_message(
+    Ok(kn::SlideArchive::decode_from_slice(native_object_message(
         &archive,
         NATIVE_SLIDE,
         NATIVE_SLIDE_MESSAGE_TYPE,
@@ -802,7 +800,7 @@ fn native_comment_node(source: &[u8], identifier: u64) -> TestResult<CommentStor
         .iter()
         .find(|message| message.type_ == COMMENT_STORAGE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other(format!("missing comment payload {identifier}")))?;
-    let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+    let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
     let object_references = object
         .archive_info
         .message_infos

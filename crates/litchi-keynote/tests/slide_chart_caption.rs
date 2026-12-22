@@ -8,12 +8,12 @@ use litchi_iwa_common::{
 use litchi_iwa_core::{
     Archive, ArchiveInfo, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsch, tsd, tsk, tsp, tswp};
 use litchi_keynote::{
     ChartSelector, OpenOptions, Package, Position, SemanticLimits, SlideSelector, SourceLimits,
     chart::caption::Error as ChartCaptionError, chart::caption::LimitKind as ChartCaptionLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const DOCUMENT_STYLESHEET_MEMBER: &str = "Index/DocumentStylesheet.iwa";
@@ -1013,7 +1013,7 @@ fn metadata_message_payload(package: &[u8]) -> TestResult<Vec<u8>> {
 
 fn decoded_metadata(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
     let payload = metadata_message_payload(package)?;
-    Ok(tsp::PackageMetadata::decode(payload.as_slice())?)
+    Ok(tsp::PackageMetadata::decode_from_slice(payload.as_slice())?)
 }
 
 fn raw_fields(payload: &[u8], number: u32) -> TestResult<Vec<Vec<u8>>> {
@@ -1146,7 +1146,7 @@ fn chart_reference_identifier(package: &[u8]) -> TestResult<Option<u64>> {
         return Ok(None);
     };
     Ok(Some(
-        tsp::Reference::decode(reference.payload())?.identifier,
+        tsp::Reference::decode_from_slice(reference.payload())?.identifier,
     ))
 }
 
@@ -1175,7 +1175,7 @@ fn metadata_component_raw_fields(
         .fields()
         .filter(|field| field.number() == 3)
     {
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier == identifier {
             return Ok(
                 WireView::parse(field.payload(), litchi_iwa_common::WireLimits::DEFAULT)?
@@ -1199,7 +1199,7 @@ fn metadata_component_raw_payload(
         .fields()
         .filter(|field| field.number() == field_number)
     {
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier == identifier {
             return Ok(field.payload().to_vec());
         }
@@ -1222,7 +1222,7 @@ fn with_document_preferred_locator(source: &[u8], preferred_locator: &str) -> Te
     let mut replaced = false;
     for field in root.fields() {
         if !replaced && field.number() == 3 {
-            let component = tsp::ComponentInfo::decode(field.payload())?;
+            let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
             if component.identifier == DOCUMENT_COMPONENT {
                 let mut component_payload = field.payload().to_vec();
                 let mut preferred = Vec::new();
@@ -1273,7 +1273,7 @@ fn with_metadata_reserved_identifier(
             rewritten.extend_from_slice(field.raw());
             continue;
         }
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier != DOCUMENT_COMPONENT || document_seen {
             rewritten.extend_from_slice(field.raw());
             continue;

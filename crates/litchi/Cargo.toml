@@ -47,6 +47,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+odf-encryption = ["litchi-odf-common?/encryption", "litchi-ops?/odf-encryption"]
+odf-sign = ["litchi-odf-common?/sign", "litchi-ops?/odf-sign"]
 conversion = [
     "doc",
     "docx",
@@ -57,7 +59,6 @@ conversion = [
     "xls",
     "xlsx",
     "xlsb",
-    "dep:litchi-convert",
     "dep:litchi-ops",
     "litchi-ops?/conversion",
 ]
@@ -139,6 +140,7 @@ sheet = ["dep:litchi-sheet"]
 # Delimited (CSV/TSV/PRN), SYLK, DIF and fixed-width text workbooks.
 sheet-text = ["sheet", "dep:litchi-sheet-text"]
 sign = [
+    "odf-sign",
     "dep:litchi-sign",
     "litchi-ops?/sign",
     "litchi-opc?/sign",
@@ -147,6 +149,7 @@ sign = [
     "litchi-xlsb?/sign",
 ]
 encryption = [
+    "odf-encryption",
     "dep:litchi-crypto",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",
@@ -202,7 +205,7 @@ automatic-fonts = [
     "litchi-ppt?/automatic-fonts",
     "litchi-pptx?/automatic-fonts",
 ]
-images = ["dep:litchi-imgconv", "dep:litchi-odraw"]
+images = ["dep:litchi-imgconv", "dep:litchi-odraw", "litchi-ops?/images"]
 eval = ["dep:litchi-eval", "litchi-ops?/eval"]
 web-functions = ["eval", "litchi-eval/web_functions"]
 markdown = ["dep:litchi-markdown", "litchi-ops?/markdown"]
@@ -254,7 +257,6 @@ all = [
 
 [dependencies]
 litchi-cfb = { workspace = true, optional = true } # Compound File Binary substrate
-litchi-convert = { workspace = true, optional = true } # Cross-format family conversion
 litchi-core = { workspace = true } # Common types, traits, and utilities
 litchi-crypto = { workspace = true, features = ["ooxml"], optional = true } # Office encryption support
 litchi-doc = { workspace = true, optional = true } # Legacy Word binary support

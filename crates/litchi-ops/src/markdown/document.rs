@@ -13,8 +13,28 @@ use crate::view::document::{DocumentElement, Inner};
 use crate::{DocumentView, Result};
 
 /// Convert a document view, naming its format on every error.
-pub(super) fn convert(view: &DocumentView<'_>, options: &MarkdownOptions) -> Result<String> {
-    convert_in_format(view, options).map_err(|error| super::in_format(error, view.format()))
+pub(super) fn convert(
+    view: &DocumentView<'_>,
+    options: &MarkdownOptions,
+    export: Option<&super::MarkdownExport>,
+) -> Result<super::MarkdownOutput> {
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    let images = super::inline::ImageBudget::new(export);
+    let text = convert_in_format(
+        view,
+        options,
+        export.is_some_and(|e| e.omit_empty),
+        #[cfg(any(feature = "doc", feature = "docx"))]
+        &images,
+    )
+    .map_err(|error| super::in_format(error, view.format()))?;
+    Ok(super::MarkdownOutput {
+        text,
+        #[cfg(any(feature = "doc", feature = "docx"))]
+        assets: images.into_assets(),
+        #[cfg(not(any(feature = "doc", feature = "docx")))]
+        assets: Vec::new(),
+    })
 }
 
 #[cfg_attr(
@@ -24,14 +44,19 @@ pub(super) fn convert(view: &DocumentView<'_>, options: &MarkdownOptions) -> Res
         reason = "the element index aligns the DOCX projections only"
     )
 )]
-fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Result<String> {
+fn convert_in_format(
+    view: &DocumentView<'_>,
+    options: &MarkdownOptions,
+    omit_empty: bool,
+    #[cfg(any(feature = "doc", feature = "docx"))] images: &super::inline::ImageBudget,
+) -> Result<String> {
     #[cfg(feature = "odt")]
     #[allow(
         irrefutable_let_patterns,
         reason = "an ODT-only build has one document variant"
     )]
     if let Inner::Odt(odt) = view.inner() {
-        return finish_odt(odt.owner(), odt_markdown(odt, options));
+        return finish_odt(odt.owner(), odt_markdown(odt, options, omit_empty));
     }
     validate_projection(view)?;
 
@@ -49,7 +74,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     let (elements, mut resolved_lists) = elements_with_lists(view)?;
     #[cfg(feature = "doc")]
     let doc_context = match view.inner() {
-        Inner::Doc(doc) => Some(super::doc::DocContext::new(doc.reader()?)?),
+        Inner::Doc(doc) => Some(super::doc::DocContext::new(doc.reader()?, images)?),
         #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
         _ => None,
     };
@@ -60,6 +85,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         Inner::Rtf(rtf) => Some(super::rtf::RtfContext::new(
             rtf.document(),
             options.line_break_style,
+            omit_empty,
         )?)
         .filter(|context| !context.is_empty()),
         #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
@@ -78,7 +104,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     #[cfg(feature = "docx")]
     let mut docx_bundle = document
         .as_ref()
-        .map(|document| super::docx::Bundle::build(&elements, document))
+        .map(|document| super::docx::Bundle::build(&elements, document, images))
         .transpose()?;
     if resolved_lists.is_empty() {
         resolved_lists
@@ -94,6 +120,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     // of the rendering contract, but it never selects a hidden global
     // scheduler.
     let mut writer = MarkdownWriter::new(*options);
+    writer.omit_empty = omit_empty;
     // Estimate: 100 bytes per paragraph, 500 bytes per table.
     let estimated_size = elements.len() * 150;
     writer.reserve(estimated_size);
@@ -148,9 +175,13 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
 
     #[cfg(feature = "doc")]
     let doc_definitions = match &doc_context {
-        Some(context) => {
-            doc_note_definitions(context, writer.referenced_notes(), doc_notes, options)?
-        },
+        Some(context) => doc_note_definitions(
+            context,
+            writer.referenced_notes(),
+            doc_notes,
+            options,
+            omit_empty,
+        )?,
         None => String::new(),
     };
     #[cfg(not(feature = "rtf"))]
@@ -172,7 +203,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     }
     #[cfg(feature = "docx")]
     if let Some(bundle) = docx_bundle {
-        markdown.push_str(&bundle.render_note_definitions(options)?);
+        markdown.push_str(&bundle.render_note_definitions(options, omit_empty)?);
     }
     #[cfg(feature = "rtf")]
     if let Some(context) = &rtf_context {
@@ -343,7 +374,11 @@ fn elements_with_lists(
 /// Render the visible ODT content in a single ordered pass so a heading's
 /// level stays with its paragraph when annotation paragraphs are omitted.
 #[cfg(feature = "odt")]
-fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Result<String> {
+fn odt_markdown(
+    odt: &crate::format::odt::Odt,
+    options: &MarkdownOptions,
+    omit_empty: bool,
+) -> Result<String> {
     use crate::view::document::{Paragraph, Table};
     use litchi_odt::elements::parser::OrderElement;
 
@@ -368,6 +403,7 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
     }
 
     let mut writer = MarkdownWriter::new(*options);
+    writer.omit_empty = omit_empty;
     if options.include_metadata {
         writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
     }
@@ -648,6 +684,7 @@ fn doc_note_definitions(
         Vec<(DocumentElement, Option<ListItemInfo>)>,
     >,
     options: &MarkdownOptions,
+    omit_empty: bool,
 ) -> Result<String> {
     let mut order = referenced.to_vec();
     for key in context.note_keys() {
@@ -661,6 +698,7 @@ fn doc_note_definitions(
             continue;
         };
         let mut writer = MarkdownWriter::new(*options);
+        writer.omit_empty = omit_empty;
         for (element, list) in elements {
             match element {
                 DocumentElement::Paragraph(paragraph) => writer.write_paragraph_with_projection(

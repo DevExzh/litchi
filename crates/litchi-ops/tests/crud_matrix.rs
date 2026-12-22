@@ -543,6 +543,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("text", "Speaker notes")],
         start: false,
     },
+    Recipe {
+        format: "ppt",
+        element: "shape",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("width", "2in"), ("height", "1in"), ("text", "Caption")],
+        start: false,
+    },
     // A PPT comment needs its author; a hyperlink its target.
     Recipe {
         format: "ppt",
@@ -1193,6 +1201,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
         start: false,
     },
     Recipe {

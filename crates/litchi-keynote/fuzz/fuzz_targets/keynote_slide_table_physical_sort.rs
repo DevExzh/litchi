@@ -24,6 +24,14 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_archive::{
+    Limits as ArchiveLimits,
+    package::{Catalog, to_bytes as package_to_bytes},
+};
+use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
+use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
+use litchi_iwa_protos::{kn, tsa, tsce, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::{
     OpenOptions, Package, SemanticLimits, SlideSelector, SourceLimits,
     slide::table::physical_sort::transaction::Commit as SlideTablePhysicalSortCommit,
@@ -32,16 +40,6 @@ use litchi_keynote::{
         sort::{ColumnIndex, Direction, Order, RowRange, Rule, Scope},
     },
 };
-use litchi_iwa_archive::{
-    Limits as ArchiveLimits,
-    package::{Catalog, to_bytes as package_to_bytes},
-};
-use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
-use litchi_iwa_core::{
-    Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream,
-};
-use litchi_iwa_protos::{kn, tsa, tsce, tsd, tsk, tsp, tst, tswp};
-use prost::Message as _;
 
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 const OVERSIZED_INPUT_BYTES: usize = MAX_INPUT_BYTES as usize + 1;
@@ -397,7 +395,11 @@ fn synthetic_reference(identifier: u64) -> tsp::Reference {
 }
 
 fn synthetic_field_reference(path: Vec<u32>, references: &[u64]) -> FieldInfo {
-    let mut field = FieldInfo::new(litchi_iwa_core::FieldPath::new(path, litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+    let mut field = FieldInfo::new(
+        litchi_iwa_core::FieldPath::new(path, litchi_iwa_core::Limits::default()).unwrap(),
+        litchi_iwa_core::Limits::default(),
+    )
+    .unwrap();
     field.r#type = Some(FieldType::ObjectReference);
     field.object_references.extend_from_slice(references);
     field
@@ -409,7 +411,11 @@ fn synthetic_object(
     data: Vec<u8>,
     references: &[u64],
 ) -> Result<ArchiveObject, Box<dyn StdError>> {
-    let mut object = ArchiveObject::new(identifier, vec![RawMessage { type_, data }], Default::default())?;
+    let mut object = ArchiveObject::new(
+        identifier,
+        vec![RawMessage { type_, data }],
+        Default::default(),
+    )?;
     object.archive_info.message_infos[0]
         .object_references
         .extend_from_slice(references);
@@ -1134,7 +1140,10 @@ fn synthetic_source_package_with_variant(
     .into_iter()
     .collect::<Vec<_>>();
 
-    let document_bytes = SnappyStream::compress(&Archive { objects }.to_bytes(Default::default())?, Default::default())?;
+    let document_bytes = SnappyStream::compress(
+        &Archive { objects }.to_bytes(Default::default())?,
+        Default::default(),
+    )?;
     let metadata_bytes = SnappyStream::compress(
         &Archive {
             objects: vec![synthetic_object(
@@ -1145,7 +1154,8 @@ fn synthetic_source_package_with_variant(
             )?],
         }
         .to_bytes(Default::default())?,
-     Default::default(),)?;
+        Default::default(),
+    )?;
     Ok(package_to_bytes(
         [
             (
@@ -1194,7 +1204,7 @@ fn assert_synthetic_variant_shape(package: &[u8], variant: SyntheticVariant) {
         .iter()
         .find(|message| message.type_ == SYNTHETIC_TILE_MESSAGE_TYPE)
         .unwrap_or_else(|| panic!("synthetic {variant:?} tile message is missing"));
-    let tile = tst::Tile::decode(tile_message.data.as_slice())
+    let tile = tst::Tile::decode_from_slice(tile_message.data.as_slice())
         .unwrap_or_else(|error| panic!("synthetic {variant:?} tile decode failed: {error}"));
     let column_count = usize::try_from(SYNTHETIC_COLUMN_COUNT)
         .unwrap_or_else(|error| panic!("synthetic column count conversion failed: {error}"));
@@ -1260,7 +1270,7 @@ fn assert_synthetic_variant_shape(package: &[u8], variant: SyntheticVariant) {
                 .iter()
                 .find(|message| message.type_ == SYNTHETIC_TABLE_DATA_LIST_MESSAGE_TYPE)
                 .unwrap_or_else(|| panic!("synthetic string-sidecar message is missing"));
-            let strings = tst::TableDataList::decode(strings_message.data.as_slice())
+            let strings = tst::TableDataList::decode_from_slice(strings_message.data.as_slice())
                 .unwrap_or_else(|error| {
                     panic!("synthetic string-sidecar list decode failed: {error}")
                 });
@@ -1283,8 +1293,11 @@ fn assert_synthetic_variant_shape(package: &[u8], variant: SyntheticVariant) {
                 .iter()
                 .find(|message| message.type_ == SYNTHETIC_COLUMN_ROW_UID_MAP_MESSAGE_TYPE)
                 .unwrap_or_else(|| panic!("synthetic UID alias message is missing"));
-            let uid_map = tst::ColumnRowUidMapArchive::decode(uid_message.data.as_slice())
-                .unwrap_or_else(|error| panic!("synthetic UID alias map decode failed: {error}"));
+            let uid_map =
+                tst::ColumnRowUidMapArchive::decode_from_slice(uid_message.data.as_slice())
+                    .unwrap_or_else(|error| {
+                        panic!("synthetic UID alias map decode failed: {error}")
+                    });
             assert_eq!(
                 uid_map.sorted_row_uids.get(0),
                 uid_map.sorted_row_uids.get(1),

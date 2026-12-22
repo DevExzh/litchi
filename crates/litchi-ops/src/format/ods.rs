@@ -38,6 +38,7 @@ mod markdown;
 pub(crate) mod metadata;
 mod nav;
 mod node;
+mod settings;
 mod spec;
 pub(crate) mod views;
 pub(crate) mod write;
@@ -295,6 +296,14 @@ impl Ods {
             #[cfg(any(unix, windows))]
             OdsOwner::Source { spreadsheet, .. } => spreadsheet.definitions().map_err(odf_error),
             OdsOwner::Flat(_) => Ok(&[]),
+        }
+    }
+
+    pub(super) fn format_xml(&self) -> Result<&str> {
+        match self.flat_bytes() {
+            Some(bytes) => std::str::from_utf8(bytes)
+                .map_err(|_| Error::new(Code::CorruptFile, "invalid flat spreadsheet encoding")),
+            None => self.content_xml(),
         }
     }
 

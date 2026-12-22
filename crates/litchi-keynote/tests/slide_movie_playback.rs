@@ -4,10 +4,10 @@ use std::time::Duration;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp};
 use litchi_keynote::slide::media::{MediaLoopMode, MediaPlaybackSettings, MediaVolume};
 use litchi_keynote::{MovieSelector, Package, SlideSelector, SourceLimits};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const METADATA_MEMBER: &str = "Index/Metadata.iwa";
@@ -470,8 +470,9 @@ fn append_unknown_extensions(payload: &mut Vec<u8>) -> TestResult<()> {
 }
 
 fn strip_movie_data(source: &[u8]) -> TestResult<Vec<u8>> {
-    let payload =
-        tsd::MovieArchive::decode(movie_payload_from_package(source, MOVIES[0])?.as_slice())?;
+    let payload = tsd::MovieArchive::decode_from_slice(
+        movie_payload_from_package(source, MOVIES[0])?.as_slice(),
+    )?;
     let mut payload = payload;
     payload.movie_data = None;
     with_movie_payload(source, MOVIES[0], payload.encode_to_vec())
@@ -649,7 +650,7 @@ fn stale_patch_conflict_and_selector_failures_are_atomic() -> TestResult<()> {
 fn malformed_known_fields_are_rejected_without_publication() -> TestResult<()> {
     let source = synthetic_package()?;
     let original = movie_payload_from_package(&source, MOVIES[0])?;
-    let movie = tsd::MovieArchive::decode(original.as_slice())?;
+    let movie = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
 
     let mut duplicate = original.clone();
     append_fixed32(&mut duplicate, 4, 9.0);
@@ -666,7 +667,7 @@ fn malformed_known_fields_are_rejected_without_publication() -> TestResult<()> {
     let nonfinite_source = with_movie_payload(&source, MOVIES[0], nonfinite.encode_to_vec())?;
     assert_playback_rejected(&nonfinite_source)?;
 
-    let mut conflict = tsd::MovieArchive::decode(original.as_slice())?;
+    let mut conflict = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
     conflict.loop_option = Some(1);
     #[allow(deprecated)]
     {

@@ -80,6 +80,28 @@ fn column() -> NewNode<'static> {
 }
 
 #[test]
+fn pptx_chart_frame_edits_preserve_the_formatted_chart() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/chart[1]";
+    let chart = column()
+        .prop(Key::wire("name"), "Revenue")
+        .prop(Key::wire("chartFill"), "FFEEDD");
+    let file = ok(deck().add("/slide[1]", chart)).file;
+    assert_eq!(prop(&file, path, "name").as_deref(), Some("Revenue"));
+    let edited = ok(file.set(
+        path,
+        props! {Key::wire("name")=>"Totals", Key::wire("alt")=>"Quarterly totals"},
+    ));
+    let read = reopen(&edited, true);
+    assert_eq!(prop(&read, path, "name").as_deref(), Some("Totals"));
+    assert_eq!(
+        prop(&read, path, "alt").as_deref(),
+        Some("Quarterly totals")
+    );
+    assert_eq!(prop(&read, path, "chartFill").as_deref(), Some("#FFEEDD"));
+}
+
+#[test]
 fn docx_charts_round_trip_through_every_path() {
     let file = document();
     let added = file
@@ -534,6 +556,43 @@ fn shared_chart_axes_round_trip() {
 
 #[cfg(feature = "xlsb")]
 #[test]
+fn binary_chart_batches_axis_fill_and_series_changes() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb");
+    let book = ok(litchi_ops::open_bytes(bytes.to_vec()));
+    let chart = "/Line_013/chart[1]";
+    let axis = "/Line_013/chart[1]/axis[@role=value]";
+    let series = "/Line_013/chart[1]/series[1]";
+    let mut mixed = BatchItem::new("set");
+    mixed.path = Some(chart.into());
+    mixed.props = Some(
+        Props::new()
+            .with(Key::wire("axisMin"), 1)
+            .with(Key::wire("axisFont"), "11:447711:Calibri")
+            .with(Key::wire("chartFill"), "FFEEDD")
+            .with(Key::wire("markerColor"), "114477"),
+    );
+    let mut label = BatchItem::new("set");
+    label.path = Some(chart.into());
+    label.props = Some(Props::new().with(Key::wire("labelFont.name"), "Arial"));
+    let commit = ok(book.batch([mixed, label], BatchMode::Atomic));
+    let read = reopen(commit.file(), true);
+    for (path, key, expected) in [
+        (axis, "min", "1"),
+        (axis, "axisFont", "Calibri"),
+        (chart, "chartFill", "#FFEEDD"),
+        (chart, "labelFont.name", "Arial"),
+        (series, "markerColor", "#114477"),
+    ] {
+        assert_eq!(prop(&read, path, key).as_deref(), Some(expected), "{key}");
+    }
+    let original = ok(commit.patch().inverse().apply(commit.file()));
+    assert_eq!(original.to_bytes().unwrap(), book.to_bytes().unwrap());
+}
+
+#[cfg(feature = "xlsb")]
+#[test]
 fn binary_chart_uses_drawingml_axis_properties() {
     use litchi_ops::Key;
     let bytes =
@@ -816,4 +875,228 @@ fn axis_title_removal_and_mixed_rotation_readback() {
         .unwrap_err();
     assert_eq!(e.code(), Code::UnsupportedCapability);
     assert!(e.to_string().contains("category axis"));
+}
+
+#[test]
+fn chart_text_and_fills_round_trip_on_each_host() {
+    use litchi_ops::Key;
+    for (file, parent, path) in [
+        (deck(), "/slide[1]", "/slide[1]/chart[1]"),
+        (workbook(), "/Sheet1", "/Sheet1/chart[1]"),
+        (document(), "/body/p[2]", "/chart[1]"),
+    ] {
+        let node = column()
+            .prop(Key::wire("title.bold"), true)
+            .prop(Key::wire("title.size"), "16pt")
+            .prop(Key::wire("title.font"), "A & B")
+            .prop(Key::wire("title.color"), "red")
+            .prop(Key::wire("title.overlay"), true)
+            .prop(Key::wire("legendFont"), "12:333333:Arial")
+            .prop(Key::wire("dataLabels"), "value")
+            .prop(Key::wire("labelfont"), "9:112233:true:Calibri")
+            .prop(Key::wire("chartareafill"), "EEEEFF")
+            .prop(Key::wire("plotFill"), "none")
+            .prop(Key::wire("roundedCorners"), true)
+            .prop(Key::wire("style"), "2")
+            .prop(Key::wire("gradient"), "112233-ABCDEF:90");
+        let added = ok(file.add(parent, node)).file;
+        let added = reopen(&added, false);
+        for (key, value) in [
+            ("title.bold", "true"),
+            ("title.size", "16pt"),
+            ("title.color", "#FF0000"),
+            ("title.font", "A & B"),
+            ("title.overlay", "true"),
+            ("legendFont", "12:#333333:Arial"),
+            ("labelFont.size", "9pt"),
+            ("labelFont.color", "#112233"),
+            ("labelFont.bold", "true"),
+            ("labelFont.name", "Calibri"),
+            ("chartFill", "#EEEEFF"),
+            ("plotFill", "none"),
+            ("roundedCorners", "true"),
+            ("style", "2"),
+            ("gradient", "112233-ABCDEF:90"),
+        ] {
+            assert_eq!(
+                prop(&added, path, key).as_deref(),
+                Some(value),
+                "{path} {key}"
+            );
+        }
+        let edited=ok(added.set(path,props!{
+            Key::wire("title.color")=>"accent2", Key::wire("labelFont.bold")=>false, Key::wire("labelFont.size")=>10.5,
+            Key::wire("chartFill")=>"FAFAFA", Key::wire("plotFill")=>"FF0000-00FF00:45",
+            Key::wire("plotborder")=>"000000:0.5:dash", Key::wire("chartborder")=>"none",
+            Key::wire("gradients")=>"111111-222222:90;333333-444444:45",Key::wire("style")=>"none"
+        }));
+        let file = reopen(&edited, true);
+        for (key, value) in [
+            ("title.color", "accent2"),
+            ("title.font", "A & B"),
+            ("labelFont.bold", "false"),
+            ("labelFont.size", "10.5pt"),
+            ("labelFont.name", "Calibri"),
+            ("plotFill", "FF0000-00FF00:45"),
+            ("gradient", "111111-222222:90"),
+        ] {
+            assert_eq!(
+                prop(&file, path, key).as_deref(),
+                Some(value),
+                "{path} {key}"
+            );
+        }
+        assert_eq!(prop(&file, path, "style"), None);
+        for (key, value) in [
+            ("view3d.rotateX", "10"),
+            ("style", "49"),
+            ("gradient", "red"),
+            ("title.size", "0pt"),
+        ] {
+            assert!(
+                file.set(path, props! {Key::wire(key)=>value}).is_err(),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn partial_3d_edits_keep_the_other_angles() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/chart[1]";
+    let node = NewNode::wire("chart")
+        .prop(Key::wire("chartType"), "column3d")
+        .prop(Key::wire("data"), "Sales:1,2")
+        .prop(Key::wire("view3d.rotateX"), -20)
+        .prop(Key::wire("view3d.rotateY"), 350)
+        .prop(Key::wire("view3d.perspective"), 40);
+    let added = ok(workbook().add("/Sheet1", node)).file;
+    let file = reopen(
+        &ok(added.set(path, props! {Key::wire("view3d.rotateY")=>70})),
+        false,
+    );
+    for (key, value) in [
+        ("view3d.rotateX", "-20"),
+        ("view3d.rotateY", "70"),
+        ("view3d.perspective", "40"),
+    ] {
+        assert_eq!(prop(&file, path, key).as_deref(), Some(value));
+    }
+    assert!(
+        file.set(path, props! {Key::wire("view3d.rotateX")=>91})
+            .is_err()
+    );
+}
+
+#[test]
+fn setting_a_font_does_not_enable_missing_labels() {
+    use std::io::{Cursor, Read};
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ooxml/defined-names/chart-usershape.xlsx"
+    ))
+    .unwrap();
+    let path = "/sheet[1]/chart[1]";
+    assert_eq!(prop(&file, path, "roundedCorners"), None);
+    let square = ok(file.set(
+        path,
+        props! {litchi_ops::Key::wire("roundedCorners")=>false},
+    ));
+    assert_eq!(
+        prop(&square, path, "roundedCorners").as_deref(),
+        Some("false")
+    );
+    for (key, value) in [("labelFont.size", "10"), ("labelfont", "10:333333:Arial")] {
+        let changed = ok(file.set(path, props! { litchi_ops::Key::wire(key) => value }));
+        let mut package = zip::ZipArchive::new(Cursor::new(changed.to_bytes().unwrap())).unwrap();
+        let mut xml = String::new();
+        package
+            .by_name("xl/charts/chart1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains(concat!(
+            r#"</c:txPr><c:showLegendKey val="0"/><c:showVal val="0"/>"#,
+            r#"<c:showCatName val="0"/><c:showSerName val="0"/>"#,
+            r#"<c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#
+        )));
+        assert_eq!(
+            prop(&reopen(&changed, false), path, "dataLabels"),
+            prop(&file, path, "dataLabels")
+        );
+    }
+}
+
+#[test]
+fn chart_formatting_is_independent_of_the_authoring_family() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-chart-families.xlsx"
+    ))
+    .unwrap();
+    for sheet in [5, 13, 15] {
+        let path = format!("/sheet[{sheet}]/chart[1]");
+        assert_eq!(prop(&file, &path, "chartFill").as_deref(), Some("bg1"));
+        assert!(prop(&file, &path, "legendFont").is_some());
+        let changed = ok(file.set(
+            path.as_str(),
+            props! {
+                litchi_ops::Key::wire("chartFill")=>"FF0000",
+                litchi_ops::Key::wire("plotFill")=>"00EEFF",
+                litchi_ops::Key::wire("legendFont")=>"11:00FF00:Arial",
+                litchi_ops::Key::wire("gradient")=>"ABCDEF-FF00AA:45",
+            },
+        ));
+        let after = reopen(&changed, false);
+        for (key, expected) in [
+            ("chartFill", "#FF0000"),
+            ("plotFill", "#00EEFF"),
+            ("legendFont", "11:#00FF00:Arial"),
+            ("gradient", "ABCDEF-FF00AA:45"),
+        ] {
+            assert_eq!(
+                prop(&after, &path, key).as_deref(),
+                Some(expected),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chart_format_errors_name_the_requested_field() {
+    use litchi_ops::Key;
+    for (file, parent) in [
+        (deck(), "/slide[1]"),
+        (workbook(), "/Sheet1"),
+        (document(), "/body/p[2]"),
+    ] {
+        for (key, value) in [
+            ("title.bold", "true"),
+            ("legendFont", "12:333333"),
+            ("view3d.rotateX", "30"),
+        ] {
+            let node = NewNode::wire("chart")
+                .prop(Key::wire("data"), "A:1,2")
+                .prop(Key::wire("legend"), "none")
+                .prop(Key::wire(key), value);
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.property_wire(), Some(key), "{error}");
+        }
+    }
+    for ext in ["xlsx", "xlsb"] {
+        let file = litchi_ops::open(format!(
+            "{}/../../test-data/microsoft-office/excel/excel-chart-families.{ext}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let error = file
+            .set(
+                "/sheet[5]/chart[1]",
+                props! {Key::wire("chartFill")=>"778899", Key::wire("labelfont")=>"10:222222"},
+            )
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("labelfont"), "{error}");
+    }
 }

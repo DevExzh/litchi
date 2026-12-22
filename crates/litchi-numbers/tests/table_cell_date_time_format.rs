@@ -12,6 +12,7 @@ use litchi_iwa_common::{
     varint::{decode_varint_from_bytes, encode_varint},
     wire::{RawWireFields, append_varint_field},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsk;
 use litchi_numbers::cell::data_format::{
     DateTime,
@@ -19,7 +20,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -289,7 +289,7 @@ fn date_time_changed_commit_is_local_reversible_and_value_preserving() -> TestRe
             .format_identifier()
             .ok_or_else(|| io::Error::other("Date & Time format identifier disappeared"))?,
     )?;
-    let native = tsk::FormatStructArchive::decode(payload.as_slice())?;
+    let native = tsk::FormatStructArchive::decode_from_slice(payload.as_slice())?;
     assert_eq!(
         native.format_type,
         Some(fixture::NATIVE_DATE_TIME_FORMAT_TYPE)

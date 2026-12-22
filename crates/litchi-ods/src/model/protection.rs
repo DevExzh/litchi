@@ -623,7 +623,7 @@ fn optional_bool_attribute_resolved(
         .transpose()
 }
 
-fn optional_attribute_resolved(
+pub(crate) fn optional_attribute_resolved(
     resolver: &NamespaceResolver,
     decoder: Decoder,
     element: &BytesStart<'_>,

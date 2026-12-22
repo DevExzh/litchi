@@ -20,9 +20,9 @@ use litchi_iwa_common::wire::{
     transform_length_delimited_field,
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
 use litchi_keynote::{DrawableSelector, Package, SlideSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type TestError = Box<dyn std::error::Error>;
@@ -227,7 +227,8 @@ fn annotation_author_registry(source: &[u8]) -> TestResult<RegistrySnapshot> {
                                         )
                                         .into());
                                     }
-                                    let reference = tsp::Reference::decode(field.payload())?;
+                                    let reference =
+                                        tsp::Reference::decode_from_slice(field.payload())?;
                                     if reference.identifier == 0 {
                                         return Err(io::Error::other(
                                             "author registry contains a zero identifier",
@@ -278,7 +279,7 @@ fn reference_at_path(payload: &[u8], path: &[u32]) -> TestResult<u64> {
         }
         current = fields[0].payload();
     }
-    let reference = tsp::Reference::decode(current)?;
+    let reference = tsp::Reference::decode_from_slice(current)?;
     if reference.identifier == 0 {
         return Err(io::Error::other("Document registry reference is zero").into());
     }

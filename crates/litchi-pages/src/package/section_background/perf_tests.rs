@@ -1,8 +1,8 @@
 use litchi_iwa_archive::{Limits, package};
 use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsp, tswp};
-use prost::Message as _;
 
 use super::{Error, LimitKind, Package, production_test_attempt};
 

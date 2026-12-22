@@ -11,11 +11,11 @@
 use std::{fmt::Debug, fmt::Display, hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_numbers::{Error as PackageError, Package, SheetSelector, TableSelector};
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::to_bytes};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsp, tst};
-use prost::Message as _;
+use litchi_numbers::{Error as PackageError, Package, SheetSelector, TableSelector};
 
 const MAX_INPUT_BYTES: u64 = 512 * 1024;
 const OVERSIZED_INPUT_BYTES: usize = MAX_INPUT_BYTES as usize + 1;
@@ -149,7 +149,12 @@ fn native_fixture() -> &'static [u8] {
             );
             document.archive_info.message_infos[0].object_references =
                 vec![SOURCE_SHEET_ID, DESTINATION_SHEET_ID];
-            let mut sheet_path = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![1], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+            let mut sheet_path = FieldInfo::new(
+                litchi_iwa_core::FieldPath::new(vec![1], litchi_iwa_core::Limits::default())
+                    .unwrap(),
+                litchi_iwa_core::Limits::default(),
+            )
+            .unwrap();
             sheet_path.object_references = vec![SOURCE_SHEET_ID, DESTINATION_SHEET_ID];
             document.archive_info.message_infos[0].field_infos = vec![sheet_path];
 
@@ -163,7 +168,8 @@ fn native_fixture() -> &'static [u8] {
                 }
                 .to_bytes(Default::default())
                 .unwrap_or_else(|error| panic!("Numbers relocation document fixture: {error}")),
-             Default::default(),)
+                Default::default(),
+            )
             .unwrap_or_else(|error| panic!("Numbers relocation document compression: {error}"));
 
             let tables_component = SnappyStream::compress(
@@ -180,7 +186,8 @@ fn native_fixture() -> &'static [u8] {
                 }
                 .to_bytes(Default::default())
                 .unwrap_or_else(|error| panic!("Numbers relocation table fixture: {error}")),
-             Default::default(),)
+                Default::default(),
+            )
             .unwrap_or_else(|error| panic!("Numbers relocation table compression: {error}"));
 
             to_bytes(
@@ -214,7 +221,8 @@ fn fixture_object(identifier: u64, message_type: u32, data: Vec<u8>) -> ArchiveO
             type_: message_type,
             data,
         }],
-     Default::default(),)
+        Default::default(),
+    )
     .unwrap_or_else(|error| panic!("Numbers relocation fixture object: {error}"))
 }
 
@@ -234,7 +242,11 @@ fn fixture_sheet(identifier: u64, name: &str, drawable_identifiers: &[u64]) -> A
         .encode_to_vec(),
     );
     sheet.archive_info.message_infos[0].object_references = drawable_identifiers.to_vec();
-    let mut drawable_path = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![2], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+    let mut drawable_path = FieldInfo::new(
+        litchi_iwa_core::FieldPath::new(vec![2], litchi_iwa_core::Limits::default()).unwrap(),
+        litchi_iwa_core::Limits::default(),
+    )
+    .unwrap();
     drawable_path.object_references = drawable_identifiers.to_vec();
     sheet.archive_info.message_infos[0].field_infos = vec![drawable_path];
     sheet
@@ -253,7 +265,11 @@ fn fixture_table_info() -> ArchiveObject {
     let mut table_info = fixture_object(TABLE_INFO_ID, TABLE_INFO_MESSAGE_TYPE, payload);
     table_info.archive_info.message_infos[0].object_references =
         vec![SOURCE_SHEET_ID, TABLE_MODEL_ID];
-    let mut parent_path = FieldInfo::new(litchi_iwa_core::FieldPath::new(vec![1, 2], litchi_iwa_core::Limits::default()).unwrap(), litchi_iwa_core::Limits::default()).unwrap();
+    let mut parent_path = FieldInfo::new(
+        litchi_iwa_core::FieldPath::new(vec![1, 2], litchi_iwa_core::Limits::default()).unwrap(),
+        litchi_iwa_core::Limits::default(),
+    )
+    .unwrap();
     parent_path.object_references = vec![SOURCE_SHEET_ID];
     table_info.archive_info.message_infos[0].field_infos = vec![parent_path];
     table_info

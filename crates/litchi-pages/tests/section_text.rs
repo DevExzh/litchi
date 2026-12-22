@@ -5,12 +5,12 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsp, tswp};
 use litchi_pages::{
     Package, PackageError, Position, SectionSelector, TextPosition, TextSpan,
     section::text::Error as SectionTextError, section::text::LimitKind as SectionTextLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const UNRELATED_MEMBER: &str = "Index/Unrelated.iwa";
@@ -311,7 +311,8 @@ fn package_with_hidden_bookmark_reference() -> TestResult<Vec<u8>> {
         .iter()
         .position(|message| message.type_ == STORAGE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("missing synthetic body message"))?;
-    let mut storage = tswp::StorageArchive::decode(body.messages[message_index].data.as_slice())?;
+    let mut storage =
+        tswp::StorageArchive::decode_from_slice(body.messages[message_index].data.as_slice())?;
     storage.table_bookmark = Some(tswp::ObjectAttributeTable {
         entries: vec![
             tswp::object_attribute_table::ObjectAttribute {
@@ -742,7 +743,7 @@ fn selector_first_astral_edit_shifts_only_following_boundaries() -> TestResult<(
         ]
     );
 
-    let body = tswp::StorageArchive::decode(
+    let body = tswp::StorageArchive::decode_from_slice(
         message_payload(
             &exact_bytes(commit.package())?,
             BODY_IDENTIFIER,

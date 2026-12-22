@@ -831,8 +831,10 @@ impl<W: Write> PackageWriter<W> {
     ///
     /// # Errors
     ///
-    /// Returns an error when payload entries have already been written.
+    /// Returns an error when the `encryption` feature is disabled or payload
+    /// entries have already been written.
     pub fn set_encryption(&mut self, password: impl Into<String>, profile: Profile) -> Result<()> {
+        super::encryption::require_support(super::encryption::ENCRYPTED_WRITE)?;
         self.require_no_payload("ODF encryption must be configured before payload entries")?;
         // Profiles can only be constructed after validation; evaluate the password before
         // mutating state so a late call remains atomic.
@@ -2804,6 +2806,7 @@ mod tests {
         assert_eq!(archive.read("Pictures/a.png").unwrap(), b"image");
     }
 
+    #[cfg(feature = "encryption")]
     #[test]
     fn copying_auxiliary_files_rejects_encrypted_manifest_entries() {
         let mut bytes = Vec::new();
@@ -3223,7 +3226,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "encryption"))]
 mod encrypted_copy_tests {
     use super::*;
 

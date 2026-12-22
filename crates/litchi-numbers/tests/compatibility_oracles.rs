@@ -1,12 +1,12 @@
 use std::error::Error as StdError;
 
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsp, tst};
 use litchi_numbers::{
     Error as PackageError, MAX_OBJECTS, MAX_REFERENCES, MAX_SHEETS, Package, SemanticLimitKind,
     SemanticPath as PackageSemanticPath, cell::Value, compatibility_tables_from_bytes,
 };
-use prost::Message as _;
 
 const DOCUMENT_MESSAGE_TYPE: u32 = 1;
 const SHEET_MESSAGE_TYPE: u32 = 2;

@@ -122,6 +122,7 @@ struct State {
     xml_limits: litchi_odf_common::XmlStreamLimits,
     definitions: Vec<Definition>,
     sheets: Vec<crate::worksheet::Sheet>,
+    columns: crate::worksheet::codec::ColumnDefaults,
     metadata: crate::metadata::Snapshot,
     settings: Option<crate::settings::Settings>,
     cell_queries: AtomicUsize,
@@ -207,6 +208,7 @@ impl Workbook {
                 xml_limits,
                 definitions,
                 sheets,
+                columns: outputs.columns,
                 metadata,
                 settings,
                 cell_queries: AtomicUsize::new(0),
@@ -279,6 +281,14 @@ impl Workbook {
         let mut writer = SequentialTextWriter::new(output, options);
         source::write_text_to_sheets(&self.inner.sheets, &mut writer, options)?;
         Ok(writer.finish())
+    }
+
+    /// Default style of a logical column, using zero-based sheet and column positions.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid column repetition.
+    pub fn column_default(&self, sheet: usize, column: usize) -> FamilyResult<Option<&str>> {
+        Ok(self.inner.columns.get(sheet, column)?)
     }
 
     #[must_use]

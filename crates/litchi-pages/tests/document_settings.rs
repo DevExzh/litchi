@@ -7,6 +7,7 @@ use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::Wire
 use litchi_iwa_core::{
     Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream, UnknownFieldRule,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsk, tsp, tswp};
 use litchi_pages::{
     Package,
@@ -16,7 +17,6 @@ use litchi_pages::{
     },
     footnote::{self, Format, Gap, Kind, Numbering},
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const SETTINGS_MEMBER: &str = "Index/Settings.iwa";
@@ -993,7 +993,7 @@ fn root_reference_and_header_ownership_must_be_exact() -> TestResult {
     let bytes = synthetic_package(before, true, false)?;
 
     let external = rewrite_document_payload(&bytes, |payload| {
-        let mut document = tp::DocumentArchive::decode(payload.as_slice())?;
+        let mut document = tp::DocumentArchive::decode_from_slice(payload.as_slice())?;
         document
             .settings
             .as_mut()
@@ -1003,7 +1003,7 @@ fn root_reference_and_header_ownership_must_be_exact() -> TestResult {
         Ok(())
     })?;
     let zero = rewrite_document_payload(&bytes, |payload| {
-        let mut document = tp::DocumentArchive::decode(payload.as_slice())?;
+        let mut document = tp::DocumentArchive::decode_from_slice(payload.as_slice())?;
         document
             .settings
             .as_mut()
@@ -1013,7 +1013,7 @@ fn root_reference_and_header_ownership_must_be_exact() -> TestResult {
         Ok(())
     })?;
     let wrong = rewrite_document_payload(&bytes, |payload| {
-        let mut document = tp::DocumentArchive::decode(payload.as_slice())?;
+        let mut document = tp::DocumentArchive::decode_from_slice(payload.as_slice())?;
         document
             .settings
             .as_mut()
@@ -1168,7 +1168,7 @@ fn stale_rooted_cache_headers_and_no_layout_merge_diff_fail_atomically() -> Test
     let bytes = synthetic_package(before, true, false)?;
 
     let stale_document = rewrite_document_payload(&bytes, |payload| {
-        let mut document = tp::DocumentArchive::decode(payload.as_slice())?;
+        let mut document = tp::DocumentArchive::decode_from_slice(payload.as_slice())?;
         document.super_.view_state = None;
         *payload = document.encode_to_vec();
         Ok(())
@@ -1182,7 +1182,8 @@ fn stale_rooted_cache_headers_and_no_layout_merge_diff_fail_atomically() -> Test
             .iter()
             .position(|message| message.type_ == VIEW_STATE_ROOT_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing rooted view-state message"))?;
-        let mut payload = tp::ViewStateRootArchive::decode(root.messages[index].data.as_slice())?;
+        let mut payload =
+            tp::ViewStateRootArchive::decode_from_slice(root.messages[index].data.as_slice())?;
         payload.layout_state = None;
         root.replace_message_preserving_header(
             index,
@@ -1487,7 +1488,7 @@ fn output_limit_is_typed_and_failure_is_atomic() -> TestResult {
                 .position(|message| message.type_ == DOCUMENT_MESSAGE_TYPE)
                 .ok_or_else(|| io::Error::other("missing document message"))?;
             let mut payload =
-                tp::DocumentArchive::decode(document.messages[message].data.as_slice())?;
+                tp::DocumentArchive::decode_from_slice(document.messages[message].data.as_slice())?;
             payload.super_.view_state = None;
             document.replace_message_preserving_header(
                 message,
@@ -1546,7 +1547,7 @@ fn native_basic_pages_combined_change_preserves_text_and_inverts_exactly() -> Te
         .iter()
         .find(|message| message.type_ == DOCUMENT_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("native document message is missing"))?;
-    let document = tp::DocumentArchive::decode(document_message.data.as_slice())?;
+    let document = tp::DocumentArchive::decode_from_slice(document_message.data.as_slice())?;
     let settings_identifier = document
         .settings
         .ok_or_else(|| io::Error::other("native settings reference is missing"))?
@@ -1581,17 +1582,19 @@ fn native_basic_pages_combined_change_preserves_text_and_inverts_exactly() -> Te
         .iter()
         .find(|message| message.type_ == SHARED_VIEW_STATE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("native view-state bridge is missing"))?;
-    let view_root_identifier = tsk::ViewStateArchive::decode(bridge_message.data.as_slice())?
-        .view_state_root
-        .identifier;
+    let view_root_identifier =
+        tsk::ViewStateArchive::decode_from_slice(bridge_message.data.as_slice())?
+            .view_state_root
+            .identifier;
     let (view_component, view_root) = object_location(&bytes, view_root_identifier)?;
     let view_index = view_root
         .messages
         .iter()
         .position(|message| message.type_ == VIEW_STATE_ROOT_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("native rooted view-state message is missing"))?;
-    let view_payload =
-        tp::ViewStateRootArchive::decode(view_root.messages[view_index].data.as_slice())?;
+    let view_payload = tp::ViewStateRootArchive::decode_from_slice(
+        view_root.messages[view_index].data.as_slice(),
+    )?;
     let layout_identifier = view_payload
         .layout_state
         .ok_or_else(|| io::Error::other("native layout-state reference is missing"))?

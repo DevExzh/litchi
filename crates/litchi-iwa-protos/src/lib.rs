@@ -30,16 +30,45 @@ const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
     (max_message_bytes / 2).saturating_mul(size_of::<&[u8]>())
 }
 
-/// Generated source is kept behind one audited boundary so workspace lints
-/// continue to apply to every hand-written item in this crate.
-#[doc(hidden)]
+/// Traits and errors for working with owned native schema messages.
+pub use buffa::{DecodeError, Message};
+
+/// A numeric enum value without a corresponding native schema variant.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct UnknownEnumValue(pub i32);
+
+impl std::fmt::Display for UnknownEnumValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown enumeration value {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownEnumValue {}
+
+// Reserve in preorder to match the write pass. Sharing this computation
+// keeps per-field temporaries off recursive messages' debug stack frames.
+fn nested_size<T: Message>(value: &T, cache: &mut buffa::SizeCache) -> u64 {
+    let slot = cache.reserve();
+    let len = value.compute_size(cache);
+    cache.set(slot, len);
+    let len = u64::from(len);
+    buffa::encoding::varint_len(len) as u64 + len
+}
+
+// Owned schema messages represent known fields. Package rewrites retain
+// unknown fields in the original source bytes using the focused codecs below.
 mod generated {
     #![allow(
         dead_code,
+        deprecated,
+        unused_qualifications,
+        unused_variables,
+        unused_mut,
+        unused_imports,
         unreachable_pub,
-        reason = "prost-build output is generated from the native IWA schemas."
+        clippy::all,
+        reason = "Generated implementations share a uniform message template."
     )]
-
     include!(concat!(env!("OUT_DIR"), "/iwa_protos.rs"));
 }
 
@@ -1412,7 +1441,7 @@ mod buffa_keynote_slide_background_generated {
 /// Internal archive-header codec implemented by the private Buffa sidecar.
 ///
 /// This module exchanges only owned, schema-neutral archive-header DTOs.
-/// Buffa-generated types and the full Prost schema remain implementation
+/// Generated views and the full native schema remain implementation
 /// details of their respective boundaries and cannot leak through this
 /// focused format API.
 #[doc(hidden)]
@@ -1923,39 +1952,59 @@ pub use generated::{kn, tn, tp, tsa, tsce, tsch, tsd, tsk, tsp, tss, tst, tswp};
 #[cfg(test)]
 mod tests {
     use buffa::{LazyMessageView as _, Message as _};
-    use prost::Message as _;
 
     #[test]
-    fn generated_messages_round_trip_without_runtime_names() -> Result<(), prost::DecodeError> {
+    fn generated_messages_round_trip_without_runtime_names() -> Result<(), buffa::DecodeError> {
         let input = super::tsp::ArchiveInfo {
             identifier: Some(42),
             message_infos: Vec::new(),
             should_merge: Some(true),
         };
         let encoded = input.encode_to_vec();
-        let decoded = super::tsp::ArchiveInfo::decode(encoded.as_slice())?;
+        assert_eq!(encoded, [8, 42, 24, 1]);
+        let decoded = super::tsp::ArchiveInfo::decode_from_slice(encoded.as_slice())?;
         assert_eq!(decoded, input);
         Ok(())
     }
 
     #[test]
-    fn buffa_archive_info_matches_prost_wire_format() -> Result<(), Box<dyn std::error::Error>> {
+    fn required_messages_merge_packed_and_unpacked_fragments() -> Result<(), buffa::DecodeError> {
+        let mut info = super::tsp::FieldInfo::default();
+        assert_eq!(info.encode_to_vec(), [10, 0]);
+        // Two occurrences of path, an unknown enum value, and a later path fragment.
+        info.merge_from_slice(&[10, 2, 8, 1, 10, 4, 10, 2, 2, 3, 16, 99])?;
+        info.merge_from_slice(&[10, 2, 8, 4])?;
+        assert_eq!(info.path.path, [1, 2, 3, 4]);
+        assert_eq!(info.r#type, Some(99));
+        assert_eq!(info.r#type(), super::tsp::field_info::Type::Value);
+        assert_eq!(info.encode_to_vec(), [10, 6, 10, 4, 1, 2, 3, 4, 16, 99]);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_packed_values_cannot_read_the_next_field() {
+        assert!(super::tsp::FieldPath::decode_from_slice(&[10, 1, 128, 8, 1]).is_err());
+        assert!(super::tsp::FieldPath::decode_from_slice(&[10, 2, 1]).is_err());
+    }
+
+    #[test]
+    fn buffa_archive_info_matches_native_wire_format() -> Result<(), Box<dyn std::error::Error>> {
         let input = super::tsp::ArchiveInfo {
             identifier: Some(42),
             message_infos: Vec::new(),
             should_merge: Some(true),
         };
-        let prost_encoded = input.encode_to_vec();
+        let native_encoded = input.encode_to_vec();
 
         let buffa_decoded =
-            super::buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection::ArchiveInfo::decode_from_slice(&prost_encoded)?;
+            super::buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection::ArchiveInfo::decode_from_slice(&native_encoded)?;
         assert_eq!(buffa_decoded.identifier, input.identifier);
         assert!(buffa_decoded.message_infos.is_empty());
         assert_eq!(buffa_decoded.should_merge, input.should_merge);
 
         let buffa_encoded = buffa_decoded.try_encode_to_vec()?;
-        let prost_decoded = super::tsp::ArchiveInfo::decode(buffa_encoded.as_slice())?;
-        assert_eq!(prost_decoded, input);
+        let native_decoded = super::tsp::ArchiveInfo::decode_from_slice(buffa_encoded.as_slice())?;
+        assert_eq!(native_decoded, input);
         Ok(())
     }
 

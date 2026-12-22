@@ -303,3 +303,47 @@ fn cell_text_keeps_entity_and_character_references() {
     let file = crate::open_bytes(bytes).expect("open");
     assert_eq!(file.text().expect("text"), "5 < 6 & café");
 }
+
+#[test]
+fn column_defaults_are_indexed_without_revisiting_rows_for_formatting() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="float" office:value="5"/></table:table-row>"#;
+    let xml = format!(
+        concat!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+            r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+            r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:automatic-styles>"#,
+            r#"<style:style style:name="Bold" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+            r#"<style:style style:name="Italic" style:family="table-cell"><style:text-properties fo:font-style="italic"/></style:style>"#,
+            r#"</office:automatic-styles><office:body><office:spreadsheet>"#,
+            r#"<table:table table:name="Big"><table:table-column table:default-cell-style-name="Bold"/>{}</table:table>"#,
+            r#"<table:table table:name="Small"><table:table-column-group><table:table-header-columns>"#,
+            r#"<table:table-column table:number-columns-repeated="2" table:default-cell-style-name="Italic"/>"#,
+            r#"</table:table-header-columns></table:table-column-group>{}</table:table>"#,
+            r#"</office:spreadsheet></office:body></office:document-content>"#,
+        ),
+        row.repeat(512),
+        row
+    );
+    // Ten XML events cover the prelude through office:body. Even one row
+    // or sheet visited by this reader would exceed the event budget.
+    let limits =
+        litchi_odf_common::XmlStreamLimits::new(xml.len() as u64, 32, 10, 128, 4096).unwrap();
+    let styles = litchi_ods::advanced::CellFormats::parse(&xml, limits).unwrap();
+    assert_eq!(styles.get("Bold").unwrap().text.bold, Some(true));
+
+    let package = litchi_ods::Builder::new().content_xml(xml).build().unwrap();
+    let ods = open_prepared(package.as_bytes().to_vec());
+    let file = crate::File::Ods(ods.clone());
+    assert_eq!(file.query("cell[value=5]").unwrap().count(), 513);
+    assert!(ods.cache().first_style.get().is_none());
+    assert!(ods.cache().cell_formats.get().is_none());
+    assert_eq!(ods.default_cell_style(1, 0, 1).unwrap(), Some("Italic"));
+    assert_eq!(ods.default_cell_style(0, 0, 0).unwrap(), Some("Bold"));
+    assert!(ods.cache().first_style.get().is_none());
+    let cells: Vec<_> = file
+        .query("cell[italic=true]")
+        .unwrap()
+        .map(|cell| cell.unwrap().path().to_string())
+        .collect();
+    assert_eq!(cells, ["/sheet[2]/A1"]);
+}

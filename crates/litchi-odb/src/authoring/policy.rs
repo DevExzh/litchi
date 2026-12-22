@@ -89,6 +89,8 @@ pub struct ProtectionCapabilities {
 pub enum SignatureCapability {
     /// Verify signature math or remove invalidated signatures, but never sign.
     VerificationAndInvalidationRemovalOnly,
+    /// Remove invalidated signatures in builds without signature verification.
+    InvalidationRemovalOnly,
 }
 
 /// Supported encryption lifecycle for an ODB package.
@@ -130,6 +132,8 @@ pub enum ProtectionRefusal {
     ReSigningUnavailable,
     /// ODB cannot publish newly encrypted changed packages.
     ReEncryptionUnavailable,
+    /// The `sign` feature is disabled.
+    VerificationUnavailable,
 }
 
 impl ProtectionRefusal {
@@ -138,9 +142,9 @@ impl ProtectionRefusal {
     #[must_use]
     pub const fn kind(self) -> litchi_core::edit::RefusalKind {
         match self {
-            Self::ReSigningUnavailable | Self::ReEncryptionUnavailable => {
-                litchi_core::edit::RefusalKind::UnsupportedOperation
-            },
+            Self::VerificationUnavailable
+            | Self::ReSigningUnavailable
+            | Self::ReEncryptionUnavailable => litchi_core::edit::RefusalKind::UnsupportedOperation,
         }
     }
 }
@@ -160,23 +164,20 @@ impl SignatureCapability {
     pub const fn can_verify(self) -> bool {
         match self {
             Self::VerificationAndInvalidationRemovalOnly => true,
+            Self::InvalidationRemovalOnly => false,
         }
     }
 
     /// Whether invalidated signature members can be explicitly removed.
     #[must_use]
     pub const fn can_remove_invalidated(self) -> bool {
-        match self {
-            Self::VerificationAndInvalidationRemovalOnly => true,
-        }
+        true
     }
 
     /// Whether a new signature can be produced.
     #[must_use]
     pub const fn can_re_sign(self) -> bool {
-        match self {
-            Self::VerificationAndInvalidationRemovalOnly => false,
-        }
+        false
     }
 }
 
@@ -241,7 +242,10 @@ impl ProtectionStatus {
 impl ProtectionCapabilities {
     pub(crate) const fn odb() -> Self {
         Self {
+            #[cfg(feature = "sign")]
             signature: SignatureCapability::VerificationAndInvalidationRemovalOnly,
+            #[cfg(not(feature = "sign"))]
+            signature: SignatureCapability::InvalidationRemovalOnly,
             encryption: EncryptionCapability::ExactPreservationOnly,
         }
     }
@@ -273,8 +277,13 @@ impl ProtectionCapabilities {
     #[must_use]
     pub const fn decision(self, operation: ProtectionOperation) -> ProtectionDecision {
         match operation {
-            ProtectionOperation::VerifySignatures
-            | ProtectionOperation::RemoveInvalidatedSignatures => ProtectionDecision::Supported,
+            #[cfg(not(feature = "sign"))]
+            ProtectionOperation::VerifySignatures => {
+                ProtectionDecision::Refused(ProtectionRefusal::VerificationUnavailable)
+            },
+            #[cfg(feature = "sign")]
+            ProtectionOperation::VerifySignatures => ProtectionDecision::Supported,
+            ProtectionOperation::RemoveInvalidatedSignatures => ProtectionDecision::Supported,
             ProtectionOperation::ReSign => {
                 ProtectionDecision::Refused(ProtectionRefusal::ReSigningUnavailable)
             },
