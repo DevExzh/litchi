@@ -22,6 +22,8 @@ pub enum Layout {
     Compact,
     Outline,
     Tabular,
+    /// Tabular layout with in-grid field drop zones.
+    Classic,
 }
 
 /// Presentation settings. Unspecified settings are preserved on edit.
@@ -36,8 +38,12 @@ pub struct Settings {
     /// Insert a blank row after each group of the outermost row field.
     pub blank_rows: Option<bool>,
     /// Default subtotal for the outer row field, or the outer column field
-    /// when there are no row fields. Edits apply to both axes.
+    /// when there are no row fields. Edits target the outer field of each axis.
     pub subtotals: Option<bool>,
+    /// Apply a default subtotal to every row and column field on edit.
+    pub default_subtotal: Option<bool>,
+    /// Repeat outer item labels, or turn off repetition on both axes.
+    pub repeat_labels: Option<bool>,
 }
 
 /// A pivot view with display settings and cache-backed field names.
@@ -210,7 +216,7 @@ enum Tag {
 
 type Visitor<'a> = dyn FnMut(Tag, Option<&quick_xml::events::BytesStart<'_>>, std::ops::Range<usize>) -> Result<()>
     + 'a;
-/// Visit opening tags, and the ends of field and item elements for splices.
+/// Visit opening tags and the ends of fields, items and extensions for splices.
 /// A self-closing element ends immediately after its tag with an empty span.
 fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
     use Tag::*;
@@ -270,13 +276,13 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 visitor(tag, Some(&e), start..end)?;
                 if push {
                     stack.push(tag);
-                } else if matches!(tag, Field | Item | Items) {
+                } else if matches!(tag, Field | Item | Items | Extensions | Extension) {
                     visitor(tag, None, end..end)?;
                 }
             },
             Event::End(_) => match stack.pop() {
                 Some(Root | Cache) => return Ok(start),
-                Some(tag @ (Field | Item | Items)) => {
+                Some(tag @ (Field | Item | Items | Extensions | Extension)) => {
                     visitor(tag, None, start..reader.buffer_position() as usize)?
                 },
                 _ => {},
@@ -377,7 +383,9 @@ impl Report {
                     s.row_grand_totals = flag(b"rowGrandTotals");
                     s.col_grand_totals = flag(b"colGrandTotals");
                     s.grand_total_caption = text(b"grandTotalCaption");
-                    s.layout = Some(if flag(b"compact").unwrap_or(true) {
+                    s.layout = Some(if flag(b"gridDropZones") == Some(true) {
+                        Layout::Classic
+                    } else if flag(b"compact").unwrap_or(true) {
                         Layout::Compact
                     } else if flag(b"outline") == Some(true) {
                         Layout::Outline
