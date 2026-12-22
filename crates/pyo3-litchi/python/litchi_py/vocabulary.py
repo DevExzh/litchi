@@ -3150,8 +3150,11 @@ RowProps = TypedDict(
     "RowProps",
     {
         "autofit": bool,
+        "cantSplit": bool,
         "cols": int,
+        "header": bool,
         "height": Union[int, float, str, Length],
+        "height.exact": Union[int, float, str, Length],
         "hidden": bool,
         "style": str,
     },
@@ -3559,6 +3562,7 @@ TabProps = TypedDict(
 TableProps = TypedDict(
     "TableProps",
     {
+        "align": str,
         "bandedCols": bool,
         "bandedRows": bool,
         "bodyFill": Union[str, RGBColor],
@@ -3578,9 +3582,11 @@ TableProps = TypedDict(
         "firstRow": bool,
         "headerFill": Union[str, RGBColor],
         "height": Union[int, float, str, Length],
+        "indent": Union[int, float, str, Length],
         "lastCol": bool,
         "lastRow": bool,
         "name": str,
+        "padding": Union[int, float, str, Length],
         "rowCount": int,
         "rowHeight": Union[int, float, str, Length],
         "rows": Union[int, str],
