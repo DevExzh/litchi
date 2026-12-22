@@ -761,6 +761,16 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(f), Some(step))
+                if let super::features::Data::Chart(_, Some(parent)) = f.data =>
+            {
+                NodePath::inline(&[
+                    PathStep::at("sheet", Position::new(self.sheet as usize)),
+                    PathStep::at("chart", Position::new(parent as usize)),
+                    step,
+                ])
+                .expect("three chart steps fit inline")
+            },
             (_, Some(step)) => NodePath::short(
                 PathStep::at("sheet", Position::new(self.sheet as usize)),
                 Some(step),

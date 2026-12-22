@@ -272,6 +272,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
             (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
             (Item::Sheet(_), kind) => self.in_sheet(parent, kind, step.select),
+            (Item::Feature(f), Kind::Axis) if f.kind == Kind::Chart => {
+                super::charts::lookup(parent, f, step.select)
+            },
             _ => Ok(Lookup::NotApplicable),
         }
     }

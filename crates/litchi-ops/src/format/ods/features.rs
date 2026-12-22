@@ -33,7 +33,8 @@ use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
 
 /// The feature kinds of a worksheet this module lists, in listing order.
-pub(super) const KINDS: [Kind; 8] = [
+pub(super) const KINDS: [Kind; 9] = [
+    Kind::Chart,
     Kind::Hyperlink,
     Kind::Picture,
     Kind::Shape,
@@ -61,6 +62,7 @@ pub(crate) struct Feature {
 /// The leaf value of a feature.
 #[derive(Clone)]
 pub(crate) enum Data {
+    Chart(Arc<super::charts::Chart>, Option<u32>),
     Hyperlink(Box<Link>),
     Drawing(Box<sf::Drawing>),
     Cf(Box<CfFeature>),
@@ -155,6 +157,9 @@ impl Feature {
             Data::Cf(format) => Cow::Owned(address_labels(&format.format.target_range_addresses)),
             Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(rect_label(filter.range)),
+            Data::Chart(chart, _) => {
+                return chart.title(self.kind == Kind::Axis).map(Cow::Borrowed);
+            },
             Data::Break(_) => return None,
         })
     }
@@ -171,6 +176,7 @@ impl Feature {
             )),
             Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(rect_label(filter.range)),
+            Data::Chart(chart, _) => Cow::Borrowed(chart.title(self.kind == Kind::Axis)?),
             Data::Break(index) => Cow::Owned(index.to_string()),
         }))
     }
@@ -196,6 +202,7 @@ impl Feature {
                 AutofilterKey::Range => Some(owned(rect_label(filter.range))),
                 AutofilterKey::Criteria => None,
             },
+            Data::Chart(chart, _) => chart.values.get(index)?.clone(),
             Data::Break(item) => match *BREAK_KEYS.get(index)? {
                 BreakKey::Index => Some(int(*item)),
                 BreakKey::Manual => Some(Value::Bool(true)),
@@ -217,6 +224,8 @@ pub(super) fn ranges(rects: &[sf::Rect]) -> String {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::Chart => "chart",
+        Kind::Axis => "axis",
         Kind::Hyperlink => "hyperlink",
         Kind::Picture => "picture",
         Kind::Shape => "shape",
@@ -231,6 +240,8 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::Chart => crate::format::odf_chart::CHART,
+        Kind::Axis => crate::format::odf_chart::AXIS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,
         Kind::Shape => SHAPE_PROPS,
@@ -273,6 +284,19 @@ fn emu(cm: f64) -> Value<'static> {
 /// The features of `kind` on the worksheet at `sheet`, in position order.
 pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
     let data: Vec<Data> = match kind {
+        Kind::Chart => {
+            let mut items = Vec::new();
+            for (index, path) in super::charts::paths(file, sheet)?.into_iter().enumerate() {
+                if let Ok(data) = super::charts::load(file, path) {
+                    items.push(Feature {
+                        kind,
+                        index: index as u32,
+                        data,
+                    });
+                }
+            }
+            return Ok(items);
+        },
         Kind::Hyperlink => links(file, sheet)?
             .into_iter()
             .map(|link| Data::Hyperlink(Box::new(link)))
@@ -353,6 +377,7 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
 /// The number of features of `kind` on a worksheet.
 pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
     Ok(match kind {
+        Kind::Chart => super::charts::paths(file, sheet)?.len(),
         Kind::Hyperlink => links(file, sheet)?.len(),
         Kind::Picture | Kind::Shape => {
             let wanted = if kind == Kind::Picture {
@@ -436,6 +461,28 @@ pub(super) fn lookup<'f>(
         Select::Last => None,
         _ => return Ok(Lookup::NotApplicable),
     };
+    if kind == Kind::Chart {
+        if file.flat_bytes().is_some() {
+            return Err(super::charts::inline());
+        }
+        let paths = super::charts::paths(file, sheet)?;
+        let Some(index) = index
+            .or_else(|| paths.len().checked_sub(1))
+            .filter(|&i| i < paths.len())
+        else {
+            return Ok(Lookup::Missing);
+        };
+        let data = super::charts::load(file, paths[index])?;
+        return Ok(Lookup::Found(Node::new_feature(
+            file,
+            sheet,
+            Feature {
+                kind,
+                index: index as u32,
+                data,
+            },
+        )));
+    }
     let mut features = list(file, sheet, kind)?;
     let index = index.or_else(|| features.len().checked_sub(1));
     Ok(match index.filter(|index| *index < features.len()) {

@@ -64,7 +64,7 @@ const MAX_XPATH_BYTES: usize = 4096;
 
 /// Apply `action` at every element `xpath` matches in `xml`. Returns the
 /// edited bytes and the match count.
-pub(super) fn edit(
+pub(crate) fn edit(
     xml: &[u8],
     xpath: &str,
     action: Action,
@@ -302,7 +302,7 @@ struct Element {
     declarations: Vec<(String, String)>,
 }
 
-struct Document<'x> {
+pub(crate) struct Document<'x> {
     xml: &'x [u8],
     elements: Vec<Element>,
     /// Per element: (child expanded-name totals, total element children),
@@ -319,7 +319,7 @@ fn malformed() -> Error {
 }
 
 impl<'x> Document<'x> {
-    fn parse(xml: &'x [u8]) -> Result<Self> {
+    pub(crate) fn parse(xml: &'x [u8]) -> Result<Self> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         let mut elements: Vec<Element> = Vec::new();
@@ -429,6 +429,30 @@ impl<'x> Document<'x> {
         })
     }
 
+    #[cfg(feature = "ods")]
+    pub(crate) fn children(&self, parent: usize, name: &str) -> impl Iterator<Item = usize> {
+        self.elements.iter().enumerate().filter_map(move |(i, e)| {
+            (e.parent == Some(parent) && e.qname == name.as_bytes()).then_some(i)
+        })
+    }
+
+    #[cfg(feature = "ods")]
+    pub(crate) fn fragment(&self, index: usize) -> &'x [u8] {
+        let e = &self.elements[index];
+        &self.xml[e.start..e.end]
+    }
+
+    #[cfg(feature = "ods")]
+    pub(crate) fn canonical_prefixes(&self, bindings: &[(&str, &str)]) -> bool {
+        self.elements.iter().enumerate().all(|(i, e)| {
+            e.declarations.iter().all(|(prefix, uri)| {
+                bindings
+                    .iter()
+                    .all(|&(p, u)| (p != prefix && u != uri) || (i == 0 && p == prefix && u == uri))
+            })
+        })
+    }
+
     /// The matches of the location path, in document order.
     fn select(&self, tests: &[Test<'_>]) -> Vec<usize> {
         // memo[k][e]: whether element e matches the path prefix 0..=k.
@@ -506,7 +530,7 @@ impl<'x> Document<'x> {
 
     /// The unescaped value of the attribute written `name` on element
     /// `index`.
-    fn attribute(&self, index: usize, name: &str) -> Option<String> {
+    pub(crate) fn attribute(&self, index: usize, name: &str) -> Option<String> {
         let element = &self.elements[index];
         let tag = self.start_tag(element)?;
         let mut attributes = tag.attributes();
