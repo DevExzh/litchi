@@ -1,0 +1,176 @@
+//! Column defaults and independently styled cells.
+
+use super::{fixture, open_owner, property};
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Key, NewNode, PropValue, create, props};
+
+#[test]
+fn prefix_survives_formatting_replay_and_undo() {
+    let bytes = fixture();
+    for eager in [false, true] {
+        let base = open_owner(&bytes, eager);
+        let commit = base
+            .edit(|tx| {
+                tx.add(
+                    "/Data/C1",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("value"), "0123")
+                        .prop(Key::wire("quotePrefix"), true)
+                        .prop(Key::wire("font.bold"), true),
+                )?;
+                tx.set(
+                    "/Data/C1",
+                    props! {Key::wire("protection.locked")=>false,Key::wire("quotePrefix")=>true},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let file = commit.file();
+        assert_eq!(
+            property(file, "/Data/C1", "quotePrefix").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            property(file, "/Data/C1", "protection.locked").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let same = file
+            .set("/Data/C1", props! {Key::wire("quotePrefix")=>true})
+            .unwrap();
+        assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+        let cleared = file
+            .set(
+                "/Data/C1",
+                props! {Key::wire("quotePrefix")=>PropValue::Null},
+            )
+            .unwrap_or_else(|e| panic!("clear: {e}"));
+        assert_eq!(property(&cleared, "/Data/C1", "quotePrefix"), None);
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), "/Data/C1", "quotePrefix").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn column_number_format_preserves_width_and_cell_overrides() {
+    let base = open_owner(&fixture(), true);
+    for (path, code) in [("/Data/col[B]", "0.00000"), ("/Data/col[D]", "0.00")] {
+        let commit = base
+            .edit(|tx| {
+                tx.set(path, props! {Key::wire("numfmt")=>code})?;
+                Ok(())
+            })
+            .unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            base.to_bytes().unwrap()
+        );
+        let file = open_owner(&bytes, false);
+        assert_eq!(property(&file, path, "numberformat").as_deref(), Some(code));
+        assert_eq!(
+            property(&file, "/Data/col[B]", "width").as_deref(),
+            Some("20")
+        );
+        assert_eq!(property(&file, "/Data/B3", "numberformat"), None);
+        assert_eq!(
+            file.set(path, props! {Key::wire("format")=>code})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for props in [
+            props! {Key::wire("numfmt")=>code,Key::wire("format")=>"General"},
+            props! {Key::wire("format")=>"General",Key::wire("numfmt")=>code},
+        ] {
+            assert!(file.set(path, props).is_err());
+        }
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), path, "numberformat").as_deref(),
+            Some(code)
+        );
+        assert_eq!(
+            file.dump().unwrap().items(),
+            replay.file().dump().unwrap().items()
+        );
+    }
+}
+
+#[test]
+fn protection_and_diagonal_removal() {
+    let file = open_owner(&fixture(), true)
+        .set(
+            "/Data/A1",
+            props! {
+                Key::wire("border.diagonal")=>"thin",Key::wire("border.diagonal.color")=>"#FF0000"
+            },
+        )
+        .unwrap();
+    let restored = file
+        .set("/Data/A1", props! {Key::wire("border.diagonal")=>"none"})
+        .unwrap()
+        .set("/Data/A1", props! {Key::wire("border.diagonalUp")=>true})
+        .unwrap();
+    assert_ne!(
+        property(&restored, "/Data/A1", "border.diagonal.color").as_deref(),
+        Some("#FF0000")
+    );
+    let protected = file
+        .set("/Data", props! {Key::wire("protect")=>true})
+        .unwrap();
+    for (path, props) in [
+        ("/Data/A1", props! {Key::wire("quotePrefix")=>true}),
+        ("/Data/col[B]", props! {Key::wire("numberformat")=>"0.00"}),
+    ] {
+        assert_eq!(
+            protected.set(path, props).unwrap_err().code(),
+            litchi_ops::Code::DocumentProtected,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn bulk_fill_on_stored_cells_uses_one_format_assignment() {
+    let mut b = litchi_xls::Builder::new();
+    let sheet = b.add_worksheet("Data").unwrap();
+    for i in 0..4100 {
+        b.write_number(sheet, i, 0, 1.0).unwrap();
+    }
+    let file = open_owner(&b.build().unwrap().to_bytes().unwrap(), true);
+    let changed = file
+        .set("/Data/A1:A4100", props! {Key::wire("fill")=>"#FF0000"})
+        .unwrap();
+    assert_eq!(
+        property(&changed, "/Data/A4100", "fill").as_deref(),
+        Some("#FF0000")
+    );
+}

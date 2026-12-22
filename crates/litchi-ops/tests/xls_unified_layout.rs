@@ -471,3 +471,6 @@ fn protected_sheet_refuses_outline_and_autofit_writes() {
 
 #[path = "xls_unified_layout/merges.rs"]
 mod merges;
+
+#[path = "xls_unified_layout/format.rs"]
+mod format;

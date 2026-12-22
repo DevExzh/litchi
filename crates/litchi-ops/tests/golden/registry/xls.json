@@ -840,6 +840,13 @@
           "set": false,
           "get": true
         },
+        "quotePrefix": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -1160,6 +1167,19 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "aliases": [
+            "numfmt",
+            "format"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

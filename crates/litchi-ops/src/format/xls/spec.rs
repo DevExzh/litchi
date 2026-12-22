@@ -237,10 +237,11 @@ static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
 
 /// Row and column layout read through the eager reader's `Row` and `ColInfo`
 /// projection (a source-backed workbook materializes it on first use).
-pub(crate) use workbook::{COLUMN_PROPS, ROW_PROPS};
+pub(crate) use workbook::ROW_PROPS;
 
 mod layout;
-pub(super) use layout::AUTOFIT;
+pub(super) use layout::{AUTOFIT, COLUMN_FORMAT};
+pub(crate) use layout::{COLUMN_ALIASES, COLUMN_PROPS};
 use layout::{COLUMN_CAPABILITY_PROPS, ROW_CAPABILITY_PROPS};
 pub(crate) use layout::{COLUMN_WRITE_TABLE, LayoutSetter, ROW_WRITE_TABLE};
 

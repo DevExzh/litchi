@@ -128,6 +128,11 @@ pub(in crate::format::xls) fn stage_format(
                 _ => None,
             }
         ),
+        CellSetter::QuotePrefix => assign!(
+            change.quote_prefix,
+            "quotePrefix",
+            Some(matches!(value, Some(Scalar::Bool(true))))
+        ),
         CellSetter::Locked => assign!(change.locked, "protection.locked", flag(&value)),
         CellSetter::FormulaHidden => {
             assign!(change.formula_hidden, "protection.hidden", flag(&value))

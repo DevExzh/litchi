@@ -876,6 +876,12 @@
           "set": false,
           "get": true
         },
+        "quotePrefix": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": true,
@@ -1134,6 +1140,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

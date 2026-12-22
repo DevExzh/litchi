@@ -55,10 +55,11 @@ pub(crate) enum CellKey {
     Tooltip,
     Merge,
     MergeAnchor,
+    QuotePrefix,
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-static CELL_KEYS: [(CellKey, &str); 44] = [
+static CELL_KEYS: [(CellKey, &str); 45] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
@@ -103,6 +104,7 @@ static CELL_KEYS: [(CellKey, &str); 44] = [
     (CellKey::Tooltip, "tooltip"),
     (CellKey::Merge, "merge"),
     (CellKey::MergeAnchor, "mergeAnchor"),
+    (CellKey::QuotePrefix, "quotePrefix"),
 ];
 
 impl CellKey {
@@ -193,6 +195,7 @@ pub(crate) enum CellSetter {
     Value,
     Clear,
     Reference,
+    QuotePrefix,
     Merge,
     Formula,
     Horizontal,
@@ -252,7 +255,7 @@ const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 44, 7> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 45, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -336,6 +339,7 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 44, 7> = Table::new(
         format_entry("fillBg", CellSetter::FillBg, false),
         format_entry("protection.locked", CellSetter::Locked, false),
         format_entry("protection.hidden", CellSetter::FormulaHidden, false),
+        format_entry("quotePrefix", CellSetter::QuotePrefix, true),
         Entry {
             spec: PropSpec::new("merge", ValueType::Scalar),
             access: Access::SetAndAdd(CellSetter::Merge),

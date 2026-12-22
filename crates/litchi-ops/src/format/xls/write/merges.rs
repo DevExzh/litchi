@@ -153,6 +153,7 @@ impl WriteCommit {
     ) -> Result<Self> {
         let native = edit.commit().map_err(native)?;
         if native.diagnostics().changed() {
+            self.after.admit_edit()?;
             let (package, patch) = native.into_parts();
             self.snapshot_bytes = self.snapshot_bytes.saturating_add(patch.retained_bytes());
             if self.snapshot_bytes > limits.max_snapshot_bytes() {

@@ -519,7 +519,31 @@ pub(crate) fn set_layout(
     let Some((axis, targets)) = resolve_layout_targets(file, target, limits)? else {
         return Ok(None);
     };
-    let assignments = admit_layout(axis, props)?;
+    let mut format = None;
+    let mut rest = crate::Props::new();
+    if axis == Axis::Column {
+        for (key, value) in props.iter() {
+            if super::spec::COLUMN_FORMAT.lookup(key.as_str()).is_some() {
+                if format.is_some() {
+                    return Err(refusal(
+                        Code::InvalidArgument,
+                        "duplicate column number format",
+                    ));
+                }
+                format = Some(
+                    value
+                        .as_text()
+                        .filter(|s| litchi_xls::NumberFormat::is_valid_code(s))
+                        .ok_or_else(|| {
+                            refusal(Code::InvalidValue, "expected a valid Excel number format")
+                        })?,
+                );
+            } else {
+                rest.push(key.reborrow(), value.reborrow());
+            }
+        }
+    }
+    let assignments = admit_layout(axis, if format.is_some() { &rest } else { props })?;
     let outline = assignments.level.is_some() || assignments.collapsed.is_some();
     if props.is_empty() || targets.is_empty() {
         let native = file
@@ -531,7 +555,9 @@ pub(crate) fn set_layout(
         return finish_commit(file, native, 0, limits).map(Some);
     }
     admit(limits)?;
-    let staged = targets.len().saturating_mul(16);
+    let staged = targets
+        .len()
+        .saturating_mul(16 + format.map_or(0, str::len));
     if staged > limits.max_staged_bytes() {
         return Err(Error::from(TransactionError::Limit {
             kind: LimitKind::StagedBytes,
@@ -586,7 +612,28 @@ pub(crate) fn set_layout(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    finish_commit(file, native, 1, limits).map(Some)
+    let mut commit = finish_commit(file, native, 1, limits)?;
+    if let Some(code) = format {
+        let mut features = commit.after.feature_edit(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(commit.snapshot_bytes),
+        )?;
+        for t in targets {
+            if let LayoutTarget::Column { sheet, column } = t {
+                features
+                    .set_column_number_format(sheet, column, code)
+                    .map_err(super::feature_write::native)?;
+            }
+        }
+        commit = commit.with_features(features, limits)?;
+    }
+    Ok(Some(commit))
+}
+
+pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'static>> {
+    let style = super::node::styles(file).ok()?.resolve(xf);
+    super::style::value(&style, super::spec::CellKey::NumberFormat)
 }
 
 impl super::Node<'_> {
@@ -641,7 +688,10 @@ impl super::Node<'_> {
                 let Some(layout) = worksheet.column_layout(column) else {
                     continue;
                 };
-                if layout.outline_level() == 0 && !layout.is_collapsed() {
+                let format = number_format(self.file(), layout.format_index())
+                    .map(|v| v.to_string())
+                    .filter(|code| litchi_xls::NumberFormat::is_valid_code(code));
+                if layout.outline_level() == 0 && !layout.is_collapsed() && format.is_none() {
                     continue;
                 }
                 let mut props = flags(
@@ -649,6 +699,9 @@ impl super::Node<'_> {
                     layout.outline_level(),
                     layout.is_collapsed(),
                 );
+                if let Some(code) = format {
+                    props.push(Key::wire("numberformat"), code);
+                }
                 if layout.is_user_set() && layout.width_256ths() <= 255 * 256 {
                     props.push(Key::wire("width"), f64::from(layout.width_256ths()) / 256.0);
                 }
