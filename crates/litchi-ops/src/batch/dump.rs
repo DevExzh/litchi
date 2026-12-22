@@ -11,6 +11,7 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
 
 use crate::vocab::ElementKind;
@@ -1524,7 +1525,6 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
-    charts::warn_skipped(out, file, format);
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
             let link = link?;
@@ -1725,6 +1725,8 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    charts::warn_skipped(out, sheet, index);
     // A source style name need not exist on a fresh workbook. A set per
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]

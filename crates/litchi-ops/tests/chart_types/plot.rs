@@ -204,3 +204,35 @@ fn spreadsheet_dump_warns_once_per_sheet_with_charts() {
         assert_eq!(warnings(&book), 17);
     }
 }
+
+#[test]
+fn a_missing_chart_part_does_not_hide_later_chart_warnings() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let book = ok(workbook().add("/", NewNode::wire("sheet"))).file;
+    let book = ok(book.add("/sheet[1]", column())).file;
+    let book = ok(book.add("/sheet[2]", column())).file;
+    let mut source = zip::ZipArchive::new(Cursor::new(book.to_bytes().unwrap())).unwrap();
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut dropped = 0;
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        if name == "xl/charts/chart1.xml" {
+            dropped += 1;
+            continue;
+        }
+        let mut content = Vec::new();
+        entry.read_to_end(&mut content).unwrap();
+        target
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        target.write_all(&content).unwrap();
+    }
+    assert_eq!(dropped, 1);
+    let book = litchi_ops::open_bytes(target.finish().unwrap().into_inner()).unwrap();
+    let dump = book.dump().unwrap();
+    for sheet in ["/sheet[1]", "/sheet[2]"] {
+        let message = format!("dump skipped charts on {sheet}");
+        assert!(dump.warnings().iter().any(|w| w.message() == message));
+    }
+}

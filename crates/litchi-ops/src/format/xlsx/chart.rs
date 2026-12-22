@@ -461,6 +461,16 @@ pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
         .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
+impl Node<'_> {
+    /// Whether a dump of this worksheet leaves charts out.
+    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
+        match self.item() {
+            Item::Sheet(sheet) => Ok(self.file().sheet_chart_count(sheet.position)? > 0),
+            _ => Ok(false),
+        }
+    }
+}
+
 impl Xlsx {
     /// The number of ordinary charts on the worksheet at `sheet`.
     pub(super) fn sheet_chart_count(&self, sheet: usize) -> Result<usize> {
