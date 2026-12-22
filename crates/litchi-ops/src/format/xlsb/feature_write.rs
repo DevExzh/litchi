@@ -292,6 +292,7 @@ feature_commit!(
 );
 
 mod cell_link;
+mod titles;
 pub(super) use cell_link::cell_link_key;
 
 impl Xlsb {

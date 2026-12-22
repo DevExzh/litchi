@@ -411,6 +411,18 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

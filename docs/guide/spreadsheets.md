@@ -62,6 +62,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## XLSB worksheet layout
 
+On a sheet such as `/Sheet1`, set `printTitleRows` to `1:2` and
+`printTitleCols` to `A:C` to repeat those bands on every printed page.
+You can set either band independently. Both keys are write-only.
+
+On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
+data URI to replace an embedded image while keeping its anchor. The edit
+refuses linked images and shared image relationships.
+
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
 cell data. They are unavailable on sheets that expose only cached values.
