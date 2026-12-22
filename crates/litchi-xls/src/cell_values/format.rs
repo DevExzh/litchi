@@ -8,7 +8,9 @@
 //! A derived cell XF keeps extensions for fields the edit leaves alone.
 
 use super::{Error, Result};
-use crate::{BorderStyle, Color, FillPattern, HorizontalAlignment, Palette, VerticalAlignment};
+use crate::{
+    BorderStyle, Color, FillPattern, HorizontalAlignment, Palette, ReadingOrder, VerticalAlignment,
+};
 use litchi_biff::Records;
 use litchi_core::binary;
 
@@ -39,6 +41,12 @@ pub struct FormatChange {
     pub indent: Option<u8>,
     /// Shrink-to-fit (`fShrinkToFit`).
     pub shrink_to_fit: Option<bool>,
+    /// Text rotation, 0 through 180 or 255 for stacked text.
+    pub text_rotation: Option<u8>,
+    /// Logical reading order of the text.
+    pub reading_order: Option<ReadingOrder>,
+    /// Default line for the four outside edges. An explicit side takes precedence.
+    pub border_all: Option<BorderStyle>,
     /// Left border line style (`dgLeft`).
     pub border_left: Option<BorderStyle>,
     /// Right border line style (`dgRight`).
@@ -47,6 +55,17 @@ pub struct FormatChange {
     pub border_top: Option<BorderStyle>,
     /// Bottom border line style (`dgBottom`).
     pub border_bottom: Option<BorderStyle>,
+    /// Diagonal line. A new line defaults to the downward diagonal.
+    pub border_diagonal: Option<BorderStyle>,
+    /// Draw the diagonal from bottom left to top right.
+    pub diagonal_up: Option<bool>,
+    /// Draw the diagonal from top left to bottom right.
+    pub diagonal_down: Option<bool>,
+    /// Default color for the four outside edges. `Some(None)` restores automatic.
+    pub border_color: Option<Option<Color>>,
+    /// Left, right, top, bottom and diagonal palette colors, in that order.
+    /// `Some(None)` restores automatic. Explicit edges override `border_color`.
+    pub border_colors: [Option<Option<Color>>; 5],
     /// Fill pattern (`fls`).
     pub fill_pattern: Option<FillPattern>,
     /// Pattern foreground color; must equal a workbook palette entry.
@@ -56,6 +75,17 @@ pub struct FormatChange {
 }
 
 impl FormatChange {
+    fn edge_color(&self, index: usize) -> Option<Option<Color>> {
+        self.border_colors[index].or(if index < 4 { self.border_color } else { None })
+    }
+
+    pub(super) fn needs_palette(&self) -> bool {
+        self.fill_foreground.is_some()
+            || self.fill_background.is_some()
+            || self.border_color.flatten().is_some()
+            || self.border_colors.iter().any(|c| c.flatten().is_some())
+    }
+
     /// Whether this change names no field.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -102,6 +132,14 @@ fn palette_index(palette: &Palette, color: Color) -> Result<u32> {
                 "the fill color is not an entry of the workbook's 56-color palette".into(),
             )
         })
+}
+
+fn invalid(reason: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::InvalidValue,
+        "set cell format",
+        reason,
+    )
 }
 
 fn set_bits(value: u32, shift: u32, width: u32, field: u32) -> u32 {
@@ -178,7 +216,21 @@ pub(crate) fn apply(
     if let Some(shrink) = change.shrink_to_fit {
         indent = (indent & !0x10) | (u8::from(shrink) << 4);
     }
-    if alignment != output[6] || indent != output[8] {
+    if let Some(order) = change.reading_order {
+        indent = (indent & 0x3f)
+            | match order {
+                ReadingOrder::Context => 0,
+                ReadingOrder::LeftToRight => 0x40,
+                ReadingOrder::RightToLeft => 0x80,
+            };
+    }
+    if let Some(rotation) = change.text_rotation {
+        if rotation > 180 && rotation != 255 {
+            return Err(invalid("text rotation must be 0..=180 or 255"));
+        }
+        output[7] = rotation;
+    }
+    if alignment != output[6] || output[7] != payload[7] || indent != output[8] {
         attributes |= ATTRIBUTE_ALIGNMENT;
     }
     output[6] = alignment;
@@ -186,33 +238,64 @@ pub(crate) fn apply(
 
     let mut borders = binary::read_u32_le_at(&output, 10)?;
     let mut lower = binary::read_u32_le_at(&output, 14)?;
-    let edges = [
-        (change.border_left, 0, Some(16)),
-        (change.border_right, 4, Some(23)),
-        (change.border_top, 8, None),
-        (change.border_bottom, 12, None),
-    ];
     let source_borders = borders;
     let source_lower = lower;
-    for (index, (style, shift, color_shift)) in edges.into_iter().enumerate() {
-        let Some(style) = style else { continue };
-        borders = set_bits(borders, shift, 4, u32::from(style.code()));
-        // A newly drawn edge with the black built-in index uses the
-        // automatic color, as Excel writes it.
-        if style != BorderStyle::None {
-            match color_shift {
-                Some(color_shift) if (borders >> color_shift) & 0x7f == 0 => {
-                    borders = set_bits(borders, color_shift, 7, AUTOMATIC);
-                },
-                None => {
-                    let color_shift = if index == 2 { 0 } else { 7 };
-                    if (lower >> color_shift) & 0x7f == 0 {
-                        lower = set_bits(lower, color_shift, 7, AUTOMATIC);
-                    }
-                },
-                Some(_) => {},
+    // [MS-XLS] 2.5.20. A diagonal has one shared line and two direction bits.
+    let mut diagonal = change.border_diagonal;
+    if diagonal.is_some() || change.diagonal_down.is_some() || change.diagonal_up.is_some() {
+        let mut down = change.diagonal_down.unwrap_or(borders & (1 << 30) != 0);
+        let mut up = change.diagonal_up.unwrap_or(borders & (1 << 31) != 0);
+        if diagonal == Some(BorderStyle::None) {
+            if change.diagonal_up == Some(true) || change.diagonal_down == Some(true) {
+                return Err(invalid("a removed diagonal cannot have a direction"));
             }
+            down = false;
+            up = false;
+        } else if !down && !up {
+            if diagonal.is_none() {
+                diagonal = Some(BorderStyle::None);
+            } else if change.diagonal_down.is_none() && change.diagonal_up.is_none() {
+                down = true;
+            } else {
+                return Err(invalid("a diagonal line needs a direction"));
+            }
+        } else if diagonal.is_none() && (lower >> 21) & 15 == 0 {
+            diagonal = Some(BorderStyle::Thin);
         }
+        borders = set_bits(borders, 30, 2, u32::from(down) | (u32::from(up) << 1));
+    }
+    let edges = [
+        (change.border_left.or(change.border_all), 0, 16),
+        (change.border_right.or(change.border_all), 4, 23),
+        (change.border_top.or(change.border_all), 8, 0),
+        (change.border_bottom.or(change.border_all), 12, 7),
+        (diagonal, 21, 14),
+    ];
+    for (index, (style, shift, color_shift)) in edges.into_iter().enumerate() {
+        let color = change.edge_color(index);
+        if style.is_none() && color.is_none() {
+            continue;
+        }
+        let line = if index == 4 { &mut lower } else { &mut borders };
+        if let Some(style) = style {
+            *line = set_bits(*line, shift, 4, u32::from(style.code()));
+        }
+        let drawn = (*line >> shift) & 15 != 0;
+        let word = if index < 2 { &mut borders } else { &mut lower };
+        let value = match color {
+            Some(Some(_)) if !drawn => {
+                return Err(invalid(
+                    "a border color requires an existing typed line or a line in the same operation",
+                ));
+            },
+            Some(Some(color)) => palette_index(palette, color)
+                .map_err(|_| invalid("the border color is outside the workbook palette"))?,
+            Some(None) if !drawn => 0,
+            Some(None) => AUTOMATIC,
+            None if drawn && (*word >> color_shift) & 0x7f == 0 => AUTOMATIC,
+            None => continue,
+        };
+        *word = set_bits(*word, color_shift, 7, value);
     }
     if borders != source_borders || lower != source_lower {
         attributes |= ATTRIBUTE_BORDER;
@@ -270,20 +353,26 @@ pub(super) fn retained_properties(
     if let Some(extension) = extension {
         for property in extension.properties() {
             let replaced = match property {
-                ExtProp::FillForegroundColor(_) => change.fill_foreground.is_some(),
-                ExtProp::FillBackgroundColor(_) => change.fill_background.is_some(),
-                ExtProp::FillGradient { .. } => change.fill_pattern.is_some(),
-                ExtProp::Indent(_) => change.indent.is_some(),
-                _ => false,
-            };
-            if replaced {
-                // The palette fallback may already equal the requested color.
-                target[9] |= if matches!(property, ExtProp::Indent(_)) {
-                    ATTRIBUTE_ALIGNMENT
-                } else {
+                ExtProp::FillForegroundColor(_) if change.fill_foreground.is_some() => {
                     ATTRIBUTE_PATTERN
-                };
-            } else {
+                },
+                ExtProp::FillBackgroundColor(_) if change.fill_background.is_some() => {
+                    ATTRIBUTE_PATTERN
+                },
+                ExtProp::FillGradient { .. } if change.fill_pattern.is_some() => ATTRIBUTE_PATTERN,
+                ExtProp::Indent(_) if change.indent.is_some() => ATTRIBUTE_ALIGNMENT,
+                ExtProp::BorderLeftColor(_) if change.edge_color(0).is_some() => ATTRIBUTE_BORDER,
+                ExtProp::BorderRightColor(_) if change.edge_color(1).is_some() => ATTRIBUTE_BORDER,
+                ExtProp::BorderTopColor(_) if change.edge_color(2).is_some() => ATTRIBUTE_BORDER,
+                ExtProp::BorderBottomColor(_) if change.edge_color(3).is_some() => ATTRIBUTE_BORDER,
+                ExtProp::BorderDiagonalColor(_) if change.edge_color(4).is_some() => {
+                    ATTRIBUTE_BORDER
+                },
+                _ => 0,
+            };
+            // The indexed fallback may already equal the requested color.
+            target[9] |= replaced;
+            if replaced == 0 {
                 properties.push(property.clone());
             }
         }

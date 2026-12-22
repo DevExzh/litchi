@@ -3499,7 +3499,7 @@ impl Edit {
                 .get_mut(9)
                 .ok_or(Error::Eof("Normal XF attributes"))? &= 3;
         }
-        let palette = if change.fill_foreground.is_some() || change.fill_background.is_some() {
+        let palette = if change.needs_palette() {
             format::workbook_palette(&self.source.inner.workbook_stream)?
         } else {
             crate::Palette::default()

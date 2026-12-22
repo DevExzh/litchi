@@ -26,6 +26,12 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         vertical: Some(VerticalAlignment::Top),
         wrap_text: Some(true),
         indent: Some(2),
+        text_rotation: Some(180),
+        reading_order: Some(crate::ReadingOrder::RightToLeft),
+        border_diagonal: Some(BorderStyle::Dotted),
+        diagonal_up: Some(true),
+        border_color: Some(Some(Color::new(255, 0, 0))),
+        border_all: Some(BorderStyle::Medium),
         border_bottom: Some(BorderStyle::Thin),
         border_left: Some(BorderStyle::Double),
         fill_pattern: Some(FillPattern::Solid),
@@ -64,6 +70,19 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         assert!(format.hidden());
         assert!(format.alignment().wraps_text());
         assert_eq!(format.alignment().indent(), 2);
+        assert_eq!(
+            format.alignment().rotation(),
+            crate::TextRotation::Clockwise(90)
+        );
+        assert_eq!(
+            format.alignment().reading_order(),
+            crate::ReadingOrder::RightToLeft
+        );
+        assert!(format.borders().diagonal_up() && !format.borders().diagonal_down());
+        assert_eq!(format.borders().diagonal().style(), BorderStyle::Dotted);
+        assert_eq!(format.borders().diagonal().color_index(), 64);
+        assert_eq!(format.borders().top().style(), BorderStyle::Medium);
+        assert_eq!(format.borders().right().color_index(), 10);
         assert_eq!(format.borders().bottom().style(), BorderStyle::Thin);
         assert_eq!(format.borders().left().style(), BorderStyle::Double);
         assert_eq!(format.fill().pattern(), FillPattern::Solid);
@@ -438,6 +457,8 @@ fn fill_keeps_the_cells_theme_extension_and_replays_it() {
             &FormatChange {
                 fill_pattern: Some(FillPattern::Solid),
                 fill_foreground: Some(Color::new(255, 0, 0)),
+                text_rotation: Some(45),
+                border_all: Some(BorderStyle::Thick),
                 ..Default::default()
             },
         )
@@ -456,6 +477,11 @@ fn fill_keeps_the_cells_theme_extension_and_replays_it() {
             .unwrap();
         assert_eq!(xf.index(), new.xf_index());
         assert!(xf.has_xf_extension());
+        assert_eq!(
+            xf.alignment().rotation(),
+            crate::TextRotation::CounterClockwise(45)
+        );
+        assert_eq!(xf.borders().left().style(), BorderStyle::Thick);
         assert_eq!(
             xf.fill().foreground_color(reopened.palette()),
             Some(Color::new(255, 0, 0))
@@ -490,4 +516,12 @@ fn explicit_fill_overrides_only_the_matching_theme_property() {
     let mut target = [0; 20];
     let kept = format::retained_properties(Some(&source), &change, &mut target);
     assert_eq!(kept, &source.properties()[1..]);
+    let change = FormatChange {
+        border_color: Some(None),
+        ..Default::default()
+    };
+    target[9] = 0;
+    let kept = format::retained_properties(Some(&source), &change, &mut target);
+    assert_eq!(kept, &source.properties()[..2]);
+    assert_eq!(target[9], 0x20);
 }

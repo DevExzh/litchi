@@ -1042,3 +1042,23 @@ fn private_run_edits_keep_the_sst_slot_and_the_following_bucket() {
     }
     edit.commit().unwrap();
 }
+
+#[test]
+fn full_xf_table_still_allows_reuse() {
+    let edit = fixture(false);
+    let globals = globals(&edit.stream).unwrap();
+    let mut styles = Styles::read(&edit.stream, &globals).unwrap();
+    let mut change = CellAppearance::default();
+    change.format.text_rotation = Some(255);
+    let index = styles.change(15, &change, None).unwrap();
+    styles.xfs.resize(
+        crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC,
+        styles.xfs[15].clone(),
+    );
+    assert_eq!(styles.change(15, &change, None).unwrap(), index);
+    change.format.text_rotation = Some(45);
+    assert!(matches!(
+        styles.change(15, &change, None),
+        Err(Error::Records(crate::Error::TooMany { .. }))
+    ));
+}

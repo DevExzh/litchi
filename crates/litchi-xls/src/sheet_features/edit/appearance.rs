@@ -794,7 +794,11 @@ impl Styles {
             return Ok(i as u16);
         }
         if self.xfs.len() >= crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC {
-            return Err(unsupported("the Excel 97-2003 XF table is full"));
+            return Err(crate::Error::TooMany {
+                collection: "Excel 97-2003 XF records",
+                limit: crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC,
+            }
+            .into());
         }
         self.new_xfs.extend(stream::record(XF, &payload)?);
         let id = self.xfs.len() as u16;
