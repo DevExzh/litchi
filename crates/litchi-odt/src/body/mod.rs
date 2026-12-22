@@ -35,6 +35,8 @@
 mod edit;
 mod fields;
 mod index;
+#[cfg(test)]
+mod inheritance_tests;
 mod kept;
 pub mod parts;
 mod properties;
@@ -176,6 +178,7 @@ pub enum StylePart {
 
 #[derive(Clone, Debug)]
 struct StyleData {
+    effective: std::sync::OnceLock<Box<properties::Resolved>>,
     part: StylePart,
     start: u32,
     open_end: u32,
@@ -873,39 +876,10 @@ impl<'a> Style<'a> {
     #[must_use]
     #[inline(never)]
     pub fn parent_style(self) -> Option<Self> {
+        #[cfg(test)]
+        inheritance_tests::VISITS.set(inheritance_tests::VISITS.get() + 1);
         self.body
             .common_style_in(&self.family()?, &self.parent_name()?)
-    }
-
-    fn parents(self) -> impl Iterator<Item = Self> {
-        std::iter::successors(self.parent_style(), |s| s.parent_style())
-            .take(self.body.tree.common_names.len())
-    }
-
-    /// Local character properties with missing values inherited from parents.
-    #[must_use]
-    #[inline(never)]
-    pub fn inherited_text_properties(self) -> TextProperties<'a> {
-        let mut result = self.text_properties();
-        for parent in self.parents() {
-            if let Some((tag, prefixes)) = parent.property_tag(parent.data().text.as_ref()) {
-                result.inherit(tag, prefixes);
-            }
-        }
-        result
-    }
-
-    /// Local paragraph properties with missing values inherited from parents.
-    #[must_use]
-    #[inline(never)]
-    pub fn inherited_paragraph_properties(self) -> ParagraphProperties<'a> {
-        let mut result = self.paragraph_properties();
-        for parent in self.parents() {
-            if let Some((tag, prefixes)) = parent.property_tag(parent.data().paragraph.as_ref()) {
-                result.inherit(tag, prefixes);
-            }
-        }
-        result
     }
 
     /// The source markup of the declaration.

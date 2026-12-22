@@ -313,6 +313,7 @@ impl Builder<'_> {
             (Ns::Style, b"style") if matches!(self.stack.last(), Some(Open::AutomaticStyles)) => {
                 let index = self.styles.len() as u32;
                 self.styles.push(StyleData {
+                    effective: Default::default(),
                     part: StylePart::Automatic,
                     start,
                     open_end: end,
@@ -518,6 +519,7 @@ fn common_styles(
                     },
                     Some((Ns::Style, b"style")) if in_styles && depth == 2 => {
                         out.push(StyleData {
+                            effective: Default::default(),
                             part: StylePart::Common,
                             start,
                             open_end: end,
