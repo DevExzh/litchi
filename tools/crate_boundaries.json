@@ -55,7 +55,9 @@
     ],
     "litchi-cli": [
       "litchi-core",
-      "litchi-ops"
+      "litchi-imgconv",
+      "litchi-ops",
+      "soapberry-zip"
     ],
     "litchi-codepage": [],
     "litchi-convert": [
@@ -327,6 +329,7 @@
       "litchi-drawingml",
       "litchi-equation",
       "litchi-eval",
+      "litchi-imgconv",
       "litchi-iwa-archive",
       "litchi-iwa-detect",
       "litchi-keynote",

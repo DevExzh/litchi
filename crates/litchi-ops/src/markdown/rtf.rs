@@ -81,7 +81,11 @@ impl RtfContext {
     /// cell or a field result, a field result in a story the export does not
     /// hold, a hyperlink inside another hyperlink and a hyperlink whose shown
     /// text spans lines.
-    pub(super) fn new(document: &litchi_rtf::raw::Tree<'_>, style: LineBreakStyle) -> Result<Self> {
+    pub(super) fn new(
+        document: &litchi_rtf::raw::Tree<'_>,
+        style: LineBreakStyle,
+        omit_empty: bool,
+    ) -> Result<Self> {
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
         let place = |inserts: &mut HashMap<usize, Vec<(usize, Insert)>>,
@@ -119,7 +123,7 @@ impl RtfContext {
             }
             let preserve_manual = style == LineBreakStyle::Hard
                 || matches!(field.owner, litchi_rtf::FieldOwner::TableCell(_));
-            let segments = displayed(document, field_index, 0, preserve_manual)?;
+            let segments = displayed(document, field_index, 0, preserve_manual, omit_empty)?;
             if segments.is_empty() {
                 // A field with no cached result shows nothing.
                 continue;
@@ -396,6 +400,7 @@ fn displayed(
     index: usize,
     depth: usize,
     preserve_manual: bool,
+    omit_empty: bool,
 ) -> Result<Vec<Segment>> {
     let fields = document.fields();
     if depth >= MAX_FIELD_DEPTH {
@@ -433,7 +438,13 @@ fn displayed(
             .get(nested)
             .is_some_and(|inner| !hides_result(&inner.instruction))
         {
-            segments.extend(displayed(document, nested, depth + 1, preserve_manual)?);
+            segments.extend(displayed(
+                document,
+                nested,
+                depth + 1,
+                preserve_manual,
+                omit_empty,
+            )?);
         }
     }
     push_lines(&mut segments, &result[at..], at, manual);
@@ -449,7 +460,7 @@ fn displayed(
         destination.push('#');
         destination.push_str(bookmark);
     }
-    if destination.is_empty() {
+    if destination.is_empty() || (omit_empty && destination.trim().is_empty()) {
         // A field with no target shows its result as plain text.
         return Ok(segments);
     }
@@ -469,7 +480,7 @@ fn displayed(
             },
         }
     }
-    if text.is_empty() {
+    if text.is_empty() || (omit_empty && text.trim().is_empty()) {
         return Ok(Vec::new());
     }
     Ok(vec![Segment::Link {

@@ -255,7 +255,7 @@ fn int(value: impl Into<i64>) -> Value<'static> {
 }
 
 /// A `#RRGGBB` color value.
-fn color(value: &str) -> Option<Value<'static>> {
+pub(super) fn color(value: &str) -> Option<Value<'static>> {
     Color::parse(value.trim(), ColorContext::Spreadsheet)
         .ok()
         .map(Value::Color)

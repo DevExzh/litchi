@@ -13,7 +13,7 @@ use crate::node::spec::{
     Access as ReadAccess, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{Tokens, ValueType};
+use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(crate) use workbook::{Kind, WorkbookKey};
 
 /// The ODF value types of a cell, as the `type` key reports them.
@@ -32,23 +32,42 @@ pub(crate) static CELL_TYPE: Tokens = Tokens::new(
     &[],
 );
 
-/// The workbook root: the `meta.xml` projection the leaf reads, in the
-/// shared workbook key order (`title` .. `modified`).
+const fn metadata(mut prop: PropSpec) -> PropSpec {
+    prop.access.set = true;
+    prop.admission.clear = true;
+    prop
+}
+
+/// The shared metadata projection followed by ODS calculation settings.
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
-    workbook::WORKBOOK_PROPS[0],
-    workbook::WORKBOOK_PROPS[1],
-    workbook::WORKBOOK_PROPS[2],
-    workbook::WORKBOOK_PROPS[3],
-    workbook::WORKBOOK_PROPS[4],
+    metadata(workbook::WORKBOOK_PROPS[0]),
+    metadata(workbook::WORKBOOK_PROPS[1]),
+    metadata(workbook::WORKBOOK_PROPS[2]),
+    metadata(workbook::WORKBOOK_PROPS[3]),
+    metadata(workbook::WORKBOOK_PROPS[4]),
     workbook::WORKBOOK_PROPS[5],
-    workbook::WORKBOOK_PROPS[6],
+    metadata(workbook::WORKBOOK_PROPS[6]),
     workbook::WORKBOOK_PROPS[7],
     workbook::WORKBOOK_PROPS[8],
     workbook::WORKBOOK_PROPS[9],
+    super::settings::PROPS[0],
+    super::settings::PROPS[1],
+    super::settings::PROPS[2],
+    super::settings::PROPS[3],
+    super::settings::PROPS[4],
+    super::settings::PROPS[5],
+    super::settings::PROPS[6],
+    workbook::WORKBOOK_PROPS[11],
 ];
 
-/// A worksheet: its `table:name`.
-pub(crate) static SHEET_PROPS: &[PropSpec] = &[PropSpec::new("name", ValueType::Text)];
+/// Direct sheet name and Calc view settings.
+pub(crate) static SHEET_PROPS: &[PropSpec] = &[
+    SHEET_WRITE_PROPS[0],
+    PropSpec::new("zoom", ValueType::Int),
+    PropSpec::new("gridlines", ValueType::Bool),
+    PropSpec::new("headings", ValueType::Bool),
+    PropSpec::new("freeze", ValueType::Text),
+];
 
 /// The cell keys, in [`CELL_PROPS`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,10 +80,11 @@ pub(crate) enum CellKey {
     MergeAnchor,
     Link,
     Display,
+    Value,
 }
 
 impl CellKey {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Type,
         Self::Formula,
         Self::CachedValue,
@@ -73,6 +93,7 @@ impl CellKey {
         Self::MergeAnchor,
         Self::Link,
         Self::Display,
+        Self::Value,
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
@@ -84,15 +105,37 @@ impl CellKey {
 /// verbatim, `of:=SUM([.A1:.A3])`), the formula's cached display, the blank
 /// fact, its merge span and its first hyperlink. The direct cell style name
 /// is the node view's `style` member.
-pub(crate) static CELL_PROPS: &[PropSpec] = &[
+pub(crate) static CELL_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS
+    .split_at(CELL_CAPABILITY_PROPS.len() - 3)
+    .0;
+
+// Keep the readable prefix and the three write-only keys in one allocation.
+static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     PropSpec::new("type", ValueType::Token(&CELL_TYPE)),
-    PropSpec::new("formula", ValueType::Text),
+    CELL_WRITE_PROPS[2],
     PropSpec::new("cachedValue", ValueType::Text),
     PropSpec::new("empty", ValueType::Bool),
     PropSpec::new("merge", ValueType::Text),
     PropSpec::new("mergeAnchor", ValueType::Bool),
     PropSpec::new("link", ValueType::Text),
     PropSpec::new("display", ValueType::Text),
+    CELL_WRITE_PROPS[0],
+    CELL_WRITE_PROPS[4],
+    CELL_WRITE_PROPS[5],
+    CELL_WRITE_PROPS[6],
+    CELL_WRITE_PROPS[7],
+    CELL_WRITE_PROPS[8],
+    CELL_WRITE_PROPS[9],
+    CELL_WRITE_PROPS[10],
+    Entry {
+        spec: write_only("ref", ValueType::Text),
+        access: Access::Add(()),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    }
+    .readable(),
+    CELL_WRITE_PROPS[1],
+    CELL_WRITE_PROPS[3],
 ];
 
 /// A range: whether it is exactly one merged span.
@@ -184,36 +227,67 @@ pub(crate) enum CellSetter {
     Formula,
     /// A direct cell style reference by name; `null` removes it.
     Style,
+    Format(FormatKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FormatKey {
+    Bold,
+    Italic,
+    Name,
+    Size,
+    Color,
+    Fill,
+    Wrap,
 }
 
 /// Cell assignments. `text` names `value`, as in the other workbook
 /// registries.
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 4, 1> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 11, 1> = Table::new(
     [
         Entry {
-            spec: write_only("value", ValueType::Scalar),
-            access: Access::Set(CellSetter::Value),
+            spec: PropSpec::new("value", ValueType::Scalar),
+            access: Access::SetAndAdd(CellSetter::Value),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: write_only("clear", ValueType::Bool),
-            access: Access::Set(CellSetter::Clear),
+            access: Access::SetAndAdd(CellSetter::Clear),
             constraint: Constraint::None,
             clear: false,
         },
         Entry {
             spec: PropSpec::new("formula", ValueType::Text),
-            access: Access::Set(CellSetter::Formula),
+            access: Access::SetAndAdd(CellSetter::Formula),
             constraint: Constraint::NotEmpty,
             clear: true,
         },
         Entry {
             spec: write_only("style", ValueType::Text),
-            access: Access::Set(CellSetter::Style),
+            access: Access::SetAndAdd(CellSetter::Style),
             constraint: Constraint::NotEmpty,
             clear: true,
         },
+        format_entry("font.bold", ValueType::Bool, FormatKey::Bold),
+        format_entry("font.italic", ValueType::Bool, FormatKey::Italic),
+        format_entry("font.name", ValueType::Text, FormatKey::Name),
+        format_entry(
+            "font.size",
+            ValueType::Length(LengthSpec::FONT_SIZE),
+            FormatKey::Size,
+        ),
+        format_entry(
+            "font.color",
+            ValueType::Color(ColorContext::Spreadsheet),
+            FormatKey::Color,
+        ),
+        format_entry(
+            "fill",
+            ValueType::Color(ColorContext::Spreadsheet),
+            FormatKey::Fill,
+        ),
+        format_entry("alignment.wrapText", ValueType::Bool, FormatKey::Wrap),
     ],
     [Alias {
         name: "text",
@@ -221,7 +295,16 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 4, 1> = Table::new(
     }],
 );
 
-pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) static CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+
+const fn format_entry(name: &'static str, ty: ValueType, key: FormatKey) -> Entry<CellSetter> {
+    Entry {
+        spec: PropSpec::new(name, ty),
+        access: Access::SetAndAdd(CellSetter::Format(key)),
+        constraint: Constraint::None,
+        clear: false,
+    }
+}
 
 /// The range merge assignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,24 +457,6 @@ const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropS
     props
 }
 
-/// The cell capability projection: readable keys with their write flags,
-/// then the write-only `value`, `clear` and `style`.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 3] {
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 3];
-    let read: [PropSpec; CELL_PROPS.len()] = merged(CELL_PROPS, CELL_WRITE_PROPS);
-    let mut index = 0;
-    while index < read.len() {
-        props[index] = read[index];
-        index += 1;
-    }
-    props[CELL_PROPS.len()] = CELL_WRITE_PROPS[0];
-    props[CELL_PROPS.len() + 1] = CELL_WRITE_PROPS[1];
-    props[CELL_PROPS.len() + 2] = CELL_WRITE_PROPS[3];
-    props
-}
-
-static CELL_CAPABILITY_PROPS: [PropSpec; CELL_PROPS.len() + 3] = cell_capability_array();
-
 /// The range capability projection: `merge`, then the cell setters a range
 /// broadcasts.
 const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] {
@@ -403,6 +468,7 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
     while index < CELL_WRITE_PROPS.len() {
         let mut prop = CELL_WRITE_PROPS[index];
         prop.access.get = false;
+        prop.access.add = false;
         props[RANGE_PROPS.len() + index] = prop;
         index += 1;
     }
@@ -411,7 +477,6 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
 
 static RANGE_CAPABILITY_PROPS: [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] =
     range_capability_array();
-static SHEET_CAPABILITY_PROPS: [PropSpec; 1] = merged(SHEET_PROPS, SHEET_WRITE_PROPS);
 static NAME_CAPABILITY_PROPS: [PropSpec; 3] = merged(NAMED_RANGE_PROPS, NAME_WRITE_PROPS);
 static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_WRITE_PROPS);
 
@@ -419,9 +484,9 @@ static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_W
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
-        "cell" => Some(&CELL_CAPABILITY_PROPS),
+        "cell" => Some(CELL_CAPABILITY_PROPS),
         "range" => Some(&RANGE_CAPABILITY_PROPS),
-        "sheet" => Some(&SHEET_CAPABILITY_PROPS),
+        "sheet" => Some(SHEET_PROPS),
         "namedrange" => Some(&NAME_CAPABILITY_PROPS),
         "comment" => Some(&COMMENT_CAPABILITY_PROPS),
         _ => None,
@@ -610,18 +675,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             reason: "queries enumerate content cells (a value, text, formula, link or merge span); styled blank padding runs are addressable by coordinate only",
         },
         property_gap(
-            "workbook",
-            "workbook.date1904",
-            FOLLOW_UP,
-            "the ODS null date lives in settings.xml, which is not projected yet",
-        ),
-        property_gap(
-            "workbook",
-            "activeTab",
-            FOLLOW_UP,
-            "the ODS active table lives in settings.xml, which is not projected yet",
-        ),
-        property_gap(
             "sheet",
             "hidden",
             FOLLOW_UP,
@@ -632,12 +685,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "visibility",
             FOLLOW_UP,
             "ODS sheet visibility lives in the table's automatic style, which is not resolved yet",
-        ),
-        property_gap(
-            "cell",
-            "font.bold",
-            FOLLOW_UP,
-            "ODS cell formatting lives in named and automatic styles, which node views do not resolve yet; set `style` to apply a named style",
         ),
         property_gap(
             "cell",
@@ -683,6 +730,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified ODS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "workbook",
     "cell",
     "range",
     "sheet",
@@ -699,6 +747,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified ODS writer adds.
 pub(crate) const ADDABLE: &[&str] = &[
+    "cell",
     "sheet",
     "row",
     "namedrange",
@@ -769,7 +818,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "cell",
         "formatting-properties",
-        "cell formatting is applied by naming an existing cell style (`style`); direct font, fill, border, alignment and number-format keys need an automatic-style author in the unified layer",
+        "font, fill and wrap changes require a shared base style that can be reproduced exactly. Use style to reference other existing formats",
     ),
     operation_gap(
         "set",
@@ -817,7 +866,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "workbook",
         "flat-odf",
-        "flat single-XML spreadsheets (.fods) are edited through the leaf's packaged projection and republished element by element; an edit that adds a package member or changes a part's root has no flat form and is refused, as is a projection the packaged reader refuses",
+        "flat spreadsheets (.fods) use a packaged projection. Changes that add package members, replace part roots or cannot preserve source XML, including calculation settings in indented content, are refused",
     ),
     operation_gap(
         "batch",
