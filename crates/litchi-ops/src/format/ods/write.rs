@@ -25,11 +25,12 @@ use litchi_ods::model::names::{Definition, Range as NamedRange, Scope};
 use litchi_ods::worksheet::{CellChange, Selector};
 use litchi_ods::{Cell, CellValue, Merge, Package, Row, Sheet};
 
+use super::layout::Changes;
 use super::node::{Item, Node};
 use super::spec::FormatKey;
 use super::spec::{
     CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CellSetter, CommentSetter, Kind, MERGE_WRITE_TABLE,
-    MergeSetter, NAME_WRITE_TABLE, NameSetter, SHEET_WRITE_TABLE, SheetSetter,
+    MergeSetter, NAME_WRITE_TABLE, NameSetter,
 };
 use super::{Nav, Ods, OdsOwner, core_error, odf_error};
 use crate::error::{Code, Error, Result};
@@ -41,6 +42,7 @@ use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
+use litchi_ods::advanced::sheet_features::layout::Target as LayoutTarget;
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
@@ -383,7 +385,7 @@ impl Ods {
 fn is_sheet_property(props: &Props<'_>) -> bool {
     props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("name"))
+        .any(|(key, _)| super::layout::is_sheet_key(key.as_str()))
 }
 
 /// Resolve a path or a scoped query into owned targets.
@@ -474,7 +476,7 @@ fn set_targets(
     match first.element() {
         Kind::Workbook => super::settings::set(file, props, limits),
         Kind::Cell | Kind::Range => set_cells(file, targets, props, limits),
-        Kind::Sheet => set_sheet(file, targets, props, limits),
+        Kind::Sheet | Kind::Row | Kind::Column => set_sheet(file, targets, props, limits),
         Kind::NamedRange => set_name(file, targets, props, limits),
         Kind::Comment => set_comment(file, targets, props, limits),
         _ => Err(refusal(
@@ -888,18 +890,22 @@ impl Ods {
             return Ok(Some(name));
         }
         let (s, c) = (sheet as usize, col as usize);
-        let default = match self.owner() {
-            OdsOwner::Eager { workbook, .. } => workbook.column_default(s, c),
-            #[cfg(any(unix, windows))]
-            OdsOwner::Source { spreadsheet, .. } => spreadsheet.column_default(s, c),
-            OdsOwner::Flat(flat) => flat.column_default(s, c),
-        }
-        .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))?;
+        let default = self.column_default(s, c)?;
         Ok(default.or_else(|| {
             self.cell_formats("Default")?
                 .get("Default")
                 .map(|_| "Default")
         }))
+    }
+
+    pub(super) fn column_default(&self, s: usize, c: usize) -> Result<Option<&str>> {
+        match self.owner() {
+            OdsOwner::Eager { workbook, .. } => workbook.column_default(s, c),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.column_default(s, c),
+            OdsOwner::Flat(flat) => flat.column_default(s, c),
+        }
+        .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))
     }
 }
 
@@ -1112,56 +1118,44 @@ fn set_sheet(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let position = single(
+    let (position, target) = single(
         targets,
-        |target| match target {
-            Target::Sheet(position) => Some(position),
-            _ => None,
-        },
-        "an ODS sheet rename requires exactly one sheet target",
-    )?;
-    let mut name = None;
-    for (key, value) in props.iter() {
-        let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let entry = *entry;
-        entry
-            .prepare(Operation::Set, value, |SheetSetter::Name, value| {
-                let Some(Scalar::Text(value)) = value else {
-                    return Err(
-                        refusal(Code::InvalidValue, "an ODS sheet name requires text")
-                            .with_property_wire("name"),
-                    );
-                };
-                name = Some(value.to_owned());
-                Ok(())
+        |t| {
+            Some(match t {
+                Target::Sheet(s) => (s, LayoutTarget::Sheet),
+                Target::Row { sheet, index } => (sheet, LayoutTarget::Row(index)),
+                Target::Column { sheet, index } => (sheet, LayoutTarget::Column(index)),
+                _ => return None,
             })
-            .map_err(|error| error.with_format(FileFormat::Ods))?;
+        },
+        "an ODS layout edit requires one sheet, row or column",
+    )?;
+    let changes = Changes::parse(file, target, props, Operation::Set)?;
+    if target == LayoutTarget::Sheet {
+        changes.check_visibility(file, position as usize)?;
     }
-    let Some(name) = name else {
-        return no_op(file, limits);
-    };
-    let sheets = file.worksheets()?;
-    let current = &sheets
+    let current = &file
+        .worksheets()?
         .get(position as usize)
         .ok_or_else(super::node::missing_sheet)?
         .name;
-    if *current == name {
-        return no_op(file, limits);
-    }
-    validate_sheet_name(file, Some(position as usize), &name)?;
-    refuse_sheet_dependencies(file, current)?;
-    // The leaf moves exact table fragments: copy the sheet under its new
-    // name in its own slot, then drop the original after it.
+    let name = changes.name.as_ref().unwrap_or(current);
     let mut edit = file.leaf_edit()?;
-    edit.copy_sheet(current, &name, SheetPosition::Index(position as usize))
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name"))?;
-    edit.remove_sheet(current)
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name"))?;
-    finish(file, edit, 1, limits)
+    if current != name {
+        validate_sheet_name(file, Some(position as usize), name)?;
+        refuse_sheet_dependencies(file, current)?;
+        // The leaf moves exact table fragments: copy the sheet under its new
+        // name in its own slot, then drop the original after it.
+        edit.copy_sheet(current, name, SheetPosition::Index(position as usize))
+            .map_err(|error| {
+                odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
+            })?;
+        edit.remove_sheet(current).map_err(|error| {
+            odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
+        })?;
+    }
+    changes.apply(&mut edit, name, target)?;
+    finish(file, edit, props.len(), limits)
 }
 
 /// Refuse an invalid sheet name or one another sheet holds (ODF names
@@ -1708,27 +1702,8 @@ fn add_sheet(
             "ODS sheets live directly under the workbook",
         ));
     }
-    let mut name = None;
-    for (key, value) in node.props().iter() {
-        let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let entry = *entry;
-        entry
-            .prepare(Operation::Add, value, |SheetSetter::Name, value| {
-                let Some(Scalar::Text(value)) = value else {
-                    return Err(
-                        refusal(Code::InvalidValue, "an ODS sheet name requires text")
-                            .with_property_wire("name"),
-                    );
-                };
-                name = Some(value.to_owned());
-                Ok(())
-            })
-            .map_err(|error| error.with_format(FileFormat::Ods))?;
-    }
+    let mut changes = Changes::parse(file, LayoutTarget::Sheet, node.props(), Operation::Add)?;
+    let name = changes.name.take();
     let count = file.worksheet_count()?;
     let name = match name {
         Some(name) => name,
@@ -1777,6 +1752,7 @@ fn add_sheet(
         edit.move_sheet(&name, SheetPosition::Index(position))
             .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
     }
+    changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
     Ok((finish(file, edit, 1, limits)?, sheet_path(position)))
 }
 
@@ -1825,12 +1801,6 @@ fn add_row(
             "ODS rows are added under a sheet",
         ));
     };
-    if !node.props().is_empty() {
-        return Err(refusal(
-            Code::UnsupportedProperty,
-            "an added ODS row takes no properties; set its cells afterwards",
-        ));
-    }
     let at = match node.placement() {
         None | Some(Placement::End) => row_end(file, sheet)?,
         Some(Placement::Start) => 0,
@@ -1842,6 +1812,7 @@ fn add_row(
             None => row_end(file, sheet)?,
         },
     };
+    let changes = Changes::parse(file, LayoutTarget::Row(at), node.props(), Operation::Add)?;
     let name = sheet_name(file, sheet)?;
     let mut edit = file.leaf_edit()?;
     edit.edit_logical_rows(
@@ -1852,6 +1823,7 @@ fn add_row(
         }],
     )
     .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+    changes.apply(&mut edit, &name, LayoutTarget::Row(at))?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
         Step::new("row").with(Predicate::Index(Position::new(at as usize))),

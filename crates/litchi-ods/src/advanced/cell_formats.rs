@@ -205,7 +205,7 @@ impl CellFormats {
         Ok(formats)
     }
 
-    /// Read a single automatic style and its named parent for a point lookup.
+    /// Read a single automatic or common style and its named parent for a point lookup.
     /// Returns `None` when the full catalog is needed, including for custom
     /// limits, local namespace declarations and longer inheritance chains.
     pub fn selected(
@@ -221,6 +221,11 @@ impl CellFormats {
         styles
             .collect_package_cell_styles(xml, limits, Some(name))
             .ok()?;
+        if styles.styles.is_empty() {
+            styles
+                .collect_package_cell_styles(common?, limits, Some(name))
+                .ok()?;
+        }
         let child = styles.styles.first()?;
         if let Some(parent) = child.node.parent.clone() {
             styles
@@ -287,7 +292,8 @@ impl CellFormats {
                                 && tag.attributes().with_checks(false).any(|a| {
                                     a.is_ok_and(|a| {
                                         a.key.local_name().as_ref() == b"name"
-                                            && a.value.as_ref() == name.as_bytes()
+                                            && (a.value.as_ref() == name.as_bytes()
+                                                || a.value.contains(&b'&'))
                                     })
                                 }))
                             || (depth == 3 && current);
@@ -387,7 +393,7 @@ impl CellFormats {
                             invalid_error("ODS package table-cell style has no name")
                         })?;
                         if let Some(wanted) = selected
-                            && (wanted != name || automatic != self.styles.is_empty())
+                            && (wanted != name || automatic == styles_part)
                         {
                             return Err(invalid_error("ambiguous style reference").into());
                         }
@@ -708,4 +714,21 @@ impl CellFormats {
         data.push_str(&markup(&node, padding, &attrs)?);
         Ok((node.name, Some(data)))
     }
+}
+
+#[test]
+fn point_lookup_finds_common_styles_without_masking_escaped_automatic_names() {
+    let limits = XmlStreamLimits::owner_default_value();
+    let common = format!(
+        r#"<o:document-styles xmlns:o="{OFFICE}" xmlns:s="{STYLE}"><o:styles><s:style s:family="table-cell" s:name="Default"/></o:styles></o:document-styles>"#
+    );
+    let content = |name: &str| {
+        format!(
+            r#"<o:document-content xmlns:o="{OFFICE}" xmlns:s="{STYLE}"><o:automatic-styles><s:style s:family="table-cell" s:name="{name}"/></o:automatic-styles><o:body/></o:document-content>"#
+        )
+    };
+    let lookup =
+        |name: &str| CellFormats::selected(&content(name), Some(&common), limits, "Default");
+    assert!(lookup("ce1").is_some_and(|v| v.common.contains_key("Default")));
+    assert!(lookup("Def&#97;ult").is_some_and(|v| v.automatic.contains_key("Default")));
 }

@@ -14,6 +14,10 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+pub mod layout;
+pub(crate) mod view;
+pub use view::ViewChange;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
