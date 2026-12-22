@@ -897,27 +897,28 @@ impl Setter {
                     return Ok(());
                 }
                 let b = cell.borders.get_or_insert_default();
-                let left = if b.start.is_some() {
-                    &mut b.start
-                } else {
-                    &mut b.left
-                };
-                let right = if b.end.is_some() {
-                    &mut b.end
-                } else {
-                    &mut b.right
-                };
+                // Logical edges take precedence. Remove a competing legacy
+                // spelling even when the requested value already matches.
+                let set_side =
+                    |logical: &mut Option<direct::Border>, legacy: &mut Option<direct::Border>| {
+                        if logical.is_some() {
+                            *logical = edge;
+                            *legacy = None;
+                        } else {
+                            *legacy = edge;
+                        }
+                    };
                 match self {
                     Self::TableBorderAll => {
                         b.top = edge;
                         b.bottom = edge;
-                        *left = edge;
-                        *right = edge;
+                        set_side(&mut b.start, &mut b.left);
+                        set_side(&mut b.end, &mut b.right);
                     },
                     Self::TableBorderTop => b.top = edge,
                     Self::TableBorderBottom => b.bottom = edge,
-                    Self::TableBorderLeft => *left = edge,
-                    Self::TableBorderRight => *right = edge,
+                    Self::TableBorderLeft => set_side(&mut b.start, &mut b.left),
+                    Self::TableBorderRight => set_side(&mut b.end, &mut b.right),
                     Self::CellTlBr => b.top_left_to_bottom_right = edge,
                     Self::CellTrBl => b.top_right_to_bottom_left = edge,
                     _ => return Err(unsupported("expected a cell formatting property")),
