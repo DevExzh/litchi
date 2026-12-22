@@ -7,6 +7,8 @@ authors.workspace      = true
 license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
+# The source rules inspect both crates in the workspace.
+exclude = ["tests/source_rules.rs"]
 
 [dependencies]
 buffa = "=0.9.2"
