@@ -384,3 +384,19 @@ fn explicit_physical_indents_replace_a_styles_logical_indent_as_well() {
         assert!(text.contains(r"\lin0"), "{text}");
     }
 }
+
+#[test]
+fn style_and_shading_preserve_the_document_widow_default_and_explicit_off() {
+    let f = open_bytes(
+        br"{\rtf1{\stylesheet{\s1\b Heading;}}\widowctrl\pard A\par\pard\nowidctlpar B\par}"
+            .to_vec(),
+    )
+    .unwrap();
+    let f = f.set(P, props! {Key::wire("style")=>"Heading"}).unwrap();
+    let f = f
+        .set("/body/p[2]", props! {Key::wire("fill")=>"438272"})
+        .unwrap();
+    assert_eq!(value(&f, P, "widowControl"), "true");
+    assert_eq!(value(&f, "/body/p[2]", "widowControl"), "false");
+    replay(&f);
+}
