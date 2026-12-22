@@ -275,7 +275,15 @@ pub fn replace_chart_content(
         return Ok(source.as_bytes().to_vec());
     }
     try_preserve_content_replacement(source, path, xml.as_bytes().to_vec(), true).ok_or_else(|| {
-        Error::Unsupported("cannot preserve the other members of this chart package".into()).into()
+        let reason = if package
+            .files()
+            .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
+        {
+            "editing the chart would invalidate the package signature"
+        } else {
+            "cannot preserve the other members of this chart package"
+        };
+        Error::Unsupported(reason.into()).into()
     })
 }
 
