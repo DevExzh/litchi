@@ -364,17 +364,28 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             ("buptim", m.last_backup),
         ] {
             if let Some(t) = v {
-                if t.utc().is_some() || t.naive().and_utc().timestamp_subsec_nanos() != 0 {
+                let clock = t.clock();
+                if t.is_utc() || clock.nanosecond != 0 || clock.second == 60 {
                     self.rec.degraded(
                         Category::Metadata,
                         Location::Document,
                         Reason::Approximated,
                     )?;
                 }
+                let year = clock.year;
+                let year = if (0..=9999).contains(&year) {
+                    format!("{year:04}")
+                } else {
+                    format!("{year:+05}")
+                };
                 put!(
                     self,
-                    "{{\\{key}{}",
-                    t.naive().format("\\yr%Y\\mo%m\\dy%d\\hr%H\\min%M\\sec%S")
+                    "{{\\{key}\\yr{year}\\mo{:02}\\dy{:02}\\hr{:02}\\min{:02}\\sec{:02}",
+                    clock.month,
+                    clock.day,
+                    clock.hour,
+                    clock.minute,
+                    clock.second
                 );
                 self.raw("}")?;
             }

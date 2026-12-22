@@ -8,6 +8,12 @@
 
 use std::path::PathBuf;
 
+#[path = "ppt_elements/theme.rs"]
+mod theme;
+
+#[path = "ppt_elements/slide_names.rs"]
+mod slide_names;
+
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 const WITH_COMMENTS: &str = "poi/test-data/slideshow/WithComments.ppt";
@@ -783,36 +789,6 @@ fn a_text_change_clips_a_partial_run_hyperlink() {
             Some("https://example.com/run")
         );
     });
-}
-
-#[test]
-fn theme_reads_the_round_trip_theme_like_pptx() {
-    let deck = eager(&fixture("poi/test-data/slideshow/headers_footers_2007.ppt"));
-    assert_eq!(prop(&deck, "/theme", "name").as_deref(), Some("Office"));
-    assert_eq!(prop(&deck, "/theme", "dk2").as_deref(), Some("#1F497D"));
-    assert_eq!(
-        prop(&deck, "/theme", "hyperlink").as_deref(),
-        Some("#0000FF")
-    );
-    assert_eq!(
-        prop(&deck, "/theme", "headingFont").as_deref(),
-        Some("Calibri")
-    );
-    assert_eq!(paths(&deck, "theme"), ["/theme"]);
-    assert_eq!(
-        eager(&fixture(NO_COMMENTS))
-            .get("/theme")
-            .unwrap_err()
-            .code(),
-        Code::PathNotFound
-    );
-    assert!(
-        deck.set(
-            "/theme",
-            props! { litchi_ops::Key::wire("dk1") => "FF0000" }
-        )
-        .is_err()
-    );
 }
 
 /// A deck with a bar and a pie Microsoft Graph chart.

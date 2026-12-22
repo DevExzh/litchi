@@ -79,6 +79,7 @@ mod smartart;
 mod spec;
 mod steps;
 mod structure;
+mod style;
 mod text;
 mod text_structure;
 mod theme;
@@ -231,22 +232,8 @@ pub(crate) const REMOVABLE: &[&str] = &[
 pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::spec::PropSpec]> {
     Some(match element {
         "presentation" => &PRESENTATION_CAPABILITY_PROPS,
-        "shape" => {
-            const {
-                &frame::properties::<{ SHAPE_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Shape,
-                    SHAPE_CAPABILITY_PROPS,
-                )
-            }
-        },
-        "placeholder" => {
-            const {
-                &frame::properties::<{ PLACEHOLDER_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Placeholder,
-                    PLACEHOLDER_CAPABILITY_PROPS,
-                )
-            }
-        },
+        "shape" => SHAPE_CAPABILITY_PROPS,
+        "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "slide" => SLIDE_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,

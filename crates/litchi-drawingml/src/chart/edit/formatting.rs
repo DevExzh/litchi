@@ -61,6 +61,39 @@ pub struct Area {
     pub border: Option<Option<Border>>,
 }
 
+/// A classic chart setting, applied to every compatible plot group.
+/// For lines and bars, the outer option controls visibility and the
+/// inner option supplies styling. Enabling preserves any existing style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlotChange {
+    /// How blank cells are plotted.
+    Blanks(crate::chart::types::DisplayBlanks),
+    /// Plot only visible cells.
+    VisibleOnly(bool),
+    /// Show a table beneath the plot.
+    DataTable(bool),
+    /// Drop lines from data points to the category axis.
+    DropLines(Option<Option<Border>>),
+    /// Lines joining the highest and lowest values.
+    HighLowLines(Option<Option<Border>>),
+    /// Up/down bars with optional gap percentage and up/down colors.
+    UpDownBars(Option<Option<(u16, Rgb, Rgb)>>),
+    /// Lines connecting corresponding bars or pie sections.
+    SeriesLines(bool),
+    /// Leader lines on pie and doughnut data labels.
+    LeaderLines(bool),
+    /// Depth gap in percent (0 to 500).
+    GapDepth(u16),
+    /// Shape of 3-D bars.
+    Shape(crate::chart::BarShape),
+    /// Bubble area or width scale in percent.
+    BubbleScale(crate::chart::bubble::Scale),
+    /// Include negative bubble values.
+    ShowNegative(bool),
+    /// Interpret values as bubble areas or widths.
+    Size(crate::chart::bubble::Size),
+}
+
 /// Formatting changes to a classic chart. Omitted values stay unchanged.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Formatting {
@@ -90,6 +123,8 @@ pub struct Formatting {
     pub rotate_y: Option<u16>,
     /// Perspective in half degrees.
     pub perspective: Option<u8>,
+    /// Chart and group plot settings to apply in order.
+    pub plot_options: Vec<PlotChange>,
 }
 
 // These fragments are retained by the chart reader. Project just the
@@ -151,6 +186,12 @@ fn color(reader: &mut NsReader<&[u8]>, plain: bool) -> Option<Color> {
     result
 }
 
+/// A gradient stop position and optional opacity, both in thousandths of a percent.
+pub type Stop = (u32, Option<u32>);
+
+/// Project a shape color into the gradient's base color and explicit alpha.
+pub type StopColor = fn(&crate::color::Value) -> Option<(Color, Option<u32>)>;
+
 impl Fill {
     pub(super) fn read(shape: &crate::chart::ShapeProperties) -> Option<Self> {
         let mut r = fragment(shape.as_xml())?;
@@ -160,21 +201,102 @@ impl Fill {
         {
             b"noFill" => Some(Self::None),
             b"solidFill" => color(&mut r, false).map(Self::Solid),
-            _ => {
-                child(&mut r, &[b"gsLst"])?;
-                let mut colors = Vec::new();
-                while child(&mut r, &[b"gs"]).is_some() {
-                    colors.push(color(&mut r, false)?);
+            _ => Self::read_linear(&mut r, None),
+        }
+    }
+
+    /// Read a linear fill after its opening tag, optionally retaining stop positions
+    /// in thousandths of a percent. Empty elements must be expanded.
+    pub fn read_linear(
+        r: &mut NsReader<&[u8]>,
+        mut stops: Option<(&mut Vec<Stop>, StopColor)>,
+    ) -> Option<Self> {
+        // Chart summaries skip unrelated children. Shape edits need the
+        // complete gradient, including the order and opacity of every stop.
+        let complete = stops.is_some();
+        fn next<'a>(
+            name: &[u8],
+            r: &mut NsReader<&'a [u8]>,
+            complete: bool,
+        ) -> Option<Option<BytesStart<'a>>> {
+            if complete {
+                crate::fill::child(r, name)
+            } else {
+                Some(child(r, &[name]))
+            }
+        }
+        next(b"gsLst", r, complete)??;
+        let mut colors = Vec::new();
+        while let Some(stop) = next(b"gs", r, complete)? {
+            if let Some((positions, project)) = stops.as_mut() {
+                let pos = attribute(&stop, b"pos", r.decoder()).ok()??;
+                if positions.len() >= 256 {
+                    return None;
                 }
-                let linear = child(&mut r, &[b"lin"])?;
-                let angle = attribute(&linear, b"ang", r.decoder())
+                let (c, alpha) = project(&crate::fill::read_color(r)?)?;
+                positions.push((
+                    crate::lexical::percentage_in(&pos, 0, 100_000).ok()? as u32,
+                    alpha,
+                ));
+                colors.push(c);
+                continue;
+            }
+            colors.push(color(r, false)?);
+        }
+        let linear = next(b"lin", r, complete)??;
+        let angle = attribute(&linear, b"ang", r.decoder())
+            .ok()?
+            .map(|v| v.trim().parse::<u32>())
+            .transpose()
+            .ok()?
+            .unwrap_or(0);
+        if complete
+            && (colors.len() < 2
+                || angle >= 21_600_000
+                || angle % 60_000 != 0
+                || attribute(&linear, b"scaled", r.decoder())
                     .ok()?
-                    .map(|v| v.trim().parse::<u32>())
-                    .transpose()
-                    .ok()?
-                    .unwrap_or(0);
-                Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
-            },
+                    .as_deref()
+                    .and_then(crate::lexical::boolean)
+                    != Some(true))
+        {
+            return None;
+        }
+        if complete {
+            crate::fill::end(r)?; // lin
+            crate::fill::end(r)?; // gradFill
+        }
+        Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
+    }
+}
+
+impl crate::chart::Lines {
+    /// The solid outline of a drop line or high-low line.
+    #[must_use]
+    pub fn stroke(&self) -> Option<Border> {
+        let mut reader = fragment(self.shape_properties.as_ref()?.as_xml())?;
+        let line = child(&mut reader, &[b"ln"])?;
+        let width = attribute(&line, b"w", reader.decoder())
+            .ok()?
+            .map(|w| w.parse())
+            .transpose()
+            .ok()?
+            .unwrap_or(9525);
+        child(&mut reader, &[b"solidFill"])?;
+        let color = color(&mut reader, true)?;
+        let dash = child(&mut reader, &[b"prstDash"])
+            .and_then(|e| attribute(&e, b"val", reader.decoder()).ok()??.parse().ok());
+        Some(Border { color, width, dash })
+    }
+
+    /// The solid RGB fill of an up or down bar.
+    #[must_use]
+    pub fn fill_color(&self) -> Option<Rgb> {
+        let mut reader = fragment(self.shape_properties.as_ref()?.as_xml())?;
+        child(&mut reader, &[b"solidFill"])?;
+        match color(&mut reader, true)? {
+            Color::Rgb(rgb) => Some(rgb),
+            Color::Scheme(_) => None,
         }
     }
 }

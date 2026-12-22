@@ -687,6 +687,7 @@ mod layout;
 mod notes;
 mod order;
 mod photo_album;
+mod scheme;
 mod stacking;
 mod table;
 pub use layout::SlideLayout;
@@ -2982,64 +2983,6 @@ impl Transaction {
             payload,
         }));
         Ok(())
-    }
-
-    /// Inserts a blank slide at a projected position; `position ==
-    /// slide_count()` appends.
-    ///
-    /// The slide uses the blank layout and follows the master, color scheme
-    /// and background of its preceding slide (or the following slide when it
-    /// becomes the first, or the first main master of an empty deck). Its
-    /// drawing receives a new drawing identifier and shape-identifier
-    /// cluster, registered in the drawing group at commit.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed position or signed-source refusal, or a resource
-    /// error when the persist, slide, drawing or shape identifier space is
-    /// exhausted.
-    pub(crate) fn insert_slide(&mut self, position: Position) -> Result<()> {
-        self.require_change_allowed()?;
-        let count = self.slide_count();
-        if position.get() > count {
-            return Err(Error::Refused(Refusal::SlideNotFound { position }));
-        }
-        let slides = self.document.slides()?;
-        let neighbor = position
-            .get()
-            .checked_sub(1)
-            .or_else(|| (count > 0).then_some(0))
-            .map(|index| slides[index].persist_id());
-        let (master_id, color_scheme) = match neighbor {
-            Some(persist_id) => {
-                let record = match self.inserted_records.get(&persist_id) {
-                    Some(record) => record.clone(),
-                    None => persisted_record(&self.working, persist_id)?,
-                };
-                blank::master_and_scheme(&record)?
-            },
-            None => {
-                let master = self
-                    .document
-                    .masters()?
-                    .first()
-                    .copied()
-                    .ok_or(Error::Refused(Refusal::MissingMasterDependency {
-                        master_id: 0,
-                    }))?;
-                (master.master_id(), None)
-            },
-        };
-        require_master(&self.document, master_id)?;
-        let allocation = blank::allocate_blank(&self.working, &self.inserted_records)?;
-        let record = blank::slide_record(master_id, color_scheme, allocation)?;
-        let payload = SlidePayload {
-            group: blank::slide_list_group(),
-            record,
-            master_id,
-            pictures: Vec::new(),
-        };
-        self.insert_payload(position, payload)
     }
 
     /// Inserts a dependency-checked cross-presentation transfer plan.

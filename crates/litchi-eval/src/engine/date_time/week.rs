@@ -2,8 +2,6 @@ use crate::engine::{EvalCtx, evaluate_expression, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::Datelike;
-
 use super::helpers::{coerce_date_value, weekday_number, weeknum_value};
 
 pub(crate) fn eval_weekday(
@@ -38,7 +36,7 @@ pub(crate) fn eval_weekday(
     } else {
         1
     };
-    let number = match weekday_number(date.weekday(), return_type) {
+    let number = match weekday_number(date.civil.weekday(), return_type) {
         Some(n) => n,
         None => {
             return Ok(CellValue::Error(
@@ -108,7 +106,7 @@ pub(crate) fn eval_isoweeknum(
             ));
         },
     };
-    Ok(CellValue::Int(date.iso_week().week() as i64))
+    Ok(CellValue::Int(date.civil.iso_week_date().week() as i64))
 }
 
 #[cfg(test)]
