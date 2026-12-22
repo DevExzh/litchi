@@ -109,7 +109,7 @@ impl EmbeddedImage {
     }
 }
 
-/// The bytes one export may spend on its images: the bytes it inflates
+/// The bytes one export may spend on images and embedded equations: the bytes it inflates
 /// and saves, and each URI or path it writes. Once they are
 /// spent, an image is written as its alternative-text placeholder, so a
 /// picture referenced many times, or many large pictures, cannot make the
@@ -117,6 +117,9 @@ impl EmbeddedImage {
 #[cfg(any(feature = "doc", feature = "docx"))]
 pub(super) struct ImageBudget {
     remaining: Cell<u64>,
+    /// Resolved part names span all stories. A failed decode is cached too.
+    #[cfg(all(feature = "docx", feature = "markdown-equations"))]
+    pub(super) equations: RefCell<HashMap<litchi_opc::PackURI, Option<Rc<str>>>>,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
     /// Distinct sources can produce identical files after conversion.
@@ -146,6 +149,8 @@ impl ImageBudget {
     pub(super) fn with_limit(limit: u64) -> Self {
         Self {
             remaining: Cell::new(limit),
+            #[cfg(all(feature = "docx", feature = "markdown-equations"))]
+            equations: RefCell::default(),
             export: None,
             assets: RefCell::default(),
             asset_indices: RefCell::default(),

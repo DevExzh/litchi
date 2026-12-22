@@ -402,7 +402,7 @@ enum CellPart {
     #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
-    Math(String),
+    Math(std::rc::Rc<str>),
     #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkStart {
         destination: String,
@@ -523,7 +523,7 @@ fn cell_parts(
                         litchi_docx::TextPiece::Text(text) => CellPart::Text(text),
                         litchi_docx::TextPiece::Equation(omml)
                         | litchi_docx::TextPiece::MathParagraph(omml) => {
-                            CellPart::Math(equation_latex(&omml)?)
+                            CellPart::Math(equation_latex(&omml)?.into())
                         },
                         _ => continue,
                     });
@@ -612,7 +612,7 @@ fn docx_cell_parts(
             end = Some(link.end_run);
         }
         while let Some(eq) = equations.next_if(|eq| eq.before == index) {
-            parts.push(CellPart::Math(equation_latex(&eq.omml)?));
+            parts.push(CellPart::Math(equation_latex(&eq.omml)?.into()));
         }
         match projected {
             RunProjection::Ordinary => parts.push(CellPart::Text(run.text()?)),
@@ -623,7 +623,14 @@ fn docx_cell_parts(
                             parts.push(CellPart::Image(image.into_embedded()))
                         },
                         #[cfg(feature = "markdown-equations")]
-                        RunObject::Math(latex) => parts.push(CellPart::Math(latex)),
+                        RunObject::Math(latex, image) => {
+                            parts.push(CellPart::Math(latex));
+                            if let Some(image) = image {
+                                parts.push(CellPart::Image(image.into_embedded()));
+                            }
+                        },
+                        #[cfg(feature = "markdown-equations")]
+                        RunObject::Pending(_) => return Err(invariant("unresolved DOCX equation")),
                     }
                 }
             },
@@ -641,7 +648,7 @@ fn docx_cell_parts(
         }
     }
     for eq in equations {
-        parts.push(CellPart::Math(equation_latex(&eq.omml)?));
+        parts.push(CellPart::Math(equation_latex(&eq.omml)?.into()));
     }
     Ok(())
 }
@@ -679,7 +686,7 @@ fn doc_cell_parts(
                 })?;
                 flush(text, parts);
                 if let Some(latex) = run.mtef_equation_latex() {
-                    parts.push(CellPart::Math(latex.to_owned()));
+                    parts.push(CellPart::Math(latex.into()));
                 }
             },
             Piece::Break => text.push('\n'),
@@ -1866,9 +1873,16 @@ impl MarkdownWriter {
                                 image.write(&mut self.buffer);
                             },
                             #[cfg(feature = "markdown-equations")]
-                            RunObject::Math(latex) => {
+                            RunObject::Math(latex, image) => {
                                 self.begin_inline_object();
                                 self.buffer.push_str(&self.format_equation(latex, true));
+                                if let Some(image) = image {
+                                    image.write(&mut self.buffer);
+                                }
+                            },
+                            #[cfg(feature = "markdown-equations")]
+                            RunObject::Pending(_) => {
+                                return Err(invariant("unresolved DOCX equation"));
                             },
                         }
                     }
