@@ -1,9 +1,5 @@
 //! Unicode superscript and subscript character conversion.
 //!
-//! This module provides zero-cost compile-time lookup tables for converting
-//! regular characters to their Unicode superscript and subscript equivalents.
-//! Uses `phf` for efficient perfect hash function lookups.
-//!
 //! # Unicode Character Coverage
 //!
 //! ## Superscripts
@@ -30,138 +26,6 @@
 //! let superscript = "x2".chars().map(|c| to_superscript(c).unwrap_or(c)).collect::<String>();
 //! assert_eq!(superscript, "ˣ²");
 //! ```
-use phf::phf_map;
-
-/// Compile-time lookup table for superscript characters.
-///
-/// Maps regular characters to their Unicode superscript equivalents.
-/// Uses perfect hash function for O(1) lookup with zero runtime cost.
-static SUPERSCRIPT_MAP: phf::Map<char, char> = phf_map! {
-    // Digits
-    '0' => '⁰',
-    '1' => '¹',
-    '2' => '²',
-    '3' => '³',
-    '4' => '⁴',
-    '5' => '⁵',
-    '6' => '⁶',
-    '7' => '⁷',
-    '8' => '⁸',
-    '9' => '⁹',
-
-    // Latin lowercase letters
-    'a' => 'ᵃ',
-    'b' => 'ᵇ',
-    'c' => 'ᶜ',
-    'd' => 'ᵈ',
-    'e' => 'ᵉ',
-    'f' => 'ᶠ',
-    'g' => 'ᵍ',
-    'h' => 'ʰ',
-    'i' => 'ⁱ',
-    'j' => 'ʲ',
-    'k' => 'ᵏ',
-    'l' => 'ˡ',
-    'm' => 'ᵐ',
-    'n' => 'ⁿ',
-    'o' => 'ᵒ',
-    'p' => 'ᵖ',
-    'r' => 'ʳ',
-    's' => 'ˢ',
-    't' => 'ᵗ',
-    'u' => 'ᵘ',
-    'v' => 'ᵛ',
-    'w' => 'ʷ',
-    'x' => 'ˣ',
-    'y' => 'ʸ',
-    'z' => 'ᶻ',
-
-    // Latin uppercase letters (limited support in Unicode)
-    'A' => 'ᴬ',
-    'B' => 'ᴮ',
-    'D' => 'ᴰ',
-    'E' => 'ᴱ',
-    'G' => 'ᴳ',
-    'H' => 'ᴴ',
-    'I' => 'ᴵ',
-    'J' => 'ᴶ',
-    'K' => 'ᴷ',
-    'L' => 'ᴸ',
-    'M' => 'ᴹ',
-    'N' => 'ᴺ',
-    'O' => 'ᴼ',
-    'P' => 'ᴾ',
-    'R' => 'ᴿ',
-    'T' => 'ᵀ',
-    'U' => 'ᵁ',
-    'V' => 'ᵛ',
-    'W' => 'ᵂ',
-
-    // Greek letters
-    'β' => 'ᵝ',
-    'γ' => 'ᵞ',
-    'δ' => 'ᵟ',
-    'φ' => 'ᵠ',
-    'χ' => 'ᵡ',
-
-    // Symbols
-    '+' => '⁺',
-    '-' => '⁻',
-    '=' => '⁼',
-    '(' => '⁽',
-    ')' => '⁾',
-};
-
-/// Compile-time lookup table for subscript characters.
-///
-/// Maps regular characters to their Unicode subscript equivalents.
-/// Uses perfect hash function for O(1) lookup with zero runtime cost.
-static SUBSCRIPT_MAP: phf::Map<char, char> = phf_map! {
-    // Digits
-    '0' => '₀',
-    '1' => '₁',
-    '2' => '₂',
-    '3' => '₃',
-    '4' => '₄',
-    '5' => '₅',
-    '6' => '₆',
-    '7' => '₇',
-    '8' => '₈',
-    '9' => '₉',
-
-    // Latin lowercase letters (limited support)
-    'a' => 'ₐ',
-    'e' => 'ₑ',
-    'h' => 'ₕ',
-    'i' => 'ᵢ',
-    'j' => 'ⱼ',
-    'k' => 'ₖ',
-    'l' => 'ₗ',
-    'm' => 'ₘ',
-    'n' => 'ₙ',
-    'o' => 'ₒ',
-    'p' => 'ₚ',
-    'r' => 'ᵣ',
-    's' => 'ₛ',
-    't' => 'ₜ',
-    'u' => 'ᵤ',
-    'v' => 'ᵥ',
-    'x' => 'ₓ',
-
-    // Greek letters
-    'β' => 'ᵦ',
-    'γ' => 'ᵧ',
-    'ρ' => 'ᵨ',
-    'φ' => 'ᵩ',
-    'χ' => 'ᵪ',
-
-    // Symbols
-    '+' => '₊',
-    '-' => '₋',
-    '=' => '₌',
-    '(' => '₍',
-    ')' => '₎',
-};
 
 /// Convert a character to its Unicode superscript equivalent.
 ///
@@ -177,15 +41,85 @@ static SUBSCRIPT_MAP: phf::Map<char, char> = phf_map! {
 /// assert_eq!(to_superscript('+'), Some('⁺'));
 /// assert_eq!(to_superscript('q'), None); // No Unicode superscript for 'q'
 /// ```
-///
-/// # Performance
-///
-/// This function uses a compile-time perfect hash function for O(1) lookup
-/// with zero runtime cost. The lookup table is embedded directly in the binary.
 #[must_use]
 #[inline]
 pub fn to_superscript(c: char) -> Option<char> {
-    SUPERSCRIPT_MAP.get(&c).copied()
+    Some(match c {
+        // Digits
+        '0' => '⁰',
+        '1' => '¹',
+        '2' => '²',
+        '3' => '³',
+        '4' => '⁴',
+        '5' => '⁵',
+        '6' => '⁶',
+        '7' => '⁷',
+        '8' => '⁸',
+        '9' => '⁹',
+
+        // Latin lowercase letters
+        'a' => 'ᵃ',
+        'b' => 'ᵇ',
+        'c' => 'ᶜ',
+        'd' => 'ᵈ',
+        'e' => 'ᵉ',
+        'f' => 'ᶠ',
+        'g' => 'ᵍ',
+        'h' => 'ʰ',
+        'i' => 'ⁱ',
+        'j' => 'ʲ',
+        'k' => 'ᵏ',
+        'l' => 'ˡ',
+        'm' => 'ᵐ',
+        'n' => 'ⁿ',
+        'o' => 'ᵒ',
+        'p' => 'ᵖ',
+        'r' => 'ʳ',
+        's' => 'ˢ',
+        't' => 'ᵗ',
+        'u' => 'ᵘ',
+        'v' => 'ᵛ',
+        'w' => 'ʷ',
+        'x' => 'ˣ',
+        'y' => 'ʸ',
+        'z' => 'ᶻ',
+
+        // Latin uppercase letters (limited support in Unicode)
+        'A' => 'ᴬ',
+        'B' => 'ᴮ',
+        'D' => 'ᴰ',
+        'E' => 'ᴱ',
+        'G' => 'ᴳ',
+        'H' => 'ᴴ',
+        'I' => 'ᴵ',
+        'J' => 'ᴶ',
+        'K' => 'ᴷ',
+        'L' => 'ᴸ',
+        'M' => 'ᴹ',
+        'N' => 'ᴺ',
+        'O' => 'ᴼ',
+        'P' => 'ᴾ',
+        'R' => 'ᴿ',
+        'T' => 'ᵀ',
+        'U' => 'ᵁ',
+        'V' => 'ᵛ',
+        'W' => 'ᵂ',
+
+        // Greek letters
+        'β' => 'ᵝ',
+        'γ' => 'ᵞ',
+        'δ' => 'ᵟ',
+        'φ' => 'ᵠ',
+        'χ' => 'ᵡ',
+
+        // Symbols
+        '+' => '⁺',
+        '-' => '⁻',
+        '=' => '⁼',
+        '(' => '⁽',
+        ')' => '⁾',
+        _ => return None,
+    })
 }
 
 /// Convert a character to its Unicode subscript equivalent.
@@ -202,15 +136,56 @@ pub fn to_superscript(c: char) -> Option<char> {
 /// assert_eq!(to_subscript('+'), Some('₊'));
 /// assert_eq!(to_subscript('b'), None); // No Unicode subscript for 'b'
 /// ```
-///
-/// # Performance
-///
-/// This function uses a compile-time perfect hash function for O(1) lookup
-/// with zero runtime cost. The lookup table is embedded directly in the binary.
 #[must_use]
 #[inline]
 pub fn to_subscript(c: char) -> Option<char> {
-    SUBSCRIPT_MAP.get(&c).copied()
+    Some(match c {
+        // Digits
+        '0' => '₀',
+        '1' => '₁',
+        '2' => '₂',
+        '3' => '₃',
+        '4' => '₄',
+        '5' => '₅',
+        '6' => '₆',
+        '7' => '₇',
+        '8' => '₈',
+        '9' => '₉',
+
+        // Latin lowercase letters (limited support)
+        'a' => 'ₐ',
+        'e' => 'ₑ',
+        'h' => 'ₕ',
+        'i' => 'ᵢ',
+        'j' => 'ⱼ',
+        'k' => 'ₖ',
+        'l' => 'ₗ',
+        'm' => 'ₘ',
+        'n' => 'ₙ',
+        'o' => 'ₒ',
+        'p' => 'ₚ',
+        'r' => 'ᵣ',
+        's' => 'ₛ',
+        't' => 'ₜ',
+        'u' => 'ᵤ',
+        'v' => 'ᵥ',
+        'x' => 'ₓ',
+
+        // Greek letters
+        'β' => 'ᵦ',
+        'γ' => 'ᵧ',
+        'ρ' => 'ᵨ',
+        'φ' => 'ᵩ',
+        'χ' => 'ᵪ',
+
+        // Symbols
+        '+' => '₊',
+        '-' => '₋',
+        '=' => '₌',
+        '(' => '₍',
+        ')' => '₎',
+        _ => return None,
+    })
 }
 
 /// Convert a string to superscript, falling back to original characters for unsupported ones.
@@ -232,11 +207,6 @@ pub fn to_subscript(c: char) -> Option<char> {
 /// // Characters without superscript remain unchanged (e.g., 'C')
 /// assert_eq!(convert_to_superscript("CO2"), "Cᴼ²");
 /// ```
-///
-/// # Performance
-///
-/// This function pre-allocates the output string with the exact capacity needed,
-/// minimizing allocations. Character conversion uses zero-cost lookups.
 #[must_use]
 #[inline]
 pub fn convert_to_superscript(text: &str) -> String {
@@ -268,11 +238,6 @@ pub fn convert_to_superscript(text: &str) -> String {
 /// assert_eq!(convert_to_subscript("x0"), "ₓ₀");
 /// assert_eq!(convert_to_subscript("a+b"), "ₐ₊b"); // 'b' has no subscript
 /// ```
-///
-/// # Performance
-///
-/// This function pre-allocates the output string with the exact capacity needed,
-/// minimizing allocations. Character conversion uses zero-cost lookups.
 #[must_use]
 #[inline]
 pub fn convert_to_subscript(text: &str) -> String {
@@ -327,6 +292,20 @@ pub fn can_convert_to_subscript(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supported_script_characters() {
+        assert_eq!(
+            convert_to_superscript(
+                "0123456789abcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUVWβγδφχ+-=()"
+            ),
+            "⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁᵛᵂᵝᵞᵟᵠᵡ⁺⁻⁼⁽⁾"
+        );
+        assert_eq!(
+            convert_to_subscript("0123456789aehijklmnoprstuvxβγρφχ+-=()"),
+            "₀₁₂₃₄₅₆₇₈₉ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ₊₋₌₍₎"
+        );
+    }
 
     #[test]
     fn test_superscript_digits() {

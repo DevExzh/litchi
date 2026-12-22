@@ -977,6 +977,50 @@ fn raw_style_name_bytes_are_checked_and_transport_errors_are_specific() {
 }
 
 #[test]
+fn symbol_code_page_is_refused_even_with_an_ansi_charset() {
+    for charset in ["", r"\fcharset0"] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\fonttbl{{\f0 Arial;}}{{\f7{charset}\cpg42 Symbol;}}{{\f9\cpg1252 Roman;}}{{\*\vendorfont\f9\cpg42 inert}}}}{{\stylesheet{{\s3 Plain;}}}}\f0 Text\par}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        file.set(
+            "/styles/Plain",
+            props! {litchi_ops::Key::wire("font") => "Roman"},
+        )
+        .unwrap();
+        let error = file
+            .set(
+                "/styles/Plain",
+                props! {litchi_ops::Key::wire("font") => "Symbol"},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("symbol"), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn a_later_encoding_control_overrides_the_symbol_code_page() {
+    for controls in [r"\cpg42\fcharset0", r"\cpg42\fcharset238"] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\fonttbl{{\f0 Arial;}}{{\f7{controls} Wing;}}}}{{\stylesheet{{\s3 Plain;}}}}\f0 Text\par}}"
+        );
+        let edited = open_bytes(input.as_bytes())
+            .unwrap()
+            .set(
+                "/styles/Plain",
+                props! {litchi_ops::Key::wire("font") => "Wing"},
+            )
+            .unwrap_or_else(|error| panic!("{controls}: {error}"));
+        assert_eq!(
+            property(&edited, "/styles/Plain", "font").as_deref(),
+            Some("Wing")
+        );
+    }
+}
+
+#[test]
 fn symbol_charset_is_refused_only_when_changing_a_style_font() {
     use litchi_ops::{Key, NewNode};
     let input = br"{\rtf1\ansi\uc1{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset2 Symbol;}}{\stylesheet{\s3 Plain;}{\s4 \u27700?\u233?;}{\s5\f1 Existing;}}\f0 Text\par}";

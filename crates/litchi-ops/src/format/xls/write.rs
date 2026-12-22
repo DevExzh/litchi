@@ -465,7 +465,7 @@ fn set_cells_with_limits(
                 target.reference,
                 &change.format,
             )
-            .map_err(format_error)?;
+            .map_err(|error| format_error(error, change))?;
         }
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
@@ -1572,10 +1572,34 @@ fn invalid_formula() -> Error {
 
 /// Map a native format refusal: a color outside the workbook palette is an
 /// invalid value for this workbook.
-fn format_error(error: litchi_xls::package::edit::Error) -> Error {
+fn format_error(error: litchi_xls::package::edit::Error, change: &CellAppearance) -> Error {
     use litchi_xls::package::edit::Error as Native;
     match &error {
-        Native::CellValues(litchi_xls::Error::UnsupportedFeature(_)) => fill_palette_error(),
+        Native::CellValues(litchi_xls::Error::UnsupportedFeature(reason))
+            if reason.contains("palette") =>
+        {
+            fill_palette_error()
+        },
+        Native::CellValues(litchi_xls::Error::UnsupportedFeature(reason))
+            if reason.contains("protection") =>
+        {
+            let property = if change.format.locked.is_some() {
+                "protection.locked"
+            } else {
+                "protection.hidden"
+            };
+            let message = if reason.contains("extended XF") {
+                "cannot change protection on an XLS cell with an extended format".to_owned()
+            } else {
+                reason.clone()
+            };
+            Error::new(Code::UnsupportedCapability, message)
+                .with_property_wire(property)
+                .with_format(FileFormat::Xls)
+                .with_suggestion(
+                    "change the cell protection in Excel or use a cell with a standard format",
+                )
+        },
         _ => native_edit_error(error),
     }
 }

@@ -861,7 +861,8 @@ fn next_relationship_id_from(part: &dyn super::Part, start: u32) -> Result<Strin
             relationship
                 .r_id()
                 .strip_prefix("rId")
-                .and_then(|value| atoi_simd::parse::<u32, false, false>(value.as_bytes()).ok())
+                .map(str::as_bytes)
+                .and_then(litchi_opc::xml_attributes::parse_decimal_u32)
                 == Some(next)
         });
         if !used {
