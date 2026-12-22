@@ -67,21 +67,28 @@ fn added_table_columns_fill_the_frame() {
 fn command_add_preserves_line_breaks_in_shape_text() {
     use litchi_ops::{BatchItem, BatchMode, Key};
 
-    for kind in ["shape", "textbox"] {
+    let source = slide();
+    let expected = "first\nsecond & third";
+    let native = source
+        .add("/slide[1]", shape().prop(Key::wire("text"), expected))
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    for (kind, value) in [("shape", expected), ("textbox", "first\r\nsecond & third")] {
         let mut add = BatchItem::new("add");
         add.parent = Some("/slide[1]".into());
         add.kind = Some(kind.into());
-        add.props = Some(
-            litchi_ops::Props::from_props(props! {
-                Key::wire("text") => "first\nsecond & third",
-                Key::wire("width") => "2in",
-                Key::wire("height") => "1in",
-            })
-            .unwrap(),
-        );
-        let result = slide().batch([add], BatchMode::Atomic).unwrap();
-        let file = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
-        assert_eq!(text(&file, "/slide[1]/shape[1]"), "first\nsecond & third");
+        add.props = Some(litchi_ops::Props::from_wire([
+            ("text", value),
+            ("width", "2in"),
+            ("height", "1in"),
+        ]));
+        let result = source.batch([add], BatchMode::Atomic).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        assert!(bytes == native, "{kind} command and native add differ");
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        assert_eq!(text(&file, "/slide[1]/shape[1]"), expected);
     }
 }
 
