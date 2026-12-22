@@ -211,7 +211,7 @@ fn open(compound_file: &[u8]) -> Result<OleFile<Cursor<&[u8]>>> {
         )));
     }
     let limits = OleFileLimits::new(MAX_EQUATION_OBJECT_BYTES).map_err(object_error)?;
-    OleFile::open(Cursor::new(compound_file), limits).map_err(object_error)
+    OleFile::open_slice(compound_file, limits).map_err(object_error)
 }
 
 /// Every storage and stream of the object, parents before children,

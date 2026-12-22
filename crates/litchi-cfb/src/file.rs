@@ -1210,6 +1210,20 @@ impl From<OleError> for litchi_core::Error {
     }
 }
 
+impl<'a> OleFile<io::Cursor<&'a [u8]>> {
+    /// Open a compound file borrowed from a containing document.
+    ///
+    /// The concrete entry point lets embedded-object readers share the
+    /// slice parser without copying the object into an owned buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::open`].
+    pub fn open_slice(bytes: &'a [u8], limits: OleFileLimits) -> Result<Self, OleError> {
+        Self::open(io::Cursor::new(bytes), limits)
+    }
+}
+
 impl OleFile<io::Cursor<Vec<u8>>> {
     /// The absolute byte range of a stream stored in one complete FAT run.
     ///

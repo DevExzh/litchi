@@ -755,3 +755,29 @@ fn single_buffer_rewrites_match_the_per_record_rebuild() {
     }
     assert!(compared > 500, "{compared}");
 }
+
+#[test]
+fn dropping_alternate_xml_does_not_allow_other_property_changes() {
+    use crate::record_wire::{container, encode};
+    let drawing = |with_blob: bool, flags: u32, text: u8| {
+        let sp = encode(0xf00a, 2, 1, &[1, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        let mut fields = Vec::new();
+        if with_blob {
+            fields.extend([0xa9, 0xc3, 3, 0, 0, 0]);
+        }
+        fields.extend([0xbf, 3]);
+        fields.extend(flags.to_le_bytes());
+        if with_blob {
+            fields.extend(*b"xml");
+        }
+        let properties = encode(0xf122, 3, 1 + u16::from(with_blob), &fields).unwrap();
+        let body = encode(0xf00d, 0, 0, &[text]).unwrap();
+        let shape = container(0xf004, 0, &[sp, properties, body]).unwrap();
+        container(0xf002, 0, &[shape]).unwrap()
+    };
+    let old = drawing(true, 0x20000, b'A');
+    let delta =
+        |flags| super::readback::drawing_delta(&old, &drawing(false, flags, b'B')).map(|v| v.len());
+    assert_eq!(delta(0x20000), Some(1));
+    assert_eq!(delta(0x20002), None);
+}
