@@ -1260,6 +1260,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "image",
+ "jiff",
  "litchi-cfb",
  "litchi-core",
  "litchi-doc",

@@ -1,9 +1,8 @@
 //! Typed values, formula caches and rich text.
 
 use std::fmt::Write as _;
-use std::time::{Duration, UNIX_EPOCH};
 
-use litchi_core::metadata::Timestamp;
+use jiff::{SignedDuration, civil};
 use litchi_sheet::formula::text::number;
 
 use super::{numfmt::Kind, styles::Styles};
@@ -339,16 +338,25 @@ pub(super) fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
     if !(-719_162..=2_932_896).contains(&unix_days) {
         return None;
     }
-    let distance = Duration::from_secs(unix_days.unsigned_abs() * 86_400);
-    let stamp = if unix_days < 0 {
-        UNIX_EPOCH.checked_sub(distance)?
-    } else {
-        UNIX_EPOCH.checked_add(distance)?
-    };
-    let date = Timestamp::Utc(stamp.try_into().ok()?).naive()?.date();
+    // Civil dates include the last day of 9999 even when the instant
+    // range reserves room for a fixed offset at that boundary.
+    let date = civil::date(1970, 1, 1)
+        .checked_add(SignedDuration::from_secs(unix_days * 86400))
+        .ok()?;
     Some(if seconds == 0 && fraction.is_empty() {
         date.to_string()
     } else {
         format!("{date}T{h:02}:{m:02}:{s:02}{fraction}")
     })
+}
+
+#[test]
+fn final_calendar_day_in_both_workbook_epochs() {
+    for (serial, mac) in [(2_958_465., false), (2_957_003., true)] {
+        assert_eq!(
+            iso_value(serial, Kind::Date, mac).as_deref(),
+            Some("9999-12-31")
+        );
+        assert!(iso_value(serial + 1., Kind::Date, mac).is_none());
+    }
 }
