@@ -289,6 +289,86 @@
           "set": true,
           "get": true
         },
+        "theme.color.dk1": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk2": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt1": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt2": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.colorScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.fontScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.formatScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "calc.fullCalcOnLoad": {
           "type": "bool",
           "add": false,
@@ -4486,7 +4566,8 @@
           "values": [
             "compact",
             "outline",
-            "tabular"
+            "tabular",
+            "classic"
           ],
           "add": false,
           "set": true,
@@ -4624,7 +4705,7 @@
         "repeatLabels": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "axisAsDataField": {
@@ -4650,6 +4731,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "defaultSubtotal": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

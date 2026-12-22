@@ -95,16 +95,28 @@ exits 9.
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
+On the XLSX workbook root, `get` shows the theme and scheme names.
+Use `set` with `theme.font.major.latin`, `theme.font.minor.eastAsia`
+or the other major and minor Latin and East Asian slots to change typefaces.
+For dark and light colours such as `theme.color.dk1` and `theme.color.lt2`,
+changing a system colour replaces it with a fixed RGB value. Assigning its
+stored RGB value keeps the system reference. The workbook must already
+have a theme.
+
 For an existing XLSX pivot such as `/Sheet2/pivottable[1]`, `get` lists the
 source, row and column fields, page filters and `Field:aggregate` values.
 `dataFieldNumberFormats` lists stored number format IDs in value order,
 with an empty entry for an unspecified format. Use `set` to change the name,
 style, headers, stripes, totals, grand total caption, blank rows or layout.
 Renaming requires a workbook without charts, slicers or timelines.
-`blankRows` applies only to the outermost row field and requires a row axis.
-Choosing `compact`, `outline` or `tabular` turns off classic in-grid drop zones.
+`blankRows=true` requires a row axis and applies to its outermost field.
+`subtotals` changes the outermost field of each axis. Use `defaultSubtotal`
+instead to change every row and column field. `layout=classic` enables
+in-grid drop zones. Choosing `compact`, `outline` or `tabular` turns them off.
+`repeatLabels=true` requests repeated outer labels. Compact fields can
+hide repeated labels.
 
-Changes to totals, captions, blank rows or layout require a refreshable
+Changes to totals, captions, blank rows, repeated labels or layout require a refreshable
 local worksheet range. They set `refreshOnLoad` on the shared cache.
 Field subtotal items change immediately. Saved cells, row and column items,
 and cache records stay unchanged until the spreadsheet application refreshes

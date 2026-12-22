@@ -654,6 +654,12 @@ fn render_keys(registry: &Registry) -> String {
         let ty = flat_type.rust();
         let mut segments: Vec<&str> = name.split('.').collect();
         let last = segments.pop().unwrap();
+        // theme::NAME already addresses the presentation theme element's name.
+        let last = if name == "theme.name" {
+            "themeName"
+        } else {
+            last
+        };
         let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
         let elements: Vec<&str> = property.elements.iter().map(String::as_str).collect();
         let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
@@ -915,6 +921,13 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn workbook_theme_name_keeps_the_theme_element_key_distinct() {
+    use litchi_ops::keys;
+    assert_eq!(keys::theme::NAME.name(), "name");
+    assert_eq!(keys::workbook::NAME.name(), "theme.name");
 }
 
 #[test]
