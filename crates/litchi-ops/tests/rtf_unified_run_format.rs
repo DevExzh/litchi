@@ -632,7 +632,7 @@ fn resource_selections_scope_the_run_and_keep_the_original_tables() {
             .replace("Second", r"{\f9 \cf0 \highlight2 Second}")
             .as_bytes()
     );
-    let reopened = open_bytes(&bytes).unwrap();
+    let reopened = open_bytes(bytes.as_slice()).unwrap();
     assert_eq!(property(&reopened, path, "font"), "Georgia");
     assert_eq!(property(&reopened, path, "color"), "auto");
     assert_eq!(property(&reopened, path, "highlight"), "#FFFF00");

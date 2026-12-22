@@ -1158,7 +1158,7 @@
       "parent": "styles",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1264,26 +1264,26 @@
         "font": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -1310,37 +1310,37 @@
             "doubleWave"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "dstrike": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "smallCaps": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vertAlign": {
@@ -1355,21 +1355,21 @@
             "super": "superscript"
           },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "charSpacing": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -2448,7 +2448,7 @@
       "context": "native-stylesheet-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF style application",
-      "reason": "stylesheet entries are read-only"
+      "reason": "only character formatting on existing unlocked paragraph and character styles can be changed by name"
     },
     {
       "subject": "operation",

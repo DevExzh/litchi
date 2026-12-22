@@ -744,27 +744,19 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("pageBreakBefore", ValueType::Bool, Access::READ),
     prop("widowControl", ValueType::Bool, Access::READ),
     prop("outlineLvl", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, Access::READ),
-    prop(
-        "size",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        Access::READ,
-    ),
-    prop("bold", ValueType::Bool, Access::READ),
-    prop("italic", ValueType::Bool, Access::READ),
-    prop("underline", ValueType::Token(&RUN_UNDERLINE), Access::READ),
-    prop("strike", ValueType::Bool, Access::READ),
-    prop("dstrike", ValueType::Bool, Access::READ),
-    prop("caps", ValueType::Bool, Access::READ),
-    prop("smallCaps", ValueType::Bool, Access::READ),
-    prop("vanish", ValueType::Bool, Access::READ),
-    prop("vertAlign", ValueType::Token(&SCRIPT), Access::READ),
-    prop(
-        "charSpacing",
-        ValueType::Length(SIGNED_POINTS),
-        Access::READ,
-    ),
-    prop("color", ValueType::Color(ColorContext::Word), Access::READ),
+    prop("font", ValueType::Text, READ_SET),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
+    prop("bold", ValueType::Bool, READ_SET),
+    prop("italic", ValueType::Bool, READ_SET),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET),
+    prop("strike", ValueType::Bool, READ_SET),
+    prop("dstrike", ValueType::Bool, READ_SET),
+    prop("caps", ValueType::Bool, READ_SET),
+    prop("smallCaps", ValueType::Bool, READ_SET),
+    prop("vanish", ValueType::Bool, READ_SET),
+    prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET),
+    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
 ];
 
 /// List-definition (`\list`) properties.
@@ -1361,11 +1353,10 @@ const fn read_gap(element: &'static str) -> GapSpec {
     }
 }
 
-/// Elements the unified RTF writer sets: main-story paragraphs and runs, and
-/// the text of retained destination stories.
+/// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
     "p", "r", "tc", "header", "footer", "footnote", "endnote", "comment", "section", "bookmark",
-    "field", "toc", "tab",
+    "field", "toc", "tab", "style",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1606,7 +1597,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "style",
         "native-stylesheet-editor",
         STYLE_EDITOR,
-        "stylesheet entries are read-only",
+        "only character formatting on existing unlocked paragraph and character styles can be changed by name",
     ),
     operation_gap(
         "add",

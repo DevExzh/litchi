@@ -1357,3 +1357,141 @@ pub(super) fn commit(
     }];
     Ok(Commit::new(source, candidate, operation_count, delta))
 }
+
+impl Package {
+    /// Set local character properties on an existing paragraph or character style.
+    /// An explicit default overrides any value inherited through `\sbasedon`.
+    /// Direct formatting on the document body remains unchanged.
+    ///
+    /// # Errors
+    /// Refuses locked styles, ambiguous source groups, compressed input and
+    /// edits whose style declarations or surrounding content fail readback.
+    pub fn set_style_format(
+        &self,
+        position: litchi_core::Position,
+        patch: super::RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        use crate::style::{Kind, Property as P};
+        let index = position.get();
+        let invalid = || {
+            Error::unsupported_source(
+                "expected an unlocked RTF paragraph or character style with an explicit selector",
+            )
+        };
+        let style = self
+            .styles()
+            .get(index)
+            .filter(|s| !s.locked)
+            .ok_or_else(invalid)?;
+        let selector = match style.style_type {
+            Kind::Paragraph => format!("\\s{}", style.id),
+            Kind::Character => format!("\\cs{}", style.id),
+            _ => return Err(invalid()),
+        };
+        if patch.outline().is_some() || patch.highlight.is_some() {
+            return Err(Error::unsupported_operation(
+                "unsupported RTF style formatting",
+            ));
+        }
+        let patch = patch.resolved(&style.formatting);
+        let mut expected = style.clone();
+        patch.apply_to(&mut expected.formatting);
+        let mut mask = self
+            .model()
+            .style_declarations
+            .get(index)
+            .ok_or_else(invalid)?
+            .mask;
+        let prior = mask;
+        for (property, present) in [
+            (P::Font, patch.font.is_some()),
+            (P::Color, patch.color.is_some()),
+            (P::Size, patch.size().is_some()),
+            (P::Underline, patch.underline().is_some()),
+            (P::Bold, patch.bold().is_some()),
+            (P::Italic, patch.italic().is_some()),
+            (P::Strike, patch.strike().is_some()),
+            (P::DoubleStrike, patch.double_strike().is_some()),
+            (P::Caps, patch.all_caps().is_some()),
+            (P::SmallCaps, patch.small_caps().is_some()),
+            (P::Hidden, patch.hidden().is_some()),
+            (P::Baseline, patch.script().is_some()),
+            (P::Expansion, patch.expansion().is_some()),
+        ] {
+            if present {
+                mask |= property.bit();
+            }
+        }
+        if expected == *style && prior == mask {
+            return Ok(Commit::new(self.clone(), self.clone(), 1, Vec::new()));
+        }
+        super::ensure_changed_publication_allowed(self)?;
+        let bytes = self
+            .source_bytes()
+            .filter(|b| !crate::compressed::is_compressed_rtf(b))
+            .ok_or_else(invalid)?;
+        let input = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+        let offset = style_name_offset(self, input, &selector)?;
+        let controls = super::encoded_run_format_controls(patch, self.limits())?;
+        let after = super::splice_body(bytes, offset..offset, &controls, self.limits())?;
+        let candidate = Package::from_bytes_with_options(&after, self.options())?;
+        if self.styles().len() != candidate.styles().len()
+            || self.styles().iter().enumerate().any(|(i, old)| {
+                candidate.styles().get(i) != Some(if i == index { &expected } else { old })
+            })
+            || candidate
+                .model()
+                .style_declarations
+                .get(index)
+                .is_none_or(|d| d.mask != mask)
+        {
+            return Err(Error::unsupported_source(
+                "RTF stylesheet formatting did not survive readback",
+            ));
+        }
+        verify(self, &candidate, &[])?;
+        // Retain the exact endpoints for undo without a second copy of the document.
+        Ok(Commit::new(self.clone(), candidate, 1, Vec::new()))
+    }
+}
+
+fn style_name_offset(package: &Package, input: &str, selector: &str) -> Result<usize, Error> {
+    let bytes = input.as_bytes();
+    let invalid = || Error::unsupported_source("could not locate a unique RTF style name");
+    let arena = Bump::new();
+    let source = Source::new(package, input, &arena)?;
+    let sheet = source
+        .groups_named(b"stylesheet")
+        .find(|g| g.depth == 1)
+        .ok_or_else(invalid)?;
+    let mut entries = source.groups.iter().filter(|g| {
+        g.depth == 2
+            && sheet.range.contains(&g.range.start)
+            && bytes
+                .get(g.word_span.clone())
+                .is_some_and(|b| b.trim_ascii_end() == selector.as_bytes())
+    });
+    let entry = entries.next().ok_or_else(invalid)?;
+    if entries.next().is_some() {
+        return Err(invalid());
+    }
+    // Insert after the last declaration but before the name. A nested
+    // extension group may contain text of its own.
+    let mut depth = 0usize;
+    (entry.open + 1..entry.close)
+        .find_map(|i| {
+            match source.tokens.get(i)? {
+                Token::OpenBrace => depth += 1,
+                Token::CloseBrace => depth = depth.saturating_sub(1),
+                Token::Text(_) | Token::Control(crate::lexer::ControlWord::Unicode(_))
+                    if depth == 0 =>
+                {
+                    return Some(source.spans.get(i)?.start);
+                },
+                _ => {},
+            }
+            None
+        })
+        .filter(|&offset| offset >= entry.word_span.end)
+        .ok_or_else(invalid)
+}

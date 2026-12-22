@@ -793,3 +793,81 @@ fn cyclic_style_references_are_rejected_before_projection() {
     let input = br"{\rtf1\ansi{\stylesheet{\s1\sbasedon2 A;}{\s2\sbasedon1 B;}}Text}";
     assert_eq!(open_bytes(input).unwrap_err().code(), Code::CorruptFile);
 }
+
+#[test]
+fn style_overrides_preserve_source_and_flow_to_based_on_styles() {
+    use litchi_ops::Key;
+    let source = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f9 Georgia;}}{\colortbl;\red255\green0\blue0;}{\stylesheet{\s0\b\f0 Base;}{\s1\sbasedon0\fs22 Focus;}{\s2\sbasedon1 Child;}{\*\cs1\additive Emph;}}{\*\vendor untouched}\pard\s1\b Title\par}";
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let path = "/styles/Focus";
+    let patch = props! {Key::wire("bold")=>false, Key::wire("font")=>"Georgia", Key::wire("size")=>"14pt", Key::wire("color")=>"#FF0000"};
+    let commit = file.edit(|e| e.set(path, patch.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    assert_eq!(
+        bytes,
+        source
+            .replace("Focus;", r"\f9 \cf1 \b0 \fs28 Focus;")
+            .as_bytes()
+    );
+    let reopened = open_bytes(bytes.as_slice()).unwrap();
+    for style in [path, "/styles/Child"] {
+        for (name, value) in [
+            ("bold", "false"),
+            ("font", "Georgia"),
+            ("size", "14pt"),
+            ("color", "#FF0000"),
+        ] {
+            assert_eq!(property(&reopened, style, name).as_deref(), Some(value));
+        }
+    }
+    assert_eq!(
+        reopened.set(path, patch).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.as_bytes()
+    );
+    let emph = reopened.set("/styles/Emph", props!{Key::wire("italic")=>true, Key::wire("underline")=>"double", Key::wire("charSpacing")=>"1pt", Key::wire("smallCaps")=>true}).unwrap();
+    assert_eq!(
+        property(&emph, "/styles/Emph", "underline").as_deref(),
+        Some("double")
+    );
+    assert_eq!(
+        property(&emph, "/styles/Emph", "smallCaps").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        property(&emph, "/styles/Base", "bold").as_deref(),
+        Some("true")
+    );
+    assert!(
+        emph.set(path, props! {Key::wire("color")=>"#112233"})
+            .is_err()
+    );
+}
+
+#[test]
+fn locked_or_ambiguous_style_names_are_not_writable() {
+    for input in [
+        r"{\rtf1{\stylesheet{\s1\slocked Focus;}}Body}",
+        r"{\rtf1{\stylesheet{\s1 Focus;}{\*\cs2 Focus;}}Body}",
+    ] {
+        let source = open_bytes(input.as_bytes()).unwrap();
+        assert!(
+            source
+                .set(
+                    "/styles/Focus",
+                    props! {litchi_ops::Key::wire("bold")=>true}
+                )
+                .is_err()
+        );
+        assert_eq!(source.to_bytes().unwrap(), input.as_bytes());
+    }
+}

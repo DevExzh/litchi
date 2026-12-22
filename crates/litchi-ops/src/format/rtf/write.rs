@@ -487,6 +487,53 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
+    if let Some(path) = target.path()
+        && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))
+        && let super::node::Item::Style(style) = resolve_exact(file, path)?.item
+    {
+        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        bound(LimitKind::Operations, 1, limits.max_operations())?;
+        bound(
+            LimitKind::StagedBytes,
+            size_of::<RunFormatPatch>(),
+            limits.max_staged_bytes(),
+        )?;
+        let mut patch = RunFormatPatch::new();
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            if !super::spec::STYLE_PROPS
+                .iter()
+                .any(|p| p.access.set && p.name.eq_ignore_ascii_case(name))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "the requested RTF style property is not writable",
+                )
+                .with_property_wire(name.to_owned())
+                .with_format(FileFormat::Rtf));
+            }
+            patch = run_property(file, patch, name, value)?;
+        }
+        let mut matches = file
+            .0
+            .package
+            .styles()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.name.eq_ignore_ascii_case(&style.name));
+        let Some((index, _)) = matches.next().filter(|_| matches.next().is_none()) else {
+            return Err(
+                Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
+                    .with_format(FileFormat::Rtf),
+            );
+        };
+        let native = file
+            .0
+            .package
+            .set_style_format(Position::new(index), patch)
+            .map_err(Error::from)?;
+        return publish_format(file, native, limits);
+    }
     let mut before_text_bytes = 0usize;
     let resolved = resolve_mutation_targets(
         file,
@@ -933,6 +980,14 @@ fn publish_run_updates(
         edit.commit().map_err(Error::from)?
     };
 
+    publish_format(file, native, limits)
+}
+
+fn publish_format(
+    file: &Rtf,
+    native: litchi_rtf::edit::Commit,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
     let changed = native.diagnostics().changed();
     let operation_count = native.diagnostics().operation_count();
     let (package, patch) = native.into_parts();
