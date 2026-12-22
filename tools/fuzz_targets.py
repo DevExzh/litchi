@@ -9,8 +9,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def patches(manifest):
+    with manifest.open("rb") as stream:
+        table = tomllib.load(stream).get("patch", {}).get("crates-io", {})
+    return {
+        name: {**spec, "path": (manifest.parent / spec["path"]).resolve()}
+        if "path" in spec else spec
+        for name, spec in table.items()
+    }
+
+
 def workspaces():
-    return sorted(p.parent.parent.name for p in (ROOT / "crates").glob("*/fuzz/Cargo.toml"))
+    # Standalone cargo-fuzz workspaces do not inherit the root's patches.
+    expected = patches(ROOT / "Cargo.toml")
+    crates = []
+    for manifest in sorted((ROOT / "crates").glob("*/fuzz/Cargo.toml")):
+        if patches(manifest) != expected:
+            sys.exit(f"{manifest}: [patch.crates-io] must match the repository root")
+        crates.append(manifest.parent.parent.name)
+    return sorted(crates)
 
 
 def targets(crate):
