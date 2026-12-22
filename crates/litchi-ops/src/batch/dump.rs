@@ -13,6 +13,8 @@
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
+#[cfg(feature = "xlsb")]
+mod xlsb;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -302,6 +304,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "xlsb")]
+    xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     format: FileFormat,
@@ -341,6 +345,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsb")]
+            xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
@@ -466,7 +472,12 @@ impl Out {
             #[cfg(feature = "xlsb")]
             if element == ElementKind::Cell
                 && let Node::Xlsb(cell) = node
-                && cell.omit_dump_property(&prop, &props, &mut dropped)?
+                && cell.omit_dump_property(
+                    &prop,
+                    &props,
+                    &mut dropped,
+                    &mut self.xlsb_styles.omitted_default_lock,
+                )?
             {
                 continue;
             }
@@ -1571,6 +1582,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
+        std::mem::take(&mut out.xlsb_styles).emit(out);
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1796,6 +1808,10 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "xlsb")]
+    if out.format == FileFormat::Xlsb {
+        out.xlsb_styles.end_sheet(index, &mut out.warnings);
+    }
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -1877,6 +1893,13 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             .filter(|(key, _)| key.as_str() != "numberformat")
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+    }
+    #[cfg(feature = "xlsb")]
+    if !props.is_empty()
+        && let Node::Xlsb(node) = cell
+        && let Some(at) = node.cell()
+    {
+        out.xlsb_styles.defer(sheet, at, &mut props);
     }
     let text = text(cell)?;
     let mut content = Props::new();

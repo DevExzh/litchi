@@ -11,6 +11,7 @@ impl Node<'_> {
         prop: &Prop<'_>,
         props: &Props<'_>,
         dropped: &mut Vec<&'static str>,
+        omitted_default_lock: &mut bool,
     ) -> Result<bool> {
         let key = prop.key();
         // Repeating the workbook defaults on each value would split a
@@ -20,9 +21,9 @@ impl Node<'_> {
             | ("alignment.vertical", Value::Token("bottom"))
             | ("protection.locked", Value::Bool(false)) => return Ok(true),
             ("protection.locked", _) => {
-                return Ok(
-                    matches!(self.cell_state()?, Some(CellState::Stored(cell)) if cell.style_id() == 0),
-                );
+                let default_xf = matches!(self.cell_state()?, Some(CellState::Stored(cell)) if cell.style_id() == 0);
+                *omitted_default_lock |= default_xf;
+                return Ok(default_xf);
             },
             // A partial source style may lack a writable line or pattern.
             ("border.diagonalUp" | "border.diagonalDown", _)
