@@ -140,9 +140,10 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
             .code()
     };
     assert_eq!(
-        refusal(NewNode::wire("shape"), "/"),
+        refusal(NewNode::wire("picture"), "/"),
         Code::UnsupportedElement
     );
+    assert_eq!(refusal(NewNode::wire("shape"), "/"), Code::UnsupportedType);
     assert_eq!(
         refusal(NewNode::wire("slide"), "/slide[1]"),
         Code::UnsupportedType
