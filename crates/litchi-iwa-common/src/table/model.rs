@@ -188,13 +188,11 @@ impl fmt::Display for CellText<'_> {
             Self::Text(text) => formatter.write_str(text),
             Self::Number(value) => write!(formatter, "{}", value.get()),
             Self::Date(value) => {
-                let Some(date) = calendar_date(value.get()) else {
-                    return write!(formatter, "{}s", value.get());
-                };
-                if date.time() == chrono::NaiveTime::MIN {
-                    write!(formatter, "{}", date.date())
-                } else {
-                    write!(formatter, "{date}")
+                let seconds = value.get();
+                let nanos = (seconds.fract() * 1e9).round() as i64;
+                match calendar_date(seconds as i64, nanos) {
+                    Some(date) => write!(formatter, "{date}"),
+                    None => write!(formatter, "{seconds}s"),
                 }
             },
             Self::Duration(value) => write_duration(formatter, value.get()),
@@ -203,16 +201,52 @@ impl fmt::Display for CellText<'_> {
     }
 }
 
-fn calendar_date(seconds: f64) -> Option<chrono::NaiveDateTime> {
-    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
+// Keep the subsecond part separate until after adding the Apple epoch.
+// A complete Gregorian cycle lets extended years use the same civil math.
+struct CalendarDate {
+    year: i32,
+    dt: jiff::civil::DateTime,
+}
 
-    // Add the offset to whole seconds only. Adding it to the float first
-    // loses precision near the reference date, including for negative dates.
-    let whole = (seconds as i64).checked_add(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64)?;
-    let nanos = (seconds.fract() * 1e9).round() as i64;
-    chrono::DateTime::from_timestamp(whole, 0)?
-        .naive_utc()
-        .checked_add_signed(chrono::TimeDelta::nanoseconds(nanos))
+fn calendar_date(seconds: i64, nanos: i64) -> Option<CalendarDate> {
+    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
+    const CYCLE: i64 = 146097 * 86400;
+    let whole = seconds.checked_add(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64)?;
+    let whole = whole.checked_add(nanos / 1_000_000_000)?;
+    let nanos = nanos % 1_000_000_000;
+    let cycles = i32::try_from(whole.div_euclid(CYCLE)).ok()?;
+    let stamp = jiff::Timestamp::new(whole.rem_euclid(CYCLE), nanos.try_into().ok()?).ok()?;
+    let dt = jiff::tz::Offset::UTC.to_datetime(stamp);
+    let year = cycles.checked_mul(400)?.checked_add(dt.year().into())?;
+    (-262143..=262142)
+        .contains(&year)
+        .then_some(CalendarDate { year, dt })
+}
+
+impl fmt::Display for CalendarDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let dt = self.dt;
+        if (0..=9999).contains(&self.year) {
+            write!(f, "{:04}", self.year)?;
+        } else {
+            write!(f, "{:+05}", self.year)?;
+        }
+        write!(f, "-{:02}-{:02}", dt.month(), dt.day())?;
+        if dt.time() != jiff::civil::Time::MIN {
+            let ns = dt.subsec_nanosecond();
+            let precision = if ns == 0 {
+                0
+            } else if ns % 1000000 == 0 {
+                3
+            } else if ns % 1000 == 0 {
+                6
+            } else {
+                9
+            };
+            write!(f, " {:.*}", precision, dt.time())?;
+        }
+        Ok(())
+    }
 }
 
 fn write_duration(out: &mut fmt::Formatter<'_>, seconds: f64) -> fmt::Result {
@@ -379,21 +413,9 @@ impl Cell {
 }
 
 fn date_text(seconds: f64) -> String {
-    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
-    let Some(epoch) = chrono::DateTime::from_timestamp(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64, 0)
-    else {
-        return seconds.to_string();
-    };
-    let Some(date) = chrono::TimeDelta::try_milliseconds((seconds * 1000.0).round() as i64)
-        .and_then(|delta| epoch.checked_add_signed(delta))
-    else {
-        return seconds.to_string();
-    };
-    if date.time() == chrono::NaiveTime::MIN {
-        date.date_naive().to_string()
-    } else {
-        date.naive_utc().to_string()
-    }
+    let millis = (seconds * 1000.0).round() as i64;
+    calendar_date(millis / 1000, millis % 1000 * 1000000)
+        .map_or_else(|| seconds.to_string(), |date| date.to_string())
 }
 
 fn duration_text(seconds: f64) -> String {
