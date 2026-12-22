@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
+- ODT and flat ODT users can create, edit and remove named paragraph and character styles and inspect inherited formatting.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
