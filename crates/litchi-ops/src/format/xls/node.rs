@@ -485,7 +485,17 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
-            Item::Range(_) => return Ok(Format::empty()),
+            Item::Range(range) => {
+                let (r, c, end, last) = range.rect;
+                let exact = self.file.cell_merge(self.sheet, (r, c))
+                    == Some(litchi_xls::sheet_features::Area::new(
+                        r as u16,
+                        c as u16,
+                        end as u16,
+                        last as u16,
+                    ));
+                (super::spec::RANGE_PROPS, Props::Range(exact))
+            },
             Item::Row(row) => (
                 ROW_PROPS,
                 Props::Row(self.sheet_handle()?.and_then_row(row.index)?),
@@ -569,6 +579,7 @@ pub(crate) enum Props<'a> {
         print: litchi_xls::sheet_features::edit::PrintSettings,
     },
     Cell(CellProps<'a>),
+    Range(bool),
     Row(Option<RowLayout>),
     Column(Option<ColumnLayout>),
     NamedRange {
@@ -608,6 +619,7 @@ impl fmt::Debug for Props<'_> {
             Self::Workbook { .. } => "Workbook",
             Self::Sheet { .. } => "Sheet",
             Self::Cell(_) => "Cell",
+            Self::Range(_) => "Range",
             Self::Row(_) => "Row",
             Self::Column(_) => "Column",
             Self::NamedRange { .. } => "NamedRange",
@@ -681,6 +693,7 @@ impl<'a> Props<'a> {
                 },
             },
             Self::Cell(cell) => cell.get(CellKey::at(index)?),
+            Self::Range(exact) => Some(Value::Bool(*exact)),
             Self::Feature(feature, sheet) => feature.value(index, sheet),
             Self::Row(row) => row.and_then(|layout| row_value(layout, RowKey::at(index)?)),
             Self::Column(column) => {

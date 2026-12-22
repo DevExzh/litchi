@@ -468,3 +468,6 @@ fn protected_sheet_refuses_outline_and_autofit_writes() {
     assert_eq!(column.code(), Code::DocumentProtected, "{column}");
     assert_eq!(book.to_bytes().unwrap(), bytes);
 }
+
+#[path = "xls_unified_layout/merges.rs"]
+mod merges;

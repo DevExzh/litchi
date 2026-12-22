@@ -19,8 +19,8 @@ pub(crate) use workbook::{
 };
 
 mod cell;
-pub(super) use cell::{LINK_TABLE, has_link};
 pub(crate) use cell::{CELL_CAPABILITY_PROPS, CELL_PROPS, CELL_WRITE_TABLE, CellKey, CellSetter};
+pub(super) use cell::{LINK_TABLE, has_link};
 
 static DIRECTION: Tokens = Tokens::new("sheet direction", &["ltr", "rtl"], &[]);
 pub(crate) static SHEET_PROPS: &[PropSpec] = &[
@@ -156,9 +156,17 @@ const fn same_name(left: &str, right: &str) -> bool {
     true
 }
 
+pub(super) static RANGE_PROPS: &[PropSpec] = &[Entry {
+    spec: PropSpec::new("merge", ValueType::Bool),
+    access: Access::Set(()),
+    constraint: Constraint::None,
+    clear: true,
+}
+.readable()];
+
 /// Sheet read properties with their corresponding mutation flags.
-const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 1];
+const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 2] {
+    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 2];
     let mut index = 0;
     while index < SHEET_PROPS.len() {
         let mut prop = SHEET_PROPS[index];
@@ -175,6 +183,10 @@ const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
         props[index] = prop;
         index += 1;
     }
+    let mut merge = RANGE_PROPS[0];
+    merge.ty = ValueType::Scalar;
+    merge.access.get = false;
+    props[SHEET_PROPS.len() + 1] = merge;
     props[SHEET_PROPS.len()] = SHEET_WRITE_PROPS[SHEET_WRITE_PROPS.len() - 1];
     props
 }
@@ -398,7 +410,7 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
     with_props(&workbook::SPEC.elements[2], CELL_PROPS),
-    with_props(&workbook::SPEC.elements[3], &[]),
+    with_props(&workbook::SPEC.elements[3], RANGE_PROPS),
     with_props(&workbook::SPEC.elements[4], ROW_PROPS),
     with_props(&workbook::SPEC.elements[5], COLUMN_PROPS),
     with_props(&workbook::SPEC.elements[6], super::features::TABLE),
@@ -499,6 +511,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "axis",
     "namedrange",
     "cell",
+    "range",
     "sheet",
     "row",
     "col",

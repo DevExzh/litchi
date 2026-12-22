@@ -270,6 +270,8 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
         | CellKey::CachedValue
         | CellKey::Empty
         | CellKey::Link
+        | CellKey::Merge
+        | CellKey::MergeAnchor
         | CellKey::Tooltip
         | CellKey::Display => None,
     }

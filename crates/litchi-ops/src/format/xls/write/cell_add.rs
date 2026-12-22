@@ -97,6 +97,7 @@ pub(crate) fn add_cell(
     let mut payload = Props::new();
     let mut format = Props::new();
     let mut fill = None;
+    let mut merges = None;
     for (key, value) in node.props().iter() {
         let (_, entry) = CELL_WRITE_TABLE
             .resolve(key.as_str())
@@ -110,6 +111,12 @@ pub(crate) fn add_cell(
                     CellRef::parse(value.as_text().ok_or_else(bad_ref)?.trim())
                         .ok_or_else(bad_ref)?,
                 );
+            },
+            Access::SetAndAdd(CellSetter::Merge) => {
+                if merges.is_some() {
+                    return Err(duplicate_cell_property("merge"));
+                }
+                merges = Some(super::merges::ranges(value, limits)?);
             },
             Access::SetAndAdd(CellSetter::Value | CellSetter::Formula | CellSetter::Clear) => {
                 payload.push(key.reborrow(), value.reborrow());
@@ -134,7 +141,7 @@ pub(crate) fn add_cell(
     if let Some((key, value)) = fill {
         format.push(key.reborrow(), value.reborrow());
     }
-    if payload.is_empty() && format.is_empty() {
+    if payload.is_empty() && format.is_empty() && merges.is_none() {
         return Err(invalid(
             Code::MissingProperty,
             "add a value, formula or formatting to the cell",
@@ -142,7 +149,10 @@ pub(crate) fn add_cell(
     }
     let payload = admit_cell_property(&payload, limits)?;
     let format = admit_cell_property(&format, limits)?;
-    let staged = payload.staged_bytes.saturating_add(format.staged_bytes);
+    let staged = payload
+        .staged_bytes
+        .saturating_add(format.staged_bytes)
+        .saturating_add(merges.as_ref().map_or(0, |v| v.len() * 64));
     structure::admit(1, staged, limits)?;
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file.editable_package()?.edit().map_err(native_edit_error)?;
@@ -171,6 +181,17 @@ pub(crate) fn add_cell(
         file.publish_features(styled, limits)?
     } else {
         finish_commit(file, native, 1, limits)?
+    };
+    let commit = if let Some(ranges) = merges {
+        super::merges::apply(
+            file,
+            sheet,
+            litchi_xls::sheet_features::edit::MergeChange::Add(&ranges),
+            Some(commit),
+            limits,
+        )?
+    } else {
+        commit
     };
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet))),

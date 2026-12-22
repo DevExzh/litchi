@@ -39,5 +39,16 @@ pub(super) fn rows_and_cells(
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "xls")]
+    if let Some(node) = sheet.as_xls() {
+        match node.dump_merges() {
+            Ok(Some(list)) => out.set(
+                &format!("/sheet[{index}]"),
+                crate::Props::new().with(crate::Key::wire("merge"), list),
+            ),
+            Ok(None) => {},
+            Err(_) => out.skip_sheet_format(index, "XLS merged ranges"),
+        }
+    }
     Ok(())
 }

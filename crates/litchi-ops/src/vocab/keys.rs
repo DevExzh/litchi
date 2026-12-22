@@ -1155,7 +1155,7 @@ pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
 /// `mediaType` (string, read only): audio, frame, video in odi, odp.
 pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
-/// `mergeAnchor` (bool, read only): cell in numbers, ods, xlsb, xlsx.
+/// `mergeAnchor` (bool, read only): cell in numbers, ods, xls, xlsb, xlsx.
 pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
 /// `mergeCount` (int, read only): table in numbers.
@@ -2671,11 +2671,11 @@ pub mod cell {
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `merge` (string), scoped to the `cell` element.
-    /// Declared by numbers, ods, xlsb, xlsx.
+    /// Declared by numbers, ods, xls, xlsb, xlsx.
     pub const MERGE: PropKey<Text> = PropKey::new("merge");
 
     /// `mergeAnchor` (bool, read only), scoped to the `cell` element.
-    /// Declared by numbers, ods, xlsb, xlsx.
+    /// Declared by numbers, ods, xls, xlsb, xlsx.
     pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
     /// `nowrap` (bool), scoped to the `cell` element.
@@ -8306,7 +8306,7 @@ pub mod range {
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `merge` (bool), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const MERGE: PropKey<bool> = PropKey::new("merge");
 
     /// `numberformat` (string), scoped to the `range` element.
@@ -10105,7 +10105,7 @@ pub mod sheet {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `merge` (scalar), scoped to the `sheet` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const MERGE: PropKey<AnyScalar> = PropKey::new("merge");
 
     /// `name` (string), scoped to the `sheet` element.

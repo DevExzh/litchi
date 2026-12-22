@@ -235,7 +235,11 @@ pub(in crate::format::xls) fn stage_format(
             }
         },
         CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
-        CellSetter::Value | CellSetter::Clear | CellSetter::Formula | CellSetter::Reference => {},
+        CellSetter::Merge
+        | CellSetter::Value
+        | CellSetter::Clear
+        | CellSetter::Formula
+        | CellSetter::Reference => {},
     }
     Ok(())
 }

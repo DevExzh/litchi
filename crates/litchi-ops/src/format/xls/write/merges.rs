@@ -1,0 +1,211 @@
+//! Cell, range and worksheet merge assignments.
+
+use litchi_core::FileFormat;
+use litchi_xls::sheet_features::{Area, edit::MergeChange};
+
+use super::super::{
+    Nav, Xls,
+    feature_write::{native, parse_area},
+    node::Item,
+    structure,
+};
+use super::{StepPatch, WriteCommit, duplicate_cell_property, set_cells_with_limits};
+use crate::error::{Code, Error, Result};
+use crate::props::{PropValue, Props};
+use crate::target::TargetArg;
+use crate::transaction::SemanticLimits;
+
+fn invalid(message: &'static str) -> Error {
+    Error::new(Code::InvalidValue, message)
+        .with_format(FileFormat::Xls)
+        .with_property_wire("merge")
+}
+
+pub(super) fn enable(text: &str) -> bool {
+    ["true", "1", "yes"]
+        .iter()
+        .any(|v| text.trim().eq_ignore_ascii_case(v))
+}
+
+pub(super) fn has_merge(props: &Props<'_>) -> bool {
+    props.iter().any(|(k, _)| k.eq_ignore_ascii_case("merge"))
+}
+
+pub(super) fn ranges(value: &PropValue<'_>, limits: &SemanticLimits) -> Result<Vec<Area>> {
+    let text = value
+        .as_text()
+        .ok_or_else(|| invalid("specify an A1 range or list of ranges"))?;
+    structure::admit(1, text.len(), limits)?;
+    let mut ranges = Vec::new();
+    for part in text.split(',') {
+        let n = ranges.len() + 1;
+        structure::admit(n, text.len().max(n * 64), limits)?;
+        let area =
+            parse_area(part).ok_or_else(|| invalid("expected an A1 range inside A1:IV65536"))?;
+        ranges.push(area);
+    }
+    Ok(ranges)
+}
+
+pub(super) fn set(
+    file: &Xls,
+    target: TargetArg<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let mut value = None;
+    let mut rest = Props::new();
+    for (key, v) in props.iter() {
+        if key.eq_ignore_ascii_case("merge") {
+            if value.replace(v).is_some() {
+                return Err(duplicate_cell_property("merge"));
+            }
+        } else {
+            rest.push(key.reborrow(), v.reborrow());
+        }
+    }
+    let value = value.ok_or_else(|| invalid("missing merge value"))?;
+    let path = target
+        .path()
+        .ok_or_else(|| invalid("specify a cell, range or sheet path"))?;
+    let node = crate::path::resolve::get(&Nav::coordinates(file), path)?;
+    let sheet = node.sheet_position();
+    let rect = match node.item() {
+        Item::Range(range) => {
+            let (r, c, end, last) = range.rect;
+            Some(Area::new(r as u16, c as u16, end as u16, last as u16))
+        },
+        Item::Cell(_) => None,
+        Item::Sheet(s) if s.handle.is_grid() && rest.is_empty() => None,
+        _ => return Err(invalid("specify a cell, range or worksheet")),
+    };
+    let text = match value {
+        PropValue::Null | PropValue::Bool(false) => "false",
+        PropValue::Bool(true) => "true",
+        _ => value
+            .as_text()
+            .ok_or_else(|| invalid("expected a boolean or range list"))?,
+    };
+    structure::admit(1, text.len().max(64), limits)?;
+    let word = text.trim();
+    let list;
+    let change = if enable(word) {
+        let rect = rect
+            .as_ref()
+            .ok_or_else(|| invalid("merge=true requires a range"))?;
+        MergeChange::Add(std::slice::from_ref(rect))
+    } else if ["false", "", "0", "no", "none", "empty", "unmerge"]
+        .iter()
+        .any(|v| word.eq_ignore_ascii_case(v))
+    {
+        if let Some(r) = rect {
+            MergeChange::Remove(r)
+        } else if let Item::Cell(c) = node.item() {
+            let (row, col) = c.at();
+            MergeChange::Anchor(row as u16, col as u16)
+        } else {
+            return Err(invalid("unmerge requires a range or anchor cell"));
+        }
+    } else if word.eq_ignore_ascii_case("sweep") {
+        MergeChange::Sweep(rect.ok_or_else(|| invalid("sweep requires a range"))?)
+    } else {
+        list = ranges(value, limits)?;
+        if rect.is_some_and(|r| list.as_slice() != [r]) {
+            return Err(invalid("a range merge must match the addressed range"));
+        }
+        MergeChange::Add(&list)
+    };
+    let prior = if rest.is_empty() {
+        None
+    } else {
+        Some(set_cells_with_limits(file, target, &rest, limits)?)
+    };
+    apply(file, sheet, change, prior, limits)
+}
+
+pub(super) fn apply(
+    file: &Xls,
+    sheet: usize,
+    change: MergeChange<'_>,
+    prior: Option<WriteCommit>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let (base, budget) = prior.as_ref().map_or((file, *limits), |c| {
+        (
+            &c.after,
+            limits
+                .with_snapshot_budget(limits.max_snapshot_bytes().saturating_sub(c.snapshot_bytes)),
+        )
+    });
+    let mut edit = base.feature_edit(budget.max_snapshot_bytes())?;
+    edit.change_merges(sheet, change).map_err(native)?;
+    if let Some(commit) = prior {
+        return commit.with_features(edit, limits);
+    }
+    file.publish_features(edit.commit().map_err(native)?, limits)
+}
+
+impl WriteCommit {
+    pub(in crate::format::xls) fn with_features(
+        mut self,
+        edit: super::SheetEdit,
+        limits: &SemanticLimits,
+    ) -> Result<Self> {
+        let native = edit.commit().map_err(native)?;
+        if native.diagnostics().changed() {
+            let (package, patch) = native.into_parts();
+            self.snapshot_bytes = self.snapshot_bytes.saturating_add(patch.retained_bytes());
+            if self.snapshot_bytes > limits.max_snapshot_bytes() {
+                return Err(super::snapshot_limit(
+                    self.snapshot_bytes,
+                    limits.max_snapshot_bytes(),
+                ));
+            }
+            self.after = self.after.with_package(package)?;
+            self.patch = StepPatch::WithFeatures(Box::new(self.patch), patch);
+        }
+        Ok(self)
+    }
+}
+
+impl super::Node<'_> {
+    /// Replay geometry once, after the sheet's cell values and styles.
+    pub(crate) fn dump_merges(&self) -> Result<Option<String>> {
+        use litchi_core::sheet::{Cell as _, CellValue};
+        use litchi_xls::sheet_features::edit::MergeIndex;
+        use litchi_xls::worksheet::StoredCellView;
+        let Item::Sheet(sheet) = self.item() else {
+            return Ok(None);
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(None);
+        }
+        let grid = sheet.handle.eager_worksheet()?;
+        let ranges = grid.merged_cells();
+        if ranges.is_empty() {
+            return Ok(None);
+        }
+        if ranges.len() > SemanticLimits::default().max_expanded_targets() {
+            return Err(invalid("too many merged ranges"));
+        }
+        let index =
+            MergeIndex::new(ranges.iter().copied().map(Area::from).collect()).map_err(native)?;
+        for cell in grid.stored_cell_views() {
+            if let StoredCellView::Cell(c) = cell
+                && (c.is_formula() || !matches!(c.value(), CellValue::Empty))
+                && let Some(r) = index.covering(c.row() as u16, c.column() as u16)
+                && (u32::from(r.first_row), u32::from(r.first_column)) != (c.row(), c.column())
+            {
+                return Err(invalid("a merged range covers a stored value"));
+            }
+        }
+        let mut list = String::new();
+        for r in ranges {
+            if !list.is_empty() {
+                list.push(',');
+            }
+            list.push_str(&super::super::features::area_label((*r).into()));
+        }
+        Ok(Some(list))
+    }
+}

@@ -1,14 +1,21 @@
-//! Per-snapshot hyperlink ranges for the optional cell properties.
+//! Per-snapshot merge and hyperlink ranges for the optional cell properties.
 //! A range costs one entry even when it covers the whole worksheet.
 
 use super::Xls;
 use crate::node::Value;
 use litchi_xls::hyperlinks::{Hyperlink, HyperlinkRange};
+use litchi_xls::sheet_features::{Area, edit::MergeIndex};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
 #[derive(Default)]
-pub(super) struct Links(OnceLock<Box<[OnceLock<Box<[Entry]>>]>>);
+pub(super) struct Links(OnceLock<Box<[OnceLock<Metadata>]>>);
+
+#[derive(Default)]
+struct Metadata {
+    links: Box<[Entry]>,
+    merges: MergeIndex,
+}
 
 struct Entry {
     range: HyperlinkRange,
@@ -38,20 +45,24 @@ impl Entry {
     }
 }
 
-fn read(file: &Xls, index: usize) -> Option<Box<[Entry]>> {
+fn read(file: &Xls, index: usize) -> Option<Metadata> {
     let package = file.owner();
-    if package.legacy_version().is_some() {
-        return None;
-    }
     let mut entries = Vec::new();
+    let mut ranges = Vec::new();
     if let Some(source) = package.source_workbook() {
         let sheet = source.worksheet_by_index(index).ok()??;
         sheet
-            .visit_cell_hyperlinks(|link| entries.push(Entry::from_link(link)))
+            .cell_metadata(
+                &mut |link| entries.push(Entry::from_link(link)),
+                Some(&mut ranges),
+            )
             .ok()?;
     } else {
         let sheet = package.reader_ref().ok()?.xls_worksheet(index).ok()?;
-        entries.extend(sheet.hyperlinks().iter().map(Entry::from_link));
+        ranges.extend_from_slice(sheet.merged_cells());
+        if package.legacy_version().is_none() {
+            entries.extend(sheet.hyperlinks().iter().map(Entry::from_link));
+        }
     }
     entries.sort_by_key(Entry::start);
     let mut last = 0;
@@ -59,16 +70,14 @@ fn read(file: &Xls, index: usize) -> Option<Box<[Entry]>> {
         last = last.max(entry.range.last_row());
         entry.through_row = last;
     }
-    Some(entries.into_boxed_slice())
+    Some(Metadata {
+        links: entries.into_boxed_slice(),
+        merges: MergeIndex::new(ranges.into_iter().map(Area::from).collect()).unwrap_or_default(),
+    })
 }
 
 impl Xls {
-    pub(super) fn cell_link(
-        &self,
-        sheet: usize,
-        at: (u32, u32),
-        tooltip: bool,
-    ) -> Option<Value<'_>> {
+    fn cell_metadata(&self, sheet: usize) -> Option<&Metadata> {
         // The cell's tab was resolved from this immutable catalog. Key the
         // cache by tab but address the positional reader by worksheet.
         let catalog = self.0.sheet_catalog.get()?;
@@ -80,7 +89,22 @@ impl Xls {
             .get_or_init(|| (0..catalog.len()).map(|_| OnceLock::new()).collect());
         // Hyperlinks are supplemental. A link failure cannot fail an
         // unrelated cell value or change the strict hyperlink node.
-        let links = sheets[sheet].get_or_init(|| read(self, index).unwrap_or_default());
+        Some(sheets[sheet].get_or_init(|| read(self, index).unwrap_or_default()))
+    }
+
+    pub(super) fn cell_merge(&self, sheet: usize, at: (u32, u32)) -> Option<Area> {
+        self.cell_metadata(sheet)?
+            .merges
+            .covering(at.0 as u16, at.1 as u16)
+    }
+
+    pub(super) fn cell_link(
+        &self,
+        sheet: usize,
+        at: (u32, u32),
+        tooltip: bool,
+    ) -> Option<Value<'_>> {
+        let links = &self.cell_metadata(sheet)?.links;
         if links.is_empty() {
             return None;
         }

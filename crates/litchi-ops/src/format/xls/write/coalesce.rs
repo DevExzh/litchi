@@ -13,6 +13,7 @@ use litchi_core::Position;
 use litchi_core::sheet::CellValue;
 use litchi_xls::Package;
 use litchi_xls::cell_values::{Reference, Selector};
+use litchi_xls::sheet_features::{Area, edit::MergeChange};
 use std::collections::HashMap;
 use std::mem::size_of;
 
@@ -20,6 +21,7 @@ use std::mem::size_of;
 pub(crate) enum Action {
     Set(NativeValue),
     NewRow(layout::LayoutAssignments),
+    Merge(Area),
     Clear,
     Remove,
     Noop,
@@ -155,6 +157,40 @@ impl Xls {
                 return Ok(None);
             };
             if step.cell_ref().is_none() {
+                if let [(key, value)] = props.as_slice()
+                    && key.eq_ignore_ascii_case("merge")
+                    && step.cell_range().is_some()
+                {
+                    let node = crate::path::resolve::get(&super::Nav::coordinates(self), path)?;
+                    let super::Item::Range(range) = node.item() else {
+                        return Ok(None);
+                    };
+                    let (row, col, end, last) = range.rect;
+                    let area = Area::new(row as u16, col as u16, end as u16, last as u16);
+                    let text = value.as_text().unwrap_or_default();
+                    let charge = text.len().max(WRITE_ENTRY_OVERHEAD);
+                    super::super::structure::admit(1, charge, limits)?;
+                    if !matches!(value, crate::PropValue::Bool(true))
+                        && !super::merges::enable(text)
+                        && super::super::feature_write::parse_area(text) != Some(area)
+                    {
+                        return Ok(None);
+                    }
+                    let sheet = node.sheet_position();
+                    let reference = Reference::new(row, col).map_err(native_value_error)?;
+                    return Ok(Some(Plan {
+                        target: CellTarget {
+                            sheet,
+                            reference,
+                            present: false,
+                            formula: false,
+                        },
+                        action: Action::Merge(area),
+                        staged_bytes: charge,
+                        changed: self.cell_merge(sheet, (row, col)) != Some(area),
+                        original: CellProofState::Absent,
+                    }));
+                }
                 if step.name() != "row"
                     || step.index().is_none()
                     || !matches!(path.path().steps(), [sheet, _] if sheet.name() == "sheet" && sheet.index().is_some())
@@ -183,7 +219,10 @@ impl Xls {
             }
             // Leave mixed sheet and cell properties to the ordinary
             // dispatcher so they retain the same diagnostics.
-            if super::is_sheet_property(props) || super::super::spec::has_link(props) {
+            if super::merges::has_merge(props)
+                || super::is_sheet_property(props)
+                || super::super::spec::has_link(props)
+            {
                 return Ok(None);
             }
             let admitted = admit_cell_property(props, limits)?;
@@ -417,6 +456,14 @@ impl Run {
 
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
         self.items.first().is_some_and(|first| {
+            if matches!(first.plan.action, Action::Merge(_))
+                || matches!(plan.action, Action::Merge(_))
+            {
+                return !matches!(
+                    (&first.plan.action, &plan.action),
+                    (Action::Merge(_), Action::Merge(_))
+                ) || first.plan.target.sheet != plan.target.sheet;
+            }
             matches!(first.plan.action, Action::NewRow(_))
                 != matches!(plan.action, Action::NewRow(_))
         }) || self.repeat_needs_barrier(plan)
@@ -499,7 +546,7 @@ impl Run {
                     )
                     .map_err(native_edit_error)?;
             },
-            Action::Noop => {},
+            Action::Merge(_) | Action::Noop => {},
         }
         self.inserted.insert(
             plan.key(),
@@ -523,6 +570,42 @@ impl Run {
             ..
         } = self;
         let snapshot_limits = limits.with_snapshot_budget(max_snapshot_bytes);
+        if let Some(first) = items.first()
+            && matches!(first.plan.action, Action::Merge(_))
+        {
+            let areas: Vec<_> = items
+                .iter()
+                .map(|item| match item.plan.action {
+                    Action::Merge(area) => area,
+                    _ => unreachable!("merge batches are isolated"),
+                })
+                .collect();
+            let apply = |n| {
+                super::merges::apply(
+                    &base,
+                    first.plan.target.sheet,
+                    MergeChange::Add(&areas[..n]),
+                    None,
+                    &snapshot_limits,
+                )
+            };
+            let mut commit = apply(areas.len()).map_err(|error| {
+                // A conflicting addition stays invalid in every longer prefix.
+                let mut low = 0;
+                let mut high = areas.len();
+                while low + 1 < high {
+                    let mid = (low + high) / 2;
+                    if apply(mid).is_ok() {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                error.with_item(items[low].index)
+            })?;
+            commit.operations = items.len();
+            return Ok((base, commit));
+        }
         let logical_noop = if allow_repeated {
             logical_noop(&items)
         } else {
@@ -576,7 +659,7 @@ fn logical_noop(items: &[Item]) -> bool {
             .or_insert_with(|| plan.original.clone());
         let state = final_values.entry(key).or_insert_with(|| original.clone());
         match &plan.action {
-            Action::NewRow(_) => return false,
+            Action::NewRow(_) | Action::Merge(_) => return false,
             Action::Set(value) => *state = CellProofState::Present(value.clone()),
             Action::Clear if plan.target.present => {
                 *state = CellProofState::Present(NativeValue::Blank);
@@ -621,7 +704,7 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
                 item.plan.target.reference,
             )
             .map_err(native_edit_error)?,
-        Action::Clear | Action::Remove | Action::Noop => {},
+        Action::Clear | Action::Remove | Action::Merge(_) | Action::Noop => {},
     }
     Ok(())
 }

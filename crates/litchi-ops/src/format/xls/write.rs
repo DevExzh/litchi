@@ -26,6 +26,7 @@ use crate::value::Scalar;
 mod cell_add;
 pub(super) use cell_add::add_cell;
 mod cell_format;
+mod merges;
 use cell_format::format_error;
 pub(super) use cell_format::{border_palette_error, fill_palette_error, stage_format};
 
@@ -45,8 +46,8 @@ pub(crate) enum StepPatch {
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
     Features(litchi_xls::sheet_features::edit::Patch),
-    /// The inserted tab and its color are one authored operation.
-    ColoredSheet(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
+    /// One operation followed by its worksheet features, such as tab color or merged cells.
+    WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
 }
 
 impl StepPatch {
@@ -56,7 +57,7 @@ impl StepPatch {
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) => patch.before(),
-            Self::ColoredSheet(insert, _) => insert.before(),
+            Self::WithFeatures(insert, _) => insert.before(),
         }
     }
 
@@ -65,7 +66,7 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::ColoredSheet(_, patch) => patch.after(),
+            Self::Features(patch) | Self::WithFeatures(_, patch) => patch.after(),
         }
     }
 }
@@ -235,6 +236,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
         })
     {
         file.set_workbook(&props, limits)
+    } else if merges::has_merge(&props) {
+        merges::set(file, target, &props, limits)
     } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
         Ok(commit)
     } else if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
@@ -835,6 +838,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         }
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                CellSetter::Merge => unreachable!("merge is staged separately"),
                 CellSetter::Reference => unreachable!("ref is add-only"),
                 CellSetter::Value => {
                     let native = match value {
