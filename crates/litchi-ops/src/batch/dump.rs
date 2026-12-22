@@ -11,9 +11,6 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
-mod sheet;
-use sheet::sheet;
-
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -25,6 +22,8 @@ use super::BatchItem;
 use crate::capabilities::{Capabilities, Support};
 use crate::node::{Node, Value, ViewOptions};
 use crate::{Code, Error, File, PropValue, Props, Result};
+
+mod sheet;
 
 /// A document as OfficeCLI v2 batch items.
 ///
@@ -1734,6 +1733,49 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
         .view()
         .format()?
         .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true))))
+}
+
+fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    if sheet
+        .as_xlsx()
+        .is_some_and(|node| node.dump_omits_sparklines())
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped sparklines on /sheet[{index}]"),
+        ));
+    }
+    // A source style name need not exist on a fresh workbook. A set per
+    // row would also split the consecutive cell writes into separate edits.
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_layout()?
+    {
+        out.skip_sheet_format(index, "ODS row and column layout");
+    }
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_layout()?
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
+        ));
+    }
+    sheet::rows_and_cells(out, sheet, index, separate)?;
+    // A formatting item per cell would split consecutive values into
+    // separate workbook commits and could exhaust the replay budget.
+    #[cfg(any(feature = "ods", feature = "xls"))]
+    if std::mem::take(&mut out.omitted_cell_styles) {
+        let omitted = if out.format == FileFormat::Xls {
+            "XLS text rotation, reading order, diagonals and border colors"
+        } else {
+            "extended ODS cell formatting"
+        };
+        out.skip_sheet_format(index, omitted);
+    }
+    Ok(())
 }
 
 /// The last step of a node's positional path (`A1`, `row[3]`).
