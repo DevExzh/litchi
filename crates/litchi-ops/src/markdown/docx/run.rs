@@ -159,7 +159,9 @@ pub(super) fn project_run<'p>(
                             }
                         } else {
                             has_visible_text = true;
-                            push_text(&mut pieces, &text);
+                            pieces.push(RunPiece::ParagraphBreak);
+                            pieces.push(RunPiece::Text(text));
+                            pieces.push(RunPiece::ParagraphBreak);
                         }
                         continue;
                     }

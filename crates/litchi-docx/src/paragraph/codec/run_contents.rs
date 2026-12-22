@@ -25,6 +25,8 @@ enum Kind {
     SoftHyphen,
     Drawing,
     WordShape,
+    ShapeStory,
+    StoryProperties(usize),
     Object,
     FootnoteReference,
     EndnoteReference,
@@ -91,6 +93,15 @@ impl Run {
                         "Word run exceeds {MAX_RUN_CONTENT_NODES} elements"
                     )));
                 }
+            }
+
+            if let Some((
+                kind @ (Kind::WordShape | Kind::ShapeStory | Kind::StoryProperties(_)),
+                _,
+                start,
+            )) = &mut capture
+            {
+                *kind = shape_content(*kind, &event, &namespace, depth - *start);
             }
 
             match event {
@@ -240,6 +251,48 @@ impl Run {
     }
 }
 
+/// Only plain text stories can use the drawing inventory's text. Keep
+/// equations and other embedded semantics on the ordinary drawing path.
+/// Depth counts open elements beneath w:drawing. The direct shape is at
+/// depth four, followed by wps:txbx and w:txbxContent.
+fn shape_content(
+    kind: Kind,
+    event: &Event<'_>,
+    namespace: &quick_xml::name::ResolveResult<'_>,
+    depth: usize,
+) -> Kind {
+    match (kind, event) {
+        (Kind::WordShape, Event::Start(element))
+            if element.local_name().as_ref() == b"txbxContent" =>
+        {
+            if depth == 5 && crate::namespace::is_wordprocessing_namespace(namespace) {
+                Kind::ShapeStory
+            } else {
+                Kind::Drawing
+            }
+        },
+        (Kind::ShapeStory, Event::Start(element) | Event::Empty(element)) => {
+            if !crate::namespace::is_wordprocessing_namespace(namespace) {
+                return Kind::Drawing;
+            }
+            match (depth, element.local_name().as_ref()) {
+                (6, b"p") | (7, b"r") | (8, b"t" | b"br" | b"cr" | b"tab") => kind,
+                (7, b"pPr") | (8, b"rPr") => {
+                    if matches!(event, Event::Start(_)) {
+                        Kind::StoryProperties(depth + 1)
+                    } else {
+                        kind
+                    }
+                },
+                _ => Kind::Drawing,
+            }
+        },
+        (Kind::StoryProperties(start), Event::End(_)) if depth == start => Kind::ShapeStory,
+        (Kind::ShapeStory, Event::End(_)) if depth == 6 => Kind::WordShape,
+        _ => kind,
+    }
+}
+
 fn classify(
     namespace: &quick_xml::name::ResolveResult<'_>,
     name: quick_xml::name::QName<'_>,
@@ -313,7 +366,7 @@ fn push_content(
         Kind::CarriageReturn => contents.push(RunContent::CarriageReturn),
         Kind::NoBreakHyphen => contents.push(RunContent::NoBreakHyphen),
         Kind::SoftHyphen => contents.push(RunContent::SoftHyphen),
-        Kind::Drawing | Kind::WordShape => {
+        Kind::Drawing | Kind::WordShape | Kind::ShapeStory | Kind::StoryProperties(_) => {
             let images = parse_inline_images(raw)?;
             if images.is_empty() {
                 push_unknown(contents, &range, matches!(kind, Kind::WordShape));
