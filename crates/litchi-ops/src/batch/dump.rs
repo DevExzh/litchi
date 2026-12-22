@@ -11,6 +11,9 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "pptx")]
+mod pptx;
+
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -1984,33 +1987,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             // Presentation replay replaces the whole text body. Per-paragraph
             // sets after that replacement would repeatedly rebuild the slide.
             #[cfg(feature = "pptx")]
-            if !warned
-                && format == FileFormat::Pptx
-                && matches!(
-                    shape.kind(),
-                    ElementKind::Shape
-                        | ElementKind::Title
-                        | ElementKind::Placeholder
-                        | ElementKind::Notes
-                )
-                && children(&shape).flatten().any(|node| {
-                    let Some(p) = node.as_pptx().and_then(|n| n.paragraph()) else {
-                        return false;
-                    };
-                    let props = &p.properties;
-                    props.level.is_some()
-                        || props.indent.is_some()
-                        || props.margin_left.is_some()
-                        || props.margin_right.is_some()
-                        || props.line_spacing.is_some()
-                        || props.bullet.is_some()
-                        || props.tab_stops.is_some()
-                        || props
-                            .default_run
-                            .as_ref()
-                            .is_some_and(|r| r.language.is_some())
-                })
-            {
+            if !warned && format == FileFormat::Pptx && pptx::has_paragraph_formatting(&shape) {
                 warned = true;
                 out.warnings.push(Error::new(
                     Code::UnsupportedProperty,

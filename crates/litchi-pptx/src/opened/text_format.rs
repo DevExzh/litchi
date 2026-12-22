@@ -353,36 +353,6 @@ impl<'a> TextProperties<'a> {
         self.frame = value;
         self
     }
-    /// Apply local paragraph formatting to every addressed paragraph.
-    #[must_use]
-    pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {
-        self.paragraph = value;
-        self
-    }
-    /// Set the paragraph's default language (`a:defRPr@lang`) or remove its override.
-    #[must_use]
-    pub const fn with_paragraph_language(mut self, value: Option<&'a str>) -> Self {
-        self.paragraph_language = Some(value);
-        self
-    }
-
-    /// Replace custom stops with up to 32 distinct positions in ascending EMU order.
-    /// An empty slice removes the local tab list.
-    #[must_use]
-    pub const fn with_tab_stops(
-        mut self,
-        stops: &'a [(i32, litchi_drawingml::text::TabAlignment)],
-    ) -> Self {
-        self.tabs = Some(stops);
-        self
-    }
-
-    /// Set or remove `a:pPr@algn` on every addressed paragraph.
-    #[must_use]
-    pub const fn with_align(mut self, value: Option<Alignment>) -> Self {
-        self.align = Some(value);
-        self
-    }
     /// Set or remove `a:rPr@u` on every addressed run.
     #[must_use]
     pub const fn with_underline(mut self, value: Option<Underline>) -> Self {
@@ -1221,22 +1191,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         ));
     }
     properties.character.validate()?;
-    properties.paragraph.validate()?;
-    if properties
-        .tabs
-        .is_some_and(|tabs| tabs.len() > 32 || tabs.windows(2).any(|w| w[0].0 >= w[1].0))
-    {
-        return Err(invalid_property_value(
-            "expected at most 32 tab stops in strictly increasing order",
-        ));
-    }
-    if properties.paragraph_language.is_some() {
-        CharacterFormat {
-            language: properties.paragraph_language,
-            ..Default::default()
-        }
-        .validate()?;
-    }
+    properties.validate_paragraph()?;
     if properties.has_paragraph_properties()
         && matches!(
             edit.target,
@@ -4285,7 +4240,7 @@ pub(super) fn table_style(
 
 #[cfg(test)]
 mod property_rewrite_tests {
-    use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+    use super::{CharacterFormat, TextProperties};
 
     #[test]
     fn empty_cell_can_acquire_cell_properties() {
@@ -4384,43 +4339,5 @@ mod property_rewrite_tests {
         for stale in ["panose", "pitchFamily", "charset"] {
             assert!(!text.contains(stale), "{text}");
         }
-    }
-
-    #[test]
-    fn character_bullets_and_numbering_replace_a_symbol_font() {
-        let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
-        let format = ParagraphFormat {
-            list: Some(Some(ListStyle::Character('\u{2022}'))),
-            ..ParagraphFormat::default()
-        };
-        let rewritten = super::paragraph_format::rewrite(
-            ppr,
-            b"a",
-            &TextProperties::default().with_paragraph_format(format),
-            None,
-        )
-        .unwrap();
-        let text = std::str::from_utf8(&rewritten).unwrap();
-        assert_eq!(
-            text,
-            "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
-        );
-        let numbered = ParagraphFormat {
-            list: Some(Some(ListStyle::Numbered(
-                litchi_drawingml::text::AutoNumber::ArabicPeriod,
-            ))),
-            ..ParagraphFormat::default()
-        };
-        let rewritten = super::paragraph_format::rewrite(
-            ppr,
-            b"a",
-            &TextProperties::default().with_paragraph_format(numbered),
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            std::str::from_utf8(&rewritten).unwrap(),
-            r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#
-        );
     }
 }

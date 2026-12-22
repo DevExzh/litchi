@@ -1,0 +1,153 @@
+//! Paragraph formatting, preservation and replay.
+use super::*;
+
+#[test]
+fn paragraph_add_reapply_and_undo_keep_the_insertion() {
+    use litchi_ops::props::wire_entries;
+
+    let bytes = fixture(SHAPES);
+    let p = "/slide[1]/shape[1]/paragraph[2]";
+    let values = [
+        "level=2",
+        "marginLeft=24pt",
+        "marginRight=6pt",
+        "indent=-12pt",
+        "lineSpacing=125%",
+        "tabs=720,1in:ctr,2in:r",
+        "list=numbered",
+        "lang=fr-CA",
+    ];
+    for file in owners(&bytes) {
+        let commit = file
+            .edit(|tx| {
+                let path = tx.add(
+                    SHAPE,
+                    NewNode::wire("paragraph")
+                        .with_props(wire_entries(&values[..]))?
+                        .prop(Key::wire("text"), "Bonjour"),
+                )?;
+                assert_eq!(path.to_string(), p);
+                tx.set(p, wire_entries(&values[..]))
+            })
+            .unwrap();
+        let updated = commit.file().to_bytes().unwrap();
+        let reopened = open_bytes(updated.clone()).unwrap();
+        assert_eq!(
+            reopened.get(p).unwrap().view().text().unwrap().as_deref(),
+            Some("Bonjour")
+        );
+        for (key, expected) in [
+            ("level", "2"),
+            ("marginLeft", "24pt"),
+            ("marginRight", "6pt"),
+            ("indent", "-12pt"),
+            ("lineSpacing", "1.25x"),
+            ("tabs", "720, 1440:center, 2880:right"),
+            ("list", "numbered"),
+            ("lang", "fr-CA"),
+        ] {
+            assert_eq!(value(&reopened, p, key).as_deref(), Some(expected), "{key}");
+            assert_exact_set_and_batch(&updated, p, key);
+        }
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}
+
+#[test]
+fn paragraph_edit_preserves_local_markup_and_run_language() {
+    use litchi_ops::props::wire_entries;
+    let p = "/slide[1]/shape[1]/paragraph[1]";
+    let keep = r#"<a:extLst><a:ext uri="custom"><x:item xmlns:x="urn:x"/></a:ext></a:extLst>"#;
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(
+            s,
+            "<a:p><a:r>",
+            &format!(
+                r#"<a:p><a:pPr><a:buChar char="●"/><a:tabLst><a:tab pos="1"/></a:tabLst><a:defRPr b="1" lang="de"><a:latin typeface="Test"/></a:defRPr>{keep}</a:pPr><a:r>"#
+            ),
+        )
+    });
+    for file in owners(&bytes) {
+        let edited = file
+            .set(
+                p,
+                wire_entries(
+                    &[
+                        "list=bullet",
+                        "tabs=360:decimal",
+                        "lang=ja-JP",
+                        "lineSpacing=18pt",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let xml = slide_xml(&edited);
+        assert!(xml.contains(&format!(r#"<a:lnSpc><a:spcPts val="1800"/></a:lnSpc><a:buChar char="●"/><a:tabLst><a:tab pos="228600" algn="dec"/></a:tabLst><a:defRPr b="1" lang="ja-JP"><a:latin typeface="Test"/></a:defRPr>{keep}"#)), "{xml}");
+        assert_eq!(
+            value(&edited, &format!("{p}/run[1]"), "lang").as_deref(),
+            Some("en-US")
+        );
+        let cleared = edited
+            .set(
+                p,
+                props! {
+                   Key::wire("lang") => litchi_ops::PropValue::Null,
+                   Key::wire("tabs") => litchi_ops::PropValue::Null
+                },
+            )
+            .unwrap();
+        assert_eq!(value(&cleared, p, "lang"), None);
+        assert_eq!(value(&cleared, p, "tabs"), None);
+        for bad in [
+            &["level=2", "tabs=720,0.5in:r"][..],
+            &["tabs=12,24:bad"],
+            &["lineSpacing=0X"],
+            &["list=bullet", "bullet=star"],
+            &["tabs=12", "tablist=20"],
+            &["level=0", "LEVEL=0"],
+            &["lang=de", "text=changed"],
+        ] {
+            assert!(file.set(p, wire_entries(bad)).is_err(), "{bad:?}");
+        }
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn paragraph_tabs_and_spacing_replay_with_one_slide_warning() {
+    use litchi_ops::{BatchMode, create};
+    let file = open_bytes(fixture("ooxml/pptx/sample.pptx")).unwrap();
+    let p = "/slide[1]/shape[1]/paragraph[1]";
+    let edited = file
+        .set(
+            p,
+            props! {
+                Key::wire("tabs") => vec!["360:right", "120"],
+                Key::wire("lineSpacing") => "0.25IN"
+            },
+        )
+        .unwrap();
+    assert_eq!(value(&edited, p, "tabs").as_deref(), Some("120, 360:right"));
+    assert_eq!(value(&edited, p, "lineSpacing").as_deref(), Some("18pt"));
+    let dump = edited.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("paragraph formatting on /slide[1]"))
+            .count(),
+        1
+    );
+    create(file.format().unwrap())
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+}
