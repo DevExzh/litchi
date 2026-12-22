@@ -1280,3 +1280,41 @@ fn character_style_sharing_a_paragraph_id_replays_as_run_formatting() {
     let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(prop(replay.file(), path, "bold").as_deref(), Some("true"));
 }
+
+#[test]
+fn first_flat_style_add_preserves_the_original_body_and_undo() {
+    use litchi_ops::Key;
+    let source = fixture("odt/frame-content.fodt");
+    let file = open_bytes(source.clone()).unwrap();
+    let edit = file
+        .edit(|tx| {
+            tx.add(
+                "/styles",
+                NewNode::wire("style")
+                    .prop(Key::wire("name"), "First")
+                    .prop(Key::wire("align"), "center"),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let updated = reopen(edit.file());
+    assert_eq!(
+        prop(&updated, "/styles/First", "align").as_deref(),
+        Some("center")
+    );
+    let xml = String::from_utf8(updated.to_bytes().unwrap()).unwrap();
+    let before = String::from_utf8(source.clone()).unwrap();
+    assert_eq!(
+        xml.split_once("<office:body>").unwrap().1,
+        before.split_once("<office:body>").unwrap().1
+    );
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}

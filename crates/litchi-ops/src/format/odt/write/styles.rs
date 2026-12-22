@@ -121,7 +121,17 @@ pub(super) fn add(
         ));
     }
     let changes = update(body, family, &id, None, props, limits)?;
-    let result = commit(file, family, &id, NamedStyleEdit::Add(&changes), limits)?;
+    let prepared;
+    let source = if let Some(flat) = file.flat()
+        && let Some(expanded) = flat.with_style_container().map_err(super::core_error)?
+    {
+        prepared = Odt::from_flat_document(expanded, file.origin().cloned())?;
+        &prepared
+    } else {
+        file
+    };
+    let mut result = commit(source, family, &id, NamedStyleEdit::Add(&changes), limits)?;
+    result.before = file.clone();
     let name = result
         .after
         .body()?
