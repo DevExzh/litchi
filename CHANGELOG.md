@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
-- PPTX users can set column widths, row heights, banding and fills when adding tables, merge cells, edit wrapping and diagonal borders, and attach connectors by shape and site index.
+- PPTX users can size and style new tables, merge cells, edit wrapping and diagonal borders, and draw connectors between shapes by ID and connection site.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
