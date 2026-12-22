@@ -189,20 +189,24 @@ fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
         locked: Some(true),
         ..FormatChange::default()
     };
-    let changed = format::apply(&cell, &change, &crate::Palette::default(), |index| {
+    let (changed, _) = format::apply(&cell, &change, &crate::Palette::default(), None, |index| {
         assert_eq!(index, 3);
         Some(2)
     })
     .unwrap();
     assert_eq!(changed[4], 0x33);
     assert_eq!(changed[9], 0x80);
-    let unchanged =
-        format::apply(&changed, &change, &crate::Palette::default(), |_| Some(0)).unwrap();
+    let (unchanged, _) = format::apply(&changed, &change, &crate::Palette::default(), None, |_| {
+        Some(0)
+    })
+    .unwrap();
     assert_eq!(unchanged, changed);
     // An extension cannot be copied into a newly authored XF.
     cell[17] = 2;
     assert!(matches!(
-        format::apply(&cell, &change, &crate::Palette::default(), |_| Some(0)),
+        format::apply(&cell, &change, &crate::Palette::default(), None, |_| Some(
+            0
+        )),
         Err(Error::UnsupportedFeature(_))
     ));
 }
@@ -347,7 +351,7 @@ fn missing_style_parent_refuses_an_apparent_protection_noop() {
     for apply_protection in [0, 0x80] {
         xf[9] = apply_protection;
         assert!(matches!(
-            format::apply(&xf, &change, &crate::Palette::default(), |_| None),
+            format::apply(&xf, &change, &crate::Palette::default(), None, |_| None),
             Err(Error::UnsupportedFeature(_))
         ));
     }
@@ -524,4 +528,20 @@ fn explicit_fill_overrides_only_the_matching_theme_property() {
     let kept = format::retained_properties(Some(&source), &change, &mut target);
     assert_eq!(kept, &source.properties()[..2]);
     assert_eq!(target[9], 0x20);
+}
+
+#[test]
+fn equal_border_colors_keep_the_original_index() {
+    for index in [0_u32, 2, 39] {
+        let palette = crate::Palette::default();
+        let mut xf = [0_u8; 20];
+        xf[10..14].copy_from_slice(&(1 | index << 16).to_le_bytes());
+        let mut change = FormatChange {
+            border_left: Some(BorderStyle::Thin),
+            ..Default::default()
+        };
+        change.border_colors[0] = Some(palette.color(index as u16));
+        let (same, _) = format::apply(&xf, &change, &palette, None, |_| None).unwrap();
+        assert_eq!(same, xf);
+    }
 }

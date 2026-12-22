@@ -147,13 +147,26 @@ fn set_bits(value: u32, shift: u32, width: u32, field: u32) -> u32 {
     (value & !mask) | ((field << shift) & mask)
 }
 
-/// Apply `change` to a 20-byte XF payload.
+/// Check the Excel XF limit only after trying to reuse an existing resource.
+pub(crate) fn check_xf_capacity(count: usize) -> Result<()> {
+    let limit = crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC;
+    if count >= limit {
+        return Err(Error::TooMany {
+            collection: "Excel 97-2003 XF records",
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// Apply `change` to a 20-byte XF payload and its extension.
 pub(crate) fn apply(
     payload: &[u8],
     change: &FormatChange,
     palette: &Palette,
+    extension: Option<&crate::XfExt>,
     parent_flags: impl FnOnce(u16) -> Option<u8>,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Vec<crate::ExtProp>)> {
     if payload.len() != 20 {
         return Err(Error::InvalidData(
             "BIFF8 XF payload must be exactly 20 bytes".into(),
@@ -271,28 +284,61 @@ pub(crate) fn apply(
         (change.border_bottom.or(change.border_all), 12, 7),
         (diagonal, 21, 14),
     ];
+    let overrides = extension
+        .map(crate::XfExt::border_rgb_colors)
+        .unwrap_or_default();
+    // Only effective replacements supersede an XFExt color. An aggregate
+    // assignment can match some edges exactly and change others.
+    let mut applied = *change;
+    applied.border_color = None;
     for (index, (style, shift, color_shift)) in edges.into_iter().enumerate() {
         let color = change.edge_color(index);
         if style.is_none() && color.is_none() {
             continue;
         }
         let line = if index == 4 { &mut lower } else { &mut borders };
+        let was_drawn = (*line >> shift) & 15 != 0;
         if let Some(style) = style {
             *line = set_bits(*line, shift, 4, u32::from(style.code()));
         }
         let drawn = (*line >> shift) & 15 != 0;
         let word = if index < 2 { &mut borders } else { &mut lower };
+        let current = ((*word >> color_shift) & 0x7f) as u16;
+        applied.border_colors[index] = color;
         let value = match color {
             Some(Some(_)) if !drawn => {
                 return Err(invalid(
                     "a border color requires an existing typed line or a line in the same operation",
                 ));
             },
-            Some(Some(color)) => palette_index(palette, color)
-                .map_err(|_| invalid("the border color is outside the workbook palette"))?,
+            Some(Some(rgb))
+                if was_drawn
+                    && overrides[index].or_else(|| palette.color(current)) == Some(rgb) =>
+            {
+                applied.border_colors[index] = None;
+                continue;
+            },
+            Some(Some(rgb)) => palette_index(palette, rgb).map_err(|_| {
+                let key = if change.border_colors[index].is_some() {
+                    [
+                        "border.left.color",
+                        "border.right.color",
+                        "border.top.color",
+                        "border.bottom.color",
+                        "border.diagonal.color",
+                    ][index]
+                } else {
+                    "border.color"
+                };
+                Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    key,
+                    "the border color is outside the workbook palette",
+                )
+            })?,
             Some(None) if !drawn => 0,
             Some(None) => AUTOMATIC,
-            None if drawn && (*word >> color_shift) & 0x7f == 0 => AUTOMATIC,
+            None if drawn && !was_drawn && current == 0 => AUTOMATIC,
             None => continue,
         };
         *word = set_bits(*word, color_shift, 7, value);
@@ -319,7 +365,8 @@ pub(crate) fn apply(
     output[18..20].copy_from_slice(&fill.to_le_bytes());
     output[9] = attributes;
     output[14..18].copy_from_slice(&lower.to_le_bytes());
-    Ok(output)
+    let properties = retained_properties(extension, &applied, &mut output);
+    Ok((output, properties))
 }
 
 /// Read the extension attached to a cell XF, leaving Normal's extension on
@@ -343,7 +390,7 @@ pub(super) fn extension(workbook: &[u8], index: u16, xf: &[u8]) -> Result<Option
     Ok(None)
 }
 
-pub(crate) fn retained_properties(
+pub(super) fn retained_properties(
     extension: Option<&crate::XfExt>,
     change: &FormatChange,
     target: &mut [u8],

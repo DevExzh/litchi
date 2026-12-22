@@ -755,13 +755,18 @@ impl Styles {
             original[5] = 0;
             original[9] &= 3;
         }
-        let mut payload =
-            crate::cell_values::apply_format(&original, &change.format, &self.palette, |i| {
+        let (mut payload, mut properties) = crate::cell_values::apply_format(
+            &original,
+            &change.format,
+            &self.palette,
+            extension,
+            |i| {
                 self.xfs
                     .get(usize::from(i))
                     .map(|xf| xf[4])
                     .filter(|flags| flags & 4 != 0)
-            })?;
+            },
+        )?;
         if let Some(id) = number
             && (xf.number_format_id() != id
                 || (!xf.applications().applies_number_format()
@@ -770,8 +775,6 @@ impl Styles {
             payload[2..4].copy_from_slice(&id.to_le_bytes());
             payload[9] |= 4;
         }
-        let mut properties =
-            crate::cell_values::retained_format_properties(extension, &change.format, &mut payload);
         if extension.is_some() {
             let count = properties.len();
             properties.retain(|p| {
@@ -818,13 +821,7 @@ impl Styles {
         {
             return Ok(i as u16);
         }
-        if self.xfs.len() >= crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC {
-            return Err(crate::Error::TooMany {
-                collection: "Excel 97-2003 XF records",
-                limit: crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC,
-            }
-            .into());
-        }
+        crate::cell_values::check_xf_capacity(self.xfs.len())?;
         self.new_xfs.extend(stream::record(XF, &payload)?);
         let id = self.xfs.len() as u16;
         if !properties.is_empty() {

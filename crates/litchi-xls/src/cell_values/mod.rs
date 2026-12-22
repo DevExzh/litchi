@@ -28,7 +28,7 @@ pub(crate) use structural::write_run_string;
 mod tabs;
 
 pub use format::FormatChange;
-pub(crate) use format::{apply as apply_format, retained_properties as retained_format_properties};
+pub(crate) use format::{apply as apply_format, check_xf_capacity};
 
 use crate::records::{BoundSheetRecord, Encoding, SheetType};
 use crate::workbook::{KeptCells, ValidationWorkbook};
@@ -3504,15 +3504,15 @@ impl Edit {
         } else {
             crate::Palette::default()
         };
-        let mut target = format::apply(&payload, change, &palette, |parent| {
-            self.effective_xf_payload(StyleIndex(parent))?
-                .get(4)
-                .copied()
-                .filter(|flags| flags & 4 != 0)
-        })?;
         let extension =
             format::extension(&self.source.inner.workbook_stream, base.get(), &payload)?;
-        let properties = format::retained_properties(extension.as_ref(), change, &mut target);
+        let (target, properties) =
+            format::apply(&payload, change, &palette, extension.as_ref(), |parent| {
+                self.effective_xf_payload(StyleIndex(parent))?
+                    .get(4)
+                    .copied()
+                    .filter(|flags| flags & 4 != 0)
+            })?;
         if target == payload
             && extension
                 .as_ref()
@@ -3523,7 +3523,10 @@ impl Edit {
         let mut staged = self.clone();
         let style = match staged.effective_style_with_payload(&target, &properties)? {
             Some(style) => style,
-            None => staged.author_style_with_properties(&target, properties)?,
+            None => {
+                check_xf_capacity(staged.effective_xf_count())?;
+                staged.author_style_with_properties(&target, properties)?
+            },
         };
         match current {
             Some(_) => staged.set_style(

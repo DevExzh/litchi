@@ -1496,8 +1496,20 @@ fn format_error(error: litchi_xls::package::edit::Error) -> Error {
     use litchi_xls::package::edit::Error as Native;
     match &error {
         Native::CellValues(litchi_xls::Error::UnsupportedFeature(_)) => fill_palette_error(),
+        Native::CellValues(litchi_xls::Error::Refused(r))
+            if r.operation().starts_with("border.") =>
+        {
+            border_palette_error(r)
+        },
         _ => native_edit_error(error),
     }
+}
+
+pub(super) fn border_palette_error(refusal: &litchi_core::edit::Refusal) -> Error {
+    Error::new(Code::InvalidValue, refusal.reason())
+        .with_format(FileFormat::Xls)
+        .with_property_wire(refusal.operation())
+        .with_suggestion("use one of the workbook's 56 palette colors or null for automatic color")
 }
 
 pub(super) fn fill_palette_error() -> Error {
