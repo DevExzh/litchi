@@ -384,3 +384,23 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
         }
     }
 }
+
+// A style-only publication keeps the source inventory, including the
+// manifest. Empty splice lists carry the exact content and metadata bytes.
+pub(super) fn publish(
+    source: &crate::core::OwnedPackage,
+    styles: super::XmlSplicePublication,
+) -> Result<Vec<u8>> {
+    use crate::core::{PackageWriter, XmlSourcePart, XmlSplicePublication};
+    let mut writer = PackageWriter::new_bounded(super::MAX_PACKAGE_BYTES, Default::default());
+    writer.set_mimetype(&source.mimetype()?)?;
+    styles.publish(&mut writer)?;
+    for path in [crate::constants::ODF_CONTENT, crate::constants::ODF_META] {
+        if source.has_file(path)? {
+            XmlSplicePublication::new(XmlSourcePart::load(source, path)?).publish(&mut writer)?;
+        }
+    }
+    writer.copy_auxiliary_files_from(source)?;
+    writer.preserve_source_manifest(source)?;
+    writer.finish_to_bounded_bytes()
+}

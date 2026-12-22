@@ -1040,7 +1040,11 @@ impl Edit {
             )
             .into());
         }
-        self.stage_body(|edits, body| edits.edit_named_style(body, family, name, change))
+        self.stage_body(|edits, body| {
+            edits.edit_named_style(body, family, name, change)?;
+            edits.named_style = true;
+            Ok(())
+        })
     }
 
     /// Stages insertion or replacement of one named ruby style.
@@ -1575,6 +1579,12 @@ impl Edit {
         let document = self.source.document()?;
         let body = document.body()?;
         let edits = self.body.get_or_insert_with(Box::default);
+        if edits.named_style {
+            return Err(litchi_core::Error::InvalidFormat(
+                "a named style edit requires a separate transaction".into(),
+            )
+            .into());
+        }
         stage(edits, body)?;
         match self.operations.first_mut() {
             Some(Operation::Body { count }) => {

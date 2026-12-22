@@ -278,6 +278,7 @@ pub(crate) struct BodyEdits {
     ruby_edits: Vec<Splice>,
     /// Named styles, header and footer replacements in `styles.xml`.
     regions: Vec<Splice>,
+    pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
 }
@@ -2019,6 +2020,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             let source = &body.styles.as_bytes()[range.clone()];
             let proof = part.checked_range(range, source)?;
             publication.replace(proof, classify(bytes, start_tag)?)?;
+        }
+        if edits.named_style {
+            return named::publish(package, publication).map(Some);
         }
         publications.push(publication);
     }
