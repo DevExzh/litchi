@@ -769,7 +769,6 @@ pub(crate) enum ControlWord<'a> {
     KeepNext,
     SideBySide(bool),
     PageBreakBefore(bool),
-    DocumentWidowControl(bool),
     WidowControl,
     DropCapLines(Option<i32>),
     DropCapType(Option<i32>),
