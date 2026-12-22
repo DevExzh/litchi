@@ -1564,6 +1564,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Sparkline],
+        props: Optional[_v.SparklineProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Style],
         props: Optional[_v.StyleProps] = None,
         *,
@@ -2649,6 +2660,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Smartart],
         props: Optional[_v.SmartartProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Sparkline],
+        props: Optional[_v.SparklineProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

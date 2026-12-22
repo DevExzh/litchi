@@ -66,6 +66,16 @@ pub(crate) enum CellKey {
     BorderRight,
     BorderTop,
     BorderBottom,
+    BorderLeftColor,
+    BorderRightColor,
+    BorderTopColor,
+    BorderBottomColor,
+    BorderDiagonalColor,
+    BorderDiagonal,
+    DiagonalUp,
+    DiagonalDown,
+    TextRotation,
+    ReadingOrder,
     WrapText,
     Horizontal,
     Vertical,
@@ -81,7 +91,7 @@ pub(crate) enum CellKey {
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-static CELL_KEYS: [(CellKey, &str); 32] = [
+static CELL_KEYS: [(CellKey, &str); 42] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
@@ -102,6 +112,16 @@ static CELL_KEYS: [(CellKey, &str); 32] = [
     (CellKey::BorderRight, "border.right"),
     (CellKey::BorderTop, "border.top"),
     (CellKey::BorderBottom, "border.bottom"),
+    (CellKey::BorderLeftColor, "border.left.color"),
+    (CellKey::BorderRightColor, "border.right.color"),
+    (CellKey::BorderTopColor, "border.top.color"),
+    (CellKey::BorderBottomColor, "border.bottom.color"),
+    (CellKey::BorderDiagonalColor, "border.diagonal.color"),
+    (CellKey::BorderDiagonal, "border.diagonal"),
+    (CellKey::DiagonalUp, "border.diagonalUp"),
+    (CellKey::DiagonalDown, "border.diagonalDown"),
+    (CellKey::TextRotation, "alignment.textRotation"),
+    (CellKey::ReadingOrder, "alignment.readingOrder"),
     (CellKey::WrapText, "alignment.wrapText"),
     (CellKey::Horizontal, "alignment.horizontal"),
     (CellKey::Vertical, "alignment.vertical"),
@@ -124,6 +144,16 @@ impl CellKey {
 
 /// The shared workbook cell property spec named `name`.
 const fn shared_cell_prop(name: &str) -> PropSpec {
+    let mut prop = workbook_cell_prop(name);
+    if let ValueType::Token(tokens) = prop.ty
+        && same_name(tokens.name(), "border style")
+    {
+        prop.ty = ValueType::Token(&BORDER_LINE);
+    }
+    prop
+}
+
+const fn workbook_cell_prop(name: &str) -> PropSpec {
     let mut index = 0;
     while index < SHARED_CELL_PROPS.len() {
         if same_name(SHARED_CELL_PROPS[index].name, name) {
@@ -204,6 +234,14 @@ pub(crate) enum CellSetter {
     BorderRight,
     BorderTop,
     BorderBottom,
+    BorderAll,
+    BorderAllColor,
+    BorderColor(u8),
+    BorderDiagonal,
+    DiagonalUp,
+    DiagonalDown,
+    TextRotation,
+    ReadingOrder,
     FillPattern,
     Fill,
     FillBg,
@@ -229,7 +267,32 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
+// The shared read tokens omit the explicit line-removal token.
+static BORDER_LINE: Tokens = Tokens::new("border style", &border_lines(), &[]);
+
+const fn border_lines() -> [&'static str; 14] {
+    let ValueType::Token(lines) = workbook_cell_prop("border.left").ty else {
+        panic!("expected shared border styles")
+    };
+    let mut values = ["none"; 14];
+    values.split_at_mut(13).0.copy_from_slice(lines.values());
+    values
+}
+
+const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> {
+    let ty = match setter {
+        CellSetter::BorderAll => ValueType::Token(&BORDER_LINE),
+        _ => shared_cell_prop("border.left.color").ty,
+    };
+    Entry {
+        spec: write_only(name, ty),
+        access: Access::SetAndAdd(setter),
+        constraint: Constraint::None,
+        clear: true,
+    }
+}
+
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 43, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -255,6 +318,10 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        aggregate("border", CellSetter::BorderAll),
+        aggregate("border.all", CellSetter::BorderAll),
+        aggregate("border.color", CellSetter::BorderAllColor),
+        aggregate("border.all.color", CellSetter::BorderAllColor),
         Entry {
             spec: SHARED_CELL_PROPS[1],
             access: Access::SetAndAdd(CellSetter::Formula),
@@ -291,6 +358,19 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
         format_entry("border.right", CellSetter::BorderRight, true),
         format_entry("border.top", CellSetter::BorderTop, true),
         format_entry("border.bottom", CellSetter::BorderBottom, true),
+        format_entry("border.left.color", CellSetter::BorderColor(0), true),
+        format_entry("border.right.color", CellSetter::BorderColor(1), true),
+        format_entry("border.top.color", CellSetter::BorderColor(2), true),
+        format_entry("border.bottom.color", CellSetter::BorderColor(3), true),
+        format_entry("border.diagonal.color", CellSetter::BorderColor(4), true),
+        format_entry("border.diagonal", CellSetter::BorderDiagonal, true),
+        format_entry("border.diagonalUp", CellSetter::DiagonalUp, true),
+        format_entry("border.diagonalDown", CellSetter::DiagonalDown, true),
+        Entry {
+            constraint: Constraint::Int { min: 0, max: 255 },
+            ..format_entry("alignment.textRotation", CellSetter::TextRotation, true)
+        },
+        format_entry("alignment.readingOrder", CellSetter::ReadingOrder, true),
         format_entry("fillPattern", CellSetter::FillPattern, false),
         format_entry("fill", CellSetter::Fill, false),
         format_entry("fillBg", CellSetter::FillBg, false),
@@ -306,13 +386,33 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
             name: "address",
             entry: 3,
         },
+        Alias {
+            name: "rotation",
+            entry: 36,
+        },
+        Alias {
+            name: "textrotation",
+            entry: 36,
+        },
+        Alias {
+            name: "alignment.rotation",
+            entry: 36,
+        },
+        Alias {
+            name: "readingorder",
+            entry: 37,
+        },
+        Alias {
+            name: "dir",
+            entry: 37,
+        },
     ],
 );
 
 /// Read-schema projection of the cell write registry.  The native node keeps
 /// using [`CELL_PROPS`]; this slice is for mutation admission and capability
 /// introspection only.
-pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) static CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
 /// Worksheet names, tab visibility and view settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,9 +520,9 @@ const fn same_name(left: &str, right: &str) -> bool {
 /// the write-only assignment and placement keys. Keeping this separate from
 /// [`CELL_PROPS`] prevents a write-only key from becoming queryable or being
 /// emitted by the read node view.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 4] {
-    // The first four entries are write-only.
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 4];
+const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 8] {
+    // The first eight entries are write-only.
+    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 8];
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
@@ -442,7 +542,7 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 4] {
     props
         .split_at_mut(CELL_PROPS.len())
         .1
-        .copy_from_slice(CELL_WRITE_PROPS.split_at(4).0);
+        .copy_from_slice(CELL_WRITE_PROPS.split_at(8).0);
     props
 }
 
@@ -948,7 +1048,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "cell",
         "non-scalar-properties",
         "XLS extended cell formatting",
-        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette. Border colors, rotation and reading order have no setter",
+        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette.",
     ),
     operation_gap(
         "set",
