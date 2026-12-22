@@ -3414,12 +3414,6 @@ impl Edit {
         result
     }
 
-    #[cfg(feature = "ppt")]
-    pub(crate) fn changed_graph_storage(&self) -> bool {
-        use crate::format::ppt::write::{SidePatch, StepPatch};
-        matches!(self.steps.last().map(|step| &step.leaf), Some(Leaf::Ppt(patch)) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
-    }
-
     /// The match count of the last `find=` set, taken.
     pub(crate) fn take_matched(&mut self) -> Option<usize> {
         self.matched.take()

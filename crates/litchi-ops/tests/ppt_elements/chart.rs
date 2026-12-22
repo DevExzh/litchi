@@ -331,3 +331,36 @@ fn unlocked_graph_deck_still_refuses_chart_writes() {
         Code::DocumentProtected
     );
 }
+
+#[test]
+fn only_chart_content_warns_in_a_batch() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, Props};
+    let item = |key: &'static str, value: &'static str| {
+        let mut set = BatchItem::new("set");
+        set.path = Some("/slide[1]/chart[1]".into());
+        set.props = Some(Props::new().with(Key::wire(key), value));
+        set
+    };
+    let deck = eager(&chart_deck());
+    let commit = deck
+        .batch(
+            [
+                item("name", "Sales"),
+                item("title", "Updated"),
+                item("alt", "Chart of sales"),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    for (index, item) in commit.value().iter().enumerate() {
+        let ItemResult::Applied(applied) = item else {
+            panic!("chart batch failed")
+        };
+        assert!(applied.changed);
+        assert_eq!(applied.warnings.len(), usize::from(index == 1));
+    }
+    assert_eq!(
+        prop(&reopen(commit.file()), "/slide[1]/chart[1]", "title").as_deref(),
+        Some("Updated")
+    );
+}

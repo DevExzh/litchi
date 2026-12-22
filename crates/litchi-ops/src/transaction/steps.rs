@@ -102,6 +102,23 @@ pub(super) struct Steps {
     pub(super) last: Option<Step>,
 }
 
+#[cfg(feature = "ppt")]
+impl super::Edit {
+    /// Inspect the current command's patch, including after an earlier
+    /// command has been folded into the first endpoint.
+    pub(crate) fn changed_graph_storage(&self) -> bool {
+        use crate::format::ppt::write::{SidePatch, StepPatch};
+        let Some(step) = &self.steps.last else {
+            return false;
+        };
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        matches!(leaf, Leaf::Ppt(patch) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         self.append(Self {
