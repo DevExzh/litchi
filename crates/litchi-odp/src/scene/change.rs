@@ -1790,8 +1790,13 @@ impl<'a> Planner<'a> {
                         }
                         xy[axis] = value;
                         format!("{before}{} {}{after}", xy[0], xy[1])
-                    } else if current.contains("rotate") && !current.contains("translate") {
-                        let mut xy = [object.x().unwrap_or("0cm"), object.y().unwrap_or("0cm")];
+                    } else if current.contains("rotate")
+                        && !current.contains("translate")
+                        && object.x().is_none()
+                        && object.y().is_none()
+                    {
+                        // SVG coordinates would already contribute a rotated offset.
+                        let mut xy = ["0cm"; 2];
                         xy[axis] = value;
                         format!("{current} translate ({} {})", xy[0], xy[1])
                     } else {
