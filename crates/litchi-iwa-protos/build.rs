@@ -7,20 +7,30 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+#[path = "build/generated_cache.rs"]
+mod generated_cache;
+#[path = "build/lexed_source.rs"]
+mod lexed_source;
 #[path = "build/native.rs"]
 mod native;
 
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
 
+use generated_cache::Unless as _;
+use lexed_source::LexedSource;
 use production_codec_guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
     production_codec_source,
 };
 
+const PROTO_DIRECTORY: &str = "src/protos";
+const BUFFA_PROJECTION_DIRECTORY: &str = "src/buffa-projections";
+
+/// The environment variables that change what the generators accept or write.
+const GENERATOR_VARIABLES: [&str; 2] = ["PROTOC", buffa_codegen::ELEMENT_MEMORY_LIMIT_ENV];
+
 fn main() -> Result<(), Box<dyn Error>> {
-    const PROTO_DIRECTORY: &str = "src/protos";
-    const BUFFA_PROJECTION_DIRECTORY: &str = "src/buffa-projections";
     let proto_directory = Path::new(PROTO_DIRECTORY);
     let buffa_projection_directory = Path::new(BUFFA_PROJECTION_DIRECTORY);
 
@@ -88,28 +98,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/inbound.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/removal.rs");
-    // Keep the native Numbers and Pages message-ID routes tied to their schema
-    // projections when this crate is built from the workspace. Published
-    // standalone copies do not contain these sibling sources, so the
-    // provenance checks below are intentionally conditional on their presence.
-    for path in [
-        "../litchi-numbers-wire/src/table_data_list.rs",
-        "../litchi-numbers/src/package/extractor.rs",
-        "../litchi-pages/src/package.rs",
-        "../litchi-pages/src/package/footnote_text.rs",
-        "../litchi-pages/src/package/document_settings.rs",
-        "../litchi-pages/src/package/page_layout.rs",
-        "../litchi-pages/src/package/section_background.rs",
-        "../litchi-pages/src/package/section_pagination.rs",
-        "../litchi-pages/src/package/section_settings.rs",
-        "../litchi-pages/src/package/section_text.rs",
-        "../litchi-pages/src/package/section_transaction.rs",
-        "../litchi-pages/src/package/table_lock.rs",
-    ] {
-        if Path::new(path).is_file() {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
     println!("cargo:rerun-if-changed=src/package_metadata_codec.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_codec/component_removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
@@ -140,6 +128,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/text_storage_codec.rs");
     println!("cargo:rerun-if-changed=src/theme_codec.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
+    // `enforce_source_rules` also reads consumers of these codecs in the Pages
+    // and Numbers crates. They are not listed, because an edit there would
+    // then rebuild this crate and everything that depends on it. The
+    // `source_rules` test applies the rules after such an edit.
+    println!(
+        "cargo:rerun-if-env-changed={}",
+        generated_cache::DIRECTORY_VARIABLE
+    );
+    for variable in GENERATOR_VARIABLES {
+        println!("cargo:rerun-if-env-changed={variable}");
+    }
 
     let mut proto_files = fs::read_dir(proto_directory)?
         .map(|directory_entry| directory_entry.map(|entry| entry.path()))
@@ -153,6 +152,65 @@ fn main() -> Result<(), Box<dyn Error>> {
     if proto_files.is_empty() {
         return Err(format!("no Protocol Buffer schemas found in {PROTO_DIRECTORY}").into());
     }
+    enforce_source_rules()?;
+
+    let out_directory = PathBuf::from(env::var("OUT_DIR")?);
+    let identify = || {
+        generated_cache::entry(
+            &[proto_directory, buffa_projection_directory],
+            &GENERATOR_VARIABLES,
+        )
+    };
+    let cache = identify();
+    clear_directory(&out_directory)?;
+    if let Some(cache) = &cache
+        && cache.restore(&out_directory)
+    {
+        match generate(
+            proto_directory,
+            buffa_projection_directory,
+            &proto_files,
+            true,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(_) => cache.discard(),
+        }
+    }
+    clear_directory(&out_directory)?;
+    generate(
+        proto_directory,
+        buffa_projection_directory,
+        &proto_files,
+        false,
+    )?;
+    // A schema edited while the generators ran must not be stored under the
+    // digest of its earlier content.
+    if let Some(cache) = &cache
+        && identify().is_some_and(|now| now.is(cache))
+    {
+        cache.store(&out_directory);
+    }
+    Ok(())
+}
+
+/// Files of an earlier run must not count as generated by this one.
+fn clear_directory(directory: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Check that the schemas, their projections and the handwritten codecs and
+/// consumers still belong together. Needs no generated output.
+pub(crate) fn enforce_source_rules() -> Result<(), Box<dyn Error>> {
+    let proto_directory = Path::new(PROTO_DIRECTORY);
+    let buffa_projection_directory = Path::new(BUFFA_PROJECTION_DIRECTORY);
     enforce_projection_schema_ratchets(buffa_projection_directory)?;
     enforce_production_ingress_ratchets()?;
     enforce_text_projection_provenance(proto_directory, buffa_projection_directory)?;
@@ -292,9 +350,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     enforce_pages_section_projection_provenance(proto_directory, buffa_projection_directory)?;
     enforce_table_info_projection_provenance(proto_directory, buffa_projection_directory)?;
+    Ok(())
+}
 
-    println!("cargo:rerun-if-changed=build/native.rs");
-    native::generate(proto_directory, &proto_files)?;
+/// Write every generated source, unless `restored` says that `OUT_DIR` holds
+/// them already, and check all of them in both cases.
+fn generate(
+    proto_directory: &Path,
+    buffa_projection_directory: &Path,
+    proto_files: &[PathBuf],
+    restored: bool,
+) -> Result<(), Box<dyn Error>> {
+    if !restored {
+        native::generate(proto_directory, proto_files)?;
+    }
 
     // Keep the bounded archive-header views independent of the native schema.
     let buffa_archive_header_out_directory =
@@ -311,6 +380,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_archive_header_projection_budget(&buffa_archive_header_out_directory)?;
 
@@ -331,6 +401,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_data_reference_projection_budget(&buffa_data_reference_out_directory)?;
 
@@ -351,6 +422,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
 
     enforce_text_projection_budget(&buffa_text_out_directory)?;
@@ -372,6 +444,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_comment_storage_projection_budget(&buffa_comment_storage_out_directory)?;
 
@@ -393,6 +466,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_annotation_author_projection_budget(&buffa_annotation_author_out_directory)?;
 
@@ -415,6 +489,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_group_node_category_projection_budget(&buffa_group_node_category_out_directory)?;
 
@@ -435,6 +510,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_document_projection_budget(&buffa_keynote_document_out_directory)?;
 
@@ -455,6 +531,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_chart_caption_projection_budget(&buffa_keynote_chart_caption_out_directory)?;
 
@@ -476,6 +553,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_movie_caption_projection_budget(&buffa_keynote_movie_caption_out_directory)?;
 
@@ -496,6 +574,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_movie_playback_projection_budget(&buffa_movie_playback_out_directory)?;
 
@@ -516,6 +595,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_image_adjustments_projection_budget(&buffa_image_adjustments_out_directory)?;
 
@@ -536,6 +616,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_movie_geometry_projection_budget(&buffa_keynote_movie_geometry_out_directory)?;
 
@@ -555,6 +636,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_media_properties_projection_budget(
         &buffa_keynote_media_properties_out_directory,
@@ -577,6 +659,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_chart_title_projection_budget(&buffa_keynote_chart_title_out_directory)?;
 
@@ -597,6 +680,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_chart_legend_projection_budget(&buffa_keynote_chart_legend_out_directory)?;
 
@@ -618,6 +702,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_chart_arrangement_projection_budget(&buffa_chart_arrangement_out_directory)?;
 
@@ -638,6 +723,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_chart_metadata_projection_budget(&buffa_chart_metadata_out_directory)?;
 
@@ -659,6 +745,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_chart_data_projection_budget(&buffa_chart_data_out_directory)?;
 
@@ -679,6 +766,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_chart_axis_title_projection_budget(
         &buffa_keynote_chart_axis_title_out_directory,
@@ -702,6 +790,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_chart_axis_value_settings_projection_budget(
         &buffa_keynote_chart_axis_value_settings_out_directory,
@@ -724,6 +813,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_info_projection_budget(&buffa_table_info_out_directory)?;
 
@@ -745,6 +835,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_names_projection_budget(&buffa_numbers_names_out_directory)?;
 
@@ -762,6 +853,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_sheet_order_projection_budget(&buffa_numbers_sheet_order_out_directory)?;
 
@@ -782,6 +874,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_drawable_parent_projection_budget(&buffa_drawable_parent_out_directory)?;
 
@@ -802,6 +895,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_drawable_container_projection_budget(&buffa_drawable_container_out_directory)?;
 
@@ -822,6 +916,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_drawable_order_projection_budget(&buffa_pages_drawable_order_out_directory)?;
 
@@ -842,6 +937,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_header_settings_projection_budget(&buffa_table_header_settings_out_directory)?;
 
@@ -859,6 +955,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_title_projection_budget(&buffa_table_title_out_directory)?;
 
@@ -880,6 +977,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_sort_order_projection_budget(&buffa_table_sort_order_out_directory)?;
 
@@ -900,6 +998,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_cell_storage_projection_budget(&buffa_table_cell_storage_out_directory)?;
 
@@ -921,6 +1020,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_physical_sort_projection_budget(&buffa_table_physical_sort_out_directory)?;
 
@@ -942,6 +1042,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_pop_up_menu_projection_budget(
         &buffa_numbers_table_cell_pop_up_menu_out_directory,
@@ -965,6 +1066,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_currency_format_projection_budget(
         &buffa_numbers_table_cell_currency_format_out_directory,
@@ -989,6 +1091,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_fraction_format_projection_budget(
         &buffa_numbers_table_cell_fraction_format_out_directory,
@@ -1011,6 +1114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_text_format_projection_budget(
         &buffa_numbers_table_cell_text_format_out_directory,
@@ -1034,6 +1138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_date_time_format_projection_budget(
         &buffa_numbers_table_cell_date_time_format_out_directory,
@@ -1058,6 +1163,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_custom_format_projection_budget(
         &buffa_numbers_table_cell_custom_format_out_directory,
@@ -1081,6 +1187,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_numbers_table_cell_duration_format_projection_budget(
         &buffa_numbers_table_cell_duration_format_out_directory,
@@ -1100,6 +1207,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_table_cell_dependency_projection_budget(&buffa_table_cell_dependency_out_directory)?;
 
@@ -1120,6 +1228,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_package_metadata_projection_budget(&buffa_package_metadata_out_directory)?;
 
@@ -1141,6 +1250,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_package_metadata_media_projection_budget(&buffa_package_metadata_media_out_directory)?;
 
@@ -1160,6 +1270,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_media_lifecycle_projection_budget(
         &buffa_keynote_media_lifecycle_out_directory,
@@ -1182,6 +1293,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_media_creation_projection_budget(&buffa_keynote_media_creation_out_directory)?;
 
@@ -1203,6 +1315,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_shape_creation_projection_budget(&buffa_keynote_shape_creation_out_directory)?;
 
@@ -1222,6 +1335,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_build_creation_projection_budget(&buffa_keynote_build_creation_out_directory)?;
 
@@ -1238,6 +1352,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_formula_projection_budget(&buffa_formula_out_directory)?;
 
@@ -1258,6 +1373,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_theme_archive_projection_budget(&buffa_theme_archive_out_directory)?;
 
@@ -1279,6 +1395,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_show_projection_budget(&buffa_keynote_show_out_directory)?;
 
@@ -1300,6 +1417,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_theme_projection_budget(&buffa_keynote_theme_out_directory)?;
 
@@ -1320,6 +1438,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_placeholder_text_projection_budget(
         &buffa_keynote_placeholder_text_out_directory,
@@ -1342,6 +1461,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_speaker_notes_projection_budget(&buffa_keynote_speaker_notes_out_directory)?;
 
@@ -1363,6 +1483,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_slide_drawables_projection_budget(
         &buffa_keynote_slide_drawables_out_directory,
@@ -1385,6 +1506,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_slide_number_projection_budget(&buffa_keynote_slide_number_out_directory)?;
 
@@ -1402,6 +1524,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_soundtrack_settings_projection_budget(
         &buffa_keynote_soundtrack_settings_out_directory,
@@ -1424,6 +1547,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_slide_transition_projection_budget(
         &buffa_keynote_slide_transition_out_directory,
@@ -1447,6 +1571,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_keynote_slide_background_projection_budget(
         &buffa_keynote_slide_background_out_directory,
@@ -1469,6 +1594,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_section_projection_budget(&buffa_pages_section_out_directory)?;
 
@@ -1489,6 +1615,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_section_background_projection_budget(
         &buffa_pages_section_background_out_directory,
@@ -1512,6 +1639,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_body_projection_budget(&buffa_pages_body_out_directory)?;
 
@@ -1534,6 +1662,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_hidden_state_projection_budget(&buffa_pages_hidden_state_out_directory)?;
 
@@ -1554,6 +1683,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_media_projection_budget(&buffa_pages_media_out_directory)?;
 
@@ -1574,6 +1704,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_movie_caption_projection_budget(&buffa_pages_movie_caption_out_directory)?;
 
@@ -1595,6 +1726,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_footnote_projection_budget(&buffa_pages_footnote_out_directory)?;
 
@@ -1616,6 +1748,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_pages_footnote_marker_projection_budget(&buffa_pages_footnote_marker_out_directory)?;
 
@@ -1636,6 +1769,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate_text(false)
         .reflect_mode(buffa_build::ReflectMode::Off)
         .idiomatic_field_names(true)
+        .unless(restored)
         .compile()?;
     enforce_number_attachment_projection_budget(&buffa_number_attachment_out_directory)?;
     enforce_lazy_view_fragment_charges(&PathBuf::from(env::var("OUT_DIR")?))?;
@@ -2801,9 +2935,23 @@ fn rust_code_marker_offsets(source: &str, marker: &str) -> Vec<usize> {
         return Vec::new();
     }
 
-    let production = production_codec_source(source);
-    let source = production.as_ref();
-    let bytes = source.as_bytes();
+    let lexed = LexedSource::of(source);
+    lexed
+        .production
+        .match_indices(marker)
+        .filter_map(|(start, _)| {
+            let end = start.checked_add(marker.len())?;
+            (lexed.marker_start.get(start).copied().unwrap_or(false)
+                && lexed
+                    .code
+                    .get(start..end)
+                    .is_some_and(|span| span.iter().all(|is_code| *is_code)))
+            .then_some(start)
+        })
+        .collect()
+}
+
+fn rust_code_maps(bytes: &[u8]) -> (Vec<bool>, Vec<bool>) {
     let mut code = vec![false; bytes.len()];
     let mut marker_start = vec![false; bytes.len()];
     let mut cursor = 0usize;
@@ -2846,17 +2994,7 @@ fn rust_code_marker_offsets(source: &str, marker: &str) -> Vec<usize> {
         cursor += 1;
     }
 
-    source
-        .match_indices(marker)
-        .filter_map(|(start, _)| {
-            let end = start.checked_add(marker.len())?;
-            (marker_start.get(start).copied().unwrap_or(false)
-                && code
-                    .get(start..end)
-                    .is_some_and(|span| span.iter().all(|is_code| *is_code)))
-            .then_some(start)
-        })
-        .collect()
+    (code, marker_start)
 }
 
 /// Count one exact Rust string literal in production code. Unlike a marker

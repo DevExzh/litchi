@@ -456,6 +456,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
     let result = (|| {
+        if let Some(commit) = file.try_set_workbook(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = file.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }
@@ -466,6 +469,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_run(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_dimension(&target, &props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_table(&target, &props, limits)? {
@@ -1851,7 +1857,15 @@ fn check_cell_limits(
     Ok(())
 }
 
+pub(super) fn check_layout_limits(extra: usize, limits: &SemanticLimits) -> Result<()> {
+    check_target_limits(1, WRITE_ENTRY_OVERHEAD.saturating_add(extra), limits)
+}
+
 fn check_remove_limits(targets: usize, limits: &SemanticLimits) -> Result<()> {
+    check_target_limits(targets, WRITE_ENTRY_OVERHEAD, limits)
+}
+
+fn check_target_limits(targets: usize, charge: usize, limits: &SemanticLimits) -> Result<()> {
     if limits.max_operations() < 1 {
         return Err(operation_limit(1, limits.max_operations()));
     }
@@ -1859,7 +1873,7 @@ fn check_remove_limits(targets: usize, limits: &SemanticLimits) -> Result<()> {
         return Err(expanded_limit(targets, limits.max_expanded_targets()));
     }
     let staged = targets
-        .checked_mul(WRITE_ENTRY_OVERHEAD)
+        .checked_mul(charge)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     if staged > limits.max_staged_bytes() {
         return Err(staged_limit(staged, limits.max_staged_bytes()));
@@ -2259,6 +2273,14 @@ fn append_sheet(
     node: Node<'_>,
     limits: &SemanticLimits,
 ) -> Result<()> {
+    if matches!(node.element(), Kind::Row | Kind::Column) {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "XLSB layout edits require a single row or column path",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("use a path such as /sheet[1]/row[3] or /sheet[1]/col[B]"));
+    }
     if node.element() != Kind::Sheet {
         return Err(Error::new(
             Code::UnsupportedElement,

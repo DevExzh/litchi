@@ -2455,6 +2455,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
             let range_write_only = element.name() == "range" && name != "merge";
+            let dimension = matches!(element.name(), "row" | "column");
+            let payload = payload || dimension && matches!(name, "outline" | "autofit");
             assert_eq!(
                 property.get(),
                 !(payload
@@ -2471,6 +2473,9 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
                     || metadata
                     || sheet_setting
+                    || (element.name() == "workbook"
+                        && (name == "workbook.date1904" || name.starts_with("calc.")))
+                    || (dimension && !matches!(name, "customWidth" | "customHeight"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
                     || (element.name() == "namedrange" && name == "ref")
                     || (element.name() == "cell" && CELL_WRITES.contains(&name))

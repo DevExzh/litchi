@@ -29,6 +29,7 @@ enum Footprint {
     Run(StoryRef, usize, usize),
     Attribute(ObjectRef, Attribute),
     Graphic(ObjectRef),
+    Table(StoryRef),
     PageName(usize),
     /// Character formatting of a paragraph or run of the story: it reads
     /// the story's runs, so it never shares a run with a text write of
@@ -53,6 +54,7 @@ impl Footprint {
                 object, attribute, ..
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
+            Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageName { page, .. } => Self::PageName(*page),
             Change::SetTextProperties { story, .. } => Self::Format(story.clone()),
             _ => return None,
@@ -108,6 +110,9 @@ impl Index {
             Footprint::Attribute(..) => false,
             // A second edit of the same object reads its new graphic style.
             Footprint::Graphic(_) => self.positions.contains_key(footprint),
+            Footprint::Table(target) => {
+                self.positions.contains_key(footprint) || self.stories.contains_key(target)
+            },
             Footprint::PageName(page) => self.pages.contains(page),
             Footprint::Format(story) => self.stories.get(story).is_some_and(|writes| {
                 writes.whole || !writes.paragraphs.is_empty() || !writes.runs.is_empty()
@@ -138,7 +143,7 @@ impl Index {
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
-            Footprint::Format(story) => {
+            Footprint::Table(story) | Footprint::Format(story) => {
                 self.formats.insert(story.clone());
             },
         }
@@ -189,7 +194,8 @@ impl Odp {
         }) {
             return Ok(None);
         }
-        plan_set(&nodes, props, limits).map(Some)
+        let plan = plan_set(&nodes, props, limits)?;
+        Ok((!plan.separate && plan.cell_text.is_empty()).then_some(plan))
     }
 }
 
@@ -242,6 +248,7 @@ impl Run {
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
                     | Footprint::Graphic(_)
+                    | Footprint::Table(_)
             );
             if indexed {
                 if let Some(&position) = self.index.positions.get(&footprint) {

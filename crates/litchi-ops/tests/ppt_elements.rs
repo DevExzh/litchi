@@ -252,6 +252,59 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
+fn reported_table_bands_round_trip_without_moving_child_anchors() {
+    use litchi_ops::{Key, props::wire_entries};
+    for (source, slide, expected) in [
+        (table_deck(), 1, "100pt,100pt,100pt"),
+        (fixture(TABLES), 11, "126pt"),
+        (
+            fixture("ole/ppt/table-gradient.ppt"),
+            1,
+            "86pt,96pt,106pt,116pt",
+        ),
+        (
+            fixture("ole/ppt/table-options.ppt"),
+            1,
+            "86pt,96pt,106pt,116pt",
+        ),
+        (
+            fixture("unified-ops/acceptance-fixtures/elements.ppt"),
+            1,
+            "100pt,100pt",
+        ),
+    ] {
+        let table = format!("/slide[{slide}]/table[1]");
+        each_owner(&source, |file| {
+            let widths = (1..=expected.split(',').count())
+                .map(|i| prop(&file, &format!("{table}/col[{i}]"), "width").unwrap())
+                .collect::<Vec<_>>()
+                .join(",");
+            let set = |widths: &str| {
+                file.edit(|e| e.set(table.as_str(), props! {Key::wire("colWidths")=>widths}))
+                    .unwrap()
+            };
+            for edit in [set(&widths), set(expected)] {
+                assert!(edit.patch().is_noop(), "{table} {widths}");
+                assert_eq!(edit.file().to_bytes().unwrap(), source);
+            }
+        });
+    }
+    // The writer's group starts at (0,0) inside a nonzero slide anchor.
+    let file = eager(&table_deck());
+    let table = "/slide[1]/table[1]";
+    let resize = |props: &[&str]| file.edit(|e| e.set(table, wire_entries(props))).unwrap();
+    assert!(resize(&["rowHeight=40pt"]).patch().is_noop());
+    let widths = "colWidths=1in,2in,1in";
+    assert_eq!(
+        resize(&[widths]).file().to_bytes().unwrap(),
+        resize(&[widths, "rowHeight=40pt"])
+            .file()
+            .to_bytes()
+            .unwrap()
+    );
+}
+
+#[test]
 fn scaled_powerpoint_table_keeps_its_grid_and_fill() {
     use litchi_ops::Key;
     let table = "/slide[11]/table[1]";
@@ -1625,4 +1678,262 @@ fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
             }
         });
     }
+}
+
+#[test]
+fn cell_borders_only_change_the_selected_line() {
+    use litchi_ops::props::wire_entries;
+    use litchi_ppt::writer::table::{CellBorder, CellBorderSide};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = litchi_ppt::writer::Table::new(2, 2).unwrap();
+    for row in 0..2 {
+        table.set_cell_text(row, 0, "Label").unwrap();
+        table
+            .set_cell_border(
+                row,
+                0,
+                CellBorderSide::Left,
+                CellBorder {
+                    color: 0x123456,
+                    width_pt: 1,
+                },
+            )
+            .unwrap();
+    }
+    writer.add_table(slide, 30, 20, table).unwrap();
+    let source = writer.build().unwrap().to_bytes().unwrap();
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let line_data = |file: &File| {
+        let pkg = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = pkg.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        drawing.shapes()[0]
+            .children()
+            .iter()
+            .map(|s| s.container().record().data().to_vec())
+            .collect::<Vec<_>>()
+    };
+    each_owner(&source, |file| {
+        let before = line_data(&file);
+        let edits = ["border.left=2pt dash #123456"];
+        let commit = file
+            .edit(|edit| edit.set(cell, wire_entries(&edits[..])))
+            .unwrap();
+        let after = reopen(commit.file());
+        let mut expected = before;
+        let output = line_data(&after);
+        assert_ne!(expected[1], output[1]);
+        assert!(
+            output[1]
+                .windows(6)
+                .any(|v| v == [0xc0, 1, 0x12, 0x34, 0x56, 0])
+        );
+        assert!(
+            output[1]
+                .windows(6)
+                .any(|v| v == [0xcb, 1, 0x38, 0x63, 0, 0])
+        );
+        expected[1].clone_from(&output[1]);
+        assert_eq!(expected, output);
+        assert_eq!(
+            after
+                .set(cell, wire_entries(&edits[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            after.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+        let mixed = after
+            .set(
+                cell,
+                wire_entries(
+                    &[
+                        "border.left=none",
+                        "fill=#775533",
+                        "bold=true",
+                        "padding.top=1pt",
+                        "valign=bottom",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let mixed = reopen(&mixed);
+        assert_eq!(prop(&mixed, cell, "bold").as_deref(), Some("true"));
+        assert_eq!(prop(&mixed, cell, "fill").as_deref(), Some("#775533"));
+        assert_eq!(&line_data(&mixed)[2..], &output[2..]);
+        for invalid in [
+            &["border.right=none", "fill=#000000"][..],
+            &["border.all=none"],
+            &["border.left=none", "border.all=none"],
+            &["border.left=-1pt"],
+        ] {
+            assert!(file.set(cell, wire_entries(invalid)).is_err());
+        }
+        assert_eq!(file.to_bytes().unwrap(), source);
+    });
+}
+
+#[test]
+fn table_dimensions_keep_bands_and_dividers_aligned() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    let edits = [
+        "colWidths=1in,2in,1in",
+        "rowHeight=0.5in",
+        "x=2in",
+        "name=Results",
+        "alt=Revenue",
+    ];
+    each_owner(&table_deck(), |file| {
+        let before = file.to_bytes().unwrap();
+        let limits = litchi_ops::transaction::SemanticLimits::builder()
+            .max_expanded_targets(1)
+            .unwrap()
+            .build()
+            .unwrap();
+        let limited = file.edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+            |edit| edit.set(table, wire_entries(&edits[..])),
+        );
+        assert_eq!(limited.unwrap_err().code(), Code::LimitExceeded);
+        let commit = file
+            .edit(|edit| edit.set(table, wire_entries(&edits[..])))
+            .unwrap();
+        let changed = reopen(commit.file());
+        for (path, key, value) in [
+            (table, "width", "10.16cm"),
+            (table, "height", "2.54cm"),
+            (table, "alt", "Revenue"),
+            ("/slide[1]/table[1]/col[3]", "width", "2.54cm"),
+            ("/slide[1]/table[1]/tr[2]", "height", "1.27cm"),
+        ] {
+            assert_eq!(prop(&changed, path, key).as_deref(), Some(value));
+        }
+        assert_eq!(text(&changed, "/slide[1]/table[1]/tr[2]/tc[3]"), "C2");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        for invalid in [
+            &["rowHeight=0pt"][..],
+            &["colWidths=1in"],
+            &["rowHeight=1in", "height=3in"],
+            &["rowHeight=200in"],
+        ] {
+            assert!(file.set(table, wire_entries(invalid)).is_err());
+        }
+    });
+    let file = eager(&fixture(TABLES));
+    let table = "/slide[11]/table[1]";
+    let cell = "/slide[11]/table[1]/tr[1]/tc[1]";
+    assert_eq!(
+        file.set(cell, wire_entries(&["border.left=none"][..]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    let edits = [
+        "colWidths=2in",
+        "rowHeight=0.5in",
+        "border.left=2pt solid #AA2255",
+        "border.top=single;4; #AA2255",
+    ];
+    let changed = reopen(&file.set(table, wire_entries(&edits[..])).unwrap());
+    assert_eq!(prop(&changed, table, "height").as_deref(), Some("6.35cm"));
+    assert_eq!(prop(&changed, table, "width").as_deref(), Some("5.08cm"));
+    assert_eq!(
+        changed
+            .set(table, wire_entries(&edits[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn table_borders_require_full_coverage_without_overlaps() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[14]/table[1]";
+    let source = eager(&fixture("poi/test-data/slideshow/42520.ppt"));
+    // A narrow spacer column interrupts the horizontal rules.
+    let edit = ["border.vertical=1pt dot 8899AA", "rowHeight=0.5in"];
+    let changed = reopen(&source.set(table, wire_entries(&edit[..])).unwrap());
+    assert_eq!(prop(&changed, table, "height").as_deref(), Some("10.16cm"));
+    for key in ["border.horizontal", "border.all"] {
+        let err = changed
+            .set(table, props! { litchi_ops::Key::wire(key) => "none" })
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+    }
+    let all = ["border.all=2pt solid 112233"];
+    let table = "/slide[11]/table[1]";
+    let changed = eager(&fixture(TABLES))
+        .set(table, wire_entries(&all[..]))
+        .unwrap();
+    let inside = ["border.horizontal=2pt solid 112233"];
+    assert!(
+        changed
+            .edit(|edit| edit.set(table, wire_entries(&inside[..])))
+            .unwrap()
+            .patch()
+            .is_noop()
+    );
+}
+
+#[test]
+fn a_shared_line_cannot_override_a_neighbours_outline() {
+    use litchi_ops::props::wire_entries;
+    use litchi_ppt::writer::table::{CellBorder, CellBorderSide::*};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut grid = litchi_ppt::writer::Table::new(1, 2).unwrap();
+    let stroke = CellBorder {
+        width_pt: 1,
+        color: 0xff,
+    };
+    for side in [Left, Top, Right, Bottom] {
+        grid.set_cell_border(0, 1, side, stroke).unwrap();
+    }
+    for side in [Left, Right] {
+        grid.set_cell_border(0, 0, side, stroke).unwrap();
+    }
+    writer.add_table(slide, 20, 20, grid).unwrap();
+    let file = eager(&writer.build().unwrap().to_bytes().unwrap());
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let error = file
+        .set(cell, wire_entries(&["border.right=none"][..]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("outline"), "{error}");
+    file.set(cell, wire_entries(&["border.left=none"][..]))
+        .unwrap();
+    let error = file
+        .set(cell, wire_entries(&["border.top=none"][..]))
+        .unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("no separate line covers exactly this edge"),
+        "{error}"
+    );
+    assert!(error.message().contains("border.horizontal"));
 }

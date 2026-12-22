@@ -3357,6 +3357,8 @@ impl Element {
                     self.data().canonical,
                     "workbook"
                         | "cell"
+                        | "row"
+                        | "col"
                         | "range"
                         | "sheet"
                         | "namedrange"

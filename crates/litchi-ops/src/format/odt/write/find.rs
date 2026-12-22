@@ -253,7 +253,7 @@ fn commit(
     changes: Vec<Change>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     let operations = changes.len();
     for change in changes {
         edit.set_text(ids[change.run], change.text)
