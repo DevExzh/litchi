@@ -22,4 +22,4 @@ pub use model::{
 };
 pub use validation::TapBuildError;
 
-pub(crate) use codec::generate_row_sprms;
+pub(crate) use codec::{append_full_border, append_shading, generate_row_sprms};
