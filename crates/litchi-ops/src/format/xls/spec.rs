@@ -322,6 +322,7 @@ pub(crate) enum SheetSetter {
     Visibility,
     Zoom,
     Direction,
+    Freeze,
     Page(usize),
 }
 
@@ -344,7 +345,7 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
     }
 }
 
-pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 13, 1> = Table::new(
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 14, 1> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -375,6 +376,12 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 13, 1> = Table::new(
             access: Access::Set(SheetSetter::Direction),
             constraint: Constraint::None,
             clear: false,
+        },
+        Entry {
+            spec: SHEET_PROPS[3],
+            access: Access::Set(SheetSetter::Freeze),
+            constraint: Constraint::None,
+            clear: true,
         },
         page_entry(4),
         page_entry(9),
@@ -481,13 +488,27 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
     SHARED_WORKBOOK_PROPS[10],
 ];
 
-pub(super) const WORKBOOK_WRITE_TABLE: Table<(), 1, 0> = Table::new(
-    [Entry {
-        spec: SHARED_WORKBOOK_PROPS[10],
-        access: Access::Set(()),
+const fn workbook_entry(key: WorkbookKey) -> Entry<WorkbookKey> {
+    Entry {
+        spec: WORKBOOK_PROPS[key as usize],
+        access: Access::Set(key),
         constraint: Constraint::None,
-        clear: false,
-    }],
+        clear: !matches!(key, WorkbookKey::Date1904),
+    }
+}
+
+pub(super) static WORKBOOK_WRITE_TABLE: Table<WorkbookKey, 9, 0> = Table::new(
+    [
+        workbook_entry(WorkbookKey::Title),
+        workbook_entry(WorkbookKey::Author),
+        workbook_entry(WorkbookKey::Subject),
+        workbook_entry(WorkbookKey::Keywords),
+        workbook_entry(WorkbookKey::Description),
+        workbook_entry(WorkbookKey::Category),
+        workbook_entry(WorkbookKey::LastModifiedBy),
+        workbook_entry(WorkbookKey::RevisionNumber),
+        workbook_entry(WorkbookKey::Date1904),
+    ],
     [],
 );
 
@@ -570,6 +591,7 @@ const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropS
             if same_name(prop.name, write[write_index].name) {
                 prop.access.set = write[write_index].access.set;
                 prop.access.add = write[write_index].access.add;
+                prop.admission.clear = write[write_index].admission.clear;
             }
             write_index += 1;
         }

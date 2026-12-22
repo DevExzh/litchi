@@ -10,7 +10,8 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
-use litchi_xls::sheet_features::edit::{CellAppearance, PageChange};
+use litchi_xls::sheet_features::edit::{CellAppearance, Edit as SheetEdit, PageChange};
+use litchi_xls::writer::FrozenPanes;
 
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
@@ -120,13 +121,83 @@ impl CellTarget {
 
 #[derive(Debug, Clone)]
 enum SheetAssignment {
-    Page(PageChange),
     Name(String),
     Visibility(litchi_xls::SheetVisibility),
-    View {
-        zoom: Option<u16>,
-        rtl: Option<bool>,
-    },
+    Settings(SheetSettings),
+}
+
+#[derive(Debug, Clone, Default)]
+struct SheetSettings {
+    zoom: Option<u16>,
+    rtl: Option<bool>,
+    freeze: Option<FrozenPanes>,
+    page: Option<PageChange>,
+}
+
+impl SheetSettings {
+    fn stage(&self, edit: &mut SheetEdit, sheet: usize) -> Result<()> {
+        use super::feature_write::native;
+        if self.zoom.is_some() || self.rtl.is_some() {
+            edit.set_sheet_view(sheet, self.zoom, self.rtl)
+                .map_err(native)?;
+        }
+        if let Some(panes) = self.freeze {
+            edit.set_frozen_panes(sheet, panes).map_err(native)?;
+        }
+        if let Some(page) = &self.page {
+            edit.set_sheet_page(sheet, page).map_err(native)?;
+        }
+        Ok(())
+    }
+}
+
+fn settings(assignment: &mut Option<SheetAssignment>) -> Result<&mut SheetSettings> {
+    match assignment.get_or_insert_with(|| SheetAssignment::Settings(SheetSettings::default())) {
+        SheetAssignment::Settings(settings) => Ok(settings),
+        _ => Err(mixed_view_properties()),
+    }
+}
+
+/// Probe the values on a fresh worksheet, never on the potentially protected
+/// input sheet. Keep valid neighbors when the reader accepted a non-writable value.
+pub(crate) fn dump_sheet_settings(
+    template: &mut Option<litchi_xls::Package>,
+    props: Props<'static>,
+    path: &str,
+    warnings: &mut Vec<Error>,
+) -> Result<Props<'static>> {
+    if props.is_empty() {
+        return Ok(props);
+    }
+    let blank = match template {
+        Some(blank) => blank,
+        None => template.insert(litchi_xls::Package::new()?),
+    };
+    let mut edit = blank
+        .edit_sheet_features()
+        .map_err(super::feature_write::native)?;
+    let mut kept = Props::new();
+    for (key, value) in props {
+        let assignment = Props::new().with(key.clone(), value);
+        if matches!(admit_sheet_property(&assignment, &SemanticLimits::default()),
+            Ok((SheetAssignment::Settings(settings), _)) if settings.stage(&mut edit, 0).is_ok())
+        {
+            kept.extend(assignment);
+        } else {
+            warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped {} at {path} because the XLS writer cannot store its value",
+                        key.as_str()
+                    ),
+                )
+                .with_property_wire(key.as_str())
+                .with_format(FileFormat::Xls),
+            );
+        }
+    }
+    Ok(kept)
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -271,22 +342,13 @@ fn set_sheet_with_limits(
         return Err(operation_limit(1, limits.max_operations()));
     }
     let name = match assignment {
-        SheetAssignment::Page(page) => {
-            use super::feature_write::native;
-            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
-            let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
-            for sheet in positions {
-                edit.set_sheet_page(sheet, &page).map_err(native)?;
-            }
-            return file.publish_features(edit.commit().map_err(native)?, limits);
-        },
         SheetAssignment::Name(name) => name,
-        SheetAssignment::View { zoom, rtl } => {
+        SheetAssignment::Settings(settings) => {
             use super::feature_write::native;
             file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
             let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
             for sheet in positions {
-                edit.set_sheet_view(sheet, zoom, rtl).map_err(native)?;
+                settings.stage(&mut edit, sheet)?;
             }
             return file.publish_features(edit.commit().map_err(native)?, limits);
         },
@@ -474,6 +536,37 @@ fn title_band(text: &str, rows: bool) -> Option<(u16, u16)> {
     (a <= b).then_some((a, b))
 }
 
+fn freeze_anchor(value: Option<Scalar<'_>>) -> Result<FrozenPanes> {
+    use litchi_xls::writer::{Column, Row};
+    let invalid = || {
+        Error::new(
+            Code::InvalidValue,
+            "expected an XLS cell in A1:IV65536 or none",
+        )
+    };
+    let text = match value {
+        None => "",
+        Some(Scalar::Text(text)) => text.trim(),
+        _ => return Err(invalid()),
+    };
+    let (row, column) = if text.is_empty()
+        || text.eq_ignore_ascii_case("none")
+        || text.eq_ignore_ascii_case("false")
+    {
+        (0, 0)
+    } else {
+        let cell = litchi_core::selector::CellRef::parse(text).ok_or_else(invalid)?;
+        (
+            cell.row(),
+            u16::try_from(cell.column()).map_err(|_| invalid())?,
+        )
+    };
+    Ok(FrozenPanes::new(
+        Row::new(row).map_err(|_| invalid())?,
+        Column::new(column).map_err(|_| invalid())?,
+    ))
+}
+
 fn admit_sheet_property(
     props: &Props<'_>,
     limits: &SemanticLimits,
@@ -494,11 +587,7 @@ fn admit_sheet_property(
                     if std::mem::replace(&mut seen[i], true) {
                         return Err(duplicate_sheet_property().with_property_wire(entry.spec.name));
                     }
-                    let SheetAssignment::Page(page) = assignment
-                        .get_or_insert_with(|| SheetAssignment::Page(PageChange::default()))
-                    else {
-                        return Err(mixed_view_properties());
-                    };
+                    let page = settings(&mut assignment)?.page.get_or_insert_default();
                     let invalid = || {
                         Error::new(Code::InvalidValue, "invalid XLS page setting")
                             .with_property_wire(entry.spec.name)
@@ -555,21 +644,19 @@ fn admit_sheet_property(
                     }
                     Ok(())
                 },
-                SheetSetter::Zoom | SheetSetter::Direction => {
-                    let SheetAssignment::View { zoom, rtl } =
-                        assignment.get_or_insert(SheetAssignment::View {
-                            zoom: None,
-                            rtl: None,
-                        })
-                    else {
-                        return Err(mixed_view_properties());
-                    };
+                SheetSetter::Zoom | SheetSetter::Direction | SheetSetter::Freeze => {
+                    let SheetSettings {
+                        zoom, rtl, freeze, ..
+                    } = settings(&mut assignment)?;
                     match (setter, value) {
                         (SheetSetter::Zoom, Some(Scalar::Int(n))) if zoom.is_none() => {
                             *zoom = Some(n as u16)
                         },
                         (SheetSetter::Direction, Some(Scalar::Token(t))) if rtl.is_none() => {
                             *rtl = Some(t == "rtl")
+                        },
+                        (SheetSetter::Freeze, value) if freeze.is_none() => {
+                            *freeze = Some(freeze_anchor(value)?)
                         },
                         _ => {
                             return Err(Error::new(
@@ -582,7 +669,7 @@ fn admit_sheet_property(
                     Ok(())
                 },
                 SheetSetter::Hidden | SheetSetter::Visibility => {
-                    if matches!(assignment, Some(SheetAssignment::View { .. })) {
+                    if matches!(assignment, Some(SheetAssignment::Settings(_))) {
                         return Err(mixed_view_properties());
                     }
                     if assignment.is_some() {
@@ -619,7 +706,7 @@ fn admit_sheet_property(
                     Ok(())
                 },
                 SheetSetter::Name => {
-                    if matches!(assignment, Some(SheetAssignment::View { .. })) {
+                    if matches!(assignment, Some(SheetAssignment::Settings(_))) {
                         return Err(mixed_view_properties());
                     }
                     if assignment.is_some() {
@@ -645,7 +732,7 @@ fn admit_sheet_property(
     let Some(assignment) = assignment else {
         return Err(Error::new(
             Code::InvalidArgument,
-            "an XLS worksheet write requires a name, tab visibility or view settings",
+            "an XLS worksheet write requires a name, tab visibility or sheet settings",
         )
         .with_format(FileFormat::Xls));
     };
@@ -1449,7 +1536,7 @@ fn duplicate_cell_property(property: &'static str) -> Error {
 fn mixed_view_properties() -> Error {
     Error::new(
         Code::InvalidArgument,
-        "set worksheet view settings separately from the name or tab visibility",
+        "set worksheet settings separately from the name or tab visibility",
     )
     .with_format(FileFormat::Xls)
 }

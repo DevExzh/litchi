@@ -1425,6 +1425,278 @@ fn locale_dependent_number_formats_require_an_explicit_code() {
 }
 
 #[test]
+fn workbook_metadata_uses_the_ole_editor_and_replays_apart_from_the_date_system() {
+    use litchi_ops::{BatchMode, Key, PropValue, create};
+    let bytes = fixture();
+    let fields = [
+        ("title", "Budget"),
+        ("author", "Ada"),
+        ("subject", "Results"),
+        ("description", "Annual report"),
+        ("category", "Finance"),
+        ("lastModifiedBy", "Grace"),
+        ("revisionNumber", "7"),
+    ];
+    let mut props = Props::new().with(Key::wire("keywords"), "north; south");
+    for (key, value) in fields {
+        props.push(Key::wire(key), value);
+    }
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        let edited = file.set("/", props.clone()).unwrap();
+        let saved = edited.to_bytes().unwrap();
+        assert_eq!(
+            saved,
+            file.set("/metadata", props.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        );
+        let book = open_owner(&saved, !eager);
+        assert_eq!(
+            saved,
+            book.set("/", props.clone()).unwrap().to_bytes().unwrap()
+        );
+        let dated = book
+            .set("/", props! { Key::wire("workbook.date1904") => true })
+            .unwrap();
+        let rebuilt = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dated.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        for owner in [&*book, rebuilt.file()] {
+            for (key, value) in fields {
+                assert_eq!(property(owner, "/", key).as_deref(), Some(value), "{key}");
+            }
+            assert_eq!(
+                owner.metadata().unwrap().unwrap().keywords,
+                ["north", "south"]
+            );
+        }
+        assert_eq!(
+            property(rebuilt.file(), "/", "workbook.date1904").as_deref(),
+            Some("true")
+        );
+        let cleared = book
+            .set("/", props! { Key::wire("title") => PropValue::Null })
+            .unwrap();
+        assert_eq!(property(&cleared, "/", "title"), None);
+        for bad in ["TITLE", "custom.Hidden", "workbook.date1904"] {
+            assert!(
+                book.set("/", props.clone().with(Key::wire(bad), true))
+                    .is_err()
+            );
+        }
+        assert_eq!(book.to_bytes().unwrap(), saved);
+    }
+}
+
+#[test]
+fn sheet_freeze_replaces_both_axes_and_preserves_other_views() {
+    use litchi_ops::{BatchMode, Key, create};
+    let mut builder = litchi_xls::Builder::new();
+    builder.add_worksheet("Data").unwrap();
+    let other = builder.add_worksheet("Other").unwrap();
+    builder.write_number(other, 3, 3, 42.0).unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    for eager in [true, false] {
+        let original = open_owner(&bytes, eager);
+        let edit = original
+            .edit(|tx| {
+                tx.set(
+                    "/Data",
+                    props! {
+                        Key::wire("zoom") => 150,
+                        Key::wire("direction") => "rtl",
+                        Key::wire("freeze") => "c3"
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let mut book = open_owner(&edit.file().to_bytes().unwrap(), eager);
+        assert_eq!(property(&book, "/Data", "freeze").as_deref(), Some("C3"));
+        for anchor in ["C3", "A2", "B1", "IV65536"] {
+            let props = Props::new().with(Key::wire("freeze"), anchor);
+            let next = book
+                .set("/sheet[1]", props.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let saved = open_owner(&next, !eager);
+            assert_eq!(property(&saved, "/Data", "freeze").as_deref(), Some(anchor));
+            assert_eq!(
+                property(&saved, "/Data", "direction").as_deref(),
+                Some("rtl")
+            );
+            assert_eq!(property(&saved, "/Data", "zoom").as_deref(), Some("150"));
+            assert_eq!(property(&saved, "/Other", "freeze"), None);
+            assert_eq!(text(&saved, "/Other/D4"), "42");
+            assert_eq!(saved.set("/Data", props).unwrap().to_bytes().unwrap(), next);
+            book = saved;
+        }
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(book.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), "/Data", "freeze").as_deref(),
+            Some("IV65536")
+        );
+        for clear in ["none", "", "false", "A1"] {
+            let thawed = book
+                .set("/Data", props! { Key::wire("freeze") => clear })
+                .unwrap();
+            assert_eq!(property(&thawed, "/Data", "freeze"), None);
+        }
+        for invalid in ["A0", "A65537", "IW1", "A1:B2", "bad"] {
+            let err = book
+                .set("/Data", props! { Key::wire("freeze") => invalid })
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some("freeze"));
+        }
+    }
+}
+
+mod metadata_dump {
+    use super::{Code, File, FileFormat, fixture, property, text};
+    use litchi_ole_common::property_set::{
+        Binding, CodePage, Edit, Section, Value, document_summary as doc,
+        summary_information as info,
+    };
+    use litchi_ops::{BatchMode, create, open_bytes};
+
+    // Model producer values outside the typed writer's profile with generic OLE properties.
+    fn replay(fields: &[(u32, &str)], category: &str, skipped: &[&str]) -> File {
+        let mut edit = Edit::new(fixture(), litchi_cfb::OleFileLimits::default()).unwrap();
+        for (binding, values) in [
+            (Binding::SummaryInformation, fields),
+            (
+                Binding::DocumentSummaryInformation,
+                &[(doc::CATEGORY, category)][..],
+            ),
+        ] {
+            let mut section = Section::new(binding.format_identifier());
+            section.set_page(CodePage::Utf16Le);
+            for &(id, value) in values {
+                section.add(id, Value::Lpwstr(value.to_owned())).unwrap();
+            }
+            edit.replace(binding, section).unwrap();
+        }
+        let file = open_bytes(edit.finish().unwrap()).unwrap();
+        let dump = file.dump().unwrap();
+        let rebuilt = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(dump.warnings().len(), skipped.len());
+        for key in skipped {
+            assert!(property(&file, "/", key).is_some(), "{key}");
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|warning| warning.code() == Code::UnsupportedProperty
+                        && warning.format() == Some(FileFormat::Xls)
+                        && warning.property_wire() == Some(*key)),
+                "{key}"
+            );
+            assert!(property(rebuilt.file(), "/", key).is_none(), "{key}");
+        }
+        assert_eq!(text(rebuilt.file(), "/Data/A1"), "1.5");
+        rebuilt.into_file()
+    }
+
+    #[test]
+    fn skips_unwritable_revision_numbers_only() {
+        for revision in ["1.0", "a", "-1", "", "18446744073709551616"] {
+            let file = replay(
+                &[(info::REVISION_NUMBER, revision), (info::TITLE, "Budget")],
+                "Sales",
+                &["revisionNumber"],
+            );
+            assert_eq!(property(&file, "/", "title").as_deref(), Some("Budget"));
+        }
+        let file = replay(&[(info::REVISION_NUMBER, "007")], "Sales", &[]);
+        assert_eq!(
+            property(&file, "/", "revisionNumber").as_deref(),
+            Some("007")
+        );
+    }
+
+    #[test]
+    fn skips_oversized_text_in_both_summary_sections() {
+        let long = "表".repeat(info::MAX_TEXT_BYTES / 3 + 1);
+        let file = replay(
+            &[
+                (info::TITLE, &long),
+                (info::AUTHOR, &long),
+                (info::SUBJECT, &long),
+                (info::COMMENTS, &long),
+                (info::LAST_AUTHOR, &long),
+                (info::REVISION_NUMBER, "2"),
+            ],
+            &long,
+            &[
+                "title",
+                "author",
+                "subject",
+                "description",
+                "lastModifiedBy",
+                "category",
+            ],
+        );
+        assert_eq!(property(&file, "/", "revisionNumber").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn checks_keyword_length_after_joining() {
+        let keywords = "a,".to_owned() + &"x".repeat(info::MAX_TEXT_BYTES - 3);
+        let file = replay(&[(info::KEYWORDS, &keywords)], "Sales", &["keywords"]);
+        assert_eq!(property(&file, "/", "category").as_deref(), Some("Sales"));
+    }
+
+    #[test]
+    fn accounts_for_the_code_page_selected_by_earlier_properties() {
+        let author = "x".repeat(info::MAX_TEXT_BYTES / 2);
+        let file = replay(
+            &[(info::TITLE, "表"), (info::AUTHOR, &author)],
+            "Sales",
+            &["author"],
+        );
+        assert_eq!(property(&file, "/", "title").as_deref(), Some("表"));
+    }
+}
+
+#[test]
+fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
+    use litchi_ops::Key;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for name in [
+        "ole/xls/SimpleWithImages-mac.xls",
+        "ole/xls/SimpleWithImages-mac copy.xls",
+        "poi/test-data/spreadsheet/1900DateWindowing.xls",
+        "poi/test-data/spreadsheet/1904DateWindowing.xls",
+        "poi/test-data/spreadsheet/SharedFormulaTest.xls",
+    ] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        let file = open_owner(&bytes, true);
+        let cleared = file
+            .set("/sheet[1]", props! { Key::wire("freeze") => "none" })
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(cleared.to_bytes().unwrap() == bytes, "{name}");
+    }
+}
+
+#[test]
 fn inserting_a_colored_sheet_is_one_reversible_edit() {
     use litchi_ops::{BatchMode, Key, NewNode, Placement};
     let bytes = fixture();
@@ -1576,4 +1848,166 @@ fn native_sheet_print_and_protection_round_trip() {
             );
         }
     }
+}
+
+#[test]
+fn sheet_settings_share_one_commit_and_survive_visibility_and_replay() {
+    use litchi_ops::{BatchItem, BatchMode, Key, create};
+    let mut builder = litchi_xls::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    let other = builder.add_worksheet("Other").unwrap();
+    for row in 0..33 {
+        builder.write_number(data, row, 0, f64::from(row)).unwrap();
+    }
+    builder.write_string(other, 2, 1, "untouched").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let settings = Props::from_props(props! {
+        Key::wire("tabColor") => "#123456",
+        Key::wire("freeze") => "C3",
+        Key::wire("printArea") => "A1:D33",
+        Key::wire("zoom") => 140,
+        Key::wire("printTitleRows") => "1:2",
+        Key::wire("direction") => "rtl",
+        Key::wire("printTitleCols") => "A:B",
+        Key::wire("header") => "&C年報",
+        Key::wire("footer") => "&RPage &P",
+        Key::wire("protect") => true,
+    })
+    .unwrap();
+    for eager in [true, false] {
+        let source = open_owner(&bytes, eager);
+        let commit = source.edit(|tx| tx.set("/Data", &settings)).unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert_eq!(commit.diagnostics().operations(), 1);
+        let file = commit.file();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Data".into());
+        item.props = Some(settings.clone());
+        let batch = source.batch(&[item], BatchMode::Atomic).unwrap();
+        assert_eq!(file.to_bytes().unwrap(), batch.file().to_bytes().unwrap());
+
+        assert_eq!(
+            file.set("/Data", props! { Key::wire("hidden") => true })
+                .unwrap_err()
+                .code(),
+            Code::DocumentProtected
+        );
+        let hidden = file
+            .set("/Data", props! { Key::wire("protect") => false })
+            .unwrap()
+            .set("/Data", props! { Key::wire("visibility") => "veryHidden" })
+            .unwrap();
+        let book = hidden
+            .set("/Data", props! { Key::wire("protect") => true })
+            .unwrap()
+            .set(
+                "/",
+                props! { Key::wire("title") => "Annual", Key::wire("author") => "Ada" },
+            )
+            .unwrap();
+        let dump = book.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for owner in [&book, replay.file()] {
+            for (key, value) in [
+                ("freeze", "C3"),
+                ("zoom", "140"),
+                ("direction", "rtl"),
+                ("tabColor", "#123456"),
+                ("printArea", "A1:D33"),
+                ("printTitleRows", "1:2"),
+                ("printTitleCols", "A:B"),
+                ("visibility", "veryHidden"),
+                ("header", "&C年報"),
+                ("footer", "&RPage &P"),
+                ("protect", "true"),
+            ] {
+                assert_eq!(
+                    property(owner, "/Data", key).as_deref(),
+                    Some(value),
+                    "{key}"
+                );
+            }
+            assert_eq!(property(owner, "/", "title").as_deref(), Some("Annual"));
+            assert_eq!(property(owner, "/", "author").as_deref(), Some("Ada"));
+        }
+        let recolored = hidden
+            .set("/Data", props! { Key::wire("tabColor") => "#FF0000" })
+            .unwrap();
+        let moved = recolored
+            .set("/Data", props! { Key::wire("freeze") => "A2" })
+            .unwrap();
+        let shown = moved
+            .set("/Data", props! { Key::wire("visibility") => "visible" })
+            .unwrap();
+        for (saved, color, anchor, hidden) in [
+            (&hidden, "#123456", "C3", true),
+            (&recolored, "#FF0000", "C3", true),
+            (&moved, "#FF0000", "A2", true),
+            (&shown, "#FF0000", "A2", false),
+        ] {
+            assert_eq!(property(saved, "/Data", "tabColor").as_deref(), Some(color));
+            assert_eq!(property(saved, "/Data", "freeze").as_deref(), Some(anchor));
+            assert_eq!(property(saved, "/Data", "hidden").is_some(), hidden);
+            assert_eq!(text(saved, "/Other/B3"), "untouched");
+            let reader =
+                litchi_xls::raw::Reader::new(std::io::Cursor::new(saved.to_bytes().unwrap()))
+                    .unwrap();
+            for (sheet, blocks) in [(0, 2), (1, 1)] {
+                let index = reader
+                    .xls_worksheet(sheet)
+                    .unwrap()
+                    .row_block_index()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(index.blocks().len(), blocks);
+            }
+        }
+    }
+}
+
+#[test]
+fn dump_skips_a_header_the_sheet_writer_refuses() {
+    use litchi_ops::{BatchMode, create};
+    let mut builder = litchi_xls::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    builder
+        .set_page_setup(
+            data,
+            litchi_xls::writer::PageSetupOptions {
+                header: "bad\0header".into(),
+                footer: "&RPage &P".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let file = open_owner(&builder.build().unwrap().to_bytes().unwrap(), true);
+    assert!(property(&file, "/Data", "header").is_some());
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.code() == Code::UnsupportedProperty && w.property_wire() == Some("header"))
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(property(replay.file(), "/Data", "header"), None);
+    assert_eq!(
+        property(replay.file(), "/Data", "footer").as_deref(),
+        Some("&RPage &P")
+    );
 }

@@ -84,9 +84,11 @@ impl StepPatch {
         }
     }
 
-    pub(crate) fn changed_graph(&self) -> bool {
-        matches!(self, Self::Native(patch, _) if patch.operations().iter().any(|op|
-            matches!(op, litchi_docx::document::Operation::ChangeGraph { .. })))
+    pub(crate) fn native(&self) -> Option<&litchi_docx::document::Patch> {
+        match self {
+            Self::Native(patch, _) => Some(patch),
+            Self::Main { .. } => None,
+        }
     }
 
     fn is_noop(&self) -> bool {

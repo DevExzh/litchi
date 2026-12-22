@@ -135,6 +135,7 @@ pub(crate) fn add_sheet(
                 SheetSetter::Page(_)
                 | SheetSetter::Hidden
                 | SheetSetter::Visibility
+                | SheetSetter::Freeze
                 | SheetSetter::Zoom
                 | SheetSetter::Direction => Err(refusal(
                     Code::UnsupportedCapability,
