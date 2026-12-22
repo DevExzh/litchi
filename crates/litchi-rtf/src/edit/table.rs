@@ -230,9 +230,16 @@ impl Controls {
         for (&key, border) in names.iter().zip(borders) {
             let Some(b) = border else { continue };
             b.validate_table()?;
+            // Writer ignores brdrth on a cell. Spell the same solid stroke
+            // with its explicit width, keeping brdrth on the row selector.
+            let style = if key.starts_with("cl") && b.style == BorderStyle::Thick {
+                BorderStyle::Single
+            } else {
+                b.style
+            };
             self.replace.push(key);
             self.insert
-                .push_str(&format!("\\{key}\\{}", b.style.control_word()));
+                .push_str(&format!("\\{key}\\{}", style.control_word()));
             if b.style != BorderStyle::None {
                 self.insert.push_str(&format!(
                     "\\brdrw{}\\brdrcf{}\\brsp{}",

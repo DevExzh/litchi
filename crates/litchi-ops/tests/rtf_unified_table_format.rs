@@ -375,14 +375,14 @@ fn table_borders_follow_outer_and_inner_cell_edges() {
     let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
     assert_eq!(out.matches(r"\trowd\trbrdrt\brdrth").count(), 3);
     for (word, n) in [
-        (r"\clbrdrt\brdrth\brdrw75\brdrcf1", 4),
+        (r"\clbrdrt\brdrs\brdrw75\brdrcf1", 4),
         (r"\clbrdrt\brdrdb", 2),
         (r"\clbrdrb\brdrdb", 4),
-        (r"\clbrdrb\brdrth", 2),
+        (r"\clbrdrb\brdrs", 2),
         (r"\clbrdrl\brdrdot", 3),
         (r"\clbrdrr\brdrdot", 3),
-        (r"\clbrdrl\brdrth", 3),
-        (r"\clbrdrr\brdrth", 3),
+        (r"\clbrdrl\brdrs", 3),
+        (r"\clbrdrr\brdrs", 3),
     ] {
         assert_eq!(out.matches(word).count(), n, "{word}");
     }

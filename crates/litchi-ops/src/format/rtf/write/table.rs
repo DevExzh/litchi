@@ -60,7 +60,9 @@ fn border(file: &Rtf, text: &str) -> Result<Border> {
     let size = fields
         .next()
         .filter(|s| !s.is_empty())
-        .map_or(Ok(4), |s| s.parse::<u16>())
+        .map_or(Ok(if b.style == Line::Thick { 12 } else { 4 }), |s| {
+            s.parse::<u16>()
+        })
         .map_err(|_| invalid())?;
     b.width = (i32::from(size) * 5 + 1) / 2;
     if let Some(s) = fields.next().filter(|s| !s.is_empty()) {
