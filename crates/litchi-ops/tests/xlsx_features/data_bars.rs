@@ -75,7 +75,7 @@ fn add_extend_reopen_and_undo() {
                 props! {Key::wire("axisPosition")=>"none",Key::wire("axisColor")=>"#116699"},
                 props! {Key::wire("axisColor")=>"#116699",Key::wire("axisPosition")=>"none"},
                 props! {Key::wire("direction")=>"context",Key::wire("Direction")=>"context"},
-                props! {Key::wire("direction")=>"rtl"},
+                props! {Key::wire("direction")=>"rtl", Key::wire("axisColor")=>"#111111"},
             ] {
                 assert!(file.set(second, conflict).is_err());
             }

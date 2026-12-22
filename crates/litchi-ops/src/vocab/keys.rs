@@ -3775,7 +3775,7 @@ pub mod conditional_formatting {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
-    /// `direction` (string, read only), scoped to the `conditionalFormatting` element.
+    /// `direction` (string), scoped to the `conditionalFormatting` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<Text> = PropKey::new("direction");
 
