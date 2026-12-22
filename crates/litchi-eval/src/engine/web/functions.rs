@@ -10,6 +10,22 @@ pub(crate) const MAX_RESPONSE_BYTES: usize = 131_068;
 #[cfg(feature = "web_functions")]
 const MAX_CELL_UNITS: usize = 32_767;
 
+#[cfg(feature = "web_functions")]
+fn encode_url(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
+        }
+    }
+    encoded
+}
+
 pub(crate) fn eval_encodeurl(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -21,9 +37,7 @@ pub(crate) fn eval_encodeurl(
             return Ok(CellValue::Error("ENCODEURL expects 1 argument".to_string()));
         }
         let text = to_text(&evaluate_expression(ctx, current_sheet, &args[0])?);
-
-        let encoded = urlencoding::encode(&text).to_string();
-        Ok(CellValue::String(encoded))
+        Ok(CellValue::String(encode_url(&text)))
     }
     #[cfg(not(feature = "web_functions"))]
     {
@@ -208,6 +222,16 @@ mod tests {
             assert_eq!(
                 result,
                 CellValue::String("foo%2Fbar%2Bbaz%3Fkey%3Dvalue".to_string())
+            );
+        }
+
+        #[test]
+        fn encodeurl_escapes_utf8_bytes_and_preserves_unreserved_ascii() {
+            let engine = TestEngine::new();
+            let args = [str_expr("aZ09-_.~% 中🍈")];
+            assert_eq!(
+                eval_encodeurl(engine.ctx(), "Sheet1", &args).unwrap(),
+                CellValue::String("aZ09-_.~%25%20%E4%B8%AD%F0%9F%8D%88".into())
             );
         }
 
