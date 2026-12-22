@@ -48,7 +48,11 @@ pub struct ParagraphAppearance {
 
 // RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
 // Declaration provenance distinguishes explicit resets from inherited values.
-fn resolve(source: &Package, id: u16) -> Result<(Paragraph, RunFormatPatch), Error> {
+fn resolve(
+    source: &Package,
+    id: u16,
+    previous: Option<u16>,
+) -> Result<(Paragraph, RunFormatPatch), Error> {
     use crate::style::Property as P;
     let (index, style) = source
         .styles()
@@ -69,29 +73,43 @@ fn resolve(source: &Package, id: u16) -> Result<(Paragraph, RunFormatPatch), Err
     inherit!(Alignment=>alignment, SpaceBefore=>spacing.before, SpaceAfter=>spacing.after,
         KeepTogether=>keep_together, KeepNext=>keep_next, PageBreakBefore=>page_break_before,
         WidowControl=>widow_control, OutlineLevel=>outline_level);
+    // A previous style may have left explicit run words such as bold and
+    // size. Reset just those properties the replacement no longer supplies.
+    let previous = previous.and_then(|id| {
+        source
+            .styles()
+            .iter()
+            .position(|s| s.is_paragraph_style() && s.id == id)
+    });
+    let default = crate::types::Formatting::default();
+    let character = |property| {
+        declaration(property).map(|s| &s.formatting).or_else(|| {
+            source
+                .style_property_source(Position::new(previous?), property)
+                .map(|_| &default)
+        })
+    };
     macro_rules! character {
         ($($property:ident => $setter:ident($field:ident)),+) => {
-            $(if let Some(s)=declaration(P::$property){
-                run=run.$setter(s.formatting.$field);
+            $(if let Some(s)=character(P::$property){
+                run=run.$setter(s.$field);
             })+
         }
     }
     character!(Bold=>with_bold(bold),Italic=>with_italic(italic),Underline=>with_underline(underline),
         Size=>with_size(font_size), Strike=>with_strike(strike),DoubleStrike=>with_double_strike(double_strike),
         Caps=>with_all_caps(all_caps),SmallCaps=>with_small_caps(smallcaps),Hidden=>with_hidden(hidden));
-    if let Some(s) = declaration(P::Font) {
-        run.font = edit::slot(s.formatting.font_ref);
+    if let Some(s) = character(P::Font) {
+        run.font = edit::slot(s.font_ref);
     }
-    if let Some(s) = declaration(P::Color) {
-        run.color = edit::slot(s.formatting.color_ref);
+    if let Some(s) = character(P::Color) {
+        run.color = edit::slot(s.color_ref);
     }
-    if let Some(s) = declaration(P::Baseline) {
-        run = run.with_script(edit::Script::from_baseline(edit::effective_baseline(
-            &s.formatting,
-        )));
+    if let Some(s) = character(P::Baseline) {
+        run = run.with_script(edit::Script::from_baseline(edit::effective_baseline(s)));
     }
-    if let Some(s) = declaration(P::Expansion) {
-        run = run.with_expansion(s.formatting.character_positioning.expansion);
+    if let Some(s) = character(P::Expansion) {
+        run = run.with_expansion(s.character_positioning.expansion);
     }
     Ok((paragraph, run))
 }
@@ -119,7 +137,7 @@ impl ParagraphAppearance {
             && style != p.paragraph_style
         {
             if let Some(id) = style {
-                (p, run) = resolve(source, id)?;
+                (p, run) = resolve(source, id, original.paragraph_style)?;
                 p.paragraph_rsid = original.paragraph_rsid;
                 p.revision = original.revision;
                 p.list_override = original.list_override;
@@ -248,7 +266,11 @@ pub(in crate::edit) fn write_controls(
 }
 
 // Keep character groups inside the paragraph intact.
-fn scope(source: &Package, input: &str, range: Range<usize>) -> Result<Range<usize>, Error> {
+fn scope(
+    source: &Package,
+    input: &str,
+    range: Range<usize>,
+) -> Result<(usize, Option<usize>), Error> {
     let arena = Bump::new();
     let segment = &input[range.clone()];
     let mut lexer = Lexer::new_with_limits(segment, &arena, source.limits())
@@ -264,6 +286,10 @@ fn scope(source: &Package, input: &str, range: Range<usize>) -> Result<Range<usi
             .filter(|t| matches!(t, Token::CloseBrace))
             .count()
     });
+    // A mark at the root needs a group to contain the new properties.
+    // An existing enclosing group already does that. The final paragraph
+    // can also end at the document close without an explicit mark.
+    let close = (depth == 0 && mark.is_some()).then_some(range.start + end);
     let mut start = 0;
     for (token, span) in tokens.iter().zip(spans) {
         match token {
@@ -277,7 +303,7 @@ fn scope(source: &Package, input: &str, range: Range<usize>) -> Result<Range<usi
     if depth != 0 || start > end {
         return Err(Error::unsupported_source("unbalanced RTF paragraph"));
     }
-    Ok(range.start + start..range.start + end)
+    Ok((range.start + start, close))
 }
 
 impl Edit {
@@ -346,13 +372,18 @@ impl Edit {
             let range = ranges
                 .get(*i)
                 .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
-            let span = scope(&source, input, range.clone())?;
+            let (start, close) = scope(&source, input, range.clone())?;
             let mut controls = BoundedVec::new(room);
-            controls.append(br"{\pard")?;
+            if close.is_some() {
+                controls.append(b"{")?;
+            }
+            controls.append(br"\pard")?;
             write_controls(&mut controls, p, *run, &source)?;
             room = room.saturating_sub(controls.bytes.len() + 1);
-            inserts.push((span.start..span.start, controls.bytes));
-            inserts.push((span.end..span.end, b"}".to_vec()));
+            inserts.push((start..start, controls.bytes));
+            if let Some(end) = close {
+                inserts.push((end..end, b"}".to_vec()));
+            }
             order[*i] = Slot::Styled(*i, p, run);
         }
         let output = edit::splice_body_ranges(bytes, &inserts, source.limits())?;

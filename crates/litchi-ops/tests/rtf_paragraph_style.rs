@@ -279,3 +279,24 @@ fn line_rule_uses_the_original_magnitude_and_explicit_units() {
         .is_err()
     );
 }
+
+#[test]
+fn final_paragraph_without_a_mark_accepts_followup_edits() {
+    let f =
+        open_bytes(br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\qc\b\fs32 Heading;}}\pard A}".to_vec())
+            .unwrap();
+    let f = f
+        .set(
+            P,
+            props! {Key::wire("style")=>"Heading",Key::wire("fill")=>"ABC123"},
+        )
+        .unwrap();
+    let f = f
+        .set(P, props! {Key::wire("fill")=>PropValue::Null})
+        .unwrap();
+    assert_eq!(get(&f, P, "fill"), None);
+    let f = f.set(P, props! {Key::wire("style")=>"Normal"}).unwrap();
+    assert_eq!(value(&f, P, "style"), "Normal");
+    assert_eq!(value(&f, "/body/p[1]/r[1]", "bold"), "false");
+    assert_eq!(value(&f, P, "align"), "left");
+}
