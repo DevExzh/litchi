@@ -1010,9 +1010,10 @@ fn chart_edits_are_local_reversible_and_replayable() {
     let archive = zip::ZipArchive::new(std::io::Cursor::new(&old)).unwrap();
     for name in archive
         .file_names()
-        .filter(|n| !n.ends_with('/') && *n != "Sales/content.xml")
+        .map(Result::unwrap)
+        .filter(|n| !n.ends_with('/') && n != "Sales/content.xml")
     {
-        assert!(same.contains(name), "{name}");
+        assert!(same.contains(name.as_ref()), "{name}");
     }
     assert_eq!(
         commit

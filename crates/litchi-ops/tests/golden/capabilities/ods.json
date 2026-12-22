@@ -1123,6 +1123,13 @@
           "set": true,
           "get": true
         }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1232,6 +1239,13 @@
           "set": true,
           "get": true
         }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {

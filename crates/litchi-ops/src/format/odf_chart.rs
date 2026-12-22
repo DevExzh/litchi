@@ -386,7 +386,10 @@ fn set_title(
     if existing.is_some_and(|e| e.attribute(Some(ns::TABLENS), "cell-range").is_some()) {
         return Err(unsupported());
     }
-    let p = format!("<text:p>{}</text:p>", quick_xml::escape::escape(text));
+    // CDATA keeps whitespace between escaped characters through the
+    // fragment splicer's indentation removal.
+    let text = text.replace("]]>", "]]]]><![CDATA[>");
+    let p = format!("<text:p><![CDATA[{text}]]></text:p>");
     match existing {
         None => change(
             xml,
