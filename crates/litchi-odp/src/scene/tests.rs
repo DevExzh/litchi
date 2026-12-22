@@ -637,7 +637,9 @@ fn formatting_no_ops_and_refusals() {
             properties: edit(|properties| properties.bold = Some(true)),
         }],
     );
-    assert!(changed.contains("<office:automatic-styles><style:style style:name=\"T1\""));
+    // T1 is already referenced, even though its definition is external.
+    assert!(changed.contains("<office:automatic-styles><style:style style:name=\"T2\""));
+    assert!(changed.contains("style:parent-style-name=\"T1\""));
     // Without the style namespace bound on the root, the edit is refused.
     let unbound = Scene::parse(&sample()).unwrap();
     let refused = plan(
@@ -708,7 +710,7 @@ fn link_and_field_runs_take_formatting() {
     );
     assert!(
         changed.contains(
-            r#"<text:span text:style-name="T4"><text:page-number>4</text:page-number></text:span>"#
+            r#"<text:span text:style-name="T3"><text:page-number>4</text:page-number></text:span>"#
         ),
         "{changed}"
     );
@@ -722,7 +724,7 @@ fn link_and_field_runs_take_formatting() {
     assert_eq!(runs[0].href(), Some("https://example.com"));
     assert_eq!(runs[0].link_text_style_name(), Some("T3"));
     assert_eq!(runs[2].kind(), RunKind::Field);
-    assert_eq!(runs[2].style_name(), Some("T4"));
+    assert_eq!(runs[2].style_name(), Some("T3"));
     for run in [&runs[0], &runs[2]] {
         assert_eq!(styles.resolve_run(&common, run).bold(), Some(true));
     }
@@ -737,7 +739,7 @@ fn link_and_field_runs_take_formatting() {
         }],
     );
     assert!(refreshed.contains(
-        r#"<text:span text:style-name="T4"><text:page-number>5</text:page-number></text:span>"#
+        r#"<text:span text:style-name="T3"><text:page-number>5</text:page-number></text:span>"#
     ));
     // A second format derives from the link's text span.
     let italic = apply(

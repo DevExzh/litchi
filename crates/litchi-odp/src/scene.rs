@@ -53,7 +53,8 @@ use litchi_core::Result;
 use change::Fragment;
 pub use change::{Attribute, Change, NewPage, NewTextBox, ObjectRef, Scope, ShapeAction, StoryRef};
 pub use styles::{
-    AutomaticStyle, AutomaticStyles, CommonStyles, TextProperties, TextPropertyUpdate,
+    AutomaticStyle, AutomaticStyles, CommonStyles, TextAttribute, TextProperties,
+    TextPropertyUpdate,
 };
 
 /// Apply `changes` to the `content.xml` of `source` as checked splices.
@@ -746,6 +747,7 @@ pub struct Run {
     pub(crate) text: String,
     /// The field element of a field run its formatting span wraps.
     pub(crate) field: Option<WrappedField>,
+    pub(crate) nested_styles: bool,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
 }
@@ -783,6 +785,12 @@ impl Run {
     #[must_use]
     pub fn link_text_style_name(&self) -> Option<&str> {
         self.inner_span.as_ref()?.1.as_deref()
+    }
+
+    /// Whether the run contains additional inline styles outside its projected style chain.
+    #[must_use]
+    pub fn has_nested_styles(&self) -> bool {
+        self.nested_styles
     }
 
     /// A link's `xlink:href`.

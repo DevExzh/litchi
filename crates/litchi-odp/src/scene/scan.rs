@@ -214,6 +214,7 @@ struct RunBuilder {
     children: u8,
     child: Option<Child>,
     direct_text: bool,
+    inline_styles: u8,
 }
 
 /// The first direct child element of a run.
@@ -241,6 +242,7 @@ impl RunBuilder {
             children: 0,
             child: None,
             direct_text: false,
+            inline_styles: 0,
         }
     }
 
@@ -515,6 +517,13 @@ impl Scanner<'_> {
                 return self.open_inline(ns, local, element, start, end, empty);
             },
             Some(Frame::Run | Frame::InRun) => {
+                if ns == Some(TEXT_NS)
+                    && matches!(local, b"span" | b"a")
+                    && (self.attribute(element, TEXT_NS, b"style-name")?.is_some() || local == b"a")
+                    && let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
+                {
+                    run.inline_styles = run.inline_styles.saturating_add(1);
+                }
                 if parent == Some(Frame::Run) {
                     self.note_run_child(ns, local, element, start, end)?;
                 }
@@ -1125,6 +1134,7 @@ impl Scanner<'_> {
                     href: None,
                     text: plain.text.finish(),
                     field: None,
+                    nested_styles: false,
                     inner_span: None,
                 },
             );
@@ -1404,6 +1414,8 @@ impl Scanner<'_> {
                                 href: run.href,
                                 text,
                                 field,
+                                nested_styles: run.inline_styles
+                                    > u8::from(matches!(inner_span, Some((_, Some(_))))),
                                 inner_span,
                             },
                         );

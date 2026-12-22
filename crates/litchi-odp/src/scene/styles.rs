@@ -16,6 +16,117 @@ use std::sync::Arc;
 use litchi_core::{Error, Result};
 use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor, parse_color};
 
+litchi_odf_common::odf_keyword_enum! {
+    /// ODF paragraph and character attributes of a presentation text style.
+    pub enum TextAttribute("text style attribute") {
+        Align => "fo:text-align",
+        WritingMode => "style:writing-mode",
+        LineHeight => "fo:line-height",
+        Before => "fo:margin-top",
+        After => "fo:margin-bottom",
+        Left => "fo:margin-left",
+        Right => "fo:margin-right",
+        Indent => "fo:text-indent",
+        Strike => "style:text-line-through-style",
+        StrikeType => "style:text-line-through-type",
+        Highlight => "fo:background-color",
+        Transform => "fo:text-transform",
+        Variant => "fo:font-variant",
+        Position => "style:text-position",
+        Spacing => "fo:letter-spacing",
+        Kerning => "style:letter-kerning",
+        Language => "fo:language",
+        Country => "fo:country",
+        LanguageTag => "style:rfc-language-tag",
+        Latin => "fo:font-family",
+        Asian => "style:font-family-asian",
+        AsianName => "style:font-name-asian",
+        Complex => "style:font-family-complex",
+        ComplexName => "style:font-name-complex",
+    }
+}
+
+impl TextAttribute {
+    /// Whether the attribute belongs on paragraph properties.
+    #[must_use]
+    pub fn paragraph(self) -> bool {
+        matches!(
+            self,
+            Self::Align
+                | Self::WritingMode
+                | Self::LineHeight
+                | Self::Before
+                | Self::After
+                | Self::Left
+                | Self::Right
+                | Self::Indent
+        )
+    }
+
+    fn qualified(self, style: &str, fo: &str) -> String {
+        let (ns, name) = self
+            .as_str()
+            .split_once(':')
+            .expect("qualified ODF attribute");
+        let prefix = if ns == "fo" { fo } else { style };
+        format!("{prefix}:{name}")
+    }
+
+    fn overridden_reference(self) -> Option<Self> {
+        match self {
+            Self::Asian => Some(Self::AsianName),
+            Self::Complex => Some(Self::ComplexName),
+            Self::Language => Some(Self::LanguageTag),
+            _ => None,
+        }
+    }
+
+    /// Whether this spelling can be authored through [`TextPropertyUpdate::attributes`].
+    #[must_use]
+    pub fn accepts(self, value: &str) -> bool {
+        use TextAttribute::*;
+        use litchi_odf_common::value::{self, Percent, TextAlign};
+        match self {
+            Align => TextAlign::parse(value).is_some(),
+            WritingMode => matches!(value, "lr-tb" | "rl-tb"),
+            LineHeight => match value.parse::<value::LineHeight>() {
+                Ok(value::LineHeight::Normal) => true,
+                Ok(value::LineHeight::Length(n)) => n.value() > 0.,
+                Ok(value::LineHeight::Percent(n)) => n.value() > 0.,
+                _ => false,
+            },
+            Before | After | Left | Right | Indent | Spacing => value::parse_length(value).is_ok(),
+            Strike => matches!(value, "solid" | "none"),
+            StrikeType => matches!(value, "single" | "double" | "none"),
+            Highlight => parse_color(value).is_ok(),
+            Transform => matches!(value, "uppercase" | "none"),
+            Variant => matches!(value, "small-caps" | "normal"),
+            Position => {
+                matches!(value, "super 58%" | "sub 58%" | "0% 100%")
+                    || value.parse::<Percent>().is_ok()
+            },
+            Kerning => matches!(value, "true" | "false"),
+            Language => {
+                (2..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphabetic())
+            },
+            Country => {
+                value == "none"
+                    || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
+            },
+            Asian | Complex => valid_font(value),
+            Latin | AsianName | ComplexName | LanguageTag => false,
+        }
+    }
+}
+
+fn valid_font(font: &str) -> bool {
+    !font.is_empty()
+        && font.len() <= 256
+        && !font
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\'' | '"'))
+}
+
 /// Character properties an automatic style sets locally
 /// (`style:text-properties`), as written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,6 +134,7 @@ use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor, pa
 /// Values are shared (`Arc<str>`), so resolving a style chain
 /// ([`AutomaticStyles::resolve`]) copies no text.
 pub struct TextProperties {
+    attributes: Vec<(TextAttribute, Arc<str>)>,
     pub(crate) font_weight: Option<Arc<str>>,
     pub(crate) font_style: Option<Arc<str>>,
     pub(crate) underline: Option<Arc<str>>,
@@ -33,6 +145,28 @@ pub struct TextProperties {
 }
 
 impl TextProperties {
+    /// A character or paragraph attribute in its original ODF spelling.
+    #[must_use]
+    pub fn attribute(&self, key: TextAttribute) -> Option<&str> {
+        if key == TextAttribute::Latin {
+            return self.font_family.as_deref();
+        }
+        self.attributes
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_ref())
+    }
+
+    /// Whether this style sets the attribute or a reference that takes precedence.
+    #[must_use]
+    pub fn specifies(&self, key: TextAttribute) -> bool {
+        self.attribute(key).is_some()
+            || key
+                .overridden_reference()
+                .and_then(|k| self.attribute(k))
+                .is_some()
+    }
+
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
     #[must_use]
     pub fn bold(&self) -> Option<bool> {
@@ -92,6 +226,16 @@ impl TextProperties {
                 field.clone_from(value);
             }
         };
+        for (key, value) in &parent.attributes {
+            if !self.specifies(*key)
+                && !self
+                    .attributes
+                    .iter()
+                    .any(|(local, _)| local.overridden_reference() == Some(*key))
+            {
+                self.attributes.push((*key, Arc::clone(value)));
+            }
+        }
         fill(&mut self.font_weight, &parent.font_weight);
         fill(&mut self.font_style, &parent.font_style);
         fill(&mut self.underline, &parent.underline);
@@ -105,7 +249,13 @@ impl TextProperties {
 
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        edit.bold.is_none_or(|bold| self.bold() == Some(bold))
+        edit.attributes.iter().all(|(key, value)| {
+            self.attribute(*key) == Some(value.as_str())
+                && key
+                    .overridden_reference()
+                    .and_then(|k| self.attribute(k))
+                    .is_none()
+        }) && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
                 .is_none_or(|italic| self.italic() == Some(italic))
@@ -134,6 +284,7 @@ pub struct AutomaticStyle {
     pub(crate) parent: Option<String>,
     /// The start tag of the style's `style:text-properties`.
     pub(crate) text_tag: Option<Range<usize>>,
+    pub(crate) paragraph_tag: Option<Range<usize>>,
     /// Where a new `style:text-properties` child goes: after the last
     /// other properties child, or after the start tag.
     pub(crate) text_insertion: usize,
@@ -405,7 +556,7 @@ pub(crate) fn parse(
     // the names beginning with a bare colon below cannot match a QName.
     let fo = prefixes.fo.as_deref().unwrap_or_default();
     let default_style = qualified(style, "default-style");
-    let names = [
+    let mut names = vec![
         qualified(style, "style"),
         qualified(style, "text-properties"),
         qualified(style, "name"),
@@ -419,6 +570,13 @@ pub(crate) fn parse(
         qualified(style, "font-name"),
         qualified(fo, "font-family"),
     ];
+    let extra = names.len();
+    names.extend(
+        TextAttribute::ALL
+            .iter()
+            .map(|key| key.qualified(style, fo)),
+    );
+    let paragraph_tag = qualified(style, "paragraph-properties");
     let style_prefix = format!("{style}:");
     let decoder = quick_xml::Reader::from_str("").decoder();
     let attributes = |element: &BytesStart<'_>| -> Result<Vec<(usize, String)>> {
@@ -462,6 +620,7 @@ pub(crate) fn parse(
                         family: String::new(),
                         parent: None,
                         text_tag: None,
+                        paragraph_tag: None,
                         text_insertion: end,
                         text: TextProperties::default(),
                         stroke: None,
@@ -495,7 +654,17 @@ pub(crate) fn parse(
                                     9 => &mut text.color,
                                     10 => &mut text.font_name,
                                     11 => &mut text.font_family,
-                                    _ => continue,
+                                    _ => {
+                                        if slot >= extra
+                                            && !TextAttribute::ALL[slot - extra].paragraph()
+                                        {
+                                            text.attributes.push((
+                                                TextAttribute::ALL[slot - extra],
+                                                value.into(),
+                                            ));
+                                        }
+                                        continue;
+                                    },
                                 };
                                 *field = Some(value.into());
                             }
@@ -504,6 +673,17 @@ pub(crate) fn parse(
                         && name.ends_with(b"-properties")
                         && current.text_tag.is_none()
                     {
+                        if name == paragraph_tag.as_bytes() {
+                            current.paragraph_tag = Some(start..end);
+                            for (slot, value) in attributes(&element)? {
+                                if slot >= extra && TextAttribute::ALL[slot - extra].paragraph() {
+                                    current
+                                        .text
+                                        .attributes
+                                        .push((TextAttribute::ALL[slot - extra], value.into()));
+                                }
+                            }
+                        }
                         if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
                             && let Some(prefix) = prefixes.draw.as_deref()
                         {
@@ -590,6 +770,10 @@ pub struct TextPropertyUpdate {
     pub color: Option<RGBColor>,
     /// The font family name.
     pub font: Option<String>,
+    /// Additional ODF attributes. Paragraph attributes require a paragraph target.
+    /// Set Latin text through `font`. Font-face references and language tags
+    /// are read-only here, use the family or language and country instead.
+    pub attributes: Vec<(TextAttribute, String)>,
 }
 
 impl TextPropertyUpdate {
@@ -607,6 +791,10 @@ impl TextPropertyUpdate {
 
     /// Merge `later` over this edit: its set fields win.
     pub fn merge(&mut self, later: &Self) {
+        for (key, value) in &later.attributes {
+            self.attributes.retain(|(k, _)| k != key);
+            self.attributes.push((*key, value.clone()));
+        }
         if later.bold.is_some() {
             self.bold = later.bold;
         }
@@ -639,25 +827,25 @@ impl TextPropertyUpdate {
                 )));
             }
         }
-        if let Some(font) = &self.font {
-            let valid = !font.is_empty()
-                && font.len() <= 256
-                && !font
-                    .chars()
-                    .any(|character| character.is_control() || matches!(character, '\'' | '"'));
-            if !valid {
-                return Err(Error::InvalidFormat(
-                    "ODP font names hold 1 to 256 bytes without quotes or control characters"
-                        .to_string(),
-                ));
+        if self.font.as_deref().is_some_and(|font| !valid_font(font)) {
+            return Err(Error::InvalidFormat(
+                "ODP font names hold 1 to 256 bytes without quotes or control characters"
+                    .to_string(),
+            ));
+        }
+        for (i, (key, value)) in self.attributes.iter().enumerate() {
+            if !key.accepts(value) || self.attributes[..i].iter().any(|(k, _)| k == key) {
+                return Err(Error::InvalidFormat(format!(
+                    "invalid or duplicate ODP property {key}"
+                )));
             }
         }
         Ok(())
     }
 
-    /// The `(local name with its prefix, value)` attribute changes of a
-    /// `style:text-properties` start tag; `None` removes the attribute.
-    pub(crate) fn attributes(&self, style: &str, fo: &str) -> Vec<(String, Option<String>)> {
+    /// Changes grouped by property element. A missing value removes the attribute.
+    pub(super) fn changes(&self, style: &str, fo: &str) -> StyleChanges {
+        use TextAttribute::*;
         let mut out = Vec::new();
         let mut set = |prefix: &str, local: &str, value: Option<String>| {
             out.push((format!("{prefix}:{local}"), value));
@@ -705,11 +893,85 @@ impl TextPropertyUpdate {
             // A font-face reference would win over the family.
             set(style, "font-name", None);
         }
-        out
+        let mut paragraph = Vec::new();
+        for (key, value) in &self.attributes {
+            let changes = if key.paragraph() {
+                &mut paragraph
+            } else {
+                &mut out
+            };
+            let value = match key {
+                Asian | Complex if value.contains(' ') => format!("'{value}'"),
+                _ => value.clone(),
+            };
+            changes.push((key.qualified(style, fo), Some(value)));
+            match key {
+                Indent => changes.push((format!("{style}:auto-text-indent"), Some("false".into()))),
+                WritingMode => changes.push((
+                    format!("{style}:writing-mode-automatic"),
+                    Some("false".into()),
+                )),
+                LineHeight => {
+                    changes.push((format!("{style}:line-height-at-least"), None));
+                    changes.push((format!("{style}:line-spacing"), None));
+                },
+                _ => {},
+            }
+            if let Some(remove) = key.overridden_reference() {
+                changes.push((remove.qualified(style, fo), None));
+            }
+        }
+        StyleChanges {
+            paragraph,
+            properties: out,
+        }
     }
 }
 
+pub(super) struct StyleChanges {
+    pub paragraph: Vec<(String, Option<String>)>,
+    pub properties: Vec<(String, Option<String>)>,
+}
+
 impl super::Scene {
+    /// Text inherited from the drawing or presentation style and the object's paragraph style.
+    #[must_use]
+    pub fn shape_text(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> TextProperties {
+        let mut resolved = TextProperties::default();
+        if object.text_style_name().is_some() {
+            resolved = styles.resolve(common, "paragraph", object.text_style_name());
+        }
+        if let Some(family) = self.graphic_family(xml, object) {
+            resolved.inherit(&styles.resolve(common, family, object.style_name()));
+        }
+        resolved
+    }
+    /// The orientation of the whole text area in the drawing or presentation style.
+    #[must_use]
+    pub fn vertical_text(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> Option<bool> {
+        let family = self.graphic_family(xml, object)?;
+        let mode = styles
+            .chain(common, family, object.style_name())
+            .find_map(|s| s.text.attribute(TextAttribute::WritingMode))?;
+        match mode {
+            "lr" | "lr-tb" | "rl" | "rl-tb" => Some(false),
+            "tb" | "tb-rl" => Some(true),
+            _ => None,
+        }
+    }
+
     /// Whether an object's style chain already paints a solid or dashed outline.
     #[must_use]
     pub fn has_stroke(
