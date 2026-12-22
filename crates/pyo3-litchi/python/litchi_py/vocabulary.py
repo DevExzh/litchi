@@ -1171,6 +1171,7 @@ PropertyKey: TypeAlias = Literal[
     "parentId",
     "parentLabelLayout",
     "parentMasterId",
+    "password",
     "passwordHash",
     "pbdr.bar",
     "pbdr.between",
