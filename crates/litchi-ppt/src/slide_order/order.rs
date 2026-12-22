@@ -63,18 +63,24 @@ pub(super) fn background(record: &[u8]) -> Result<()> {
         if wire::record_type(scheme)? != 2032 || wire::record_instance(scheme)? != 1 {
             return Err(misplaced());
         }
-        return drawing(child, |shapes| {
-            let patriarch = wire::children(shapes)?
-                .next()
-                .transpose()?
-                .ok_or_else(misplaced)?;
-            if wire::record_type(patriarch)? != 0xf004 || fields(patriarch)? != [0xf009, 0xf00a] {
-                return Err(misplaced());
-            }
-            Ok(())
-        });
+        return drawing_root(child);
     }
     Err(misplaced())
+}
+
+/// Appending a child and editing a background both leave the existing
+/// shape records intact, including their producer-specific property order.
+pub(super) fn drawing_root(pp: &[u8]) -> Result<()> {
+    drawing(pp, |shapes| {
+        let patriarch = wire::children(shapes)?
+            .next()
+            .transpose()?
+            .ok_or_else(misplaced)?;
+        if wire::record_type(patriarch)? != 0xf004 || fields(patriarch)? != [0xf009, 0xf00a] {
+            return Err(misplaced());
+        }
+        Ok(())
+    })
 }
 
 /// A copy remaps every FSP and its linked shape properties.
