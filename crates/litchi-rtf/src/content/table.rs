@@ -1239,6 +1239,7 @@ pub struct Cell<'a> {
     shape_groups: Vec<crate::ShapeGroup<'a>>,
     drawing_order: Vec<crate::StoryDrawing>,
     story_events: Vec<CellStoryEvent>,
+    pub(crate) picture_refs: Box<[CellStoryReference]>,
 }
 
 /// A nested table inserted between UTF-8 text bytes in its containing cell.
@@ -1303,10 +1304,18 @@ pub enum CellStoryEvent {
 }
 
 impl<'a> Cell<'a> {
+    /// Inline pictures in source order. Each entry pairs its index in
+    /// the parsed document's picture store with a UTF-8 offset in this cell.
+    #[must_use]
+    pub fn picture_references(&self) -> &[CellStoryReference] {
+        &self.picture_refs
+    }
+
     // Children are charged when completed. This cell owns the nested-table
     // descriptors and their positions in the ordered story.
     pub(crate) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
+            .saturating_add(size_of_val(&*self.picture_refs))
             .saturating_add(crate::drawing::retained::text_bytes(&self.text))
             .saturating_add(
                 self.paragraphs
@@ -1354,6 +1363,7 @@ impl<'a> Cell<'a> {
             shape_groups: Vec::new(),
             drawing_order: Vec::new(),
             story_events: Vec::new(),
+            picture_refs: Box::default(),
         }
     }
     #[must_use]
@@ -1379,6 +1389,7 @@ impl<'a> Cell<'a> {
             shape_groups: Vec::new(),
             drawing_order: Vec::new(),
             story_events: Vec::new(),
+            picture_refs: Box::default(),
         }
     }
 
@@ -2239,6 +2250,7 @@ impl Cell<'_> {
                 .collect(),
             drawing_order: self.drawing_order,
             story_events: self.story_events,
+            picture_refs: self.picture_refs,
         }
     }
 }

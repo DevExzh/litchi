@@ -323,6 +323,7 @@ impl<'a> Parser<'a> {
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
         let drawings = std::mem::take(&mut builder.cell_drawings);
+        cell.picture_refs = drawings.pictures.into_boxed_slice();
         let events = std::mem::take(&mut builder.cell_story_events);
         cell.set_story_content(
             drawings.shapes,
@@ -449,6 +450,7 @@ impl<'a> Parser<'a> {
             || !self.current_cell_paragraphs.is_empty()
             || self.current_cell_paragraph_frame.is_some()
             || !self.current_cell_drawings.drawing_order.is_empty()
+            || !self.current_cell_drawings.pictures.is_empty()
             || !self.current_cell_story_events.is_empty()
         {
             ceiling::TABLE_ROW_CELL_COUNT.check(
@@ -515,6 +517,7 @@ impl<'a> Parser<'a> {
                 cell.nested_tables_mut()
                     .append(&mut self.current_cell_nested);
                 let drawings = std::mem::take(&mut self.current_cell_drawings);
+                cell.picture_refs = drawings.pictures.into_boxed_slice();
                 let events = std::mem::take(&mut self.current_cell_story_events);
                 cell.set_story_content(
                     drawings.shapes,

@@ -11,7 +11,7 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
 use super::docx::{ParagraphProjection, RunPiece, RunProjection};
-#[cfg(any(feature = "doc", feature = "odt"))]
+#[cfg(any(feature = "doc", feature = "rtf", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
@@ -412,7 +412,7 @@ enum CellPart {
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     Image(EmbeddedImage),
 }
 
@@ -518,6 +518,7 @@ fn cell_parts(
         let mut parts = Vec::new();
         for segment in RtfContext::cell_parts(rtf, cell) {
             match segment {
+                super::rtf::CellSegment::Image(image) => parts.push(CellPart::Image(image)),
                 super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
                 super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
                 super::rtf::CellSegment::Link {
@@ -2591,6 +2592,10 @@ impl MarkdownWriter {
 
         // Add spacing after table
         self.end_block();
+        #[cfg(feature = "rtf")]
+        if let Some(context) = rtf {
+            context.finish_table(&mut self.buffer);
+        }
         Ok(())
     }
 
@@ -2707,7 +2712,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::Image(image) => {
                     let mut markdown = String::new();
                     image.write(&mut markdown);
@@ -2749,7 +2754,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut html);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::Image(image) => image.write_html(&mut html),
             }
         }
