@@ -530,6 +530,8 @@ impl Parser {
         let mut parser = Self::new();
         let mut stack = Vec::new();
         let mut starts = Vec::new();
+        // Ancestors below the worksheet root that are all wrappers.
+        let mut wrappers = 0;
         let mut closed_root = false;
 
         loop {
@@ -579,6 +581,22 @@ impl Parser {
                         .last()
                         .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
                     let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
+                    if spans.is_some() && wrappers + 1 == stack.len() {
+                        if wrappers > 0
+                            && is_spreadsheetml_name(&namespace, element.name(), b"extLst")
+                        {
+                            return Err(edit::conditional_markup());
+                        }
+                        if !empty
+                            && !is_spreadsheetml_name(
+                                &namespace,
+                                element.name(),
+                                element.local_name().as_ref(),
+                            )
+                        {
+                            wrappers += 1;
+                        }
+                    }
                     if spans.is_some()
                         && context == Context::Other
                         && edit::indirect_markup(&stack, namespace, element.name())
@@ -613,6 +631,7 @@ impl Parser {
                     let context = stack.pop().ok_or_else(|| {
                         invalid("sparkline XML has a closing element outside its root")
                     })?;
+                    wrappers = wrappers.min(stack.len().saturating_sub(1));
                     if let Some(out) = spans.as_deref_mut() {
                         let tag = starts
                             .pop()

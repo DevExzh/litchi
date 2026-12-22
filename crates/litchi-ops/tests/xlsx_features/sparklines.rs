@@ -370,6 +370,34 @@ fn sparkline_range_split_by_a_wrapper_refuses_edits() {
 }
 
 #[test]
+fn sparkline_add_refuses_a_wrapped_extension_list() {
+    use litchi_ops::Key;
+    let sheet = |tail: &str| {
+        sparkline_file(&format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            xmlns:z="urn:wrapper" mc:Ignorable="z" mc:ProcessContent="z:wrap"><sheetData/>{tail}</worksheet>"#
+        ))
+    };
+    let add = |file: &File| {
+        file.add(
+            "/Sheet1",
+            NewNode::wire("sparkline")
+                .prop(Key::wire("location"), "D3")
+                .prop(Key::wire("dataRange"), "A3:C3"),
+        )
+    };
+    let list = r#"<extLst><ext uri="{11111111-1111-1111-1111-111111111111}"/></extLst>"#;
+    let err = add(&sheet(&format!("<z:wrap>{list}</z:wrap>"))).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    // A wrapper elsewhere, or a list owned by another element, does not matter.
+    let rule = r#"<conditionalFormatting sqref="A1"><cfRule type="containsBlanks" priority="1"/><extLst/></conditionalFormatting>"#;
+    let file = sheet(&format!("<z:wrap>{rule}</z:wrap>{list}"));
+    let xml = sparkline_xml(&add(&file).unwrap().file);
+    assert_eq!(xml.matches("<extLst>").count(), 1);
+}
+
+#[test]
 fn sparkline_many_groups_read_and_append() {
     use litchi_ops::Key;
     let mut groups = String::new();
