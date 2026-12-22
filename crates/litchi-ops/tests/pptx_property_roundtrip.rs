@@ -2356,6 +2356,83 @@ fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
     }
 }
 
+fn connector_with_group() -> Vec<u8> {
+    edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            // Position four names the group, while ID four names its first child.
+            let group = concat!(
+                r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="15" name="Boxes"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+                r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>"#,
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Left"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#,
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="50" name="Right"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#,
+                "</p:grpSp></p:spTree>"
+            );
+            replace(xml, "</p:spTree>", group)
+        },
+    )
+}
+
+#[test]
+fn a_grouped_id_never_falls_back_to_a_top_level_position() {
+    let path = "/slide[1]/connector[1]";
+    for file in owners(&connector_with_group()) {
+        for target in ["4", "/slide[1]/group[1]/shape[1]"] {
+            let set = file
+                .set(path, props! {Key::wire("from") => target})
+                .unwrap_err();
+            let add = file
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("connector")
+                        .prop(Key::wire("from"), target)
+                        .prop(Key::wire("to"), 9),
+                )
+                .unwrap_err();
+            for err in [set, add] {
+                assert_eq!(err.code(), Code::InvalidValue);
+                assert_eq!(err.property_wire(), Some("from"));
+                assert!(err.message().contains("top-level"));
+            }
+        }
+    }
+}
+
+#[test]
+fn existing_grouped_and_dangling_connector_ids_round_trip_verbatim() {
+    let path = "/slide[1]/connector[1]";
+    for start in [4, 2] {
+        // No drawing has ID two, but position two exists.
+        let bytes = edit_part(&connector_with_group(), SLIDE, |xml| {
+            xml.replace(
+                r#"stCxn id="8" idx="0""#,
+                &format!(r#"stCxn id="{start}" idx="1""#),
+            )
+            .replace(r#"endCxn id="9""#, r#"endCxn id="50""#)
+        });
+        for file in owners(&bytes) {
+            let from = value(&file, path, "startShape").unwrap();
+            let to = value(&file, path, "endShape").unwrap();
+            assert_eq!(from, start.to_string());
+            assert_eq!(to, "50");
+            let before = file.to_bytes().unwrap();
+            let same = file
+                .set(
+                    path,
+                    props! {Key::wire("from") => from.as_str(), Key::wire("to") => to.as_str()},
+                )
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == before);
+            let changed = file.set(path, props!{Key::wire("from") => from.as_str(), Key::wire("fromIdx") => 1, Key::wire("to") => to.as_str(), Key::wire("toIdx") => 3}).unwrap();
+            assert_eq!(value(&changed, path, "startShape"), Some(from));
+            assert_eq!(value(&changed, path, "startIdx").as_deref(), Some("1"));
+            assert_eq!(value(&changed, path, "endShape"), Some(to));
+            assert_eq!(value(&changed, path, "endIdx").as_deref(), Some("3"));
+        }
+    }
+}
+
 #[test]
 fn connector_ids_take_priority_over_positions_and_reapply_exactly() {
     let bytes = edit_part(

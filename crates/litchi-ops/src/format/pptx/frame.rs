@@ -219,14 +219,23 @@ impl Connections {
                 )
                 .with_property_wire(["from", "to"][i])
             };
-            let id = match self.targets[i].as_deref() {
-                Some(reference) => {
-                    // OfficeCLI gives a bare shape ID priority over a one-based
-                    // position in the same slide's top-level frame list.
-                    let handle = if let Ok(n) = reference.trim().parse::<u32>() {
-                        scene
-                            .roots()
-                            .find(|h| h.view().id() == Some(n))
+            let reference = self.targets[i].as_deref();
+            let number = reference.and_then(|s| s.trim().parse::<u32>().ok());
+            let id = match (reference, number) {
+                // An existing endpoint may refer into a group or to a missing
+                // drawing. Its reported ID is never a positional selector.
+                (_, Some(id)) if previous.is_some_and(|site| site.0 == id) => id,
+                (Some(reference), number) => {
+                    let handle = if let Some(n) = number {
+                        let mut by_id = None;
+                        for drawing in scene.iter().filter(|h| h.view().id() == Some(n)) {
+                            if drawing.parent().is_some() || by_id.is_some() {
+                                return Err(invalid());
+                            }
+                            by_id = Some(drawing);
+                        }
+                        // Only an unused ID can be a one-based frame position.
+                        by_id
                             .or_else(|| scene.roots().nth(n.checked_sub(1)? as usize))
                             .ok_or_else(invalid)?
                     } else {
@@ -249,7 +258,7 @@ impl Connections {
                     endpoints.targets[i] = Some(handle);
                     id
                 },
-                None if self.indices[i].is_some() => {
+                (None, _) if self.indices[i].is_some() => {
                     previous
                         .ok_or_else(|| {
                             error(
@@ -260,13 +269,15 @@ impl Connections {
                         })?
                         .0
                 },
-                None => continue,
+                (None, _) => continue,
             };
             // Reapplying the reported ID must also retain a nonzero site.
             let idx = self.indices[i]
                 .or_else(|| previous.filter(|p| p.0 == id).map(|p| p.1))
                 .unwrap_or(0);
-            endpoints.sites[i] = Some((id, idx));
+            if previous != Some((id, idx)) {
+                endpoints.sites[i] = Some((id, idx));
+            }
         }
         Ok(endpoints)
     }
