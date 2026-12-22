@@ -59,6 +59,11 @@ impl Images {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn built(&self) -> (bool, bool) {
+        (self.before.get().is_some(), self.after.get().is_some())
+    }
+
     pub(super) fn retained_bytes(&self) -> usize {
         self.retained
     }
