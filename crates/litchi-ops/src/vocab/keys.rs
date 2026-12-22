@@ -33,6 +33,9 @@ pub const ACCENT6: PropKey<Color> = PropKey::new("accent6");
 /// `activeTab` (int, read only): workbook in xlsb, xlsx.
 pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
 
+/// `adj` (string): placeholder, shape in pptx.
+pub const ADJ: PropKey<Text> = PropKey::new("adj");
+
 /// `adjustRightInd` (bool): paragraph in docx.
 pub const ADJUST_RIGHT_IND: PropKey<bool> = PropKey::new("adjustRightInd");
 
@@ -585,11 +588,11 @@ pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 /// `end` (int, read only): formfield, revision in doc.
 pub const END: PropKey<i64> = PropKey::new("end");
 
-/// `endIdx` (int, read only): connector in odp.
+/// `endIdx` (int, read only): connector in odp, pptx.
 pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
 
-/// `endShape` (string, read only): connector in odp.
-pub const END_SHAPE: PropKey<Text> = PropKey::new("endShape");
+/// `endShape` (int | string, read only): connector in odp, pptx.
+pub const END_SHAPE: PropKey<i64> = PropKey::new("endShape");
 
 /// `equalAverage` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const EQUAL_AVERAGE: PropKey<bool> = PropKey::new("equalAverage");
@@ -1530,9 +1533,6 @@ pub const SHADING: PropKey<Color> = PropKey::new("shading");
 /// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, xls, xlsb, xlsx.
 pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
-/// `shape` (string, read only): connector in odp.
-pub const SHAPE: PropKey<Text> = PropKey::new("shape");
-
 /// `shapeCount` (int, read only): page in odg.
 pub const SHAPE_COUNT: PropKey<i64> = PropKey::new("shapeCount");
 
@@ -1677,11 +1677,11 @@ pub const START: PropKey<i64> = PropKey::new("start");
 /// `startDate` (string, read only): modernComment in pptx.
 pub const START_DATE: PropKey<Text> = PropKey::new("startDate");
 
-/// `startIdx` (int, read only): connector in odp.
+/// `startIdx` (int, read only): connector in odp, pptx.
 pub const START_IDX: PropKey<i64> = PropKey::new("startIdx");
 
-/// `startShape` (string, read only): connector in odp.
-pub const START_SHAPE: PropKey<Text> = PropKey::new("startShape");
+/// `startShape` (int | string, read only): connector in odp, pptx.
+pub const START_SHAPE: PropKey<i64> = PropKey::new("startShape");
 
 /// `stdDev` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
@@ -3561,12 +3561,12 @@ pub mod connector {
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
     /// `endIdx` (int, read only), scoped to the `connector` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
 
-    /// `endShape` (string, read only), scoped to the `connector` element.
-    /// Declared by odp.
-    pub const END_SHAPE: PropKey<Text> = PropKey::new("endShape");
+    /// `endShape` (int | string, read only), scoped to the `connector` element.
+    /// Declared by odp, pptx.
+    pub const END_SHAPE: PropKey<i64> = PropKey::new("endShape");
 
     /// `flipH` (bool), scoped to the `connector` element.
     /// Declared by ppt, pptx.
@@ -3612,21 +3612,21 @@ pub mod connector {
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
-    /// `shape` (string, read only), scoped to the `connector` element.
-    /// Declared by odp.
-    pub const SHAPE: PropKey<Text> = PropKey::new("shape");
+    /// `shape` (enum | string), scoped to the `connector` element.
+    /// Declared by odp, pptx.
+    pub const SHAPE: PropKey<tokens::connector::Shape> = PropKey::new("shape");
 
     /// `shapeType` (string, read only), scoped to the `connector` element.
     /// Declared by ppt.
     pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
     /// `startIdx` (int, read only), scoped to the `connector` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const START_IDX: PropKey<i64> = PropKey::new("startIdx");
 
-    /// `startShape` (string, read only), scoped to the `connector` element.
-    /// Declared by odp.
-    pub const START_SHAPE: PropKey<Text> = PropKey::new("startShape");
+    /// `startShape` (int | string, read only), scoped to the `connector` element.
+    /// Declared by odp, pptx.
+    pub const START_SHAPE: PropKey<i64> = PropKey::new("startShape");
 
     /// `tailEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
@@ -7128,6 +7128,10 @@ pub mod pivottable {
 pub mod placeholder {
     use super::*;
 
+    /// `adj` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const ADJ: PropKey<Text> = PropKey::new("adj");
+
     /// `align` (enum), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
     pub const ALIGN: PropKey<tokens::placeholder::Align> = PropKey::new("align");
@@ -9086,6 +9090,10 @@ pub mod shading {
 /// The `shape.*` properties.
 pub mod shape {
     use super::*;
+
+    /// `adj` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const ADJ: PropKey<Text> = PropKey::new("adj");
 
     /// `align` (enum | string), scoped to the `shape` element.
     /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
@@ -11477,6 +11485,18 @@ pub mod odp {
         /// `y` in `odp`'s `chart` element.
         /// Declared by the format-qualified schema domain.
         pub const Y: PropKey<Length> = PropKey::new("y");
+    }
+    pub mod connector {
+        use super::super::*;
+        /// `endShape` in `odp`'s `connector` element.
+        /// Declared by the format-qualified schema domain.
+        pub const END_SHAPE: PropKey<Text> = PropKey::new("endShape");
+        /// `shape` in `odp`'s `connector` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SHAPE: PropKey<Text> = PropKey::new("shape");
+        /// `startShape` in `odp`'s `connector` element.
+        /// Declared by the format-qualified schema domain.
+        pub const START_SHAPE: PropKey<Text> = PropKey::new("startShape");
     }
     pub mod notes {
         use super::super::*;

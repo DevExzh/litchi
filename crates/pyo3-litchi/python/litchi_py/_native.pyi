@@ -1113,6 +1113,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Connector],
+        props: Optional[_v.ConnectorProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.DataValidation],
         props: Optional[_v.DataValidationProps] = None,
         *,
@@ -2176,6 +2187,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.ConditionalFormatting],
         props: Optional[_v.ConditionalFormattingProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Connector],
+        props: Optional[_v.ConnectorProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
