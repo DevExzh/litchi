@@ -736,11 +736,13 @@ impl Xlsb {
                         "choose either width or autofit",
                     ));
                 }
-                // A character-width estimate with two characters of cell padding.
                 let mut width = 0;
                 for (_, cell) in col.grid.cells(super::children::column_rect(index)?)? {
                     for line in super::node::display_text(cell).lines() {
-                        width = width.max(line.chars().take(253).count());
+                        width = width.max(super::autofit::line_width(line));
+                    }
+                    if width == 253 {
+                        break;
                     }
                 }
                 if width > 0 {

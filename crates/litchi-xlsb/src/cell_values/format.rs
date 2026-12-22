@@ -358,6 +358,54 @@ fn builtin_number_format(code: &str) -> Option<u16> {
         .min()
 }
 
+// Check the structure of a newly authored column format before interning it.
+// Existing cell codes may contain producer-specific syntax.
+fn validate_column_code(code: &str) -> Result<()> {
+    if code.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
+        return Err(Error::InvalidFormat("invalid character in column number format"));
+    }
+    let mut chars = code.chars();
+    let mut sections = 1;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if !chars.by_ref().any(|c| c == '"') => {
+                return Err(Error::InvalidFormat(
+                    "unclosed column number format literal",
+                ));
+            },
+            '\\' | '_' | '*' if chars.next().is_none() => {
+                return Err(Error::InvalidFormat(
+                    "missing column number format character operand",
+                ));
+            },
+            '[' => {
+                let Some((body, rest)) = chars.as_str().split_once(']') else {
+                    return Err(Error::InvalidFormat(
+                        "unclosed column number format bracket",
+                    ));
+                };
+                if body.is_empty() || body.contains(['[', '"', ';']) {
+                    return Err(Error::InvalidFormat("invalid column number format bracket"));
+                }
+                chars = rest.chars();
+            },
+            ']' => {
+                return Err(Error::InvalidFormat(
+                    "unmatched column number format bracket",
+                ));
+            },
+            ';' if sections == 4 => {
+                return Err(Error::InvalidFormat(
+                    "column number format exceeds four sections",
+                ));
+            },
+            ';' => sections += 1,
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
 /// Excel omits the number format collection until the first custom code.
 pub(crate) fn column_number_format(
     styles: &mut Vec<u8>,
@@ -370,6 +418,7 @@ pub(crate) fn column_number_format(
         ..Format::default()
     };
     format.validate()?;
+    validate_column_code(code)?;
     if builtin_number_format(code).is_none() {
         let mut records = crate::raw::Records::new(styles, limits);
         let mut insert = None;

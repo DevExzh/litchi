@@ -49,6 +49,7 @@ use crate::options::{OpenOptions, SourceMode};
 
 #[path = "xlsx_appearance.rs"]
 pub(crate) mod appearance;
+mod autofit;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;

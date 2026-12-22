@@ -2183,3 +2183,50 @@ fn unchanged_width_keeps_the_best_fit_span() {
     assert!(commit.patch().is_noop());
     assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn autofit_counts_wide_characters_and_limits_the_longest_line() {
+    use litchi_ops::Key;
+    let col = "/Sheet1/col[C]";
+    for (text, expected) in [
+        ("short\n日本語の長いテキストです", "26"),
+        ("界Aﾊ☕", "8"),
+        ("漢".repeat(150).as_str(), "255"),
+    ] {
+        let file = workbook()
+            .set("/Sheet1/C1", props! {Key::wire("value") => text})
+            .unwrap()
+            .set(col, props! {Key::wire("autofit") => true})
+            .unwrap();
+        assert_eq!(prop(&file, col, "width").as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn malformed_number_formats_are_rejected_only_for_columns() {
+    use litchi_ops::Key;
+    let col = "/Sheet1/col[C]";
+    let file = workbook();
+    for code in [
+        "[Bad",
+        "0]",
+        "[[Red]]0",
+        "0;0;0;0;0",
+        "0\"text",
+        "0*",
+        "0_",
+        "0\\",
+    ] {
+        let error = file
+            .set(col, props! {Key::wire("numberformat") => code})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{code}: {error:?}");
+    }
+    let code = r#"[Red]0.00;0";[";0;@"#;
+    let changed = file
+        .set(col, props! {Key::wire("numberformat") => code})
+        .unwrap();
+    assert_eq!(prop(&changed, col, "numberformat").as_deref(), Some(code));
+    file.set("/Sheet1/C1", props! {Key::wire("numberformat") => "[Bad"})
+        .unwrap();
+}
