@@ -1312,6 +1312,7 @@ fn add_and_set_apply_the_same_cell_limits_and_conflicts() {
         ("fill", "#123456"),
         ("font.color", "#123456"),
     ] {
+        let fill = key == "fill";
         let key = Key::wire(key);
         let add = owner
             .add(at, NewNode::wire("cell").prop(key.clone(), bad))
@@ -1321,6 +1322,11 @@ fn add_and_set_apply_the_same_cell_limits_and_conflicts() {
             .unwrap_err();
         assert_eq!(add.code(), Code::InvalidValue);
         assert_eq!(set.code(), add.code());
+        if fill {
+            assert_eq!(set.message(), add.message());
+            assert_eq!(set.suggestion(), add.suggestion());
+            assert_eq!(add.property_wire(), Some("fill"));
+        }
     }
     for key in ["value", "formula"] {
         let cell = NewNode::wire("cell")
@@ -1353,6 +1359,18 @@ fn sheet_view_changes_preserve_hidden_gridlines_and_headings() {
                 .set(path, props! { Key::wire("zoom") => 401 })
                 .is_err()
         );
+        for props in [
+            Props::new()
+                .with(Key::wire("zoom"), 120)
+                .with(Key::wire("name"), "Q"),
+            Props::new()
+                .with(Key::wire("hidden"), true)
+                .with(Key::wire("direction"), "rtl"),
+        ] {
+            let error = source.set(path, props).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert!(error.message().contains("separately"));
+        }
         let modified = source
             .set(
                 path,
@@ -1380,5 +1398,28 @@ fn sheet_view_changes_preserve_hidden_gridlines_and_headings() {
         assert_eq!(property(&reset, path, "zoom"), None);
         assert_eq!(property(&reset, path, "direction"), None);
         assert_eq!(text(&reset, "/Data/A1"), "12.5");
+    }
+}
+
+#[test]
+fn locale_dependent_number_formats_require_an_explicit_code() {
+    let mut book = appearance_book();
+    book.styles.cell_xfs[0].number_format = 31;
+    for expected in [None, Some("0.000")] {
+        if let Some(code) = expected {
+            book.styles.number_formats.push((31, code.into()));
+        }
+        let bytes = litchi_xls::writer::book::write(&book)
+            .unwrap()
+            .package
+            .to_bytes()
+            .unwrap();
+        for eager in [false, true] {
+            let file = open_owner(&bytes, eager);
+            assert_eq!(
+                property(&file, "/Data/A1", "numberformat").as_deref(),
+                expected
+            );
+        }
     }
 }

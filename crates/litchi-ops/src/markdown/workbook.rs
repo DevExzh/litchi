@@ -32,7 +32,19 @@ impl ToMarkdown for WorkbookView<'_> {
     /// Returns the format's read error, or [`Code::LimitExceeded`] if a
     /// sheet's table or the complete output exceeds its budget.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
+        self.render_markdown(options, false)
+    }
+}
+
+#[cfg(workbook_view)]
+impl WorkbookView<'_> {
+    pub(super) fn render_markdown(
+        &self,
+        options: &MarkdownOptions,
+        omit_empty: bool,
+    ) -> Result<String> {
         let mut book = Book::new(options);
+        book.omit_empty = omit_empty;
         let result = (|| {
             if options.include_metadata {
                 #[cfg(not(feature = "yaml"))]
@@ -129,12 +141,16 @@ fn cell_limit() -> Error {
 pub(crate) struct Book<'a> {
     options: &'a MarkdownOptions,
     out: Limited,
+    #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
+    pub(super) omit_empty: bool,
 }
 
 impl<'a> Book<'a> {
     pub(super) fn new(options: &'a MarkdownOptions) -> Self {
         Self {
             options,
+            #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
+            omit_empty: false,
             out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
         }
     }
@@ -173,6 +189,9 @@ impl<'a> Book<'a> {
 
     #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
+        if self.omit_empty && kind == "Image" {
+            return Ok(());
+        }
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }
 
@@ -583,6 +602,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(11),
         };
         let mut grid = book.grid();
@@ -608,6 +628,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -629,6 +650,7 @@ mod tests {
         for limit in [expected.len(), expected.len() - 1] {
             let mut book = Book {
                 options: &options,
+                omit_empty: false,
                 out: Limited::new(limit),
             };
             let mut grid = book.grid();
@@ -679,6 +701,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
         };
         let mut grid = book.grid();
@@ -701,6 +724,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(7),
         };
         let mut grid = book.grid();
@@ -786,6 +810,7 @@ mod tests {
             let options = MarkdownOptions::default().with_table_style(style);
             let mut book = Book {
                 options: &options,
+                omit_empty: false,
                 out: Limited::new(1024),
             };
             let mut grid = book.grid();
@@ -802,6 +827,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -829,6 +855,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -847,6 +874,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(256),
         };
         let mut grid = book.grid();
@@ -866,6 +894,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(512),
         };
         let mut grid = book.grid();
@@ -897,6 +926,7 @@ mod tests {
             .with_html_table_indent(usize::MAX);
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(128),
         };
         let mut grid = book.grid();
@@ -910,6 +940,7 @@ mod tests {
         let options = MarkdownOptions::new();
         let mut book = Book {
             options: &options,
+            omit_empty: false,
             out: Limited::new(8),
         };
         let mut grid = book.grid();

@@ -8,6 +8,9 @@
 pub(crate) mod codec;
 mod model;
 mod transaction;
+mod view;
+
+pub use view::{SheetView, View};
 
 #[cfg(test)]
 mod tests;
