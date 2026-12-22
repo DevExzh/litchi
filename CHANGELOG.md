@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
-- DOC users can format tables, rows and cells with inline properties, as in Word 97, LibreOffice and litchi files. Tables with the external property copy written by Word 2000 and later are unsupported.
+- DOC users can format tables, rows and cells and read exact row heights in tables with inline properties, such as those from Word 97, LibreOffice and litchi. Tables with the extra Data stream copy written by Word 2000 and later are unsupported.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
