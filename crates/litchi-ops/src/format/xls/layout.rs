@@ -404,7 +404,7 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
 }
 
 /// Estimate the widths of requested columns in one sparse walk per sheet.
-/// As in XLSB, use the longest line of the stored value or formula cache.
+/// Use the longest line of the displayed value or formatted formula cache.
 fn fitted_widths(
     file: &Xls,
     sheet: usize,
@@ -416,6 +416,8 @@ fn fitted_widths(
 
     let handle = super::owner::SheetHandle::at(file, sheet)?
         .ok_or_else(|| refusal(Code::InvalidPath, "the XLS worksheet is missing"))?;
+    let styles = super::node::styles(file)?.formatting;
+    let date_1904 = styles.date_system() == litchi_xls::DateSystem::Excel1904;
     let mut selected = [false; BIFF8_COLUMNS];
     let mut widths = [0; BIFF8_COLUMNS];
     for target in targets {
@@ -436,11 +438,10 @@ fn fitted_widths(
         if selected.get(col) != Some(&true) || widths[col] == 255 * 256 {
             continue;
         }
-        for line in super::node::display_value(cell.value()).lines() {
-            let width = line_width(line);
-            if width > 0 {
-                widths[col] = widths[col].max(((width + 2) * 256) as u16);
-            }
+        let code = crate::view::sheet::display::xls(styles, cell.xf_index());
+        let width = line_width(cell.value(), code, date_1904);
+        if width > 0 {
+            widths[col] = widths[col].max(((width + 2) * 256) as u16);
         }
     }
     Ok(widths)
