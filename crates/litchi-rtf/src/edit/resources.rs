@@ -1,6 +1,6 @@
 //! Append-only font and color selections for one source-bound edit.
 
-use super::{Commit, Edit, Error, Package, RunFormatPatch, info, slot};
+use super::{Commit, Edit, Error, Package, RunFormatPatch, header, slot};
 use crate::color::Value;
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -9,7 +9,7 @@ use std::num::NonZeroU16;
 /// Resource additions shared by the run patches of a single RTF transaction.
 pub struct RunTables {
     pub(super) source: Package,
-    layout: Option<info::InfoLayout>,
+    layout: Option<header::InfoLayout>,
     fonts: HashMap<String, NonZeroU16>,
     colors: HashMap<Value, NonZeroU16>,
     names: Vec<u8>,
@@ -38,13 +38,13 @@ impl RunTables {
         }
     }
 
-    fn layout(&mut self) -> Result<&info::InfoLayout, Error> {
+    fn layout(&mut self) -> Result<&header::InfoLayout, Error> {
         if self.layout.is_none() {
             let bytes = self
                 .source
                 .source_bytes()
                 .ok_or(Error::unsupported_source("missing RTF source"))?;
-            self.layout = Some(info::layout(bytes)?);
+            self.layout = Some(header::layout(bytes)?);
         }
         self.layout
             .as_ref()
