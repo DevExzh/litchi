@@ -35,6 +35,54 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+## DOCX themes
+
+On the document root `/`, read or set `theme.color.accent1` through
+`theme.color.accent6`, `theme.color.dk1`, `theme.color.dk2`, `theme.color.lt1`,
+`theme.color.lt2`, `theme.color.hlink` and `theme.color.folHlink`.
+A system colour reads as its last recorded RGB value (`lastClr`) when
+available. A slot with a colour transform or an unsupported colour type is
+omitted. Other slots, fonts and names remain readable.
+
+Setting a colour replaces the selected slot with an opaque `srgbClr` and
+removes the previous colour's transforms. Other slots keep their original
+values and transforms. Word resolves references against the updated theme.
+Cached `w:val` colours remain as written in the document, styles and other
+parts. Readers that display these cached values, including LibreOffice
+Writer, may still show the original colours.
+
+Use `theme.font.major.latin` and `theme.font.major.eastAsia` for heading
+fonts, and `theme.font.minor.latin` and `theme.font.minor.eastAsia` for body
+fonts. Changing a typeface removes the old font's `panose`, `pitchFamily` and
+`charset` attributes from that face. Empty typefaces are omitted.
+
+The four names `theme.name`, `theme.colorScheme`, `theme.fontScheme` and
+`theme.formatScheme` are read-only. Only internal relationships to parts with
+the theme content type qualify. If several qualify, reads and edits use
+the first relationship ID in lexicographic order. If none qualify, the
+properties are absent and a theme write returns `path_not_found`. Setting
+an East Asian font requires the corresponding `a:ea` element, which may
+have an empty typeface.
+
+One root `set` can change the title, [defaults and settings](#docx-document-defaults-and-settings)
+and theme together. If any assignment fails, the entire edit is discarded.
+
+```rust
+use litchi::{FileFormat, keys::{doc_defaults, document, theme}, props, value::Color};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?;
+    let _updated = file.set("/", props! {
+        document::TITLE => "Quarterly results",
+        doc_defaults::BOLD => true,
+        document::UPDATE_FIELDS => true,
+        theme::color::ACCENT1 => Color::rgb(17, 119, 170),
+        theme::font::major::LATIN => "Georgia",
+    })?;
+    Ok(())
+}
+```
+
 ## Paragraphs and runs by path
 
 A paragraph is `/body/p[N]` and a run in it is `/body/p[N]/r[M]`, both
