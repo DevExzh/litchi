@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
