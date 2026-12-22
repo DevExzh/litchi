@@ -44,7 +44,7 @@ fn cell_splices_both_definitions_without_moving_the_grid() {
     for word in [
         r"\clcbpat1\clshdng0",
         r"\clvertalb",
-        r"\clpadl90\clpadfl3",
+        r"\clpadt90\clpadft3",
         r"\clftsWidth3\clwWidth1280",
         r"\clNoWrap",
         r"\clFitText",
@@ -174,4 +174,44 @@ fn cell_query_clears_flags_without_touching_grouped_controls() {
         changed.to_bytes().unwrap(),
         src.replace(r"\clNoWrap\cellx", r"\cellx").as_bytes()
     );
+}
+
+#[test]
+fn libreoffice_cell_padding_has_word_orientation_and_requires_twips() {
+    let bytes = include_bytes!("../../../test-data/rtf/libreoffice/cell-padding.rtf");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    for (key, value) in [
+        ("padding.top", 144),
+        ("padding.left", 720),
+        ("padding.bottom", 432),
+        ("padding.right", 288),
+    ] {
+        assert_eq!(prop(&file, cell, key), value.to_string());
+    }
+    let changed = file
+        .set(
+            cell,
+            props! {Key::wire("padding.top") => 160, Key::wire("padding.left") => 800},
+        )
+        .unwrap();
+    let output = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert!(output.contains(r"\clpadl160\clpadfl3"));
+    assert!(output.contains(r"\clpadt800\clpadft3"));
+
+    let file = open_bytes(br"{\rtf1\trowd\trspdt10\trspdb10\trspdl10\trspdr10\clpadb50\clpadfb0\cellx1200\intbl A\cell\row}".to_vec()).unwrap();
+    for (path, key) in [
+        (cell, "padding.bottom"),
+        (ROW, "cellSpacing"),
+        (TABLE, "cellSpacing"),
+    ] {
+        assert!(
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .all(|p| p.key() != key)
+        );
+    }
 }

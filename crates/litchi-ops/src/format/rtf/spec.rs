@@ -697,6 +697,8 @@ pub(crate) static TABLE_PROPS: &[PropSpec] = &[
     prop("border.vertical", ValueType::Text, SET_ONLY),
 ];
 
+static HEIGHT_RULE: Tokens = Tokens::new("height rule", &["auto", "exact", "atLeast"], &[]);
+
 /// Row properties, in node property-table order.
 pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("header", ValueType::Bool, READ_SET),
@@ -704,6 +706,7 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("height", ValueType::Length(SPACING), READ_SET),
     prop("height.exact", ValueType::Length(SPACING), SET_ONLY),
     prop("cellSpacing", ValueType::Int, READ_SET),
+    prop("height.rule", ValueType::Token(&HEIGHT_RULE), Access::READ),
 ];
 
 /// Cell properties, in node property-table order.

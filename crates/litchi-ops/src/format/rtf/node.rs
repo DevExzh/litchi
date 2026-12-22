@@ -704,6 +704,11 @@ impl<'a> Props<'a> {
                     },
                 },
                 4 => cell_spacing(row),
+                5 => Some(Value::Token(match row.geometry().height() {
+                    litchi_rtf::TableRowHeight::Automatic => "auto",
+                    litchi_rtf::TableRowHeight::Exact(_) => "exact",
+                    litchi_rtf::TableRowHeight::Minimum(_) => "atLeast",
+                })),
                 _ => None,
             },
             Self::Cell {
@@ -735,12 +740,15 @@ impl<'a> Props<'a> {
                 }),
                 3 => cell.merge().vertical.map(merge_name),
                 4 => cell.merge().horizontal.map(merge_name),
-                5 => paint(
-                    doc.0
-                        .package
-                        .colors()
-                        .at(usize::from(cell.shading().background_color?))?,
-                ),
+                5 => {
+                    let shade = cell.shading();
+                    let index = if shade.amount == Some(10_000) {
+                        shade.foreground_color?
+                    } else {
+                        shade.background_color?
+                    };
+                    paint(doc.0.package.colors().at(usize::from(index))?)
+                },
                 6 => Some(Value::Bool(cell.layout().no_wrap)),
                 7 | 8 => Some(Value::Bool(cell.layout().fit_text)),
                 9 => Some(Value::Bool(cell.layout().hide_mark)),
@@ -756,12 +764,13 @@ impl<'a> Props<'a> {
                 },
                 11..=14 => {
                     let p = cell.padding();
-                    Some(Value::Int(
-                        [p.top, p.bottom, p.left, p.right]
-                            .get(index - 11)?
-                            .value?
-                            .into(),
-                    ))
+                    // Word swaps the top and left cell controls (including their
+                    // units). The native RTF reader retains their literal names.
+                    let side = [p.left, p.bottom, p.top, p.right]
+                        .get(index - 11)
+                        .copied()?;
+                    (side.unit == Some(litchi_rtf::TableDistanceUnit::Twips))
+                        .then_some(Value::Int(side.value?.into()))
                 },
                 _ => None,
             },
@@ -926,7 +935,10 @@ impl<'a> Props<'a> {
 
 fn cell_spacing(row: &Row<'_>) -> Option<crate::node::Value<'static>> {
     let d = row.spacing();
-    (d.top == d.bottom && d.top == d.left && d.top == d.right)
+    (d.top.unit == Some(litchi_rtf::TableDistanceUnit::Twips)
+        && d.top == d.bottom
+        && d.top == d.left
+        && d.top == d.right)
         .then_some(crate::node::Value::Int(d.top.value?.into()))
 }
 

@@ -83,10 +83,12 @@ static CELL_BORDERS: [&str; 6] = [
 static ROW_BORDERS: [&str; 6] = [
     "trbrdrt", "trbrdrb", "trbrdrl", "trbrdrr", "trbrdrh", "trbrdrv",
 ];
+// Word uses clpadl for top and clpadt for left, including the unit
+// controls. Row defaults retain the literal edge names.
 static CELL_PADDING: [[&str; 2]; 4] = [
-    ["clpadt", "clpadft"],
-    ["clpadb", "clpadfb"],
     ["clpadl", "clpadfl"],
+    ["clpadb", "clpadfb"],
+    ["clpadt", "clpadft"],
     ["clpadr", "clpadfr"],
 ];
 static ROW_PADDING: [[&str; 2]; 4] = [
