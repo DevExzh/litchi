@@ -959,6 +959,8 @@ fn chart_edits_are_local_reversible_and_replayable() {
     assert_eq!(prop(&file, x, "role").as_deref(), Some("category"));
     assert_eq!(prop(&file, y, "role").as_deref(), Some("value"));
     assert_eq!(file.query("axis").must().count(), 2);
+    assert_eq!(file.get(path).must().view().child_count().must(), Some(2));
+    assert_eq!(file.get(y).must().view().child_count().must(), Some(0));
     let commit = file
         .edit(|tx| {
             tx.set(
@@ -1004,6 +1006,20 @@ fn chart_edits_are_local_reversible_and_replayable() {
     }
     assert_eq!(prop(&after, x, "visible").as_deref(), Some("true"));
     assert_eq!(prop(&after, x, "min"), None);
+    let cleared = after
+        .set(
+            y,
+            props! {Key::wire("majorGridlines") => false, Key::wire("minorGridlines") => false},
+        )
+        .must();
+    assert_eq!(
+        prop(&cleared, y, "majorGridlines").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        prop(&cleared, y, "minorGridlines").as_deref(),
+        Some("false")
+    );
     let old = file.to_bytes().must();
     let new = after.to_bytes().must();
     let same = litchi_odf_common::package::edit::raw_identical_members(&old, &new).unwrap();

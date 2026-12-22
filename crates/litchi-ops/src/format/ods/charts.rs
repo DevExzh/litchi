@@ -26,6 +26,10 @@ pub(crate) struct Chart {
     pub(super) values: Vec<Option<Value<'static>>>,
 }
 impl Chart {
+    pub(super) fn axis_count(&self) -> usize {
+        self.model.axes().len()
+    }
+
     pub(super) fn title(&self, axis: bool) -> Option<&str> {
         self.values.get(usize::from(axis))?.as_ref()?.as_str()
     }
@@ -161,7 +165,7 @@ pub(super) fn axis<'f>(
     let Data::Chart(chart, _) = &feature.data else {
         return Ok(None);
     };
-    if index >= chart.model.axes().len() {
+    if index >= chart.axis_count() {
         return Ok(None);
     }
     let axis = Chart {

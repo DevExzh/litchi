@@ -836,6 +836,9 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => self.file.worksheet_count()?,
+                Item::Feature(f) if let super::features::Data::Chart(chart, None) = &f.data => {
+                    chart.axis_count()
+                },
                 Item::Sheet(_) | Item::Row(_) | Item::Range(_) => Children::count(self, options)?,
                 _ => 0,
             };
