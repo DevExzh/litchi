@@ -213,8 +213,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     }
     #[cfg(feature = "ppt")]
     if adapter == Adapter::Ppt && canonical == "chart" {
-        static ALIASES: &[PropAlias] = &crate::format::ppt::CHART_FRAME.prop_aliases();
-        return ALIASES;
+        return crate::format::ppt::CHART_ALIASES;
     }
     #[cfg(feature = "xls")]
     if adapter == Adapter::Xls {

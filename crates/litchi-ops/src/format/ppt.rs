@@ -57,7 +57,9 @@ use spec::{
     PLACEHOLDER_CAPABILITY_PROPS, RUN_CAPABILITY_PROPS, SHAPE_CAPABILITY_PROPS,
     SLIDE_CAPABILITY_PROPS,
 };
-pub(crate) use spec::{CHART_FRAME, SPEC, legacy_props};
+pub(crate) use spec::{SPEC, legacy_props};
+
+pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
@@ -115,7 +117,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "table" => const { &spec::TABLE_FRAME.readable() },
         "group" => spec::GROUP_CAPABILITY_PROPS,
         "connector" => const { &spec::CONNECTOR_FRAME.readable() },
-        "chart" => const { &CHART_FRAME.readable() },
+        "chart" => const { &spec::CHART_FRAME.readable() },
         "ole" => const { &spec::OLE_FRAME.readable() },
         "video" => const { &spec::MEDIA_FRAME.readable() },
         "audio" => const { &spec::MEDIA_FRAME.readable() },

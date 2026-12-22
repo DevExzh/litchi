@@ -976,10 +976,11 @@ fn chart_storage_requires_exclusive_ownership() {
     use litchi_ops::props::wire_entries;
     let mut bytes = chart_deck();
     // Make the second frame point to the first chart.
-    let ids = paths(&eager(&bytes), "chart")
+    let original = eager(&bytes);
+    let ids = paths(&original, "chart")
         .iter()
         .map(|path| {
-            prop(&eager(&bytes), path, "objectId")
+            prop(&original, path, "objectId")
                 .unwrap()
                 .parse::<u32>()
                 .unwrap()

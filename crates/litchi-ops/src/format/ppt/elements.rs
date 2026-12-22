@@ -217,7 +217,6 @@ pub(crate) struct ChartSummary {
     alt: Option<String>,
     name: Option<String>,
     pub(super) bounds: Option<(i32, i32, i32, i32)>,
-    program: Option<String>,
     pub(super) info: litchi_ppt::chart::Info,
     pub(super) settings: Vec<Option<Value<'static>>>,
     pub(super) series: Option<Vec<Series>>,
@@ -330,7 +329,6 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         let mut summary = ChartSummary {
             frame_index,
             zorder: shape.and_then(|s| s.source_index()).map(|i| i + 1),
-            program: info.program().map(str::to_owned),
             info: info.clone(),
             settings: Vec::new(),
             series: semantic.as_ref().map(|model| {
@@ -682,10 +680,7 @@ impl Element {
                     "width" => chart.bounds.map(|bounds| length(bounds.2)),
                     "height" => chart.bounds.map(|bounds| length(bounds.3)),
                     "chartType" => chart.chart_type.map(Value::Token),
-                    "progId" => chart
-                        .program
-                        .as_deref()
-                        .map(|s| Value::Text(Cow::Borrowed(s))),
+                    "progId" => chart.info.program().map(Value::from),
                     "objectId" => Some(Value::Int(i64::from(chart.info.object_id()))),
                     "persistId" => Some(Value::Int(i64::from(chart.info.persist_id()))),
                     "seriesCount" => chart

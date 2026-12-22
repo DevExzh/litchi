@@ -101,7 +101,7 @@ pub(super) fn series(plot: &Plot) -> Vec<Series> {
     let selected: Vec<_> = selection.iter().flat_map(|&(a, b)| a.max(1)..b).collect();
     // Multiple series can refer to the same labels. Bound expanded output
     // independently of the number of cells physically stored.
-    let mut remaining = litchi_ograph::Limits::default().max_unknown_bytes;
+    let mut remaining = litchi_ograph::Limits::default().max_workbook_bytes;
     plot.series
         .iter()
         .map(|s| {
