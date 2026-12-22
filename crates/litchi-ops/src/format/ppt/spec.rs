@@ -748,6 +748,19 @@ const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("persistId", ValueType::Int),
     PropSpec::new("seriesCount", ValueType::Int),
     PropSpec::new("zorder", ValueType::Int),
+    PropSpec::new("axisMin", ValueType::Number),
+    PropSpec::new("axisMax", ValueType::Number),
+    PropSpec::new("majorUnit", ValueType::Number),
+    PropSpec::new("minorUnit", ValueType::Number),
+    PropSpec::new("catTitle", ValueType::Text),
+    PropSpec::new("axisTitle", ValueType::Text),
+    PropSpec::new("gapWidth", ValueType::Int),
+    PropSpec::new("overlap", ValueType::Int),
+    PropSpec::new("varyColors", ValueType::Bool),
+    PropSpec::new("axisOrientation", ValueType::Text),
+    PropSpec::new("gridlines", ValueType::Text),
+    PropSpec::new("minorGridlines", ValueType::Text),
+    PropSpec::new("categories", ValueType::Text),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -1088,6 +1101,8 @@ const SERIES_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("valueCount", ValueType::Int),
     PropSpec::new("categoryCount", ValueType::Int),
+    PropSpec::new("categories", ValueType::Text),
+    PropSpec::new("values", ValueType::Text),
 ];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
@@ -1530,6 +1545,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Order,
+    Graph,
     Drawing,
     Text,
     FlipH,
@@ -1733,9 +1749,33 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     TABLE_FRAME: TABLE_PROPS => Table, GROUP_FRAME: GROUP_PROPS => Group,
-    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
+
+pub(super) static CHART_FRAME: crate::registry::Table<ShapeSetter, { CHART_PROPS.len() }, 2> = {
+    use crate::registry::{Access as WriteAccess, Alias, Table};
+    let mut entries = shape_write_entries(CHART_PROPS, Kind::Chart);
+    entries[7].access = WriteAccess::Set(ShapeSetter::Graph);
+    let mut i = 14;
+    while i < CHART_PROPS.len() - 1 {
+        entries[i].access = WriteAccess::Set(ShapeSetter::Graph);
+        i += 1;
+    }
+    Table::new(
+        entries,
+        [
+            Alias {
+                name: "htitle",
+                entry: 18,
+            },
+            Alias {
+                name: "vtitle",
+                entry: 19,
+            },
+        ],
+    )
+};
 
 pub(super) fn is_link_key(name: &str) -> bool {
     HYPERLINK_PROPS

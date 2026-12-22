@@ -479,6 +479,10 @@ impl File {
     /// failure. All assignments belong to one isolated leaf edit. Available
     /// properties and format support are described by [`Self::capabilities`].
     ///
+    /// **PPT chart preview warning.** Changing a Microsoft Graph chart leaves
+    /// its cached slide picture unchanged. Open and save the embedded object
+    /// to refresh it. [`Self::apply`] also reports this in [`crate::Applied::warnings`].
+    ///
     /// XLS and XLSX cells, rectangle ranges and scoped cell selectors share one
     /// native commit. Ranges include blank coordinates. XLS admits scalar values,
     /// clears and sheet names; formula cells require a separate write handler.

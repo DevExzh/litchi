@@ -24,8 +24,8 @@ pub struct Applied {
     /// The properties this item skipped under [`Unsupported::Warn`], in the
     /// order they were refused: each is the `unsupported_property` error
     /// that refused it, naming the property and, where one exists, a
-    /// suggestion. Empty (and unallocated) under [`Unsupported::Refuse`];
-    /// boxed so a result stays four words.
+    /// suggestion. A changed PPT Graph object also reports that its cached
+    /// slide preview needs refreshing, under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.
@@ -713,17 +713,30 @@ fn apply_item(
         && matches!(verb, Verb::Set | Verb::Add);
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
-    if warn {
-        return apply_skipping(edit, verb, item, index);
+    let result = if warn {
+        apply_skipping(edit, verb, item, index)?
+    } else {
+        let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
+        Applied {
+            path: path.map(Box::new),
+            changed,
+            warnings: Box::default(),
+            found: 0,
+        }
+        .with_matched(edit.take_matched())
+    };
+    #[cfg(feature = "ppt")]
+    if result.changed && edit.changed_graph_storage() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(Error::new(Code::UnsupportedCapability,
+            "The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
+            .with_format(litchi_core::FileFormat::Ppt).with_item(index));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
     }
-    let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
-    Ok(Applied {
-        path: path.map(Box::new),
-        changed,
-        warnings: Box::default(),
-        found: 0,
-    }
-    .with_matched(edit.take_matched()))
+    Ok(result)
 }
 
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its

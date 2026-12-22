@@ -218,8 +218,8 @@ pub(crate) struct ChartSummary {
     name: Option<String>,
     pub(super) bounds: Option<(i32, i32, i32, i32)>,
     program: Option<String>,
-    object_id: u32,
-    persist_id: u32,
+    pub(super) info: litchi_ppt::chart::Info,
+    pub(super) settings: Vec<Option<Value<'static>>>,
     pub(super) series: Option<Vec<Series>>,
     chart_type: Option<&'static str>,
     title: Option<String>,
@@ -227,9 +227,10 @@ pub(crate) struct ChartSummary {
 
 #[derive(Debug)]
 pub(super) struct Series {
-    name: Option<String>,
-    categories: u16,
-    values: u16,
+    pub(super) name: Option<String>,
+    pub(super) categories: u16,
+    pub(super) values: u16,
+    pub(super) points: [Option<String>; 2],
 }
 
 /// The PPTX `chartType` name of an MS-OGRAPH chart group family.
@@ -281,14 +282,20 @@ fn chart_type(family: litchi_ppt::chart::semantic::Family) -> &'static str {
 /// The charts of the slide at `slide`, in inventory order.
 pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartSummary>> {
     let reader = file.reader()?;
-    let inventory = reader.charts()?;
+    let inventory = litchi_ppt::chart::on_slide(reader, slide + 1)?;
     let shapes = match reader.slide_at(slide)? {
         Some(selected) => selected.shared_shapes()?,
         None => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
-    for chart in inventory.on_slide(slide + 1) {
-        let Some(frame) = chart.info().frame() else {
+    // Keep every existing ordinal. Append frames with extra OLE streams
+    // (notably OlePres) after the strict standalone inventory.
+    let charts = inventory
+        .on_slide(slide + 1)
+        .map(|c| (c.info(), c.kind(), Some(c)));
+    let others = inventory.failures().map(|f| (f.info(), f.kind(), None));
+    for (info, kind, chart) in charts.chain(others) {
+        let Some(frame) = info.frame() else {
             continue;
         };
         let frame_index = shapes.iter().position(|shape| shape.id() == frame.shape());
@@ -305,13 +312,27 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
             },
             _ => None,
         };
-        let semantic = chart.semantic_chart(0).ok().flatten();
-        out.push(ChartSummary {
+        let graph = if kind == litchi_ppt::chart::Kind::Graph {
+            let book;
+            let source = if let Some(g) = chart.and_then(|c| c.as_graph()) {
+                Some(g.book())
+            } else {
+                book = litchi_ppt::chart::graph_book(reader, info.persist_id()).ok();
+                book.as_ref()
+            };
+            source.and_then(super::chart::read)
+        } else {
+            None
+        };
+        let semantic = chart
+            .filter(|_| graph.is_none())
+            .and_then(|c| c.semantic_chart(0).ok().flatten());
+        let mut summary = ChartSummary {
             frame_index,
             zorder: shape.and_then(|s| s.source_index()).map(|i| i + 1),
-            program: chart.info().program().map(str::to_owned),
-            object_id: chart.info().object_id(),
-            persist_id: chart.info().persist_id(),
+            program: info.program().map(str::to_owned),
+            info: info.clone(),
+            settings: Vec::new(),
             series: semantic.as_ref().map(|model| {
                 model
                     .series()
@@ -322,6 +343,7 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
                             .get(litchi_ppt::chart::semantic::Role::Name)
                             .text()
                             .map(str::to_owned),
+                        points: [None, None],
                         categories: s.category_count.get(),
                         values: s.value_count.get(),
                     })
@@ -336,7 +358,14 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
                 .and_then(|chart| chart.groups().first())
                 .map(|group| chart_type(group.family)),
             title: semantic.and_then(|chart| chart.title().map(str::to_owned)),
-        });
+        };
+        if let Some((plot, settings)) = graph {
+            summary.settings = settings;
+            summary.chart_type = plot.families.first().copied().map(chart_type);
+            summary.series = Some(super::chart::series(&plot));
+            summary.title = plot.title.or(summary.title);
+        }
+        out.push(summary);
     }
     Ok(out)
 }
@@ -629,6 +658,8 @@ impl Element {
                             .name
                             .as_deref()
                             .map(|s| Value::Text(Cow::Borrowed(s))),
+                        "values" => series.points[1].as_deref().map(Value::from),
+                        "categories" => series.points[0].as_deref().map(Value::from),
                         "valueCount" => Some(Value::Int(i64::from(series.values))),
                         "categoryCount" => Some(Value::Int(i64::from(series.categories))),
                         _ => None,
@@ -637,7 +668,8 @@ impl Element {
                 .collect(),
             Self::Chart { chart, .. } => props
                 .iter()
-                .map(|prop| match prop.name {
+                .enumerate()
+                .map(|(i, prop)| match prop.name {
                     "zorder" => chart.zorder.map(super::node::count),
                     "id" => Some(Value::Int(i64::from(chart.shape_id))),
                     "alt" => chart.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
@@ -654,8 +686,8 @@ impl Element {
                         .program
                         .as_deref()
                         .map(|s| Value::Text(Cow::Borrowed(s))),
-                    "objectId" => Some(Value::Int(i64::from(chart.object_id))),
-                    "persistId" => Some(Value::Int(i64::from(chart.persist_id))),
+                    "objectId" => Some(Value::Int(i64::from(chart.info.object_id()))),
+                    "persistId" => Some(Value::Int(i64::from(chart.info.persist_id()))),
                     "seriesCount" => chart
                         .series
                         .as_ref()
@@ -664,7 +696,15 @@ impl Element {
                         .title
                         .as_deref()
                         .map(|title| Value::Text(Cow::Borrowed(title))),
-                    _ => None,
+                    "categories" => {
+                        let series = chart.series.as_ref()?;
+                        let labels = series.first()?.points[0].as_deref()?;
+                        series
+                            .iter()
+                            .all(|s| s.points[0].as_deref() == Some(labels))
+                            .then(|| Value::from(labels))
+                    },
+                    _ => chart.settings.get(i.checked_sub(14)?).cloned().flatten(),
                 })
                 .collect(),
             Self::Master(master) => props.iter().map(|prop| master.value(prop.name)).collect(),

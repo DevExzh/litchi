@@ -7,6 +7,7 @@
 //! this module does not maintain a second presentation model or rewrite raw
 //! streams itself.
 
+mod chart;
 pub(crate) mod coalesce;
 mod elements;
 mod equations;
@@ -46,15 +47,23 @@ pub(crate) type StepPatch = crate::format::ole_metadata::StepPatch<litchi_ppt::P
 pub(crate) enum SidePatch {
     /// A document-property transaction.
     Metadata(litchi_ppt::package::metadata::Patch),
+    Chart {
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
     /// An equation edit, with both package images.
     #[cfg(feature = "equation")]
-    Equation { before: Vec<u8>, after: Vec<u8> },
+    Equation {
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
 }
 
 impl crate::format::ole_metadata::Endpoints for SidePatch {
     fn before_image(&self) -> &[u8] {
         match self {
             Self::Metadata(patch) => patch.before_bytes(),
+            Self::Chart { before, .. } => before,
             #[cfg(feature = "equation")]
             Self::Equation { before, .. } => before,
         }
@@ -63,6 +72,7 @@ impl crate::format::ole_metadata::Endpoints for SidePatch {
     fn after_image(&self) -> &[u8] {
         match self {
             Self::Metadata(patch) => patch.after_bytes(),
+            Self::Chart { after, .. } => after,
             #[cfg(feature = "equation")]
             Self::Equation { after, .. } => after,
         }
@@ -273,6 +283,9 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     let mut nodes = resolve_nodes(file, &target, limits)?;
     let authored = authored_charge(&props, nodes.len(), limits)?;
+    if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(&props) {
+        return chart::set(file, &nodes, &props, limits, snapshot_budget);
+    }
     // Metadata and equation inputs are validated in full by their own
     // typed owners. Neither permits mixing with primary record changes.
     let root_metadata = matches!(nodes.as_slice(), [root] if root.element() == Kind::Presentation)
@@ -2137,6 +2150,9 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Graph => {
+                    Err(unsupported_target("set chart properties on a chart frame"))
+                },
                 ShapeSetter::Order => {
                     let Some(Scalar::Int(number)) = value else {
                         return Err(invalid_geometry("expected a one-based stacking position"));
