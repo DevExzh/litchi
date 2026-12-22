@@ -4,8 +4,8 @@ use super::{
     EntryKind, PreparedStorageRewrite, Range, RawFieldPolicy, RawFields, RewriteBehavior,
     RewriteError, RewriteLimits, RewriteResult, StorageRewrite, StorageRewriteExecutionLimits,
     StorageRewritePrepareReport, TABLE_ENTRY_FIELD, TextPlan, TextPreflight, adjust_index,
-    arithmetic, checked_mul, enforce_limit, insertion_anchor, inspect_index_entry, invalid,
-    invalid_owned, preflight_rewrite_work, preflight_root_text, preflight_source_work,
+    arithmetic, checked_add, checked_mul, enforce_limit, insertion_anchor, inspect_index_entry,
+    invalid, invalid_owned, preflight_rewrite_work, preflight_root_text, preflight_source_work,
     selected_text_equals, storage_execution_requirements, text_lengths, text_projection_source,
     text_storage_codec, utf16_to_utf8, validate_and_plan_root,
 };
