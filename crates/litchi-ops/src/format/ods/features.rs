@@ -284,17 +284,7 @@ fn emu(cm: f64) -> Value<'static> {
 /// The features of `kind` on the worksheet at `sheet`, in position order.
 pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
     let data: Vec<Data> = match kind {
-        Kind::Chart => {
-            let mut items = Vec::new();
-            for (index, path) in super::charts::paths(file, sheet)?.into_iter().enumerate() {
-                items.push(Feature {
-                    kind,
-                    index: index as u32,
-                    data: super::charts::load(file, path)?,
-                });
-            }
-            return Ok(items);
-        },
+        Kind::Chart => return super::charts::list(file, sheet),
         Kind::Hyperlink => links(file, sheet)?
             .into_iter()
             .map(|link| Data::Hyperlink(Box::new(link)))
@@ -460,26 +450,7 @@ pub(super) fn lookup<'f>(
         _ => return Ok(Lookup::NotApplicable),
     };
     if kind == Kind::Chart {
-        if file.flat_bytes().is_some() {
-            return Err(super::charts::inline());
-        }
-        let paths = super::charts::paths(file, sheet)?;
-        let Some(index) = index
-            .or_else(|| paths.len().checked_sub(1))
-            .filter(|&i| i < paths.len())
-        else {
-            return Ok(Lookup::Missing);
-        };
-        let data = super::charts::load(file, paths[index])?;
-        return Ok(Lookup::Found(Node::new_feature(
-            file,
-            sheet,
-            Feature {
-                kind,
-                index: index as u32,
-                data,
-            },
-        )));
+        return super::charts::lookup_chart(file, sheet, index);
     }
     let mut features = list(file, sheet, kind)?;
     let index = index.or_else(|| features.len().checked_sub(1));

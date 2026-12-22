@@ -5,6 +5,9 @@
 //! publishes the result through the package's audited XML replacement, so
 //! a fragment that breaks the part is refused before any handle sees it.
 
+#[cfg(feature = "ods")]
+mod odf;
+
 use std::borrow::Cow;
 
 use quick_xml::events::{BytesStart, Event};
@@ -426,46 +429,6 @@ impl<'x> Document<'x> {
             elements,
             totals,
             totals_any,
-        })
-    }
-
-    #[cfg(feature = "ods")]
-    pub(crate) fn children(&self, parent: usize, name: &str) -> impl Iterator<Item = usize> {
-        self.elements.iter().enumerate().filter_map(move |(i, e)| {
-            (e.parent == Some(parent) && e.qname == name.as_bytes()).then_some(i)
-        })
-    }
-
-    #[cfg(feature = "ods")]
-    pub(crate) fn fragment(&self, index: usize) -> &'x [u8] {
-        let e = &self.elements[index];
-        &self.xml[e.start..e.end]
-    }
-
-    #[cfg(feature = "ods")]
-    pub(crate) fn shared_style(&self, attr: &str, name: &str, mut targets: usize) -> bool {
-        for index in 0..self.elements.len() {
-            if self.attribute(index, "style:parent-style-name").as_deref() == Some(name) {
-                return true;
-            }
-            if self.attribute(index, attr).as_deref() == Some(name) {
-                if targets == 0 {
-                    return true;
-                }
-                targets -= 1;
-            }
-        }
-        false
-    }
-
-    #[cfg(feature = "ods")]
-    pub(crate) fn canonical_prefixes(&self, bindings: &[(&str, &str)]) -> bool {
-        self.elements.iter().enumerate().all(|(i, e)| {
-            e.declarations.iter().all(|(prefix, uri)| {
-                bindings
-                    .iter()
-                    .all(|&(p, u)| (p != prefix && u != uri) || (i == 0 && p == prefix && u == uri))
-            })
         })
     }
 

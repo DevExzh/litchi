@@ -215,3 +215,44 @@ pub(super) fn set(
         })?;
     write::finish(file, edit, 1, limits)
 }
+
+pub(super) fn list(file: &Ods, sheet: u32) -> Result<Vec<Feature>> {
+    let kind = Kind::Chart;
+    let mut items = Vec::new();
+    for (index, path) in paths(file, sheet)?.into_iter().enumerate() {
+        items.push(Feature {
+            kind,
+            index: index as u32,
+            data: load(file, path)?,
+        });
+    }
+    Ok(items)
+}
+
+pub(super) fn lookup_chart(
+    file: &Ods,
+    sheet: u32,
+    index: Option<usize>,
+) -> Result<Lookup<Node<'_>, GapSpec>> {
+    let kind = Kind::Chart;
+    if file.flat_bytes().is_some() {
+        return Err(inline());
+    }
+    let paths = paths(file, sheet)?;
+    let Some(index) = index
+        .or_else(|| paths.len().checked_sub(1))
+        .filter(|&i| i < paths.len())
+    else {
+        return Ok(Lookup::Missing);
+    };
+    let data = load(file, paths[index])?;
+    Ok(Lookup::Found(Node::new_feature(
+        file,
+        sheet,
+        Feature {
+            kind,
+            index: index as u32,
+            data,
+        },
+    )))
+}

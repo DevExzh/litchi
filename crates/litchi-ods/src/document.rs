@@ -8,6 +8,8 @@
     clippy::unwrap_used
 )]
 
+mod chart;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -1668,24 +1670,6 @@ impl Edit {
         };
         self.stage_family("tracked-change.edit", "tracked-changes", bytes)
             .map(|_| ())
-    }
-
-    /// Replace one manifest-listed chart content part without rewriting the host.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an invalid chart, unsafe path, resource limit or
-    /// package that cannot preserve all untouched members.
-    pub fn replace_chart_content(&mut self, path: &str, xml: &str) -> FamilyResult<()> {
-        validate_resource_path(path)?;
-        validate_resource_size(xml.len(), self.before.limits)?;
-        let bytes = litchi_odf_common::package::edit::replace_chart_content(
-            self.package.package(),
-            path,
-            xml,
-            self.before.xml_limits,
-        )?;
-        self.stage_family("chart.edit", path, bytes).map(|_| ())
     }
 
     /// Stage embedded-chart part replacement.
