@@ -298,6 +298,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "ods")]
+    omitted_cell_styles: bool,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -335,6 +337,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "ods")]
+            omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -422,7 +426,17 @@ impl Out {
         };
         let mut dropped: Vec<&'static str> = Vec::new();
         let mut table_entries: Vec<&'static str> = Vec::new();
-        for prop in node.view().format()? {
+        #[cfg(feature = "ods")]
+        let format = if let Some(ods) = node.as_ods()
+            && element == ElementKind::Cell
+        {
+            ods.dump_props(&mut self.omitted_cell_styles)?
+        } else {
+            node.view().format()?
+        };
+        #[cfg(not(feature = "ods"))]
+        let format = node.view().format()?;
+        for prop in format {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.
@@ -1370,6 +1384,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         ElementKind::Table,
         &["rows", "cols", "data", "colWidths"],
     )?;
+    #[cfg(feature = "odt")]
+    if let Some(odt) = table.as_odt() {
+        // The empty document has no table styles. Paragraph style names
+        // are not interchangeable with table style names.
+        add = out.known_styles(table, add, &[]);
+        if odt.leaf().is_some_and(|node| node.has_table_layout()) {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump omitted column, row or cell formatting at {path}"),
+            ));
+        }
+    }
     add.push(
         crate::Key::wire("rows"),
         i64::try_from(rows.len()).unwrap_or(i64::MAX),
@@ -1737,6 +1763,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             _ => out.skip(&child),
         }
     }
+    // Keep value-only writes consecutive. Each additional style assignment
+    // would force a separate package edit when this dump is replayed.
+    #[cfg(feature = "ods")]
+    if std::mem::take(&mut out.omitted_cell_styles) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped extended ODS cell formatting on /sheet[{index}]"),
+        ));
+    }
     Ok(())
 }
 
@@ -1751,6 +1786,11 @@ fn last_step(node: &Node<'_>) -> String {
 type CellContent = (Option<String>, Option<String>, Option<&'static str>);
 
 fn cell_content(cell: &Node<'_>, separate: bool) -> Result<CellContent> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = cell.as_ods() {
+        let (kind, formula) = node.dump_content();
+        return Ok((kind, formula, None));
+    }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
         let (kind, formula) = node.dump_content()?;

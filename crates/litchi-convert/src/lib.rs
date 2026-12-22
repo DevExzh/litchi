@@ -1,7 +1,11 @@
 //! Conversion within the Word, Excel and PowerPoint document families.
 //!
-//! Each family is behind a Cargo feature: `word`, `sheet` and `slide`. The
-//! features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
+//! Each family feature (`word`, `sheet` or `slide`) enables `images` for
+//! picture conversion. Both `word` and `slide` also enable `equations`.
+//! Enable these media features directly to configure their limits on
+//! [`Options`] without enabling a family.
+//!
+//! The features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
 //! `OpenDocument` and RTF formats to the recognized sources, targets and
 //! pairs of their family. The narrower `legacy-odp` feature enables text
 //! export from `PowerPoint` 4.0 and 95 without enabling ODP input or other
