@@ -21,7 +21,7 @@ fn invalid() -> Error {
     .with_property_wire("background")
 }
 
-pub(super) fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBackground> {
+fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBackground> {
     let Some(Scalar::Text(text)) = value else {
         return Ok(SlideBackground::None);
     };
@@ -79,4 +79,78 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
         stops.push(GradientStop::new(f64::from(pos) / 100_000., color(c)).ok()?);
     }
     SlideBackground::linear_gradient(f64::from(angle), stops).ok()
+}
+
+use litchi_pptx::opened::BackgroundEdit;
+
+pub(super) fn assign(
+    edit: &mut Option<BackgroundEdit>,
+    key: &str,
+    value: Option<Scalar<'_>>,
+    limits: &SemanticLimits,
+) -> Result<()> {
+    let edit = edit.get_or_insert_default();
+    match (key, value) {
+        ("background.mode", Some(Scalar::Text(mode))) => {
+            edit.mode = Some(if mode.eq_ignore_ascii_case("stretch") {
+                PictureStyle::Stretch
+            } else if mode.eq_ignore_ascii_case("tile") {
+                PictureStyle::Tile
+            } else {
+                return Err(Error::new(Code::InvalidValue, "expected stretch or tile")
+                    .with_property_wire("background.mode"));
+            });
+        },
+        ("background.scale", Some(Scalar::Int(n))) => edit.scale = Some(n as u16),
+        ("background.alpha", Some(Scalar::Int(n))) if edit.alpha.is_none() => {
+            edit.alpha = Some(n as u32 * 1000)
+        },
+        ("background", v) => {
+            if let Some(Scalar::Text(text)) = v
+                && let Some((hex, alpha)) = rgba(text)
+            {
+                if edit.alpha.is_some() {
+                    return Err(invalid());
+                }
+                edit.alpha = Some(alpha);
+                edit.paint = Some(parse(Some(Scalar::Text(hex)), limits)?);
+            } else {
+                edit.paint = Some(parse(v, limits)?);
+            }
+        },
+        _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let a = u8::from_str_radix(&hex[6..], 16).ok()?;
+    Some((&hex[..6], u32::from(a) * 100_000 / 255))
+}
+
+#[derive(Default)]
+pub(super) struct Background {
+    pub(super) paint: Option<String>,
+    pub(super) tiled: bool,
+    pub(super) scale: Option<i64>,
+    pub(super) alpha: Option<i64>,
+}
+
+impl Background {
+    pub(super) fn value(&self, index: usize) -> Option<crate::node::Value<'static>> {
+        use crate::node::Value;
+        match index {
+            0 => Some(Value::Text(std::borrow::Cow::Owned(self.paint.clone()?))),
+            1 => self
+                .tiled
+                .then_some(Value::Text(std::borrow::Cow::Borrowed("tile"))),
+            2 => self.scale.map(Value::Int),
+            3 => self.alpha.map(Value::Int),
+            _ => None,
+        }
+    }
 }

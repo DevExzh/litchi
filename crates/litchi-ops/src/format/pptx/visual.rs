@@ -74,6 +74,7 @@ pub(super) struct Visual {
     pub(super) geometry: Option<String>,
     crop: Option<[Option<f64>; 4]>,
     attributes: Vec<Attribute>,
+    background: super::super::background::Background,
     style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
     omitted_paint: bool,
 }
@@ -84,6 +85,8 @@ enum Part {
     SlideData,
     Background,
     BackgroundProps,
+    Image,
+    Blip,
     ShapeProps,
     Line,
     Fill,
@@ -93,8 +96,12 @@ enum Part {
     Other,
 }
 
-pub(super) fn background(scene: &litchi_pptx::shape::owned::Scene) -> Result<Option<String>> {
-    Ok(Visual::read(litchi_pptx::shape::owned::raw::xml(scene))?.fill)
+pub(super) fn background(
+    scene: &litchi_pptx::shape::owned::Scene,
+) -> Result<super::super::background::Background> {
+    let mut visual = Visual::read(litchi_pptx::shape::owned::raw::xml(scene))?;
+    visual.background.paint = visual.fill;
+    Ok(visual.background)
 }
 
 impl Visual {
@@ -163,6 +170,27 @@ impl Visual {
                 (Some(Part::Background), b"bgPr") if pml => Part::BackgroundProps,
                 (Some(Part::BackgroundProps), b"blipFill") if dml => {
                     result.fill = Some("image".into());
+                    Part::Image
+                },
+                (Some(Part::Image), b"blip") if dml => Part::Blip,
+                (Some(Part::Image), b"tile") if dml => {
+                    let scale = |key: &[u8]| {
+                        attr(&tag, key).ok().flatten().map_or(Some(100.), |s| {
+                            litchi_drawingml::lexical::percent_value_in(&s, 1000, 500_000)
+                        })
+                    };
+                    result.background.tiled = true;
+                    if let Some(x) = scale(b"sx")
+                        && Some(x) == scale(b"sy")
+                    {
+                        result.background.scale = Some(x.round() as i64);
+                    }
+                    Part::Other
+                },
+                (Some(Part::Blip), b"alphaModFix") if dml => {
+                    result.background.alpha = attr(&tag, b"amt")?
+                        .and_then(|s| litchi_drawingml::lexical::percent_value_in(&s, 0, 100_000))
+                        .map(|n| n.round() as i64);
                     Part::Other
                 },
                 (Some(Part::BackgroundProps), b"gradFill") if dml => {
@@ -229,6 +257,9 @@ impl Visual {
                             if text.is_some()
                                 && let Some(alpha) = alpha(&color)
                             {
+                                if stack.contains(&Part::BackgroundProps) {
+                                    result.background.alpha = Some((i64::from(alpha) + 500) / 1000);
+                                }
                                 let style = result.style.get_or_insert_default();
                                 if owner == Part::LineFill {
                                     style.line_opacity = Some(Some(alpha));

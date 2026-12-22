@@ -28,6 +28,9 @@ pub(super) fn accepts(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
             "advanceTime",
             "advanceClick",
             "background",
+            "background.mode",
+            "background.scale",
+            "background.alpha",
         ]
         .iter()
         .any(|k| key.as_str().eq_ignore_ascii_case(k))
@@ -94,9 +97,12 @@ impl Pptx {
                         };
                         hidden = Some(value);
                     },
-                    SlideProperty::Background => {
-                        background = Some(super::super::background::parse(value, limits)?)
-                    },
+                    SlideProperty::Background => super::super::background::assign(
+                        &mut background,
+                        entry.spec.name,
+                        value,
+                        limits,
+                    )?,
                     SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
                         advance.assign(setter, value)
                     },

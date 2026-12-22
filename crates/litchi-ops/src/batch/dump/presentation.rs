@@ -78,6 +78,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 "background",
                 "advanceTime",
                 "advanceClick",
+                "background.alpha",
+                "background.mode",
+                "background.scale",
             ],
         )?;
         if slide_props.get(crate::Key::wire("name")).is_none() {

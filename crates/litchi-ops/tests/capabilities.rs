@@ -1325,7 +1325,14 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "notes" => property == "text",
         "slide" => matches!(
             property,
-            "notes" | "transition" | "advanceTime" | "advanceClick" | "background"
+            "notes"
+                | "transition"
+                | "advanceTime"
+                | "advanceClick"
+                | "background"
+                | "background.alpha"
+                | "background.mode"
+                | "background.scale"
         ),
         // Modern comment threads and replies.
         "modernComment" => matches!(

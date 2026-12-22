@@ -104,8 +104,8 @@ pub(crate) use text_format::{
 };
 pub(crate) use transaction::inserted_location;
 pub use transaction::{
-    Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange, PresentationSettings,
-    SmartArtParts,
+    BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange,
+    PresentationSettings, SmartArtParts,
 };
 
 pub(crate) use chunks::{

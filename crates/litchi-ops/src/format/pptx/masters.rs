@@ -67,7 +67,7 @@ fn owned_text(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<Stri
 #[derive(Default)]
 struct Catalog {
     name: Option<String>,
-    background: Option<litchi_pptx::SlideBackground>,
+    background: Option<litchi_pptx::opened::BackgroundEdit>,
 }
 
 impl Pptx {
@@ -209,8 +209,13 @@ impl Pptx {
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |(), value| {
-                if entry.spec.name == "background" {
-                    catalog.background = Some(super::background::parse(value, limits)?);
+                if entry.spec.name != "name" {
+                    super::background::assign(
+                        &mut catalog.background,
+                        entry.spec.name,
+                        value,
+                        limits,
+                    )?;
                 } else if catalog.name.is_some() {
                     return Err(error(
                         Code::InvalidArgument,

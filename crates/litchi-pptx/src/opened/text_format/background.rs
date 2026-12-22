@@ -13,6 +13,7 @@ use quick_xml::name::NamespaceResolver;
 pub(in crate::opened) fn replace(
     xml: &[u8],
     fill: &str,
+    change: &crate::opened::BackgroundEdit,
     (p, a, r): (&str, &str, &str),
     limit: usize,
 ) -> Result<Vec<u8>> {
@@ -58,12 +59,32 @@ pub(in crate::opened) fn replace(
         path.push(next.clone());
         parent = next.clone();
     }
-    let (span, bytes) = match (path.as_slice(), fill.is_empty()) {
+    let strict = p.as_bytes() == crate::namespace::STRICT_PRESENTATIONML_NAMESPACE;
+    let update = |raw: &[u8], scope: &NamespaceResolver| {
+        let bytes = super::background_attributes::apply(raw, change, scope, strict, a)?;
+        String::from_utf8(bytes).map_err(|_| ambiguous())
+    };
+    let mut generated = String::new();
+    if !fill.is_empty() {
+        let at = fill.find([' ', '>']).ok_or_else(ambiguous)?;
+        generated = format!(
+            r#"{} xmlns:a="{a}" xmlns:r="{r}"{}"#,
+            &fill[..at],
+            &fill[at..]
+        );
+        if change.adjusts_fill() {
+            generated = update(generated.as_bytes(), &NamespaceResolver::default())?;
+        }
+    } else if change.adjusts_fill() && (change.paint.is_some() || path.len() != 3) {
+        return Err(unsupported_property(
+            "background settings need a direct fill",
+        ));
+    }
+    let fill = &generated;
+    let (span, bytes) = match (path.as_slice(), fill.is_empty() && !change.adjusts_fill()) {
         ([common], false) => (
             common.open_end..common.open_end,
-            format!(
-                r#"<p:bg xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><p:bgPr>{fill}</p:bgPr></p:bg>"#
-            ),
+            format!(r#"<p:bg xmlns:p="{p}"><p:bgPr>{fill}</p:bgPr></p:bg>"#),
         ),
         ([_, bg, ..], true) => (bg.span.clone(), String::new()),
         ([_, bg], false) => {
@@ -71,7 +92,7 @@ pub(in crate::opened) fn replace(
             let reference = child(xml, &kids, b"bgRef").ok_or_else(ambiguous)?;
             (
                 reference.span.clone(),
-                format!(r#"<p:bgPr xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}">{fill}</p:bgPr>"#),
+                format!(r#"<p:bgPr xmlns:p="{p}">{fill}</p:bgPr>"#),
             )
         },
         ([_, _, props], false) => {
@@ -87,14 +108,12 @@ pub(in crate::opened) fn replace(
             if choices.next().is_some() || !guard::member(xml, paint, &scope, Drawing)? {
                 return Err(ambiguous());
             }
-            (paint.span.clone(), {
-                let at = fill.find([' ', '>']).ok_or_else(ambiguous)?;
-                format!(
-                    r#"{} xmlns:a="{a}" xmlns:r="{r}"{}"#,
-                    &fill[..at],
-                    &fill[at..]
-                )
-            })
+            let result = if change.paint.is_none() {
+                update(&xml[paint.span.clone()], &scope)?
+            } else {
+                generated
+            };
+            (paint.span.clone(), result)
         },
         ([_], true) => return Ok(xml.to_vec()),
         _ => return Err(invalid("missing common slide data")),

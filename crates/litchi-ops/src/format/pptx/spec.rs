@@ -641,6 +641,9 @@ props! {
         Name = "name": ValueType::Text,
         Hidden = "hidden": ValueType::Bool,
         Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
         Transition = "transition": ValueType::Text,
         AdvanceTime = "advanceTime": ValueType::Int,
         AdvanceClick = "advanceClick": ValueType::Bool,
@@ -969,6 +972,9 @@ props_values! {
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
         Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
     }
 }
 
@@ -982,6 +988,9 @@ props_values! {
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
         Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
     }
 }
 
@@ -2714,6 +2723,17 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         constraint: Constraint::None,
         clear: true,
     };
+    let mut field = 1;
+    while field < 4 {
+        let index = SlideKey::Background as usize + field;
+        entries[index] = Entry {
+            spec: SLIDE_PROPS[index],
+            access: Access::Set(SlideProperty::Background),
+            constraint: background_constraint(field),
+            clear: false,
+        };
+        field += 1;
+    }
     entries[SlideKey::AdvanceTime as usize] = Entry {
         spec: SLIDE_PROPS[SlideKey::AdvanceTime as usize],
         access: Access::SetAndAdd(SlideProperty::AdvanceTime),
@@ -3522,6 +3542,14 @@ pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_PRO
     crate::registry::Table::new(theme_write_entries(), THEME_WRITE_ALIASES);
 pub(crate) const THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
 
+const fn background_constraint(field: usize) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    match field {
+        2 => Constraint::Int { min: 1, max: 500 },
+        3 => Constraint::Int { min: 0, max: 100 },
+        _ => Constraint::None,
+    }
+}
 /// A catalog entry's write table: `name` (index 0 of its read table) is
 /// settable.
 const fn named_write_entries<const N: usize>(
@@ -3540,12 +3568,17 @@ const fn named_write_entries<const N: usize>(
         constraint: Constraint::NotEmpty,
         clear: false,
     };
-    entries[N - 1] = Entry {
-        spec: props[N - 1],
-        access: Access::Set(()),
-        constraint: Constraint::None,
-        clear: true,
-    };
+    let mut field = 0;
+    while field < 4 {
+        let index = N - 4 + field;
+        entries[index] = Entry {
+            spec: props[index],
+            access: Access::Set(()),
+            constraint: background_constraint(field),
+            clear: field == 0,
+        };
+        field += 1;
+    }
     entries
 }
 pub(super) static MASTER_WRITE_TABLE: crate::registry::Table<(), { MASTER_PROPS.len() }, 0> =

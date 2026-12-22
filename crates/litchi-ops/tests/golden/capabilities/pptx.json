@@ -645,6 +645,24 @@
           "set": true,
           "get": true
         },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "transition": {
           "type": "string",
           "add": false,
@@ -5658,6 +5676,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -5815,6 +5851,24 @@
         },
         "background": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true

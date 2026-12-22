@@ -432,3 +432,69 @@ fn slide_background_and_timing_replay_on_add() {
         assert_eq!(prop(replay.file(), "/slide[1]", k).as_deref(), Some(v));
     }
 }
+
+#[test]
+fn background_controls_use_the_requested_fill_in_both_key_orders() {
+    use litchi_ops::{Key, props::wire_entries};
+    let src = "background=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let file = open(&fixture(), false);
+    for path in ["/slide[1]", "/slidemaster[1]", "/slidelayout[1]"] {
+        let tiled = file
+            .set(
+                path,
+                wire_entries(
+                    &[
+                        src,
+                        "background.scale=45",
+                        "background.alpha=50",
+                        "background.mode=tile",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let bytes = tiled.to_bytes().unwrap();
+        let tiled = open(&bytes, false);
+        for (key, value) in [
+            ("background.mode", "tile"),
+            ("background.scale", "45"),
+            ("background.alpha", "50"),
+        ] {
+            assert_eq!(prop(&tiled, path, key).as_deref(), Some(value));
+            assert_eq!(
+                tiled
+                    .set(path, props! {Key::wire(key)=>value})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+        for keys in [
+            ["background=FF0000", "background.alpha=50"],
+            ["background.alpha=50", "background=FF0000"],
+        ] {
+            let solid = tiled.set(path, wire_entries(&keys[..])).unwrap();
+            assert_eq!(
+                prop(&solid, path, "background").as_deref(),
+                Some("#FF000080")
+            );
+            assert_eq!(
+                prop(&solid, path, "background.alpha").as_deref(),
+                Some("50")
+            );
+            assert_eq!(prop(&solid, path, "background.mode"), None);
+            let again = solid
+                .set(path, props! {Key::wire("background")=>"#FF000080"})
+                .unwrap();
+            assert_eq!(again.to_bytes().unwrap(), solid.to_bytes().unwrap());
+        }
+        for keys in [
+            ["background.scale=45", "background.mode=stretch"],
+            ["background.mode=stretch", "background.scale=45"],
+            ["background=FF000080", "background.alpha=50"],
+            ["background.alpha=50", "background=FF000080"],
+        ] {
+            assert!(tiled.set(path, wire_entries(&keys[..])).is_err());
+        }
+    }
+}

@@ -10,6 +10,28 @@ use super::{
 use crate::backgrounds::{BackgroundColor, GradientType, PictureStyle, SlideBackground};
 use crate::{Error, Result, media_parts::Conformance};
 
+/// Assign a direct slide background or adjust the current fill.
+#[derive(Default, Debug)]
+#[non_exhaustive]
+pub struct BackgroundEdit {
+    /// A new background. Leave absent to modify the current fill.
+    pub paint: Option<SlideBackground>,
+    /// Image placement, stretch or tile.
+    pub mode: Option<PictureStyle>,
+    /// Tile scale on both axes in percent, from 1 through 500.
+    pub scale: Option<u16>,
+    /// Opacity of a solid color or picture in thousandths of a percent.
+    pub alpha: Option<u32>,
+}
+
+impl BackgroundEdit {
+    /// Whether any fill attribute is assigned.
+    #[must_use]
+    pub fn adjusts_fill(&self) -> bool {
+        self.mode.is_some() || self.scale.is_some() || self.alpha.is_some()
+    }
+}
+
 impl Edit {
     /// Set the direct background of the selected slides. A picture shares
     /// one embedded part across all targets. Use [`SlideBackground::None`]
@@ -21,7 +43,7 @@ impl Edit {
     pub fn set_slide_backgrounds(
         &mut self,
         slides: &[Position],
-        value: &SlideBackground,
+        change: &BackgroundEdit,
     ) -> Result<bool> {
         let mut parts = Vec::new();
         parts
@@ -33,7 +55,7 @@ impl Edit {
         for &slide in slides {
             parts.push(self.resolve_slide(slide.into())?.part_name);
         }
-        self.background(&parts, ct::PML_SLIDE, value)
+        self.background(&parts, ct::PML_SLIDE, change)
     }
 
     /// Set the direct background of a master, or one of its layouts.
@@ -44,17 +66,23 @@ impl Edit {
         &mut self,
         master: Position,
         layout: Option<Position>,
-        value: &SlideBackground,
+        change: &BackgroundEdit,
     ) -> Result<bool> {
         self.ensure_ready()?;
         let (part, ty) = match layout {
             None => (self.master_part(master)?, ct::PML_SLIDE_MASTER),
             Some(layout) => (self.layout_part(master, layout)?, ct::PML_SLIDE_LAYOUT),
         };
-        self.background(&[part], ty, value)
+        self.background(&[part], ty, change)
     }
 
-    fn background(&mut self, parts: &[PackURI], ty: &str, value: &SlideBackground) -> Result<bool> {
+    fn background(&mut self, parts: &[PackURI], ty: &str, change: &BackgroundEdit) -> Result<bool> {
+        if change.alpha.is_some_and(|a| a > 100_000)
+            || change.scale.is_some_and(|s| !(1..=500).contains(&s))
+        {
+            return Err(invalid("invalid background opacity or tile scale"));
+        }
+        let value = change.paint.as_ref().unwrap_or(&SlideBackground::None);
         let supported = |color: &BackgroundColor| {
             matches!(color, BackgroundColor::Scheme(_))
                 || matches!(color,BackgroundColor::Rgb(rgb) if rgb.alpha().is_none())
@@ -141,6 +169,7 @@ impl Edit {
             let next = super::super::text_format::background::replace(
                 owner.blob(),
                 &fill,
+                change,
                 (p, a, r),
                 limit,
             )?;

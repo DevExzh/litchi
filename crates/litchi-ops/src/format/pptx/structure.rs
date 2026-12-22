@@ -343,7 +343,7 @@ impl Pptx {
                         }
                     },
                     SlideProperty::Background => {
-                        background = Some(super::background::parse(value, limits)?)
+                        super::background::assign(&mut background, entry.spec.name, value, limits)?
                     },
                     SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
                         advance.assign(property, value)

@@ -594,6 +594,32 @@
           "set": true,
           "get": true
         },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "transition": {
           "type": "string",
           "clearable": true,
@@ -7021,6 +7047,32 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -7182,6 +7234,32 @@
         "background": {
           "type": "string",
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
           "add": false,
           "set": true,
           "get": true

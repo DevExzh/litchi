@@ -20,6 +20,7 @@ mod table;
 mod text;
 mod theme;
 
+pub use background::BackgroundEdit;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
