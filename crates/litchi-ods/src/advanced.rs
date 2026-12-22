@@ -2827,8 +2827,8 @@ fn validate_scalar_cell(attributes: &ScalarAttributes, _text_nonempty: bool) -> 
             if value.is_empty() || has_boolean || has_time {
                 return invalid("ODS scalar date cell value is invalid");
             }
-            litchi_odf_common::datatype::Date::decode(value)
-                .map_err(|_error| invalid_error("ODS scalar date cell lexical value is invalid"))?;
+            litchi_core::metadata::WallTime::date(value)
+                .ok_or_else(|| invalid_error("ODS scalar date cell lexical value is invalid"))?;
         },
         Some("time") => {
             let value = attributes

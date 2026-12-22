@@ -228,7 +228,7 @@ impl WorkbookTrait for MemWorkbook {
 // Demo
 // ---------------------------------------------------------------------------
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Build a workbook with a single sheet:
     //   A1 = 10 (Int)

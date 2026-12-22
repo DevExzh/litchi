@@ -25,6 +25,9 @@ use crate::value::Scalar;
 
 mod cell_add;
 pub(super) use cell_add::add_cell;
+mod cell_format;
+use cell_format::format_error;
+pub(super) use cell_format::{border_palette_error, fill_palette_error, stage_format};
 
 /// The patch an XLS write step retains: a primary edit, a metadata edit or
 /// a worksheet-feature edit. Each exposes the exact package
@@ -881,6 +884,14 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 | CellSetter::BorderRight
                 | CellSetter::BorderTop
                 | CellSetter::BorderBottom
+                | CellSetter::BorderAll
+                | CellSetter::BorderAllColor
+                | CellSetter::BorderColor(_)
+                | CellSetter::BorderDiagonal
+                | CellSetter::DiagonalUp
+                | CellSetter::DiagonalDown
+                | CellSetter::TextRotation
+                | CellSetter::ReadingOrder
                 | CellSetter::FillPattern
                 | CellSetter::Fill
                 | CellSetter::FillBg => {
@@ -948,177 +959,6 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         assignment,
         staged_bytes,
     })
-}
-
-/// Record one formatting assignment; each field may be named once.
-pub(super) fn stage_format(
-    appearance: &mut CellAppearance,
-    setter: CellSetter,
-    value: Option<Scalar<'_>>,
-) -> Result<()> {
-    use super::style;
-    use litchi_xls::{FontEscapement, FontUnderline};
-    let change = &mut appearance.format;
-    let font = &mut appearance.font;
-    let invalid = |property: &'static str| {
-        Error::new(
-            Code::InvalidValue,
-            "the XLS cell format value is not supported",
-        )
-        .with_format(FileFormat::Xls)
-        .with_property_wire(property)
-    };
-    let duplicate = |property: &'static str| {
-        Error::new(
-            Code::InvalidArgument,
-            "the same XLS cell property was supplied more than once",
-        )
-        .with_format(FileFormat::Xls)
-        .with_property_wire(property)
-    };
-    let token = |value: &Option<Scalar<'_>>| match value {
-        Some(Scalar::Token(token)) => Some(*token),
-        _ => None,
-    };
-    macro_rules! assign {
-        ($field:expr, $property:literal, $value:expr) => {{
-            let value = $value.ok_or_else(|| invalid($property))?;
-            if $field.replace(value).is_some() {
-                return Err(duplicate($property));
-            }
-        }};
-    }
-    let flag = |value: &Option<Scalar<'_>>| match value {
-        Some(Scalar::Bool(on)) => Some(*on),
-        _ => None,
-    };
-    match setter {
-        CellSetter::Bold => assign!(font.bold, "font.bold", flag(&value)),
-        CellSetter::Italic => assign!(font.italic, "font.italic", flag(&value)),
-        CellSetter::Subscript | CellSetter::Superscript => {
-            let (key, script) = if setter == CellSetter::Subscript {
-                ("subscript", FontEscapement::Subscript)
-            } else {
-                ("superscript", FontEscapement::Superscript)
-            };
-            let on = flag(&value).ok_or_else(|| invalid(key))?;
-            if font.escapement.is_some() {
-                return Err(duplicate(key));
-            }
-            font.escapement = Some(if on { script } else { FontEscapement::Normal });
-        },
-        CellSetter::Strike => assign!(font.strike, "strike", flag(&value)),
-        CellSetter::Underline => assign!(
-            font.underline,
-            "underline",
-            match token(&value) {
-                Some("single") => Some(FontUnderline::Single),
-                Some("double") => Some(FontUnderline::Double),
-                Some("singleAccounting") => Some(FontUnderline::SingleAccounting),
-                Some("doubleAccounting") => Some(FontUnderline::DoubleAccounting),
-                None if value.is_none() => Some(FontUnderline::None),
-                _ => None,
-            }
-        ),
-        CellSetter::FontColor => assign!(font.color, "font.color", style::rgb(value)),
-        CellSetter::FontSize => assign!(
-            font.height_twips,
-            "font.size",
-            match value {
-                Some(Scalar::Length(n)) if n.emu() % 635 == 0 => u16::try_from(n.emu() / 635)
-                    .ok()
-                    .filter(|n| (20..=8191).contains(n)),
-                _ => None,
-            }
-        ),
-        CellSetter::FontName => assign!(
-            font.name,
-            "font.name",
-            match value {
-                Some(Scalar::Text(name))
-                    if litchi_xls::sheet_features::edit::FontChange::is_valid_name(name) =>
-                    Some(name.to_owned()),
-                _ => None,
-            }
-        ),
-        CellSetter::NumberFormat => assign!(
-            appearance.number_format,
-            "numberformat",
-            match value {
-                Some(Scalar::Text(code)) if litchi_xls::NumberFormat::is_valid_code(code) =>
-                    Some(code.to_owned()),
-                None => Some("General".to_owned()),
-                _ => None,
-            }
-        ),
-        CellSetter::Horizontal => assign!(
-            change.horizontal,
-            "alignment.horizontal",
-            token(&value).and_then(style::horizontal)
-        ),
-        CellSetter::Vertical => assign!(
-            change.vertical,
-            "alignment.vertical",
-            token(&value).and_then(style::vertical)
-        ),
-        CellSetter::WrapText => assign!(change.wrap_text, "alignment.wrapText", flag(&value)),
-        CellSetter::Indent => assign!(
-            change.indent,
-            "alignment.indent",
-            match value {
-                Some(Scalar::Int(value)) => u8::try_from(value).ok().filter(|value| *value <= 15),
-                _ => None,
-            }
-        ),
-        CellSetter::Locked => assign!(change.locked, "protection.locked", flag(&value)),
-        CellSetter::FormulaHidden => {
-            assign!(change.formula_hidden, "protection.hidden", flag(&value))
-        },
-        CellSetter::ShrinkToFit => {
-            assign!(change.shrink_to_fit, "alignment.shrinkToFit", flag(&value))
-        },
-        CellSetter::BorderLeft => {
-            assign!(
-                change.border_left,
-                "border.left",
-                style::border(token(&value))
-            )
-        },
-        CellSetter::BorderRight => {
-            assign!(
-                change.border_right,
-                "border.right",
-                style::border(token(&value))
-            )
-        },
-        CellSetter::BorderTop => assign!(
-            change.border_top,
-            "border.top",
-            style::border(token(&value))
-        ),
-        CellSetter::BorderBottom => {
-            assign!(
-                change.border_bottom,
-                "border.bottom",
-                style::border(token(&value))
-            )
-        },
-        CellSetter::FillPattern => assign!(
-            change.fill_pattern,
-            "fillPattern",
-            token(&value).and_then(style::fill_pattern)
-        ),
-        CellSetter::Fill => {
-            assign!(change.fill_foreground, "fill", style::rgb(value));
-            // A bare fill color is a solid fill, as in the XLSX adapter.
-            if change.fill_pattern.is_none() {
-                change.fill_pattern = Some(litchi_xls::FillPattern::Solid);
-            }
-        },
-        CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
-        CellSetter::Value | CellSetter::Clear | CellSetter::Formula | CellSetter::Reference => {},
-    }
-    Ok(())
 }
 
 fn native_scalar(value: Scalar<'_>) -> Result<NativeValue> {
@@ -1568,50 +1408,6 @@ fn invalid_formula() -> Error {
     )
     .with_format(FileFormat::Xls)
     .with_property_wire("formula")
-}
-
-/// Map a native format refusal: a color outside the workbook palette is an
-/// invalid value for this workbook.
-fn format_error(error: litchi_xls::package::edit::Error, change: &CellAppearance) -> Error {
-    use litchi_xls::package::edit::Error as Native;
-    match &error {
-        Native::CellValues(litchi_xls::Error::UnsupportedFeature(reason))
-            if reason.contains("palette") =>
-        {
-            fill_palette_error()
-        },
-        Native::CellValues(litchi_xls::Error::UnsupportedFeature(reason))
-            if reason.contains("protection") =>
-        {
-            let property = if change.format.locked.is_some() {
-                "protection.locked"
-            } else {
-                "protection.hidden"
-            };
-            let message = if reason.contains("extended XF") {
-                "cannot change protection on an XLS cell with an extended format".to_owned()
-            } else {
-                reason.clone()
-            };
-            Error::new(Code::UnsupportedCapability, message)
-                .with_property_wire(property)
-                .with_format(FileFormat::Xls)
-                .with_suggestion(
-                    "change the cell protection in Excel or use a cell with a standard format",
-                )
-        },
-        _ => native_edit_error(error),
-    }
-}
-
-pub(super) fn fill_palette_error() -> Error {
-    Error::new(
-        Code::InvalidValue,
-        "the XLS fill color is not an entry of the workbook palette",
-    )
-    .with_format(FileFormat::Xls)
-    .with_property_wire("fill")
-    .with_suggestion("use one of the workbook's 56 palette colors")
 }
 
 /// Map a native formula refusal: an expression the BIFF8 tokenizer cannot

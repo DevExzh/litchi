@@ -32,7 +32,7 @@ const MAX_DATA_INDIRECTION_DEPTH: usize = 64;
 const MAX_CACHED_STYLE_BASELINES: usize = 64;
 // Some older producer tables use operation 0x62, so accept it on input while
 // emitting and exposing the current [MS-DOC] operation 0x6B.
-const SPRM_P_TABLE_PROPS_LEGACY: u16 = 0x6462;
+pub(crate) const SPRM_P_TABLE_PROPS_LEGACY: u16 = 0x6462;
 
 /// A contiguous logical paragraph-property run.
 #[derive(Debug, Clone)]

@@ -2,9 +2,9 @@ use crate::engine::{EvalCtx, evaluate_expression, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::{Datelike, NaiveDate};
+use super::helpers::Date;
 
-use super::helpers::{add_months, coerce_date_value, last_day_of_month};
+use super::helpers::{add_months, coerce_date_value};
 
 pub(crate) fn eval_days(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 2 {
@@ -33,7 +33,7 @@ pub(crate) fn eval_days(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         },
     };
 
-    let diff = (end_date - start_date).num_days();
+    let diff = days_between(start_date, end_date);
     Ok(CellValue::Float(diff as f64))
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn eval_datedif(
                 ));
             },
         },
-        "D" => (end_date - start_date).num_days() as f64,
+        "D" => days_between(start_date, end_date) as f64,
         "MD" => match difference_md(start_date, end_date) {
             Some(v) => v as f64,
             None => {
@@ -191,13 +191,13 @@ pub(crate) fn eval_datedif(
     Ok(CellValue::Float(value))
 }
 
-fn days360_us(start: NaiveDate, end: NaiveDate) -> i64 {
-    let sy = start.year();
-    let sm = start.month() as i32;
+fn days360_us(start: Date, end: Date) -> i64 {
+    let sy = start.year;
+    let sm = start.civil.month() as i32;
     let mut sd = adjust_day_us(start);
 
-    let mut ey = end.year();
-    let mut em = end.month() as i32;
+    let mut ey = end.year;
+    let mut em = end.civil.month() as i32;
     let mut ed = adjust_day_us(end);
 
     let start_is_eom = is_last_day_of_month(start);
@@ -225,9 +225,9 @@ fn days360_us(start: NaiveDate, end: NaiveDate) -> i64 {
     ((ey - sy) * 360 + (em - sm) * 30 + (ed - sd)) as i64
 }
 
-fn days360_european(start: NaiveDate, end: NaiveDate) -> i64 {
-    let mut sd = start.day() as i32;
-    let mut ed = end.day() as i32;
+fn days360_european(start: Date, end: Date) -> i64 {
+    let mut sd = start.civil.day() as i32;
+    let mut ed = end.civil.day() as i32;
 
     if sd == 31 {
         sd = 30;
@@ -236,26 +236,26 @@ fn days360_european(start: NaiveDate, end: NaiveDate) -> i64 {
         ed = 30;
     }
 
-    ((end.year() - start.year()) * 360
-        + (end.month() as i32 - start.month() as i32) * 30
+    ((end.year - start.year) * 360
+        + (end.civil.month() as i32 - start.civil.month() as i32) * 30
         + (ed - sd)) as i64
 }
 
-fn adjust_day_us(date: NaiveDate) -> i32 {
-    let day = date.day() as i32;
+fn adjust_day_us(date: Date) -> i32 {
+    let day = date.civil.day() as i32;
     if is_last_day_of_month(date) { 30 } else { day }
 }
 
-fn is_last_day_of_month(date: NaiveDate) -> bool {
-    if let Some(last) = last_day_of_month(date) {
-        last.day() == date.day()
-    } else {
-        false
-    }
+fn days_between(start: Date, end: Date) -> i64 {
+    end.days_since(start)
 }
 
-fn difference_in_complete_years(start: NaiveDate, end: NaiveDate) -> Option<i64> {
-    let mut years = end.year() - start.year();
+fn is_last_day_of_month(date: Date) -> bool {
+    date.civil.day() == date.civil.days_in_month()
+}
+
+fn difference_in_complete_years(start: Date, end: Date) -> Option<i64> {
+    let mut years = end.year - start.year;
     if years <= 0 {
         return Some(0);
     }
@@ -268,8 +268,9 @@ fn difference_in_complete_years(start: NaiveDate, end: NaiveDate) -> Option<i64>
     Some(years as i64)
 }
 
-fn difference_in_complete_months(start: NaiveDate, end: NaiveDate) -> Option<i64> {
-    let mut months = (end.year() - start.year()) * 12 + (end.month() as i32 - start.month() as i32);
+fn difference_in_complete_months(start: Date, end: Date) -> Option<i64> {
+    let mut months =
+        (end.year - start.year) * 12 + (end.civil.month() as i32 - start.civil.month() as i32);
     if months <= 0 {
         return Some(0);
     }
@@ -281,63 +282,65 @@ fn difference_in_complete_months(start: NaiveDate, end: NaiveDate) -> Option<i64
     Some(months as i64)
 }
 
-fn difference_md(start: NaiveDate, end: NaiveDate) -> Option<i64> {
+fn difference_md(start: Date, end: Date) -> Option<i64> {
     if end < start {
         return Some(0);
     }
 
-    let sd = start.day() as i32;
-    let mut ed = end.day() as i32;
+    let sd = start.civil.day() as i32;
+    let mut ed = end.civil.day() as i32;
 
     if ed >= sd {
         return Some((ed - sd) as i64);
     }
 
-    let prev_month_first = if end.month() == 1 {
-        NaiveDate::from_ymd_opt(end.year() - 1, 12, 1)?
+    let prev_month_first = if end.civil.month() == 1 {
+        Date::new(end.year - 1, 12, 1)?
     } else {
-        NaiveDate::from_ymd_opt(end.year(), end.month() - 1, 1)?
+        Date::new(end.year, end.civil.month() - 1, 1)?
     };
-    let prev_month_last = last_day_of_month(prev_month_first)?;
-    ed += prev_month_last.day() as i32;
+    let prev_month_last = prev_month_first.last_of_month();
+    ed += prev_month_last.civil.day() as i32;
 
     Some((ed - sd) as i64)
 }
 
-fn difference_ym(start: NaiveDate, end: NaiveDate) -> Option<i64> {
+fn difference_ym(start: Date, end: Date) -> Option<i64> {
     if end < start {
         return Some(0);
     }
 
     let total_months =
-        (end.year() - start.year()) * 12 + (end.month() as i32 - start.month() as i32);
+        (end.year - start.year) * 12 + (end.civil.month() as i32 - start.civil.month() as i32);
     let mut months = total_months.rem_euclid(12);
 
-    if end.day() < start.day() {
+    if end.civil.day() < start.civil.day() {
         months = (months - 1 + 12) % 12;
     }
 
     Some(months as i64)
 }
 
-fn difference_yd(start: NaiveDate, end: NaiveDate) -> Option<i64> {
+fn difference_yd(start: Date, end: Date) -> Option<i64> {
     if end < start {
         return Some(0);
     }
 
-    let mut end_same_year = adjust_year(end, start.year())?;
+    let mut end_same_year = adjust_year(end, start.year)?;
     if end_same_year < start {
-        end_same_year = adjust_year(end, start.year() + 1)?;
+        end_same_year = adjust_year(end, start.year + 1)?;
     }
 
-    Some((end_same_year - start).num_days())
+    Some(days_between(start, end_same_year))
 }
 
-fn adjust_year(date: NaiveDate, year: i32) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(year, date.month(), date.day()).or_else(|| {
-        let first_of_month = NaiveDate::from_ymd_opt(year, date.month(), 1)?;
-        last_day_of_month(first_of_month)
-    })
+fn adjust_year(date: Date, year: i32) -> Option<Date> {
+    let first = Date::new(year, date.civil.month(), 1)?;
+    Date::new(
+        year,
+        date.civil.month(),
+        date.civil.day().min(first.civil.days_in_month()),
+    )
 }
 
 pub(crate) fn eval_yearfrac(
@@ -402,9 +405,9 @@ pub(crate) fn eval_yearfrac(
         },
         1 => {
             // Actual/actual
-            let diff_days = (d2 - d1).num_days() as f64;
-            let year1 = d1.year();
-            let year2 = d2.year();
+            let diff_days = days_between(d1, d2) as f64;
+            let year1 = d1.year;
+            let year2 = d2.year;
             let mut days_in_year = 0.0;
             if year1 == year2 {
                 days_in_year = if is_leap_year(year1) { 366.0 } else { 365.0 };
@@ -419,11 +422,11 @@ pub(crate) fn eval_yearfrac(
         },
         2 => {
             // Actual/360
-            (d2 - d1).num_days() as f64 / 360.0
+            days_between(d1, d2) as f64 / 360.0
         },
         3 => {
             // Actual/365
-            (d2 - d1).num_days() as f64 / 365.0
+            days_between(d1, d2) as f64 / 365.0
         },
         4 => {
             // European 30/360

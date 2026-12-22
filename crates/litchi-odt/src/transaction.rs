@@ -1750,6 +1750,17 @@ impl Edit {
         self.stage_body(|edits, body| edits.insert(body, location, node))
     }
 
+    /// Append a span after any direct formatting of its unstyled paragraph.
+    /// The caller closes the group before editing the paragraph again.
+    #[doc(hidden)]
+    pub fn append_body_run(
+        &mut self,
+        parent: crate::body::NodeId,
+        run: &crate::body::NewNode,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.append_body_run(body, parent, run))
+    }
+
     /// Stages removal of a body node with everything inside it. A range
     /// bookmark or a comment loses its end marker with it. Cells and rows
     /// with vertically merged cells keep the table grid and are refused.

@@ -23,6 +23,9 @@ use crate::node::{
     ViewOptions,
 };
 
+mod cell;
+pub(crate) use cell::CellProps;
+
 /// A workbook node. The node keeps only a checked path and a small native
 /// owner handle; worksheet payload is pinned lazily by `Sheet::grid`.
 #[derive(Clone)]
@@ -481,23 +484,7 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Cell(item) => {
-                let state = self.cell_state()?;
-                let styles = match state {
-                    CellState::Stored(_) => Some(styles(self.file)?),
-                    CellState::Missing | CellState::Stub => None,
-                };
-                (
-                    CELL_PROPS,
-                    Props::Cell(CellProps {
-                        state,
-                        styles,
-                        file: self.file,
-                        sheet: self.sheet,
-                        at: item.at(),
-                    }),
-                )
-            },
+            Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
             Item::Range(_) => return Ok(Format::empty()),
             Item::Row(row) => (
                 ROW_PROPS,
@@ -592,22 +579,26 @@ pub(crate) enum Props<'a> {
     Feature(&'a super::features::Feature, String),
 }
 
-pub(crate) struct CellProps<'a> {
-    file: &'a Xls,
-    sheet: usize,
-    at: (u32, u32),
-    state: CellState<'a>,
-    styles: Option<super::style::Styles<'a>>,
-}
-
 /// The formatting tables of a file's cells.
 pub(super) fn styles(file: &Xls) -> Result<super::style::Styles<'_>> {
-    Ok(match file.owner().source_workbook() {
-        Some(source) => super::style::Styles::Source {
-            formatting: source.formatting()?,
-            tables: source.style_tables()?,
-        },
-        None => super::style::Styles::Eager(file.owner().reader_ref()?),
+    let (formatting, fonts, palette) = if let Some(source) = file.owner().source_workbook() {
+        let cache = &file.0.source_styles;
+        let (formatting, tables) = match cache.get() {
+            Some(tables) => tables,
+            None => {
+                let tables = (source.formatting()?, source.style_tables()?);
+                cache.get_or_init(|| tables)
+            },
+        };
+        (formatting.as_ref(), tables.fonts(), tables.palette())
+    } else {
+        let reader = file.owner().reader_ref()?;
+        (reader.formatting(), reader.fonts(), reader.palette())
+    };
+    Ok(super::style::Styles {
+        formatting,
+        fonts,
+        palette,
     })
 }
 
@@ -736,14 +727,10 @@ fn workbook_value(
         WorkbookKey::Category => metadata.category.as_ref().map(|value| text(value)),
         WorkbookKey::LastModifiedBy => metadata.last_modified_by.as_ref().map(|value| text(value)),
         WorkbookKey::RevisionNumber => metadata.revision.as_ref().map(|value| text(value)),
-        WorkbookKey::Created => metadata
-            .created
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+        WorkbookKey::Created => metadata.created.and_then(crate::format::workbook::utc_text),
         WorkbookKey::Modified => metadata
             .modified
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+            .and_then(crate::format::workbook::utc_text),
         WorkbookKey::Date1904 => date_1904.then_some(Value::Bool(true)),
         WorkbookKey::ActiveTab
         | WorkbookKey::ExtendedTemplate
@@ -759,76 +746,6 @@ fn workbook_value(
 
 fn text(value: &str) -> Value<'static> {
     Value::Text(Cow::Owned(value.to_owned()))
-}
-
-/// BIFF renders every binary expression as a single parenthesized operand.
-/// Only simplify nested operands when reparsing preserves their precedence.
-fn formula_value(rendered: &str) -> Value<'_> {
-    use litchi_sheet::formula::text;
-
-    let formula = rendered.strip_prefix('=').unwrap_or(rendered);
-    let body = formula
-        .strip_prefix('(')
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(formula);
-    if formula.matches('(').nth(1).is_some()
-        && let Ok(parsed) = text::parse(formula)
-    {
-        let cleaned = text::clean_rendered(parsed);
-        let candidate = text::print(&cleaned);
-        if candidate != body && text::parse(&candidate).is_ok_and(|expr| expr == cleaned) {
-            return Value::Text(Cow::Owned(candidate));
-        }
-    }
-    Value::Text(Cow::Borrowed(body))
-}
-
-impl<'a> CellProps<'a> {
-    fn get(&self, key: CellKey) -> Option<Value<'a>> {
-        if matches!(key, CellKey::Link | CellKey::Tooltip) {
-            return self
-                .file
-                .cell_link(self.sheet, self.at, key == CellKey::Tooltip);
-        }
-        if matches!(key, CellKey::Display) {
-            let CellState::Stored(cell) = self.state else {
-                return None;
-            };
-            let styles = self.styles.as_ref()?.formatting();
-            let code = crate::view::sheet::display::xls(styles, cell.xf);
-            let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
-            let value = litchi_sheet::number_format::display(cell.value, code, date_1904);
-            return Some(Value::Text(Cow::Owned(value.to_string())));
-        }
-        let value = match self.state {
-            CellState::Stored(cell) => cell.value,
-            CellState::Stub => {
-                return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
-            },
-            CellState::Missing => return None,
-        };
-        match key {
-            CellKey::Type => Some(Value::Token(cell_type(value))),
-            CellKey::Formula => match self.state {
-                CellState::Stored(cell) => cell.formula_text.map(formula_value),
-                _ => None,
-            },
-            CellKey::CachedValue => match self.state {
-                CellState::Stored(cell) if cell.formula => {
-                    let cached = display_value(value);
-                    (!cached.is_empty()).then_some(Value::Text(cached))
-                },
-                _ => None,
-            },
-            CellKey::Empty => matches!(value, CellValue::Empty).then_some(Value::Bool(true)),
-            key => match (self.state, &self.styles) {
-                (CellState::Stored(cell), Some(styles)) => {
-                    super::style::value(styles, cell.xf, key)
-                },
-                _ => None,
-            },
-        }
-    }
 }
 
 fn row_value(layout: RowLayout, key: RowKey) -> Option<Value<'static>> {

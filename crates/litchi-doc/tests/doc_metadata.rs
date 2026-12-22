@@ -12,7 +12,7 @@ use litchi_ole_common::property_set::{
     Binding, CodePage, PropertySetReader, Value, document_summary, summary_information,
 };
 
-fn time(text: &str) -> chrono::DateTime<chrono::Utc> {
+fn time(text: &str) -> jiff::Timestamp {
     text.parse().unwrap()
 }
 

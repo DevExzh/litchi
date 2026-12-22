@@ -29,9 +29,7 @@ pub(super) fn read(
     let raw = source
         .readable_metadata()
         .map_err(|e| Error::read(FileFormat::Ppt, litchi_ppt::Error::from(e)))?;
-    let minutes = raw
-        .edit_time
-        .and_then(|d| u32::try_from(d.num_minutes()).ok());
+    let minutes = raw.edit_time.and_then(|d| u32::try_from(d.as_mins()).ok());
     let mut metadata = Metadata::from(raw);
     metadata.editing_time_minutes = minutes;
     recorder.converted(Category::Metadata, 1);

@@ -14,7 +14,7 @@ pub mod cfb;
 pub mod xml;
 use xml_minifier::xml_attributes;
 
-use chrono::DateTime;
+use litchi_core::metadata::OffsetDateTime;
 use p256::ecdsa::{SigningKey as EcSigningKey, VerifyingKey as EcVerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, DecodePublicKey as _};
 use rsa::pkcs1v15::{Signature as RsaSignature, SigningKey as RsaSigningKey};
@@ -611,8 +611,9 @@ impl Signer {
         if value.len() > 64 {
             return Err(Error::Sign("signing time exceeds 64 bytes".into()));
         }
-        DateTime::parse_from_rfc3339(&value)
-            .map_err(|error| Error::Sign(format!("invalid signing time: {error}")))?;
+        OffsetDateTime::parse(&value).ok_or_else(|| {
+            Error::Sign("invalid signing time: expected an RFC 3339 date-time".into())
+        })?;
         self.time = Some(value);
         Ok(self)
     }

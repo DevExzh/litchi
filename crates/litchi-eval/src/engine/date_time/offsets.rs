@@ -2,9 +2,7 @@ use crate::engine::EvalCtx;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::helpers::{
-    add_months, date_to_excel_serial, last_day_of_month, number_arg, serial_to_excel_date,
-};
+use super::helpers::{add_months, date_to_excel_serial, number_arg, serial_to_excel_date};
 
 pub(crate) fn eval_edate(
     ctx: EvalCtx<'_>,
@@ -98,14 +96,7 @@ pub(crate) fn eval_eomonth(
         },
     };
 
-    let last_day = match last_day_of_month(shifted) {
-        Some(d) => d,
-        None => {
-            return Ok(CellValue::Error(
-                "EOMONTH result is out of range".to_string(),
-            ));
-        },
-    };
+    let last_day = shifted.last_of_month();
 
     let serial = date_to_excel_serial(last_day, ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))

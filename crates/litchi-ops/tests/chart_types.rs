@@ -571,6 +571,7 @@ fn binary_chart_batches_axis_fill_and_series_changes() {
             .with(Key::wire("axisMin"), 1)
             .with(Key::wire("axisFont"), "11:447711:Calibri")
             .with(Key::wire("chartFill"), "FFEEDD")
+            .with(Key::wire("droplines"), "true")
             .with(Key::wire("markerColor"), "114477"),
     );
     let mut label = BatchItem::new("set");
@@ -583,6 +584,7 @@ fn binary_chart_batches_axis_fill_and_series_changes() {
         (axis, "axisFont", "Calibri"),
         (chart, "chartFill", "#FFEEDD"),
         (chart, "labelFont.name", "Arial"),
+        (chart, "droplines", "true"),
         (series, "markerColor", "#114477"),
     ] {
         assert_eq!(prop(&read, path, key).as_deref(), Some(expected), "{key}");
@@ -1128,3 +1130,6 @@ fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
         }
     }
 }
+
+#[path = "chart_types/plot.rs"]
+mod plot;

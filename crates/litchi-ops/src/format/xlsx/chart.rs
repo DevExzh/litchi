@@ -27,6 +27,7 @@ use litchi_core::{FileFormat, Position};
 use litchi_drawingml::chart::authoring::{Binding, Series};
 use litchi_xlsx as xlsx;
 
+use super::feature_write::{chart_anchor, chart_bounds};
 use super::node::{ChartItem, Item, Node};
 use super::write::Commit;
 use super::{Nav, Xlsx};
@@ -42,7 +43,7 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Scalar, ValueType};
 
-fn error(code: Code, message: &'static str) -> Error {
+pub(super) fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Xlsx)
 }
 
@@ -183,6 +184,7 @@ pub(crate) enum ChartSetter {
     CatTitle,
     Data,
     DataRange,
+    Anchor,
     AxisTitle,
     Name,
     X,
@@ -220,7 +222,7 @@ const fn entry(
     }
 }
 
-const CHART_BASE_COUNT: usize = 14;
+const CHART_BASE_COUNT: usize = 15;
 const CHART_FORMAT_START: usize = CHART_BASE_COUNT;
 const CHART_NUMBERED_START: usize = CHART_FORMAT_START + shared::FORMAT_PROPS.len();
 const CHART_DOTTED_START: usize = CHART_NUMBERED_START + shared::NUMBERED_SERIES_PROPS.len();
@@ -312,6 +314,12 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
                 min: 1,
                 max: 1_048_576,
             },
+            false,
+        ),
+        entry(
+            write_only("anchor", ValueType::Text),
+            Access::SetAndAdd(ChartSetter::Anchor),
+            Constraint::NotEmpty,
             false,
         ),
     ];
@@ -453,6 +461,16 @@ pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
         .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
+impl Node<'_> {
+    /// Whether a dump of this worksheet leaves charts out.
+    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
+        match self.item() {
+            Item::Sheet(sheet) => Ok(self.file().sheet_chart_count(sheet.position)? > 0),
+            _ => Ok(false),
+        }
+    }
+}
+
 impl Xlsx {
     /// The number of ordinary charts on the worksheet at `sheet`.
     pub(super) fn sheet_chart_count(&self, sheet: usize) -> Result<usize> {
@@ -503,36 +521,6 @@ impl Xlsx {
         }))
     }
 
-    /// The two-cell anchor of the chart at `index` on the worksheet at
-    /// `sheet`, as OfficeCLI's cell geometry `[x, y, width, height]`; read
-    /// only when a view or a geometry `set` needs it.
-    pub(super) fn sheet_chart_cells(&self, sheet: usize, index: usize) -> Result<Option<[u32; 4]>> {
-        let anchor = self.0.owner.finish(|| {
-            Ok(match &self.0.owner {
-                super::XlsxOwner::Source(workbook) => match workbook.sheet(sheet)? {
-                    Some(worksheet) if worksheet.kind() == xlsx::WorksheetKind::Worksheet => {
-                        worksheet.chart_anchor(index)?
-                    },
-                    _ => None,
-                },
-                super::XlsxOwner::Eager(package) => match package.workbook_ref().sheet(sheet)? {
-                    Some(worksheet) if worksheet.kind() == xlsx::WorksheetKind::Worksheet => {
-                        package.chart_anchor(sheet, index)?
-                    },
-                    _ => None,
-                },
-            })
-        })?;
-        Ok(anchor.map(|anchor| {
-            [
-                anchor.from_col,
-                anchor.from_row,
-                anchor.to_col.saturating_sub(anchor.from_col),
-                anchor.to_row.saturating_sub(anchor.from_row),
-            ]
-        }))
-    }
-
     /// Add a chart to a worksheet.
     pub(super) fn add_chart(
         &self,
@@ -561,6 +549,7 @@ impl Xlsx {
         let mut name = None;
         let mut origin = [0_u32; 2];
         let mut span = [8_u32, 15];
+        let mut placement = None;
         let mut assigned = shared::Assigned::default();
         // `series{N}.values` given as a cell range, on any sheet:
         // the series number and the range's absolute reference.
@@ -634,6 +623,10 @@ impl Xlsx {
                         }
                         name = Some(value);
                     },
+                    ChartSetter::Anchor => {
+                        staged.add(scalar_text_bytes(scalar), "anchor")?;
+                        placement = Some(chart_anchor(text(scalar).unwrap_or_default())?);
+                    },
                     ChartSetter::X => origin[0] = int(scalar),
                     ChartSetter::Y => origin[1] = int(scalar),
                     ChartSetter::Width => span[0] = int(scalar),
@@ -664,6 +657,10 @@ impl Xlsx {
                 }
                 Ok(())
             })?;
+        }
+        if let Some([x, y, w, h]) = placement {
+            origin = [x, y];
+            span = [w, h];
         }
         if range.is_some() && props.data.is_some() {
             return Err(error(
@@ -772,15 +769,10 @@ impl Xlsx {
                 .map_err(|e| shared::native(e, change.property()))?,
             None => xml,
         };
-        let to_col = origin[0].saturating_add(span[0]);
-        let to_row = origin[1].saturating_add(span[1]);
-        if to_col >= 16_384 || to_row >= 1_048_576 {
-            return Err(
-                error(Code::OutOfRange, "the chart extends past the worksheet")
-                    .with_property_wire("width"),
-            );
-        }
-        let anchor = xlsx::builder::chart::Anchor::new(origin[0], origin[1], to_col, to_row);
+        let anchor = chart_bounds(
+            [origin[0], origin[1], span[0], span[1]],
+            placement.is_some(),
+        )?;
         let source = match source {
             Some(source) => source,
             None => self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?,
@@ -1226,6 +1218,7 @@ impl Xlsx {
             }
         }
         let mut geometry = [None::<u32>; 4];
+        let mut placement = None;
         let summary = || item.summary();
         for (key, value) in props.iter() {
             match node.item() {
@@ -1279,6 +1272,9 @@ impl Xlsx {
                             },
                             ChartSetter::Format(key) => {
                                 edit.format(summary()?, key, name, scalar)?
+                            },
+                            ChartSetter::Anchor => {
+                                placement = Some(chart_anchor(text(scalar).unwrap_or_default())?)
                             },
                             ChartSetter::X => geometry[0] = Some(int(scalar)),
                             ChartSetter::Y => geometry[1] = Some(int(scalar)),
@@ -1357,7 +1353,7 @@ impl Xlsx {
         let series = edit.worksheet_formats();
         if !axis_format && series.is_none() {
             return self
-                .publish_chart(sheet, item, edit, geometry, limits)
+                .publish_chart(sheet, item, edit, geometry, placement, limits)
                 .map(Some);
         }
 
@@ -1425,7 +1421,7 @@ impl Xlsx {
             Step::new("series").with(Predicate::Index(Position::new(summary.series.len()))),
         ]);
         Ok((
-            self.publish_chart(sheet, item, edit, [None; 4], limits)?,
+            self.publish_chart(sheet, item, edit, [None; 4], None, limits)?,
             path,
         ))
     }
@@ -1436,13 +1432,14 @@ impl Xlsx {
         item: &ChartItem,
         mut edit: ChartEdit,
         geometry: [Option<u32>; 4],
+        placement: Option<[u32; 4]>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;
-        if geometry.iter().any(Option::is_some) {
+        if placement.is_some() || geometry.iter().any(Option::is_some) {
             let current = self
                 .sheet_chart_cells(sheet, item.chart as usize)?
                 .ok_or_else(|| {
@@ -1450,21 +1447,19 @@ impl Xlsx {
                         Code::UnsupportedCapability,
                         "only a chart placed by a two-cell anchor can be moved",
                     )
-                    .with_property_wire("x")
+                    .with_property_wire(if placement.is_some() {
+                        "anchor"
+                    } else {
+                        "x"
+                    })
                 })?;
-            let [x, y, width, height] =
-                [0, 1, 2, 3].map(|slot| geometry[slot].unwrap_or(current[slot]));
-            let (to_col, to_row) = (x.saturating_add(width), y.saturating_add(height));
-            if to_col >= 16_384 || to_row >= 1_048_576 {
-                return Err(
-                    error(Code::OutOfRange, "the chart extends past the worksheet")
-                        .with_property_wire("width"),
-                );
-            }
+            let cells = placement.unwrap_or_else(|| {
+                [0, 1, 2, 3].map(|slot| geometry[slot].unwrap_or(current[slot]))
+            });
             native.set_anchor(
                 sheet,
                 item.chart as usize,
-                &xlsx::builder::chart::Anchor::new(x, y, to_col, to_row),
+                &chart_bounds(cells, placement.is_some())?,
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;
