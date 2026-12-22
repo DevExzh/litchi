@@ -190,7 +190,7 @@ impl Odt {
             litchi_odt::Package::from_prepared_text_package_with_options(prepared, odf_options)
         }
         .map_err(|error| odf_error(error).with_format(format))?;
-        Self::from_package_with_options(package, None, format, odf_options)
+        Self::from_package_with_options(package, None, format, odf_options, None)
     }
 
     /// Adopts an immutable leaf package (a commit result or a fresh one).
@@ -204,6 +204,7 @@ impl Odt {
             origin,
             format,
             litchi_odf_common::OpenOptions::new(),
+            None,
         )
     }
 
@@ -212,6 +213,7 @@ impl Odt {
         origin: Option<Arc<Path>>,
         format: FileFormat,
         odf_options: litchi_odf_common::OpenOptions,
+        flat: Option<litchi_odt::flat::Document>,
     ) -> Result<Self> {
         let document = package
             .document()
@@ -225,7 +227,7 @@ impl Odt {
             kinds: OnceLock::new(),
             parts: OnceLock::new(),
             origin,
-            flat: None,
+            flat,
         })))
     }
 
@@ -246,48 +248,38 @@ impl Odt {
         origin: Option<Arc<Path>>,
     ) -> Result<Self> {
         let package = flat.to_package().map_err(odf_error)?;
-        let document = package.document().map_err(odf_error)?;
-        Ok(Self(Arc::new(OdtState {
-            owner: OdtOwner::Eager(document),
-            odf_options: flat.options(),
-            format: FileFormat::Odt,
-            package: OnceLock::from(package),
-            tree: OnceLock::new(),
-            kinds: OnceLock::new(),
-            parts: OnceLock::new(),
+        Self::from_package_with_options(
+            package,
             origin,
-            flat: Some(flat),
-        })))
+            FileFormat::Odt,
+            flat.options(),
+            Some(flat),
+        )
     }
 
-    /// The handle over a committed package: a packaged document adopts it;
-    /// a flat document republishes the edit into its flat bytes.
+    pub(crate) fn body_edit(&self) -> Result<litchi_odt::transaction::Edit> {
+        let package = self.package()?;
+        Ok(if self.is_flat() {
+            package.edit_flat_projection()
+        } else {
+            package.edit()
+        })
+    }
+
+    /// The edited projection already holds both copies of shared automatic styles.
     pub(crate) fn adopt(&self, package: litchi_odt::Package) -> Result<Self> {
-        match self.flat() {
-            Some(flat) => {
-                let republished = flat.republish(&package).map_err(odf_error)?;
-                // The edited package holds exactly the parts the republished
-                // flat document splits into, so it stays the projection.
-                let document = package.document().map_err(odf_error)?;
-                Ok(Self(Arc::new(OdtState {
-                    owner: OdtOwner::Eager(document),
-                    odf_options: self.0.odf_options,
-                    format: FileFormat::Odt,
-                    package: OnceLock::from(package),
-                    tree: OnceLock::new(),
-                    kinds: OnceLock::new(),
-                    parts: OnceLock::new(),
-                    origin: self.origin().cloned(),
-                    flat: Some(republished),
-                })))
-            },
-            None => Self::from_package_with_options(
-                package,
-                self.origin().cloned(),
-                self.format(),
-                self.0.odf_options,
-            ),
-        }
+        let flat = self
+            .flat()
+            .map(|doc| doc.republish(&package))
+            .transpose()
+            .map_err(odf_error)?;
+        Self::from_package_with_options(
+            package,
+            self.origin().cloned(),
+            self.format(),
+            self.0.odf_options,
+            flat,
+        )
     }
 
     /// The flat document this handle reads, when it reads one.

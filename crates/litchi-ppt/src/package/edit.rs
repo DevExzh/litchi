@@ -777,8 +777,10 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses plain lines, text on connectors, picture frames, NUL or LF in text, empty or non-compact bounds,
-    /// signed changes and drawings without one consistent, available cluster.
+    /// Refuses plain lines, text on connectors, picture frames, NUL or LF
+    /// in text, empty or non-compact bounds, signed changes, ambiguous
+    /// drawing or shape IDs, and exhausted ID space.
+    /// When the drawing's last cluster is full, the edit reserves a new one.
     pub fn append_shape(
         &mut self,
         slide: Position,
@@ -791,7 +793,10 @@ impl Edit {
 
     /// Change direct OfficeArt properties of one shape, or of a table cell
     /// at the given zero-based row and column of the selected table.
-    /// LibreOffice may discard placeholder and table names or replace media names on import.
+    /// Table borders restyle existing lines only. Each requested edge must
+    /// have full coverage without overlaps or lines extending past its ends.
+    /// LibreOffice may discard placeholder names, table names and table
+    /// descriptions or replace media names on import.
     ///
     /// # Errors
     ///

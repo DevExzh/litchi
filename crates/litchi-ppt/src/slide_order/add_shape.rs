@@ -95,11 +95,11 @@ impl Transaction {
             {
                 return Err(unsupported());
             }
-            let (document, next) = blank::resize_drawing(doc, drawing, &ids, 1, "drawing")
+            let (document, next) = blank::resize_drawing(doc, drawing, blank::Resize::AppendShape)
                 .map_err(|error| match error {
                     Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
                         element: "drawing",
-                        reason: "the selected slide has multiple or full shape ID clusters. Convert to PPTX before adding a shape",
+                        reason: "the selected slide has no available shape ID range. Convert to PPTX before adding a shape",
                     }),
                     other => other,
                 })?;

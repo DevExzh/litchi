@@ -1870,7 +1870,7 @@
         "alt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rows": {
@@ -1930,6 +1930,61 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "colWidths": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "rowHeight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2350,6 +2405,36 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         },
         "text": {
           "type": "string",

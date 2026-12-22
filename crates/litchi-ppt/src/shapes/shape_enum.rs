@@ -426,11 +426,10 @@ pub struct TableShape {
     /// The `OfficeArt` shape ID of each cell's shape, when read from a
     /// drawing.
     cell_ids: Vec<Vec<Option<u32>>>,
-    /// The top of each row and the left of each column, in master units,
-    /// when read from a drawing.
     merged_cells: std::collections::BTreeMap<(usize, usize), (usize, usize)>,
-    row_tops: Vec<i32>,
-    column_lefts: Vec<i32>,
+    // Child-coordinate edges including the far side of the group.
+    row_edges: Vec<i32>,
+    column_edges: Vec<i32>,
     /// Left coordinate
     left: i32,
     /// Top coordinate
@@ -456,8 +455,8 @@ impl TableShape {
             cells,
             cell_ids: Vec::new(),
             merged_cells: Default::default(),
-            row_tops: Vec::new(),
-            column_lefts: Vec::new(),
+            row_edges: Vec::new(),
+            column_edges: Vec::new(),
             left: 0,
             top: 0,
             width: 0,
@@ -487,9 +486,9 @@ impl TableShape {
         }
     }
 
-    pub(crate) fn set_grid(&mut self, row_tops: Vec<i32>, column_lefts: Vec<i32>) {
-        self.row_tops = row_tops;
-        self.column_lefts = column_lefts;
+    pub(crate) fn set_grid(&mut self, row_edges: Vec<i32>, column_edges: Vec<i32>) {
+        self.row_edges = row_edges;
+        self.column_edges = column_edges;
     }
 
     /// The `OfficeArt` shape ID of the cell shape at `row`, `col`; `None` for a
@@ -524,18 +523,21 @@ impl TableShape {
         }
     }
 
-    /// The height of each row in master units (1/576 inch): the distance to
-    /// the next row's top, the last to the table's bottom. Empty for a table
-    /// not read from a drawing.
+    pub(crate) fn grid_edges(&self) -> (&[i32], &[i32]) {
+        (&self.column_edges, &self.row_edges)
+    }
+
+    /// Each row's height in slide master units (1/576 inch), scaled to the
+    /// table frame. Empty for a table not read from a drawing.
     #[must_use]
     pub fn row_heights(&self) -> Vec<i32> {
-        extents(&self.row_tops, self.top.saturating_add(self.height))
+        extents(&self.row_edges, self.height)
     }
 
     /// The width of each column in master units, as [`Self::row_heights`].
     #[must_use]
     pub fn column_widths(&self) -> Vec<i32> {
-        extents(&self.column_lefts, self.left.saturating_add(self.width))
+        extents(&self.column_edges, self.width)
     }
 
     pub(crate) fn set_bounds(&mut self, left: i32, top: i32, width: i32, height: i32) {
@@ -629,19 +631,26 @@ impl TableShape {
     }
 }
 
-/// The extent of each grid band from its start to the next start, the last
-/// to `end`.
-fn extents(starts: &[i32], end: i32) -> Vec<i32> {
-    starts
+// Round cumulative positions, so the bands add up to the frame even
+// when the group and its slide anchor have different origins and scales.
+fn extents(edges: &[i32], frame: i32) -> Vec<i32> {
+    let [start, .., end] = edges else {
+        return Vec::new();
+    };
+    let extent = i64::from(*end) - i64::from(*start);
+    let mut previous = 0;
+    edges[1..]
         .iter()
-        .enumerate()
-        .map(|(index, start)| {
-            starts
-                .get(index + 1)
-                .copied()
-                .unwrap_or(end)
-                .saturating_sub(*start)
-                .max(0)
+        .map(|&edge| {
+            let position = i64::from(edge) - i64::from(*start);
+            let scaled = if extent > 0 && frame > 0 {
+                (position * i64::from(frame) + extent / 2) / extent
+            } else {
+                position
+            };
+            let size = scaled - previous;
+            previous = scaled;
+            size.clamp(0, i64::from(i32::MAX)) as i32
         })
         .collect()
 }

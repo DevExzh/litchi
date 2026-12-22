@@ -1,6 +1,6 @@
 //! Direct graphic properties of ODP shapes and text frames.
 
-use super::super::odf_odp::odf_length;
+use super::super::odf_units::odf_length;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
     Base, Color, ColorContext, Length, LengthContext, LengthSpec, Scalar, Tokens, ValueType,
@@ -10,7 +10,7 @@ use litchi_odf_common::drawing::GraphicAttribute as Attr;
 use litchi_odp::scene::parts::GraphicProperties;
 use std::borrow::Cow;
 
-static VALIGN: Tokens = Tokens::new(
+pub(super) static VALIGN: Tokens = Tokens::new(
     "vertical alignment",
     &["top", "center", "bottom"],
     &[("middle", 1)],
