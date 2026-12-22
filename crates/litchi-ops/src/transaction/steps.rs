@@ -111,6 +111,7 @@ impl Steps {
         });
     }
 
+    #[allow(unreachable_code, reason = "a build without formats has no edits")]
     pub(super) fn append(&mut self, next: Self) {
         let Some(mut last) = next.last else { return };
         self.count += next.count;
