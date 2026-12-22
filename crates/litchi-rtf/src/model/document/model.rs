@@ -1505,6 +1505,12 @@ impl<'a> Tree<'a> {
         Ok(())
     }
 
+    /// Picture indices in a table context with no completed cell or table.
+    #[must_use]
+    pub fn unplaced_cell_pictures(&self) -> &[usize] {
+        &self.text_provenance.unplaced_pictures
+    }
+
     /// Get all pictures in the document.
     ///
     /// Returns all embedded images extracted from the RTF document.

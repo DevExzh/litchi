@@ -5,6 +5,62 @@ use litchi_rtf::Package;
 const PNG: &str = "89504e470d0a1a0a";
 
 #[test]
+fn pictures_between_table_controls_never_create_rows_or_cells() {
+    fn layout(package: &Package) -> Vec<Vec<Vec<&str>>> {
+        package
+            .tables()
+            .iter()
+            .map(|table| {
+                table
+                    .rows()
+                    .iter()
+                    .map(|row| row.cells().iter().map(|cell| cell.text()).collect())
+                    .collect()
+            })
+            .collect()
+    }
+    for rtf in [
+        r"{\rtf1 a\par\pard\intbl\itap2 @\pard b\par}",
+        r"{\rtf1 \trowd\cellx3000 \intbl c1\cell @\row\pard b\par}",
+        r"{\rtf1 \trowd\cellx3000 \intbl c1\cell\row @\pard b\par}",
+        r"{\rtf1 \trowd\cellx3000\cellx6000 \intbl c1\cell c2\cell @\row\trowd\cellx3000\cellx6000 \intbl d1\cell d2\cell\row\pard b\par}",
+    ] {
+        let plain = Package::parse(&rtf.replace('@', "")).unwrap();
+        for group in [
+            format!(r"{{\pict\pngblip {PNG}}}"),
+            format!(r"{{\*\shppict{{\pict\pngblip {PNG}}}}}"),
+        ] {
+            let illustrated = Package::parse(&rtf.replace('@', &group)).unwrap();
+            assert_eq!(layout(&plain), layout(&illustrated), "{rtf}");
+            assert_eq!(plain.text(), illustrated.text());
+            assert_eq!(illustrated.pictures().len(), 1);
+            if let Some(table) = illustrated.tables().first() {
+                let last = table.rows()[0].cells().last().unwrap();
+                let refs = last.picture_references();
+                assert_eq!(refs.len(), 1);
+                assert_eq!((refs[0].index, refs[0].position), (0, last.text().len()));
+            } else {
+                assert_eq!(illustrated.raw().unplaced_cell_pictures(), &[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn picture_after_a_nested_cell_terminator_stays_with_that_cell() {
+    let source = Package::parse(&format!(
+        r"{{\rtf1 \trowd\cellx3000 \intbl o\par\pard\intbl\itap2 n1\nestcell {{\pict\pngblip {PNG}}}{{\*\nesttableprops\trowd\cellx1500\nestrow}}{{\nonesttables\par}}\pard\intbl\itap1 aft\cell\row\pard post\par}}"
+    )).unwrap();
+    let outer = &source.tables()[0].rows()[0].cells()[0];
+    let nested = &outer.nested_tables()[0].table;
+    assert_eq!(nested.row_count(), 1);
+    assert_eq!(nested.rows()[0].cell_count(), 1);
+    let pictures = nested.rows()[0].cells()[0].picture_references();
+    assert_eq!(pictures.len(), 1);
+    assert_eq!((pictures[0].index, pictures[0].position), (0, 2));
+}
+
+#[test]
 fn body_pictures_report_their_body_offset() {
     let source = Package::parse(&format!(
         r"{{\rtf1\ansi\pard Lead{{\pict\pngblip\picw10\pich10 {PNG}}}tail\par\trowd\cellx1000\pard\intbl {{\pict\pngblip {PNG}}}\cell\row\pard End{{\pict\pngblip {PNG}}}\par}}"

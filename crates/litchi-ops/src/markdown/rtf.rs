@@ -245,6 +245,7 @@ impl RtfContext {
                 }
             }
             let mut wrappers = document.picture_compatibility_records().iter().peekable();
+            let mut unplaced = document.unplaced_cell_pictures().iter().copied().peekable();
             let mut preferred = None;
             for (index, picture) in document.pictures().iter().enumerate() {
                 // Word may follow a preferred picture with an older rendering
@@ -252,6 +253,7 @@ impl RtfContext {
                 let wrapper = wrappers.next_if(|record| record.picture_index == index);
                 let cell = in_cells.get(index).copied().filter(|v| *v != usize::MAX);
                 let Some(position) = cell
+                    .or_else(|| unplaced.next_if_eq(&index).map(|_| usize::MAX))
                     .or_else(|| rtf.picture_offset(index))
                     .or_else(|| wrapper.map(|r| r.position))
                 else {
