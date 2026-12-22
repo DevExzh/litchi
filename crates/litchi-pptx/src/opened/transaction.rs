@@ -1314,6 +1314,51 @@ impl Edit {
         Ok(shape_id)
     }
 
+    /// Append a free connector with a DrawingML preset and slide bounds in EMU.
+    /// Returns its native ID, scene position and direct connector position.
+    ///
+    /// # Errors
+    /// Rejects a non-connector preset, invalid coordinates, ambiguous shape
+    /// identity or a slide exceeding the edit limits.
+    pub fn add_connector(
+        &mut self,
+        slide: usize,
+        preset: litchi_drawingml::geom::Preset,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<(u32, litchi_core::Position, litchi_core::Position)> {
+        if !connector_preset(preset) {
+            return Err(invalid("invalid connector geometry"));
+        }
+        super::geometry::validate_bounds_domain(bounds, false)?;
+        let selected = self.resolve_slide(crate::slide::Selector::Position(
+            litchi_core::Position::new(slide),
+        ))?;
+        let xml = self.working.get_part(&selected.part_name)?.blob();
+        let limits = self.semantic_limits().shape();
+        let id = next_shape_id(&crate::shape::Scene::read(xml, limits)?, "connector")?;
+        let conformance = crate::media_parts::document_conformance_with_limits(
+            xml,
+            self.semantic_limits()
+                .media_parts()
+                .constrained_by_source(self.working.read_limits()),
+        )?;
+        let (pml, dml, _) = conformance_namespaces(conformance);
+        let (x, y, cx, cy) = bounds;
+        // ECMA-376 Part 1 §19.3.1.29 (nvCxnSpPr). A free connector has
+        // nonvisual properties but neither a start nor an end connection.
+        let fragment = format!(
+            r#"<p:cxnSp xmlns:p="{pml}" xmlns:a="{dml}"><p:nvCxnSpPr><p:cNvPr id="{id}" name="Connector {id}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{}"><a:avLst/></a:prstGeom><a:ln><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln></p:spPr></p:cxnSp>"#,
+            preset.token()
+        );
+        let next =
+            super::xml::append_shape_with_limit(xml, fragment.as_bytes(), limits.output_bytes())?;
+        let (position, ordinal) = inserted_location(&next, id, InsertedKind::Connector, limits)?;
+        self.working
+            .get_part_mut(&selected.part_name)?
+            .set_blob(next);
+        Ok((id, position, ordinal))
+    }
+
     /// Add a rectangular preset shape with an optional six-digit sRGB fill.
     ///
     /// # Errors
@@ -3742,10 +3787,29 @@ fn resolve_snapshot_slide(source: &Snapshot, key: crate::slide::Selector<'_>) ->
     source.resolve_slide(key)
 }
 
+pub(super) fn connector_preset(preset: litchi_drawingml::geom::Preset) -> bool {
+    use litchi_drawingml::geom::Preset;
+    matches!(
+        preset,
+        Preset::Line
+            | Preset::StraightConnector1
+            | Preset::BentConnector2
+            | Preset::BentConnector3
+            | Preset::BentConnector4
+            | Preset::BentConnector5
+            | Preset::CurvedConnector2
+            | Preset::CurvedConnector3
+            | Preset::CurvedConnector4
+            | Preset::CurvedConnector5
+    )
+}
+
 /// The native drawing class required by a staged insertion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InsertedKind {
+    /// Connector line.
+    Connector,
     /// Auto shape or placeholder.
     Shape,
     /// Image or media poster.
@@ -3764,6 +3828,7 @@ impl InsertedKind {
         matches!(
             (self, shape),
             (Self::Shape, Shape::Auto(_))
+                | (Self::Connector, Shape::Connector(_))
                 | (Self::Picture, Shape::Picture(_))
                 | (Self::Table, Shape::Table(_))
                 | (Self::Chart, Shape::Chart(_))

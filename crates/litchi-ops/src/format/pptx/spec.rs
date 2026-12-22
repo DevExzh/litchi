@@ -695,6 +695,7 @@ props! {
         Line = "line": ValueType::Text,
         LineWidth = "lineWidth": EXTENT,
         Geometry = "geometry": ValueType::Text,
+        Adjustments = "adj": ValueType::Text,
         Lang = "lang": ValueType::Text,
         Kern = "kern": ValueType::Int,
         BodyAnchor = "valign": ValueType::Token(&VALIGN),
@@ -1822,6 +1823,7 @@ check_format_spec!(SPEC);
 
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Name,
     Text,
     X,
     Y,
@@ -1904,6 +1906,7 @@ pub(super) enum TextSetter {
     Drawing(DrawingKey),
     /// A shape's own fill (`p:spPr`), `none` or a colour.
     ShapeFill,
+    Adjustments,
     /// A shape's preset geometry (`a:prstGeom`).
     Geometry,
     /// A run's click action, written through the hyperlink
@@ -2461,6 +2464,18 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
         constraint: Constraint::NotEmpty,
         clear: true,
     };
+    entries[ShapeKey::Name as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Name as usize],
+        access: Access::Add(ShapeSetter::Name),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    };
+    entries[ShapeKey::Adjustments as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Adjustments as usize],
+        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Adjustments)),
+        constraint: Constraint::NotEmpty,
+        clear: true,
+    };
     entries[ShapeKey::Geometry as usize] = Entry {
         spec: SHAPE_PROPS[ShapeKey::Geometry as usize],
         access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Geometry)),
@@ -2853,8 +2868,29 @@ pub(super) enum PictureSetter {
     /// The click action.
     Click(ClickKey),
 }
-pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
-    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 7];
+static CONNECTOR_PRESETS: Tokens = Tokens::new(
+    "connector preset",
+    &[
+        "straightConnector1",
+        "bentConnector3",
+        "curvedConnector3",
+        "bentConnector4",
+        "bentConnector5",
+        "curvedConnector4",
+        "curvedConnector5",
+        "line",
+    ],
+    &[
+        ("bentconnector2", 1),
+        ("curve", 2),
+        ("curvedconnector2", 2),
+        ("elbow", 1),
+        ("straight", 0),
+    ],
+);
+
+pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 12];
     let mut i = 0;
     while i < FRAME_PROPS.len() {
         out[i] = FRAME_PROPS[i];
@@ -2875,6 +2911,12 @@ pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
         j += 1;
     }
     out[i].name = "color";
+    i += outline.len();
+    out[i] = PropSpec::new("shape", ValueType::Token(&CONNECTOR_PRESETS));
+    out[i + 1] = PropSpec::new("startShape", ValueType::Int);
+    out[i + 2] = PropSpec::new("startIdx", ValueType::Int);
+    out[i + 3] = PropSpec::new("endShape", ValueType::Int);
+    out[i + 4] = PropSpec::new("endIdx", ValueType::Int);
     out
 };
 

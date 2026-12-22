@@ -393,6 +393,7 @@ PropertyKey: TypeAlias = Literal[
     "action",
     "activeTab",
     "address",
+    "adj",
     "adjustRightInd",
     "advanceClick",
     "advanceTime",
@@ -2272,7 +2273,29 @@ ConditionalFormattingProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.ConditionalFormatting``."""
 
-ConnectorProps = TypedDict("ConnectorProps", {}, total=False)
+ConnectorProps = TypedDict(
+    "ConnectorProps",
+    {
+        "alt": str,
+        "color": str,
+        "flipH": bool,
+        "flipV": bool,
+        "headEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
+        "height": Union[int, float, str, Length],
+        "lineDash": Literal["dash", "dashDot", "dot", "lgDash", "lgDashDot", "lgDashDotDot", "longdash", "longdashdot", "solid", "sysDash", "sysDashDot", "sysDashDotDot", "sysDot"],
+        "lineJoin": str,
+        "lineWidth": Union[int, float, str, Length],
+        "miterLimit": int,
+        "name": str,
+        "rotation": Union[int, float],
+        "shape": Literal["bentConnector3", "bentConnector4", "bentConnector5", "bentconnector2", "curve", "curvedConnector3", "curvedConnector4", "curvedConnector5", "curvedconnector2", "elbow", "line", "straight", "straightConnector1"],
+        "tailEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Connector``."""
 
 DataValidationProps = TypedDict(
@@ -3184,6 +3207,7 @@ SettingsProps = TypedDict("SettingsProps", {}, total=False)
 ShapeProps = TypedDict(
     "ShapeProps",
     {
+        "adj": str,
         "align": str,
         "alt": str,
         "anchor": str,

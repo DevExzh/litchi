@@ -20,6 +20,12 @@ pub enum Paint {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Attribute {
+    /// Adjustment names and formulas in preset order.
+    Adjustments(Vec<(String, String)>),
+    /// Native target shape ID and zero-based connection site.
+    StartConnection(u32, u32),
+    /// Native target shape ID and zero-based connection site.
+    EndConnection(u32, u32),
     /// Vertical anchoring.
     Anchor(Anchor),
     /// Text body orientation.
@@ -101,10 +107,14 @@ fn read_attribute(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Root,
+    NonVisualConnector,
+    Connections,
     SlideData,
     Background,
     BackgroundProps,
     ShapeProps,
+    Preset,
+    Adjustments,
     Line,
     Fill,
     LineFill,
@@ -168,6 +178,7 @@ impl Appearance {
             result => result,
         };
         let mut result = Self::default();
+        let mut adjustments = Vec::new();
         let mut reader = NsReader::from_reader(xml);
         let origin = litchi_core::xml::ReaderOrigin::of(xml);
         let mut stack = Vec::new();
@@ -195,6 +206,20 @@ impl Appearance {
             let dml = matches!(&ns, ResolveResult::Bound(Namespace(uri)) if *uri == DRAWINGML_NAMESPACE || *uri == STRICT_DRAWINGML_NAMESPACE);
             let child = match (stack.last().copied(), local.as_ref()) {
                 (None, _) => Part::Root,
+                (Some(Part::Root), b"nvCxnSpPr") if pml => Part::NonVisualConnector,
+                (Some(Part::NonVisualConnector), b"cNvCxnSpPr") if pml => Part::Connections,
+                (Some(Part::Connections), site @ (b"stCxn" | b"endCxn")) if dml => {
+                    if let Some(id) = attr(&tag, b"id")?.and_then(|v| v.parse().ok())
+                        && let Some(idx) = attr(&tag, b"idx")?.and_then(|v| v.parse().ok())
+                    {
+                        result.attributes.push(if site == b"stCxn" {
+                            Attribute::StartConnection(id, idx)
+                        } else {
+                            Attribute::EndConnection(id, idx)
+                        });
+                    }
+                    Part::Other
+                },
                 (Some(Part::Root), b"txBody") if pml => Part::TextBody,
                 (Some(Part::TextBody), b"bodyPr") if dml => {
                     let props = &mut result.attributes;
@@ -313,6 +338,15 @@ impl Appearance {
                 },
                 (Some(Part::ShapeProps), b"prstGeom") if dml => {
                     result.geometry = attr(&tag, b"prst")?;
+                    Part::Preset
+                },
+                (Some(Part::Preset), b"avLst") if dml => Part::Adjustments,
+                (Some(Part::Adjustments), b"gd") if dml => {
+                    if let Some(name) = attr(&tag, b"name")?
+                        && let Some(formula) = attr(&tag, b"fmla")?
+                    {
+                        adjustments.push((name, formula));
+                    }
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"custGeom") if dml => {
@@ -387,6 +421,9 @@ impl Appearance {
                     stack.push(child);
                 }
             }
+        }
+        if !adjustments.is_empty() {
+            result.attributes.push(Attribute::Adjustments(adjustments));
         }
         Ok(result)
     }
