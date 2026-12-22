@@ -2,7 +2,7 @@ use super::super::super::find::{Search, record};
 use super::{
     Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Patch,
     Pending, Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal,
-    failure, finish, push, refusal, resolve,
+    failure, push, refusal, resolve,
 };
 
 /// Search placeholder and notes storage once, independently of the run
@@ -80,12 +80,5 @@ pub(crate) fn find(
         pending.flush(&mut chain).map_err(|(error, _)| error)?;
         record(&mut chain.patches)?;
     }
-    finish(
-        file,
-        chain.changed,
-        Owner::Keynote(chain.package),
-        chain.patches,
-        1,
-        search.limits,
-    )
+    search.finish(file, Owner::Keynote(chain.package), chain.changed)
 }

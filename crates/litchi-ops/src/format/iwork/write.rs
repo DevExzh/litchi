@@ -25,8 +25,6 @@ use crate::value::{Scalar, ValueType};
 
 /// One leaf transaction's reversible proof.
 pub(crate) enum LeafPatch {
-    /// A changed replacement, reversible through the commit's exact endpoints.
-    Replaced,
     #[cfg(feature = "pages")]
     Pages(super::pages::Patch),
     #[cfg(feature = "keynote")]
@@ -41,7 +39,6 @@ pub(crate) enum LeafPatch {
 impl LeafPatch {
     pub(super) fn is_noop(&self) -> bool {
         match self {
-            Self::Replaced => false,
             #[cfg(feature = "pages")]
             Self::Pages(patch) => patch.is_noop(),
             #[cfg(feature = "keynote")]
@@ -58,6 +55,8 @@ impl LeafPatch {
 pub(crate) enum Patch {
     /// The write changed nothing.
     Unchanged,
+    /// A changed replacement, reversible through the commit's exact endpoints.
+    Replaced,
     /// The transactions, each over the package the previous one published.
     Steps(Vec<LeafPatch>),
 }
@@ -66,6 +65,7 @@ impl Patch {
     pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::Unchanged => true,
+            Self::Replaced => false,
             Self::Steps(steps) => steps.iter().all(LeafPatch::is_noop),
         }
     }
@@ -158,11 +158,26 @@ pub(crate) fn finish(
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    if !changed {
+    let patch = if changed {
+        Patch::Steps(patches)
+    } else {
+        Patch::Unchanged
+    };
+    finish_with_patch(file, owner, patch, operations, limits)
+}
+
+pub(super) fn finish_with_patch(
+    file: &Iwork,
+    owner: Owner,
+    patch: Patch,
+    operations: usize,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    if matches!(patch, Patch::Unchanged) {
         return Ok(Commit {
             before: file.clone(),
             after: file.clone(),
-            patch: Patch::Unchanged,
+            patch,
             operations,
             snapshot_bytes: 0,
         });
@@ -177,7 +192,7 @@ pub(crate) fn finish(
     Ok(Commit {
         before: file.clone(),
         after,
-        patch: Patch::Steps(patches),
+        patch,
         operations,
         snapshot_bytes,
     })

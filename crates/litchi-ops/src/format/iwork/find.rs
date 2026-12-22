@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::write::{Commit, LeafPatch, bound};
+use super::write::{Commit, LeafPatch, Patch, bound, finish_with_patch};
 use super::{Iwork, Owner};
 use crate::find::{Matcher, Spec};
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -79,11 +79,19 @@ pub(super) fn record(patches: &mut Vec<LeafPatch>) -> Result<()> {
         ));
     }
     patches.clear();
-    patches.push(LeafPatch::Replaced);
     Ok(())
 }
 
 impl Search<'_> {
+    pub(super) fn finish(&self, file: &Iwork, owner: Owner, changed: bool) -> Result<Commit> {
+        let patch = if changed {
+            Patch::Replaced
+        } else {
+            Patch::Unchanged
+        };
+        finish_with_patch(file, owner, patch, 1, self.limits)
+    }
+
     pub(super) fn contains(&self, text: &str) -> bool {
         self.matcher.find_iter(text).next().is_some()
     }

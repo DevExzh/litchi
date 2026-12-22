@@ -1,8 +1,8 @@
 use super::super::find::{Search, record};
 use super::{
     BTreeMap, Chain, Commit, HeaderFooterSelector, HeaderKind, Iwork, LeafError, Owner, Package,
-    Pages, Patch, Result, TargetArg, check_table_catalog, commit_cells, failure, finish, push,
-    resolve, template_of,
+    Pages, Patch, Result, TargetArg, check_table_catalog, commit_cells, failure, push, resolve,
+    template_of,
 };
 
 /// Search raw section text so inline markers remain hard match boundaries.
@@ -151,12 +151,5 @@ pub(in crate::format::iwork) fn find(
         commit_cells(&mut chain, table, values)?;
         record(&mut chain.patches)?;
     }
-    finish(
-        file,
-        chain.changed,
-        Owner::Pages(chain.package),
-        chain.patches,
-        1,
-        search.limits,
-    )
+    search.finish(file, Owner::Pages(chain.package), chain.changed)
 }

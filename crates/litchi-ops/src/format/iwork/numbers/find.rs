@@ -1,7 +1,7 @@
 use super::super::find::{Scope, Search, record};
 use super::{
     CellValue, Chain, Change, Commit, FormulaCachedValue, Input, Iwork, Kind, Owner, Package,
-    Result, TargetArg, Targets, commit::commit_table, finish, targets,
+    Result, TargetArg, Targets, commit::commit_table, targets,
 };
 
 /// Walk the sparse cell stores once, even for a selector naming many cells.
@@ -52,12 +52,5 @@ pub(in crate::format::iwork) fn find(
             }
         }
     }
-    finish(
-        file,
-        chain.changed,
-        Owner::Numbers(chain.package),
-        chain.patches,
-        1,
-        search.limits,
-    )
+    search.finish(file, Owner::Numbers(chain.package), chain.changed)
 }
