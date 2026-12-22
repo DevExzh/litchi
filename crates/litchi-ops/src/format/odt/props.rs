@@ -44,7 +44,7 @@ impl std::fmt::Debug for PartRef<'_> {
     }
 }
 
-/// Per-node state shared by successive format reads. An absent automatic
+/// Per-node state shared by successive format reads. An absent
 /// style is a lookup result too. Keep the two groups independent so short
 /// predicates and partial iteration only decode what they reach.
 pub(crate) struct LeafNodeRef<'a> {
@@ -66,33 +66,31 @@ impl<'a> LeafNodeRef<'a> {
         Self { node, style: None }
     }
 
-    fn automatic(&mut self) -> Option<Style<'a>> {
+    fn effective(&mut self) -> Option<Style<'a>> {
         *self.style.get_or_insert_with(|| {
             #[cfg(test)]
             LOOKUPS.set(LOOKUPS.get() + 1);
-            self.node.automatic_style()
+            let family = if matches!(self.node.kind(), LeafKind::Paragraph | LeafKind::Heading) {
+                "paragraph"
+            } else {
+                "text"
+            };
+            let name = self.node.style_name()?;
+            let body = self.node.body();
+            let automatic = body.automatic_style(&name);
+            automatic
+                .filter(|s| s.family().as_deref() == Some(family))
+                .or_else(|| body.common_style_in(family, &name))
+                .or(automatic)
         })
     }
 
     fn common_name(&mut self) -> Option<Cow<'a, str>> {
-        // A named style is itself the common name. Keep the original
-        // decoded name for this read when the automatic lookup misses.
-        if let Some(style) = self.style {
-            return match style {
-                Some(style) => style.parent_name(),
-                None => self.node.style_name(),
-            };
-        }
-        #[cfg(test)]
-        LOOKUPS.set(LOOKUPS.get() + 1);
-        let name = self.node.style_name();
-        let style = name
-            .as_deref()
-            .and_then(|name| self.node.body().automatic_style(name));
-        self.style = Some(style);
-        match style {
-            Some(style) => style.parent_name(),
-            None => name,
+        match self.effective() {
+            Some(style) if style.part() == litchi_odt::body::StylePart::Automatic => {
+                style.parent_name()
+            },
+            _ => self.node.style_name(),
         }
     }
 }
@@ -109,7 +107,7 @@ fn read_paragraph(style: Style<'_>) -> ParagraphProperties<'_> {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs + 1, text));
     });
-    style.paragraph_properties()
+    style.inherited_paragraph_properties()
 }
 
 fn read_text(style: Style<'_>) -> TextProperties<'_> {
@@ -118,7 +116,7 @@ fn read_text(style: Style<'_>) -> TextProperties<'_> {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs, text + 1));
     });
-    style.text_properties()
+    style.inherited_text_properties()
 }
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
@@ -291,7 +289,7 @@ fn styled_value<'a>(
         (Kind::Run, 2..=13) => index - 2,
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
         (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
-            let style = leaf.automatic()?;
+            let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
                 .get_or_insert_with(|| read_paragraph(style));
@@ -299,7 +297,7 @@ fn styled_value<'a>(
         },
         _ => return None,
     };
-    let style = leaf.automatic()?;
+    let style = leaf.effective()?;
     let properties = groups.text.get_or_insert_with(|| read_text(style));
     match slot {
         8 => properties.superscript().map(Value::Bool),
@@ -448,21 +446,51 @@ fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Opt
     }
 }
 
-fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
+pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
+    let t = || style.text_properties();
     match index {
-        0 => text(style.name()),
-        1 => text(style.display_name()),
+        0 | 1 => text(style.display_name()),
         2 => text(style.family()),
-        3 => text(style.parent_name()),
-        4 => align(style.paragraph_properties().align()),
-        5 => style.text_properties().bold().map(Value::Bool),
-        6 => style.text_properties().italic().map(Value::Bool),
-        7 => typed_length(style.text_properties().size(), font_size),
-        8 => rgb(style.text_properties().color()),
-        9 => style
-            .text_properties()
-            .font()
-            .map(|font| Value::Text(Cow::Owned(font.to_owned()))),
+        3 | 6 => text(style.parent_name()),
+        4 => text(style.name()),
+        5 => Some(Value::Token(match style.family()?.as_ref() {
+            "text" => "character",
+            "paragraph" => "paragraph",
+            _ => return None,
+        })),
+        7 => text(style.next_name()),
+        8 => Some(Value::Text(Cow::Owned(format!(
+            "/styles/{}",
+            super::node::style_step(style.parent_style()?)?
+        )))),
+        9..=15 => paragraph_value(
+            &style.paragraph_properties(),
+            [2, 3, 4, 8, 9, 11, 24][index - 9],
+        ),
+        18 => Some(Value::Token(if t().underline()? {
+            "single"
+        } else {
+            "none"
+        })),
+        16..=23 => character(&t(), index - 16),
+        24 => t().caps().map(Value::Bool),
+        25 => t().small_caps().map(Value::Bool),
+        26 => character(&t(), 6),
+        27..=28 => text(style.script_fonts()[index - 27].take()),
+        29 => typed_length(style.letter_spacing(), length),
+        30 => Some(Value::Token(if t().superscript()? {
+            "superscript"
+        } else if t().subscript()? {
+            "subscript"
+        } else {
+            "baseline"
+        })),
+        31 => Some(Value::Int(i64::from(
+            style.default_outline_level()?.checked_sub(1)?,
+        ))),
+        32 => style
+            .right_to_left()
+            .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
         _ => None,
     }
 }

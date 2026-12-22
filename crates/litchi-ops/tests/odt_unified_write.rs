@@ -1126,3 +1126,116 @@ fn ruby_character_styles_are_resolved_by_family() {
         );
     }
 }
+
+#[test]
+fn common_style_edits_keep_automatic_overrides_and_family_identity() {
+    use litchi_ops::Key;
+    let automatic = r#"<office:automatic-styles><s:style s:name="A" s:family="paragraph" s:parent-style-name="Child"><s:text-properties f:font-style="normal"/></s:style></office:automatic-styles>"#;
+    let source = format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+    <office:styles><s:style s:name="Heading_20_1" s:display-name="Heading 1" s:family="paragraph"><s:text-properties f:font-weight='bold'/></s:style>
+    <s:style s:name="Child" s:family="paragraph" s:parent-style-name="Heading_20_1"/>
+    <s:style s:name="Child" s:family="text"/></office:styles>{automatic}
+    <office:body><office:text><text:p text:style-name="A"><text:span text:style-name="Child">sample</text:span></text:p></office:text></office:body></office:document>"#).into_bytes();
+    let file = open_bytes(source.clone()).unwrap();
+    let heading = "/styles/Heading 1";
+    let same = file
+        .set(heading, props! {Key::wire("bold") => true})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), source);
+    let edit = file
+        .edit(|tx| {
+            tx.set(
+                heading,
+                props! {Key::wire("italic") => true, Key::wire("align") => "center", Key::wire("size") => "16pt"},
+            )?;
+            tx.set("/styles/character:Child", props! {Key::wire("italic") => true})?;
+            Ok(())
+        })
+        .unwrap();
+    let edited = reopen(edit.file());
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(automatic)
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "italic").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]/r[1]", "italic").as_deref(),
+        Some("true")
+    );
+    assert!(
+        edited
+            .set(heading, props! {Key::wire("basedOn") => "Child"})
+            .is_err()
+    );
+    for path in [
+        heading,
+        "/styles/paragraph:Child",
+        "/styles/character:Child",
+    ] {
+        assert!(edited.remove(path).is_err(), "{path}");
+    }
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}
+
+#[test]
+fn packaged_style_creation_references_and_removal() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Odt).unwrap();
+    let base = file
+        .add(
+            "/styles",
+            NewNode::wire("style").prop(Key::wire("name"), "My Base"),
+        )
+        .unwrap();
+    let new = base
+        .file
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .prop(Key::wire("id"), "Child")
+                .prop(Key::wire("basedOn"), "My Base")
+                .prop(Key::wire("next"), "My Base")
+                .prop(Key::wire("keepNext"), true)
+                .prop(Key::wire("color"), "#123456")
+                .prop(Key::wire("font.latin"), "Liberation Serif"),
+        )
+        .unwrap();
+    let path = new.path.to_string();
+    let file = reopen(&new.file);
+    assert_eq!(prop(&file, &path, "basedOn").as_deref(), Some("My_20_Base"));
+    assert_eq!(prop(&file, &path, "keepNext").as_deref(), Some("true"));
+    assert!(file.remove("/styles/My_20_Base").is_err());
+    assert!(
+        file.set(
+            &path,
+            props! {Key::wire("name") => "Updated", Key::wire("qFormat") => true}
+        )
+        .is_err()
+    );
+    let file = file
+        .set(&path, props! {Key::wire("name") => "Updated"})
+        .unwrap();
+    assert_eq!(
+        prop(&file, "/styles/Updated", "id").as_deref(),
+        Some("Child")
+    );
+    assert!(file.remove("/styles/Updated").unwrap().get(&path).is_err());
+}

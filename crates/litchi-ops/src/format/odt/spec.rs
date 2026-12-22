@@ -427,18 +427,57 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
 
-pub(crate) const STYLE_PROPS: &[PropSpec] = &[
-    read("name", ValueType::Text),
-    read("displayName", ValueType::Text),
-    read("family", ValueType::Text),
-    read("parent", ValueType::Text),
-    read("align", ValueType::Token(&ALIGN)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("size", SIZE),
-    read("color", COLOR),
-    read("font", ValueType::Text),
-];
+static STYLE_TYPE: Tokens = Tokens::new("style type", &["paragraph", "character"], &[]);
+static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
+static POSITION: Tokens = Tokens::new(
+    "vertical alignment",
+    &["baseline", "superscript", "subscript"],
+    &[],
+);
+static UNDERLINE: Tokens = Tokens::new(
+    "underline",
+    &["none", "single"],
+    &[("false", 0), ("true", 1)],
+);
+
+pub(crate) static STYLE_PROPS: &[PropSpec] = &{
+    let p = HEADING_PROPS;
+    [
+        create("name", ValueType::Text),
+        read("displayName", ValueType::Text),
+        read("family", ValueType::Text),
+        read("parent", ValueType::Text),
+        prop("id", ValueType::Text, true, false, true),
+        prop("type", ValueType::Token(&STYLE_TYPE), true, false, true),
+        create("basedOn", ValueType::Text),
+        create("next", ValueType::Text),
+        read("basedOn.path", ValueType::Text),
+        p[2],
+        p[3],
+        p[4],
+        p[8],
+        p[9],
+        p[11],
+        p[24],
+        p[12],
+        p[13],
+        create("underline", ValueType::Token(&UNDERLINE)),
+        p[15],
+        p[16],
+        p[17],
+        p[18],
+        p[19],
+        p[22],
+        create("smallCaps", ValueType::Bool),
+        create("font.latin", ValueType::Text),
+        create("font.ea", ValueType::Text),
+        create("font.cs", ValueType::Text),
+        create("charSpacing", ValueType::Length(SIGNED)),
+        create("vertAlign", ValueType::Token(&POSITION)),
+        create("outlineLvl", ValueType::Int),
+        create("direction", ValueType::Token(&DIRECTION)),
+    ]
+};
 
 pub(crate) const METADATA_PROPS: &[PropSpec] = &[
     write("title", ValueType::Text),
@@ -1239,6 +1278,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "r",
     "ruby",
     "section",
+    "style",
     "tab",
     "tbl",
     "tc",
@@ -1258,6 +1298,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "p",
     "r",
     "section",
+    "style",
     "tab",
     "tbl",
     "tr",
@@ -1278,6 +1319,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "picture",
     "r",
     "section",
+    "style",
     "tab",
     "tbl",
     "textbox",
@@ -1304,7 +1346,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     operation_gap(
         "remove",
         "cell",
@@ -1346,13 +1388,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "drawing-resources",
         "ODT drawing and media edits",
         "frames are created with their content (image or text box), which the body edits do not author yet",
-    ),
-    operation_gap(
-        "set",
-        "style",
-        "common-styles",
-        "ODT style definitions",
-        "common styles in styles.xml are read-only; paragraph and run formatting derives automatic styles instead",
     ),
     operation_gap(
         "set",

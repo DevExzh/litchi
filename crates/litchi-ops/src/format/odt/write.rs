@@ -48,6 +48,28 @@ use crate::value::{Base, Color, Length, Scalar, ValueType};
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
+mod styles;
+
+/// Inherited ODF values may be outside the direct formatting writer's range.
+pub(crate) fn replayable(key: &str, value: &crate::node::Value<'_>) -> bool {
+    use crate::node::Value;
+    use litchi_odf_common::value::LineHeight;
+    match (key, value) {
+        ("font", Value::Text(s)) => !s.is_empty() && s.len() <= 256,
+        ("lineSpacing", Value::Text(raw)) => match raw.parse::<LineHeight>() {
+            Ok(LineHeight::Length(v)) => (0.0..1e6).contains(&v.value()),
+            Ok(LineHeight::Percent(v)) => v.value() > 0.0,
+            _ => false,
+        },
+        ("spaceBefore" | "spaceAfter" | "size", Value::Length(v)) => {
+            (0..12_700_000_000i64).contains(&v.emu())
+        },
+        ("indent" | "rightIndent" | "firstLineIndent", Value::Length(v)) => {
+            v.emu().unsigned_abs() < 12_700_000_000
+        },
+        _ => true,
+    }
+}
 
 /// The leaf proof and immutable endpoints of one ODT write.
 pub(crate) struct Commit {
@@ -334,10 +356,9 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
         match key {
             "text" => staged.text = Some(required(text_of(coerced, key)?, key)?),
             "style" => {
-                let value = text_of(coerced, key)?;
-                if let Some(style) = &value {
-                    check_style(body, style, kind)?;
-                }
+                let value = text_of(coerced, key)?
+                    .map(|name| styles::application(body, &name, kind))
+                    .transpose()?;
                 staged.attributes.push((Attribute::StyleName, value));
             },
             "align" => {
@@ -506,6 +527,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.check_source()?;
     let props = Props::from_props(props)?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, Some(&props), limits);
+    }
     if nodes
         .iter()
         .any(|node| node.element_kind() == Kind::Metadata)
@@ -1123,10 +1147,9 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .with_property_wire(name.to_owned()));
                 }
             }
-            let style = add_text(props, "style")?;
-            if let Some(style) = &style {
-                check_style(body, style, kind)?;
-            }
+            let style = add_text(props, "style")?
+                .map(|name| styles::application(body, &name, kind))
+                .transpose()?;
             if kind == Kind::Heading {
                 let level = add_int(props, "level")?.unwrap_or(1);
                 let level = u8::try_from(level)
@@ -1280,6 +1303,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if kind == Kind::Style {
+        let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+        if !matches!(parent.kind, Kind::Document | Kind::Styles)
+            || !matches!(node.placement(), None | Some(Placement::End))
+        {
+            return Err(refusal(
+                Code::UnsupportedType,
+                "append ODT styles under /styles",
+            ));
+        }
+        return styles::add(file, node.props(), limits);
+    }
     if kind == Kind::Tab {
         let parent = match node.placement() {
             Some(Placement::Into(path, _)) => body_node(file, path)?,
@@ -1360,6 +1395,9 @@ pub(crate) fn remove_with_limits<'p>(
 ) -> Result<Commit> {
     file.check_source()?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, None, limits);
+    }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);
