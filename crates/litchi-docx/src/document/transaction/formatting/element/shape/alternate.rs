@@ -354,7 +354,7 @@ pub(super) fn sync(
     }
     if let Some(text) = change.text {
         let owner = super::only_child(tree, shape, b"textbox", VML)?;
-        super::story(xml, tree, owner, w, text, edits)?;
+        super::story::rewrite(xml, tree, owner, w, text, edits)?;
     }
     edits.push((v.start..v.tag_end, tag));
     Ok(())
