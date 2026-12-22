@@ -220,3 +220,35 @@ fn prefix_can_create_a_formatted_blank_and_be_repeated() {
         Some("true")
     );
 }
+
+#[test]
+fn prefixed_column_replays_in_one_formatting_command() {
+    let mut b = litchi_xls::Builder::new();
+    let sheet = b.add_worksheet("Data").unwrap();
+    for row in 0..128 {
+        b.write_string(sheet, row, 0, "0007").unwrap();
+    }
+    let source = open_owner(&b.build().unwrap().to_bytes().unwrap(), true);
+    let prefixed = source
+        .set("/Data/A1:A128", props! {Key::wire("quotePrefix")=>true})
+        .unwrap();
+    let dump = prefixed.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("quotePrefix")).is_some()))
+            .count(),
+        1
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(replay.file(), "/Data/A128", "quotePrefix").as_deref(),
+        Some("true")
+    );
+}

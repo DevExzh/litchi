@@ -308,6 +308,8 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "xls")]
+    prefixes: sheet::Prefixes,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -347,6 +349,8 @@ impl Out {
             format,
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "xls")]
+            prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -1522,7 +1526,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xls")]
-        if separate {
+        if let Some(node) = child.as_xls() {
+            layout.after_cells(out, node, sheets);
             let path = format!("/sheet[{sheets}]");
             let mut props = Props::new();
             for (key, value) in out.props(
@@ -1889,6 +1894,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             content.push(crate::Key::wire("value"), PropValue::Null);
         }
         out.set(&path, content);
+        #[cfg(feature = "xls")]
+        if props.len() == 1
+            && props.get(crate::Key::wire("quotePrefix")).is_some()
+            && let Some((col, row)) = cell.as_xls().and_then(|node| node.cell())
+        {
+            out.prefixes.record(col, row);
+            return Ok(());
+        }
         out.set(&path, props);
     } else {
         for (key, value) in content.iter() {

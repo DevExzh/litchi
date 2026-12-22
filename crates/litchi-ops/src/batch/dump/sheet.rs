@@ -33,17 +33,6 @@ pub(super) fn rows_and_cells(
             _ => out.skip(&child),
         }
     }
-    #[cfg(feature = "xls")]
-    if let Some(node) = sheet.as_xls() {
-        match node.dump_merges() {
-            Ok(Some(list)) => out.set(
-                &format!("/sheet[{index}]"),
-                crate::Props::new().with(crate::Key::wire("merge"), list),
-            ),
-            Ok(None) => {},
-            Err(_) => out.skip_sheet_format(index, "XLS merged ranges"),
-        }
-    }
     Ok(())
 }
 
@@ -91,6 +80,59 @@ impl XlsLayout {
         Ok(())
     }
 
+    /// Write geometry after the cells and before any protection settings.
+    pub(super) fn after_cells(
+        &mut self,
+        out: &mut Out,
+        node: &crate::format::xls::Node<'_>,
+        sheet: usize,
+    ) {
+        // Keep scalar values adjacent so replay can insert them all at once.
+        let mut skipped = false;
+        for (column, (first, last, count)) in
+            std::mem::take(&mut out.prefixes.0).into_iter().enumerate()
+        {
+            if count == 0 {
+                continue;
+            }
+            if last + 1 - first != count {
+                skipped = true;
+                continue;
+            }
+            let at = crate::format::workbook::Label::range(
+                (column as u32, first),
+                (column as u32, last),
+            );
+            self.extras.push(Extra {
+                slot: out.items.len(),
+                sheet,
+                height_only: false,
+            });
+            out.set(
+                &format!("/sheet[{sheet}]/{}", at.as_str()),
+                crate::Props::new().with(crate::Key::wire("quotePrefix"), true),
+            );
+        }
+        if skipped {
+            out.skip_sheet_format(sheet, "noncontiguous XLS quote prefixes");
+        }
+        match node.dump_merges() {
+            Ok(Some(list)) => {
+                self.extras.push(Extra {
+                    slot: out.items.len(),
+                    sheet,
+                    height_only: false,
+                });
+                out.set(
+                    &format!("/sheet[{sheet}]"),
+                    crate::Props::new().with(crate::Key::wire("merge"), list),
+                );
+            },
+            Ok(None) => {},
+            Err(_) => out.skip_sheet_format(sheet, "XLS merged ranges"),
+        }
+    }
+
     pub(super) fn finish(self, out: &mut Out) {
         let limit = crate::transaction::SemanticLimits::default().max_operations();
         if out.items.len() <= limit || self.extras.is_empty() {
@@ -118,6 +160,13 @@ impl XlsLayout {
             if drop.len() > start {
                 let skipped = if !keep_heights && drop.len() - start == heights {
                     "XLS empty-row heights at the batch item limit"
+                } else if drop[start..].iter().any(|&i| {
+                    out.items[i].props.as_ref().is_some_and(|p| {
+                        p.get(crate::Key::wire("merge")).is_some()
+                            || p.get(crate::Key::wire("quotePrefix")).is_some()
+                    })
+                }) {
+                    "XLS layout, merged ranges or quote prefixes at the batch item limit"
                 } else {
                     "XLS row and column layout at the batch item limit"
                 };
@@ -131,5 +180,26 @@ impl XlsLayout {
             slot += 1;
             keep
         });
+    }
+}
+
+/// A column of prefixed text needs only one formatting item on replay.
+#[cfg(feature = "xls")]
+#[derive(Default)]
+pub(super) struct Prefixes(Vec<(u32, u32, u32)>);
+
+#[cfg(feature = "xls")]
+impl Prefixes {
+    pub(super) fn record(&mut self, column: u32, row: u32) {
+        let i = column as usize;
+        if self.0.len() <= i {
+            self.0.resize(i + 1, (0, 0, 0));
+        }
+        let (first, last, n) = &mut self.0[i];
+        if *n == 0 || row < *first {
+            *first = row;
+        }
+        *last = (*last).max(row);
+        *n += 1;
     }
 }
