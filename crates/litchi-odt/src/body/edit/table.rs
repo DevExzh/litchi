@@ -81,7 +81,7 @@ pub(super) fn unsupported(reason: &'static str) -> litchi_core::Error {
 type Change = (Ns, &'static str, Option<String>);
 
 impl TableProperty {
-    fn attribute(self) -> (Kind, Ns, &'static str) {
+    pub(in crate::body) fn attribute(self) -> (Kind, Ns, &'static str) {
         use TableProperty::*;
         match self {
             ColumnWidths => (Kind::Table, Ns::Style, "column-width"),
@@ -139,7 +139,7 @@ impl TableProperty {
         }
     }
 
-    fn accepts(self, value: &str) -> bool {
+    pub(super) fn accepts(self, value: &str) -> bool {
         use TableProperty::*;
         match self {
             Header => matches!(value, "true" | "false"),
@@ -439,19 +439,19 @@ pub(super) fn row_style(
     styles.table_style(body, "table-row", None, &changes)
 }
 
-static LINE_WIDTHS: [&str; 4] = [
+pub(super) static LINE_WIDTHS: [&str; 4] = [
     "border-line-width-top",
     "border-line-width-bottom",
     "border-line-width-left",
     "border-line-width-right",
 ];
-static SIDES: [TableProperty; 4] = [
+pub(super) static SIDES: [TableProperty; 4] = [
     TableProperty::BorderTop,
     TableProperty::BorderBottom,
     TableProperty::BorderLeft,
     TableProperty::BorderRight,
 ];
-static PADDING: [TableProperty; 4] = [
+pub(super) static PADDING: [TableProperty; 4] = [
     TableProperty::PaddingTop,
     TableProperty::PaddingBottom,
     TableProperty::PaddingLeft,

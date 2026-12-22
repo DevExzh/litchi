@@ -192,6 +192,8 @@ pub struct ParagraphProperties<'a> {
     widows: Option<bool>,
     orphans: Option<bool>,
     break_before: Option<Cow<'a, str>>,
+    pub(super) contextual: Option<bool>,
+    pub(super) edges: Vec<(super::TableProperty, Cow<'a, str>)>,
     background: Option<Cow<'a, str>>,
 }
 
@@ -206,6 +208,7 @@ impl<'a> ParagraphProperties<'a> {
     #[inline(never)]
     pub(super) fn inherit(&mut self, tag: &'a str, prefixes: &Prefixes) {
         let properties = self;
+        let prior = properties.edges.len();
         for (name, value) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
@@ -234,6 +237,16 @@ impl<'a> ParagraphProperties<'a> {
                     } else {
                         properties.orphans = properties.orphans.or(control);
                     }
+                    continue;
+                },
+                (Ns::Style, b"contextual-spacing") => {
+                    properties.contextual = properties
+                        .contextual
+                        .or_else(|| xml::unescape(value).parse().ok());
+                    continue;
+                },
+                (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
+                    properties.read_edge(prior, key, value);
                     continue;
                 },
                 (Ns::Fo, b"break-before") => &mut properties.break_before,
@@ -559,6 +572,9 @@ pub struct ParagraphPropertyUpdate {
     pub page_break_before: Option<bool>,
     /// Background colour, or transparent.
     pub shading: Option<ColorOrTransparent>,
+    /// Suppress spacing between adjacent paragraphs of the same style.
+    pub contextual_spacing: Option<bool>,
+    pub(super) edges: Vec<(super::TableProperty, String)>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
     pub tab_stops: Option<Vec<TabStopSpec>>,
@@ -673,8 +689,12 @@ impl ParagraphPropertyUpdate {
             widow_control,
             page_break_before,
             shading,
+            contextual_spacing,
             tab_stops
         );
+        for (side, value) in &later.edges {
+            self.put_edge(*side, value.clone());
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -777,6 +797,12 @@ impl ParagraphPropertyUpdate {
         if let Some(page) = self.page_break_before {
             let value = if page { "page" } else { "auto" };
             out.push((Ns::Fo, "break-before", value.to_string()));
+        }
+        for (side, value) in &self.edges {
+            out.push((Ns::Fo, side.attribute().2, value.clone()));
+        }
+        if let Some(flag) = self.contextual_spacing {
+            out.push((Ns::Style, "contextual-spacing", flag.to_string()));
         }
         if let Some(color) = self.shading {
             out.push((Ns::Fo, "background-color", color.to_string()));

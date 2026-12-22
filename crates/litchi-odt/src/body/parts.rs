@@ -1803,8 +1803,10 @@ pub fn tab_stops(node: Node<'_>) -> Vec<TabStop<'_>> {
     let Some(style) = node.automatic_style() else {
         return Vec::new();
     };
-    let source = style.xml();
-    let prefixes = node.body().prefixes();
+    read_tabs(style.xml(), node.body().prefixes())
+}
+
+pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop<'a>> {
     let mut stops = Vec::new();
     let mut cursor = 0;
     while let Some(found) = source[cursor..].find('<') {

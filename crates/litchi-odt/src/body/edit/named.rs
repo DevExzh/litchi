@@ -137,12 +137,8 @@ impl BodyEdits {
         {
             return Err(invalid("a character style cannot set paragraph properties"));
         }
-        if update.paragraph.tab_stops.is_some()
-            || update.outline.is_some_and(|v| !(1..=10).contains(&v))
-        {
-            return Err(invalid(
-                "expected an outline level from 1 to 10 and no tab stop edits",
-            ));
+        if update.outline.is_some_and(|v| !(1..=10).contains(&v)) {
+            return Err(invalid("expected an outline level from 1 to 10"));
         }
         update.text.validate()?;
         update.paragraph.validate()?;
@@ -219,6 +215,7 @@ impl BodyEdits {
         };
         let mut insert = String::new();
         let mut edits = Vec::new();
+        let tabs = update.paragraph.tab_stops_xml(p);
         for (local, range, attrs) in [
             (
                 "paragraph-properties",
@@ -231,7 +228,8 @@ impl BodyEdits {
                 text,
             ),
         ] {
-            if attrs.is_empty() {
+            let stops = tabs.as_deref().filter(|_| local == "paragraph-properties");
+            if attrs.is_empty() && stops.is_none() {
                 continue;
             }
             if let Some(range) = range {
@@ -256,12 +254,22 @@ impl BodyEdits {
                     }
                     changes.push((ns, key, Some(value)));
                 }
-                let bytes = rewrite_tag(&body.styles[range.clone()], p, &changes);
+                let tag = &body.styles[range.clone()];
+                let mut bytes = if local == "paragraph-properties" {
+                    super::edges::rewrite(tag, p, changes)
+                } else {
+                    rewrite_tag(tag, p, &changes)
+                };
+                if let (Some(stops), Some(style)) = (stops, held) {
+                    super::tabs::replace(style, &mut bytes, stops, &mut edits)?;
+                }
                 edits.push(Splice {
                     range,
-                    start_tag: !bytes.ends_with("/>"),
+                    start_tag: !tag.ends_with("/>"),
                     bytes,
                 });
+            } else if stops.is_some() {
+                super::push_paragraph_properties(&mut insert, p, &attrs, stops);
             } else {
                 push_property(&mut insert, p, local, &attrs);
             }

@@ -12,9 +12,11 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+mod edges;
 pub(super) mod named;
 pub(super) mod ruby;
 pub(super) mod table;
+mod tabs;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -1906,7 +1908,7 @@ fn clone_style(
                 } else if depth == 1
                     && prefixes.is(tag_name.as_bytes(), Ns::Style, "paragraph-properties")
                 {
-                    let rewritten = rewrite_tag(raw, prefixes, &changes(paragraph));
+                    let rewritten = edges::rewrite(raw, prefixes, changes(paragraph));
                     if empty && tabs_pending.is_some() {
                         // Grow the empty properties to hold the tab stops.
                         out.push_str(&open_form(&rewritten));
