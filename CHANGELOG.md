@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Markdown export includes pictures from PowerPoint, Excel, OpenDocument, RTF and iWork. DOCX reads self-closing `w:hyperlink` elements and `--keep-empty` retains runless links in table cells. WMF text rendering now accounts for internal leading in positive font heights.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
