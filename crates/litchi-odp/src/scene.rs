@@ -418,12 +418,26 @@ pub struct Object {
     pub(crate) children: Vec<Object>,
 }
 
-/// The final translation of an ODF transform, with the other transforms
-/// retained verbatim (ODF 1.3 Part 3 §19.228).
+/// The final effective translation, retaining the other transforms verbatim
+/// (ODF 1.3 Part 3 §19.228).
 fn translation(transform: &str) -> Option<(&str, [&str; 2], &str)> {
+    use litchi_odf_common::value::Angle;
+
     let (before, tail) = transform.rsplit_once("translate")?;
     let params = tail.trim_start().strip_prefix('(')?;
-    let (values, _) = params.split_once(')')?;
+    let (values, after) = params.split_once(')')?;
+    let mut rest = after.trim();
+    while !rest.is_empty() {
+        let operation = rest.strip_prefix(',').unwrap_or(rest).trim_start();
+        let (name, args) = operation.split_once('(')?;
+        let (angle, tail) = args.split_once(')')?;
+        if !matches!(name.trim_end(), "rotate" | "skewX" | "skewY")
+            || angle.trim().parse::<Angle>().ok()?.value() != 0.0
+        {
+            return None;
+        }
+        rest = tail.trim_start();
+    }
     let mut parts = values
         .split([',', ' ', '\t', '\n', '\r'])
         .filter(|s| !s.is_empty());
@@ -527,7 +541,7 @@ impl Object {
         self.height.as_deref()
     }
 
-    /// The translation lengths from a single `translate` in `draw:transform`.
+    /// Lengths of a single `translate` followed only by zero rotations or skews.
     #[must_use]
     pub fn translation(&self) -> Option<[&str; 2]> {
         translation(self.transform()?).map(|(_, xy, _)| xy)
