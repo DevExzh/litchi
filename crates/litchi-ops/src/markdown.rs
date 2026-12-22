@@ -12,7 +12,7 @@ mod doc;
 mod document;
 #[cfg(feature = "docx")]
 mod docx;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
+#[cfg(any(document_view, presentation_view, workbook_view))]
 mod inline;
 #[cfg(any(feature = "pages", feature = "keynote"))]
 mod iwork;
@@ -60,6 +60,8 @@ pub struct MarkdownExport {
     pub omit_empty: bool,
     /// Optional image conversion before encoding or collecting the image.
     pub convert_image: Option<ImageConverter>,
+    /// Called once if an image cannot be included within the export image budget.
+    pub on_image_limit: Option<fn()>,
 }
 
 impl MarkdownExport {
@@ -98,7 +100,8 @@ impl ToMarkdown for File {
 
 impl File {
     /// Render Markdown with optional image conversion and external resources.
-    /// DOC and DOCX support embedded image data. Missing images fall back
+    /// Embedded pictures are resolved at document, slide and sheet anchors.
+    /// Missing images fall back
     /// to their labels unless omitted. No filesystem writes are performed.
     ///
     /// # Errors
@@ -124,41 +127,49 @@ impl File {
         options: &MarkdownOptions,
         export: Option<&MarkdownExport>,
     ) -> Result<MarkdownOutput> {
-        #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
-        let omit_empty = export.is_some_and(|e| e.omit_empty);
+        #[cfg(any(document_view, workbook_view, presentation_view))]
+        let budget = inline::ImageBudget::new(export);
+        #[cfg(any(workbook_view, feature = "pages", presentation_view))]
+        let images = export.map(|_| &budget);
         let text = match self {
             #[cfg(feature = "docx")]
-            Self::Docx(_) => return document::convert(&self.document()?, options, export),
+            Self::Docx(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "doc")]
-            Self::Doc(_) => return document::convert(&self.document()?, options, export),
+            Self::Doc(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "rtf")]
-            Self::Rtf(_) => return document::convert(&self.document()?, options, export),
+            Self::Rtf(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "odt")]
             Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => {
-                return document::convert(&self.document()?, options, export);
+                document::convert(&self.document()?, options, &budget)
             },
             #[cfg(feature = "pptx")]
-            Self::Pptx(handle) => PresentationView::pptx(handle).to_markdown_with_options(options),
+            Self::Pptx(handle) => {
+                presentation::convert(&PresentationView::pptx(handle), options, images)
+            },
             #[cfg(feature = "ppt")]
-            Self::Ppt(handle) => PresentationView::ppt(handle).to_markdown_with_options(options),
+            Self::Ppt(handle) => {
+                presentation::convert(&PresentationView::ppt(handle), options, images)
+            },
             #[cfg(feature = "odp")]
-            Self::Odp(handle) => PresentationView::odp(handle).to_markdown_with_options(options),
+            Self::Odp(handle) => {
+                presentation::convert(&PresentationView::odp(handle), options, images)
+            },
             #[cfg(feature = "pages")]
-            Self::Pages(handle) => iwork::convert(handle, options, omit_empty)
+            Self::Pages(handle) => iwork::convert(handle, options, images)
                 .map_err(|error| in_format(error, FileFormat::Pages)),
             #[cfg(feature = "keynote")]
-            Self::Keynote(handle) => iwork::convert(handle, options, omit_empty)
+            Self::Keynote(handle) => iwork::convert(handle, options, images)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
             #[cfg(feature = "numbers")]
-            Self::Numbers(_) => self.workbook()?.render_markdown(options, omit_empty),
+            Self::Numbers(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xls")]
-            Self::Xls(_) => self.workbook()?.render_markdown(options, omit_empty),
+            Self::Xls(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xlsx")]
-            Self::Xlsx(_) => self.workbook()?.render_markdown(options, omit_empty),
+            Self::Xlsx(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xlsb")]
-            Self::Xlsb(_) => self.workbook()?.render_markdown(options, omit_empty),
+            Self::Xlsb(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "ods")]
-            Self::Ods(_) => self.workbook()?.render_markdown(options, omit_empty),
+            Self::Ods(_) => self.workbook()?.render_markdown(options, images),
             Self::Locked(locked) => Err(locked.read_error()),
             Self::Signed(signed) => return signed.file().render_markdown(options, export),
             #[allow(
@@ -169,6 +180,9 @@ impl File {
         }?;
         Ok(MarkdownOutput {
             text,
+            #[cfg(any(workbook_view, document_view, presentation_view))]
+            assets: budget.into_assets(),
+            #[cfg(not(any(workbook_view, document_view, presentation_view)))]
             assets: Vec::new(),
         })
     }
@@ -202,7 +216,7 @@ impl ToMarkdown for DocumentView<'_> {
         match self.inner() {
             #[cfg(feature = "pages")]
             crate::view::document::Inner::Pages { handle, .. } => {
-                iwork::convert(handle, options, false)
+                iwork::convert(handle, options, None)
                     .map_err(|error| in_format(error, FileFormat::Pages))
             },
             #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
@@ -210,7 +224,7 @@ impl ToMarkdown for DocumentView<'_> {
                 unreachable_patterns,
                 reason = "Pages is the only document format in a pages-only build"
             )]
-            _ => document::convert(self, options, None).map(|output| output.text),
+            _ => document::convert(self, options, &inline::ImageBudget::new(None)),
         }
     }
 }
@@ -230,7 +244,7 @@ impl ToMarkdown for PresentationView<'_> {
         match self.inner() {
             #[cfg(feature = "keynote")]
             crate::view::presentation::Inner::Keynote { handle, .. } => {
-                iwork::convert(handle, options, false)
+                iwork::convert(handle, options, None)
                     .map_err(|error| in_format(error, FileFormat::Keynote))
             },
             #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
@@ -238,7 +252,7 @@ impl ToMarkdown for PresentationView<'_> {
                 unreachable_patterns,
                 reason = "Keynote is the only presentation format in a keynote-only build"
             )]
-            _ => presentation::convert(self, options),
+            _ => presentation::convert(self, options, None),
         }
     }
 }

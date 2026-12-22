@@ -132,6 +132,7 @@ pub(crate) fn owned_table(
                 cell.spacing().clone(),
             );
             owned_cell.set_layout(*cell.layout());
+            owned_cell.picture_refs = cell.picture_refs.clone();
             owned_cell.set_merge(cell.merge());
             owned_cell.set_right_boundary(cell.right_boundary());
             owned_cell.set_preferred_width(cell.preferred_width());
@@ -1502,6 +1503,12 @@ impl<'a> Tree<'a> {
             return Err("the body has mixed run or paragraph formatting");
         }
         Ok(())
+    }
+
+    /// Picture indices in a table context with no completed cell or table.
+    #[must_use]
+    pub fn unplaced_cell_pictures(&self) -> &[usize] {
+        &self.text_provenance.unplaced_pictures
     }
 
     /// Get all pictures in the document.
