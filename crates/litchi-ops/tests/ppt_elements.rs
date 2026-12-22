@@ -8,6 +8,12 @@
 
 use std::path::PathBuf;
 
+#[path = "ppt_elements/theme.rs"]
+mod theme;
+
+#[path = "ppt_elements/slide_names.rs"]
+mod slide_names;
+
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 const WITH_COMMENTS: &str = "poi/test-data/slideshow/WithComments.ppt";
@@ -728,90 +734,6 @@ fn a_text_change_clips_a_partial_run_hyperlink() {
             )
             .as_deref(),
             Some("https://example.com/run")
-        );
-    });
-}
-
-#[test]
-fn theme_reads_the_round_trip_theme_like_pptx() {
-    let deck = eager(&fixture("poi/test-data/slideshow/headers_footers_2007.ppt"));
-    assert_eq!(prop(&deck, "/theme", "name").as_deref(), Some("Office"));
-    assert_eq!(prop(&deck, "/theme", "dk2").as_deref(), Some("#1F497D"));
-    assert_eq!(
-        prop(&deck, "/theme", "hyperlink").as_deref(),
-        Some("#0000FF")
-    );
-    assert_eq!(
-        prop(&deck, "/theme", "headingFont").as_deref(),
-        Some("Calibri")
-    );
-    assert_eq!(paths(&deck, "theme"), ["/theme"]);
-    assert_eq!(
-        prop(&deck, "/", "theme.font.major.latin").as_deref(),
-        Some("Calibri")
-    );
-    assert_eq!(
-        prop(&deck, "/", "theme.color.dk2").as_deref(),
-        Some("#1F497D")
-    );
-    assert!(
-        deck.set(
-            "/theme",
-            props! { litchi_ops::Key::wire("dk1") => "FF0000" }
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn legacy_scheme_roles_share_slots_and_history() {
-    use litchi_ops::props::wire_entries;
-    each_owner(&fixture(NO_COMMENTS), |file| {
-        let before = file.to_bytes().unwrap();
-        let commit = file
-            .edit(|edit| {
-                edit.set(
-                    "/theme",
-                    wire_entries(&["accent1=112233", "hyperlink=445566"][..]),
-                )?;
-                edit.set("/", wire_entries(&["theme.color.lt1=AABBCC"][..]))?;
-                Ok(())
-            })
-            .unwrap();
-        let output = reopen(commit.file());
-        for (key, expected) in [
-            ("accent1", "#112233"),
-            ("accent5", "#112233"),
-            ("accent3", "#445566"),
-            ("lt1", "#AABBCC"),
-        ] {
-            assert_eq!(prop(&output, "/theme", key).as_deref(), Some(expected));
-        }
-        assert_eq!(
-            prop(&output, "/", "theme.color.hlink").as_deref(),
-            Some("#445566")
-        );
-        let again = output
-            .set("/", wire_entries(&["theme.color.accent1=112233"][..]))
-            .unwrap();
-        assert!(again.to_bytes().unwrap() == output.to_bytes().unwrap());
-        assert!(
-            output
-                .set(
-                    "/theme",
-                    wire_entries(&["accent1=112233", "accent5=123456"][..])
-                )
-                .is_err()
-        );
-        assert!(
-            commit
-                .patch()
-                .inverse()
-                .apply(commit.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap()
-                == before
         );
     });
 }
@@ -1679,51 +1601,4 @@ fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
             }
         });
     }
-}
-
-#[test]
-fn slide_names_survive_insertion_and_rename_without_changing_titles() {
-    use litchi_ops::Key;
-    use litchi_ops::props::wire_entries;
-    each_owner(&fixture(NO_COMMENTS), |deck| {
-        let path = "/slide[1]";
-        let title = prop(&deck, path, "title");
-        let old = deck.to_bytes().unwrap();
-        let commit = deck
-            .edit(|edit| {
-                edit.set(path, wire_entries(&["name=議題 🗓"][..]))?;
-                edit.add(
-                    "/",
-                    NewNode::wire("slide").prop(Key::wire("name"), "Closing"),
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        let reopened = reopen(commit.file());
-        assert_eq!(prop(&reopened, path, "name").as_deref(), Some("議題 🗓"));
-        assert_eq!(prop(&reopened, path, "title"), title);
-        assert_eq!(
-            prop(&reopened, "/slide[3]", "name").as_deref(),
-            Some("Closing")
-        );
-        let new = reopen(&reopened.set(path, wire_entries(&["name=B"][..])).unwrap());
-        assert_eq!(prop(&new, path, "name").as_deref(), Some("B"));
-        assert!(
-            new.set(path, wire_entries(&["name=B"][..]))
-                .unwrap()
-                .to_bytes()
-                .unwrap()
-                == new.to_bytes().unwrap()
-        );
-        assert!(
-            commit
-                .patch()
-                .inverse()
-                .apply(commit.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap()
-                == old
-        );
-    });
 }
