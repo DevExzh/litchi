@@ -259,13 +259,6 @@ pub struct TextProperties<'a> {
 }
 
 impl<'a> TextProperties<'a> {
-    /// Set direct fills, opacity and individual effects on an automatic shape.
-    #[must_use]
-    pub const fn with_shape_style(mut self, style: &'a ShapeStyle) -> Self {
-        self.style = Some(style);
-        self
-    }
-
     /// Replace the target's text. A run keeps its run properties; a
     /// paragraph, shape or cell keeps its first paragraph's properties and
     /// first run's properties. A line feed starts a line break inside a
@@ -1149,17 +1142,7 @@ fn run_body(target: TextTarget) -> Option<(usize, Option<(usize, usize)>)> {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
-    if let Some(style) = properties.style
-        && ((properties.shape_fill.is_some()
-            && (matches!(style.gradient, Some(Some(_))) || matches!(style.pattern, Some(Some(_)))))
-            || (matches!(style.gradient, Some(Some(_))) && matches!(style.pattern, Some(Some(_))))
-            || (properties.drawing.line_fill.is_some()
-                && matches!(style.line_gradient, Some(Some(_)))))
-    {
-        return Err(invalid_property_value(
-            "choose one fill per shape or outline",
-        ));
-    }
+    properties.validate_paint()?;
     if properties.keep_markup
         && !matches!(
             edit.target,

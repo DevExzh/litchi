@@ -45,6 +45,32 @@ pub struct ShapeStyle {
     pub reflection: Option<Option<u32>>,
 }
 
+impl<'a> super::TextProperties<'a> {
+    /// Set direct fills, opacity and individual effects on an automatic shape.
+    #[must_use]
+    pub const fn with_shape_style(mut self, style: &'a ShapeStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
+
+    pub(super) fn validate_paint(&self) -> Result<()> {
+        if let Some(style) = self.style
+            && ((self.shape_fill.is_some()
+                && (matches!(style.gradient, Some(Some(_)))
+                    || matches!(style.pattern, Some(Some(_)))))
+                || (matches!(style.gradient, Some(Some(_)))
+                    && matches!(style.pattern, Some(Some(_))))
+                || (self.drawing.line_fill.is_some()
+                    && matches!(style.line_gradient, Some(Some(_)))))
+        {
+            return Err(invalid_property_value(
+                "choose one fill per shape or outline",
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn rank(name: &[u8]) -> u8 {
     fill::EFFECT_ORDER
         .split_ascii_whitespace()
