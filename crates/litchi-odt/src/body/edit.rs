@@ -92,6 +92,15 @@ pub enum NewNode {
         /// Formatting for a new automatic text style.
         properties: TextPropertyUpdate,
     },
+    /// A run based on an existing character style.
+    StyledSpan {
+        /// The text.
+        text: String,
+        /// The name of the text style.
+        style: String,
+        /// Direct formatting layered over the style.
+        properties: TextPropertyUpdate,
+    },
     /// An inert hyperlink (`text:a`).
     Hyperlink {
         /// The target IRI.
@@ -154,7 +163,7 @@ impl NewNode {
         match self {
             Self::Paragraph { .. } => Kind::Paragraph,
             Self::Heading { .. } => Kind::Heading,
-            Self::Span { .. } => Kind::Span,
+            Self::Span { .. } | Self::StyledSpan { .. } => Kind::Span,
             Self::Hyperlink { .. } => Kind::Hyperlink,
             Self::Bookmark { .. } => Kind::Bookmark,
             Self::Table { .. } => Kind::Table,
@@ -541,7 +550,15 @@ impl BodyEdits {
             ))
         })?;
         validate_attribute(body, attribute, value.as_deref())?;
-        self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
+        if kind == Kind::Text {
+            // Plain character data needs a span to carry its style.
+            if let Some(style) = &value {
+                check_text_style(body, style)?;
+            }
+            self.claim(body, id, target.range(), Claim::Whole)?;
+        } else {
+            self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
+        }
         let edit = self.edit_mut(id);
         edit.attributes
             .retain(|(held_ns, held_local, _)| !(*held_ns == ns && *held_local == local));
@@ -862,17 +879,30 @@ impl BodyEdits {
                     xml::encode_text(out, prefixes, text);
                 });
             },
-            NewNode::Span { text, properties } => {
+            NewNode::Span { text, properties }
+            | NewNode::StyledSpan {
+                text, properties, ..
+            } => {
+                let base = if let NewNode::StyledSpan { style, .. } = new {
+                    check_text_style(body, style)?;
+                    Some(style.as_str())
+                } else {
+                    None
+                };
                 xml::check_text(text, "run text")?;
                 properties.validate()?;
                 out.push('<');
                 out.push_str(t);
                 out.push_str(":span");
-                if !properties.is_empty() {
+                if properties.is_empty() {
+                    if let Some(name) = base {
+                        push_attribute(&mut out, prefixes, Ns::Text, "style-name", name);
+                    }
+                } else {
                     let name = self.styles.derive(
                         body,
                         StyleFamily::Text,
-                        None,
+                        base,
                         Some(properties),
                         None,
                     )?;
@@ -1098,6 +1128,20 @@ fn require_bound(prefixes: &Prefixes, ns: Ns) -> Result<()> {
             "ODT content.xml does not declare the {} namespace this edit writes",
             ns.uri()
         )))
+    }
+}
+
+fn check_text_style(body: Body<'_>, name: &str) -> Result<()> {
+    if body
+        .automatic_style(name)
+        .or_else(|| body.common_style(name))
+        .and_then(Style::family)
+        .as_deref()
+        == Some("text")
+    {
+        Ok(())
+    } else {
+        Err(invalid("an ODT run needs an existing character style"))
     }
 }
 
@@ -2082,6 +2126,9 @@ fn node_splices(
             edit.text_properties.as_ref(),
             edit.paragraph_properties.as_ref(),
         )?)
+    } else if kind == Kind::Text {
+        // A style reference is the only attribute of a plain text run.
+        changes.pop().and_then(|(_, _, value)| value)
     } else {
         None
     };

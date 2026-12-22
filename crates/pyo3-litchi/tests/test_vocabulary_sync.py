@@ -85,6 +85,20 @@ class GeneratedVocabularyTests(unittest.TestCase):
         pptx = typing.get_type_hints(vocabulary.PptxRunProps)["highlight"]
         self.assertIn(L.RGBColor, typing.get_args(pptx))
 
+    def test_odf_text_has_rgb_highlights_and_boolean_underlines(self) -> None:
+        from litchi_py import vocabulary
+
+        for common, odf in (
+            (vocabulary.ParagraphProps, vocabulary.OdfParagraphProps),
+            (vocabulary.RunProps, vocabulary.OdfRunProps),
+        ):
+            published = typing.get_type_hints(common)
+            self.assertIs(typing.get_origin(published["highlight"]), typing.Literal)
+            self.assertIs(typing.get_origin(published["underline"]), typing.Literal)
+            formatting = typing.get_type_hints(odf)
+            self.assertIn(L.RGBColor, typing.get_args(formatting["highlight"]))
+            self.assertIs(formatting["underline"], bool)
+
     def test_rtf_highlights_accept_rgb_without_widening_paragraph_props(self) -> None:
         from litchi_py import vocabulary
         published = typing.get_type_hints(vocabulary.ParagraphProps)["highlight"]
