@@ -84,3 +84,54 @@ fn picture_conflicts_are_atomic_in_either_order() {
         assert!(file.add("/Sheet1", add).is_err());
     }
 }
+
+#[test]
+fn shared_relationships_stay_intact_even_with_an_encoded_reference() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let original = workbook()
+        .add("/Sheet1", picture())
+        .unwrap()
+        .file
+        .add("/Sheet1", picture())
+        .unwrap()
+        .file;
+    let mut package =
+        OpcPackage::from_bytes(&original.to_bytes().unwrap(), Default::default()).unwrap();
+    let drawing = PackURI::new("/xl/drawings/drawing1.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&drawing).unwrap().blob()).unwrap();
+    let shared = xml.replace("r:embed=\"rId2\"", "r:embed=\"rId&#49;\"");
+    assert_ne!(shared, xml);
+    package
+        .replace_part_payloads(vec![(drawing, shared.into_bytes())])
+        .unwrap();
+    let mut before = Vec::new();
+    package.write_to(&mut before).unwrap();
+    let file = litchi_ops::open_bytes(before.clone()).unwrap();
+    assert!(
+        file.set(
+            PATH,
+            props! {Key::wire("src") => GIF, Key::wire("name") => "new"}
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn excel_picture_readback_is_a_no_op_with_marker_offsets() {
+    let bytes = include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let path = "/sheet[1]/picture[1]";
+    for key in ["x", "y", "width", "height", "name", "alt"] {
+        let v = prop(&file, path, key).unwrap();
+        let same = file.set(path, props! {Key::wire(key)=>v}).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), bytes, "{key}");
+    }
+    let changed = file.set(path, props! {Key::wire("src")=>GIF}).unwrap();
+    assert_eq!(
+        prop(&reopen(&changed, false), path, "contentType").as_deref(),
+        Some("image/gif")
+    );
+}
