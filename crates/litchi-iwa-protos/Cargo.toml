@@ -7,7 +7,14 @@ authors.workspace      = true
 license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
-include = ["src/**", "build.rs", "build/**", "tests/**", "prebuilt/**/*.rs"]
+include = [
+    "src/**",
+    "build.rs",
+    "build/**",
+    "tests/**",
+    "prebuilt/**/*.rs",
+    "prebuilt/schemas.sha256",
+]
 
 [dependencies]
 # build.rs verifies the generated projection sizes and source digests for this
