@@ -2,47 +2,89 @@
 //! unified property names of the native `FormatChange` writer.
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use litchi_xls::{
     BorderStyle, Color as XlsColor, FillPattern, Font, FontEscapement, FontUnderline, Formatting,
-    HorizontalAlignment, Palette, StyleTables, VerticalAlignment,
+    HorizontalAlignment, Palette, ReadingOrder, TextRotation, VerticalAlignment,
 };
 
 use super::spec::CellKey;
 use crate::node::Value;
 use crate::value::{Base, Color, Scalar};
 
-/// Where a cell's formatting tables live: the eager reader, or the
-/// positional owner's retained XF table plus its font and palette tables.
-pub(crate) enum Styles<'a> {
-    Eager(&'a litchi_xls::raw::Reader<std::io::Cursor<Vec<u8>>>),
-    Source {
-        formatting: Arc<Formatting>,
-        tables: Arc<StyleTables>,
-    },
+pub(super) struct Styles<'a> {
+    pub formatting: &'a Formatting,
+    pub fonts: &'a [Font],
+    pub palette: &'a Palette,
 }
 
-impl Styles<'_> {
-    pub(super) fn formatting(&self) -> &Formatting {
-        match self {
-            Self::Eager(reader) => reader.formatting(),
-            Self::Source { formatting, .. } => formatting,
-        }
+/// Borrow one XF and its font for the entire property walk.
+#[derive(Clone, Copy)]
+pub(super) struct CellStyle<'a> {
+    pub formatting: &'a Formatting,
+    pub format: Option<litchi_xls::EffectiveExtendedFormat<'a>>,
+    pub font: Option<&'a Font>,
+    palette: &'a Palette,
+    colors: [Option<XlsColor>; 5],
+    diagonal: bool,
+}
+
+impl<'a> Styles<'a> {
+    pub(super) fn font(&self, index: u16) -> Option<&'a Font> {
+        self.fonts.iter().find(|font| font.index() == index)
     }
 
-    pub(super) fn font(&self, index: u16) -> Option<&Font> {
-        match self {
-            Self::Eager(reader) => reader.font(index),
-            Self::Source { tables, .. } => tables.font(index),
+    pub(super) fn resolve(&self, xf: u16) -> CellStyle<'a> {
+        let format = self.formatting.resolved_cell_format(xf);
+        let font = self.font(format.map_or(0, litchi_xls::ExtendedFormat::font_index));
+        let mut colors = [None; 5];
+        let mut diagonal = false;
+        if let Some(format) = format {
+            let b = format.borders();
+            diagonal =
+                b.diagonal().style() != BorderStyle::None && (b.diagonal_down() || b.diagonal_up());
+            let sides = [b.left(), b.right(), b.top(), b.bottom(), b.diagonal()];
+            if format.has_xf_extension()
+                && sides.iter().any(|side| side.style() != BorderStyle::None)
+            {
+                let table = self.formatting.xf_extensions();
+                let matches = |e: &&litchi_xls::XfExt| e.xf_index() == format.index();
+                if let Some(ext) = table
+                    .get(usize::from(format.index()))
+                    .filter(matches)
+                    .or_else(|| table.iter().find(matches))
+                {
+                    colors = ext.border_rgb_colors();
+                }
+            }
+            for (index, side) in sides.into_iter().enumerate() {
+                colors[index] = if side.style() == BorderStyle::None || (index == 4 && !diagonal) {
+                    None
+                } else {
+                    colors[index].or_else(|| side.color(self.palette))
+                };
+            }
+        }
+        CellStyle {
+            formatting: self.formatting,
+            format: format.and_then(|xf| self.formatting.effective_extended_format(xf.index())),
+            font,
+            palette: self.palette,
+            colors,
+            diagonal,
         }
     }
+}
 
-    pub(super) fn palette(&self) -> &Palette {
-        match self {
-            Self::Eager(reader) => reader.palette(),
-            Self::Source { tables, .. } => tables.palette(),
-        }
+impl CellStyle<'_> {
+    pub(super) fn has_extended_properties(&self) -> bool {
+        self.diagonal
+            || self.colors.iter().any(Option::is_some)
+            || self.format.is_some_and(|xf| {
+                let alignment = xf.direct().alignment();
+                alignment.rotation() != TextRotation::None
+                    || alignment.reading_order() != ReadingOrder::Context
+            })
     }
 }
 
@@ -114,15 +156,14 @@ const FILL_PATTERNS: [(FillPattern, &str); 19] = [
     (FillPattern::Gray0625, "gray0625"),
 ];
 
-/// One formatting key of a cell whose record names XF `xf`; non-default
-/// values only, mirroring the XLSX projection's omissions.
-pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<'static>> {
-    let formatting = styles.formatting();
-    let format = formatting.resolved_cell_format(xf)?;
-    let font_index = format.font_index();
-    let font = styles.font(font_index);
-    let custom_font = font_index != 0;
-    let palette = styles.palette();
+/// Non-default values only, mirroring the XLSX projection's omissions.
+pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static>> {
+    let formatting = style.formatting;
+    let effective = style.format?;
+    let format = effective.direct();
+    let font = style.font;
+    let custom_font = format.font_index() != 0;
+    let palette = style.palette;
     let alignment = format.alignment();
     let borders = format.borders();
     let fill = format.fill();
@@ -171,6 +212,32 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
         CellKey::BorderRight => border_token(borders.right().style()).map(Value::Token),
         CellKey::BorderTop => border_token(borders.top().style()).map(Value::Token),
         CellKey::BorderBottom => border_token(borders.bottom().style()).map(Value::Token),
+        CellKey::BorderLeftColor => style.colors[0].map(color),
+        CellKey::BorderRightColor => style.colors[1].map(color),
+        CellKey::BorderTopColor => style.colors[2].map(color),
+        CellKey::BorderBottomColor => style.colors[3].map(color),
+        CellKey::BorderDiagonalColor => style.colors[4].map(color),
+        CellKey::BorderDiagonal if style.diagonal => {
+            border_token(borders.diagonal().style()).map(Value::Token)
+        },
+        CellKey::BorderDiagonal => None,
+        CellKey::DiagonalDown => {
+            (style.diagonal && borders.diagonal_down()).then_some(Value::Bool(true))
+        },
+        CellKey::DiagonalUp => {
+            (style.diagonal && borders.diagonal_up()).then_some(Value::Bool(true))
+        },
+        CellKey::TextRotation => Some(Value::Int(match alignment.rotation() {
+            TextRotation::None => return None,
+            TextRotation::CounterClockwise(n) => i64::from(n),
+            TextRotation::Clockwise(n) => 90 + i64::from(n),
+            TextRotation::Vertical => 255,
+        })),
+        CellKey::ReadingOrder => match alignment.reading_order() {
+            ReadingOrder::Context => None,
+            ReadingOrder::LeftToRight => Some(Value::Token("ltr")),
+            ReadingOrder::RightToLeft => Some(Value::Token("rtl")),
+        },
         CellKey::WrapText => alignment.wraps_text().then_some(Value::Bool(true)),
         CellKey::Horizontal => horizontal_token(alignment.horizontal()).map(Value::Token),
         CellKey::Vertical => vertical_token(alignment.vertical()).map(Value::Token),
@@ -178,14 +245,8 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             (alignment.indent() > 0).then_some(Value::Int(i64::from(alignment.indent())))
         },
         CellKey::ShrinkToFit => alignment.shrinks_to_fit().then_some(Value::Bool(true)),
-        CellKey::Locked => (!formatting
-            .effective_extended_format(format.index())?
-            .locked())
-        .then_some(Value::Bool(false)),
-        CellKey::FormulaHidden => formatting
-            .effective_extended_format(format.index())?
-            .hidden()
-            .then_some(Value::Bool(true)),
+        CellKey::Locked => (!effective.locked()).then_some(Value::Bool(false)),
+        CellKey::FormulaHidden => effective.hidden().then_some(Value::Bool(true)),
         CellKey::NumFmtId => {
             let id = format.number_format_id();
             (id != 0).then_some(Value::Int(i64::from(id)))
@@ -247,6 +308,7 @@ pub(crate) fn border(token: Option<&str>) -> Option<BorderStyle> {
         return Some(BorderStyle::None);
     };
     Some(match token {
+        "none" => BorderStyle::None,
         "thin" => BorderStyle::Thin,
         "medium" => BorderStyle::Medium,
         "dashed" => BorderStyle::Dashed,
@@ -294,19 +356,7 @@ pub(crate) fn default_palette_color(color: Color) -> bool {
         .is_some_and(|rgb| Palette::default().palette_colors().contains(&rgb))
 }
 
-/// The format ID is raw metadata, hidden from ordinary property iteration.
-/// A dump can still use it to recover the display code for a built-in XF.
-pub(crate) fn builtin_format(format: &mut crate::node::Format<'_>) -> Option<&'static str> {
-    let index = super::spec::CELL_PROPS
-        .iter()
-        .position(|p| p.name == "numFmtId")?;
-    let Value::Int(id) = format.get(index)? else {
-        return None;
-    };
-    litchi_sheet::number_format::builtin(u32::try_from(id).ok()?)
-}
-
-impl super::Node<'_> {
+impl super::node::CellProps<'_> {
     /// Ordinary cell projection omits the face and size of font zero.
     /// Replay starts with the writer's default font, so compare the actual
     /// source font against that default even when no other attributes remain.
@@ -315,7 +365,7 @@ impl super::Node<'_> {
         props: &mut crate::Props<'static>,
         warnings: &mut Vec<crate::Error>,
         path: &str,
-    ) -> crate::Result<()> {
+    ) {
         use crate::value::{Length, LengthStyle};
         use crate::{Code, Error, Key};
         use litchi_xls::sheet_features::edit::FontChange;
@@ -323,39 +373,32 @@ impl super::Node<'_> {
         use std::sync::LazyLock;
 
         static FRESH: LazyLock<DefaultFont> = LazyLock::new(DefaultFont::default);
-        self.file().finish(|| {
-            let super::node::CellState::Stored(cell) = self.cell_state()? else {
-                return Ok(());
-            };
-            let styles = super::node::styles(self.file())?;
-            let index = styles.formatting().resolved_cell_format(cell.xf)
-                .map_or(0, litchi_xls::ExtendedFormat::font_index);
-            let Some(font) = styles.font(index) else {
-                return Ok(());
-            };
-            let mut warn = |key: &'static str| {
-                warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump skipped {key} at {path} because it cannot be written to an XLS font"),
-                    )
-                        .with_property_wire(key)
-                        .with_format(litchi_core::FileFormat::Xls),
-                );
-            };
-            let height = font.height_twips();
-            if !(20..=8191).contains(&height) {
-                warn("font.size");
-            } else if height != FRESH.height {
-                let size = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
-                props.push(Key::wire("font.size"), size.to_string());
-            }
-            if !FontChange::is_valid_name(font.name()) {
-                warn("font.name");
-            } else if font.name() != FRESH.name {
-                props.push(Key::wire("font.name"), font.name().to_owned());
-            }
-            Ok(())
-        })
+        let Some(font) = self.style.and_then(|s| s.font) else {
+            return;
+        };
+        let mut warn = |key: &'static str| {
+            warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped {key} at {path} because it cannot be written to an XLS font"
+                    ),
+                )
+                .with_property_wire(key)
+                .with_format(litchi_core::FileFormat::Xls),
+            );
+        };
+        let height = font.height_twips();
+        if !(20..=8191).contains(&height) {
+            warn("font.size");
+        } else if height != FRESH.height {
+            let size = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
+            props.push(Key::wire("font.size"), size.to_string());
+        }
+        if !FontChange::is_valid_name(font.name()) {
+            warn("font.name");
+        } else if font.name() != FRESH.name {
+            props.push(Key::wire("font.name"), font.name().to_owned());
+        }
     }
 }

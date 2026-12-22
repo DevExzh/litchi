@@ -13,6 +13,9 @@
 #   GATE_OFFLINE   set to 1 to forbid network access (CARGO_NET_OFFLINE).
 #   GATE_PY_VENV   virtual environment holding maturin, mypy and pyright for
 #                  the python-typecheck row; without one that row is SKIP.
+#   GATE_KEEP_TESTS_GB  keep test executables, so that a second run does not
+#                  compile unchanged tests again, while the target directory
+#                  is smaller than this many GiB (default 100, or 0 under CI).
 #   GATE_LOCK_SEED Cargo.lock to copy into a checkout that has none (this
 #                  library workspace does not track its root lock).
 #   CARGO_HOME, RUSTUP_HOME, HOME  toolchain location (defaults derived from
@@ -42,6 +45,7 @@ unset LITCHI_CAPPED RUSTC
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-8} RUST_TEST_THREADS=${RUST_TEST_THREADS:-8}
 export CARGO_TARGET_DIR=$GATE_DIR/target CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
+[ -n "${CI:-}" ] || export GATE_KEEP_TESTS_GB=${GATE_KEEP_TESTS_GB:-100}
 [ "${GATE_OFFLINE:-}" = 1 ] && export CARGO_NET_OFFLINE=true
 export TMPDIR=${GATE_TMPDIR:-/tmp/litchi-gate-$(id -u)/$NAME}
 
@@ -50,7 +54,7 @@ CHUNKED="python3 $S/chunked_cargo_tests.py"
 FEATURES=$(python3 -c 'import tomllib;f=tomllib.load(open("crates/litchi-ops/Cargo.toml","rb"))["features"];print(",".join(k for k in f if k not in ("default","encryption")))')
 SUBS=("" xlsx pptx docx xls xlsb doc ppt rtf odt ods odp oth odm odg odc odi odb odf-formula pages keynote numbers)
 LEAF="-p litchi-docx -p litchi-pptx -p litchi-xlsx -p litchi-xlsb -p litchi-doc -p litchi-xls -p litchi-ppt -p litchi-rtf -p litchi-odt -p litchi-odp -p litchi-opc -p xml-minifier -p litchi-drawingml -p litchi-spreadsheet-drawing -p litchi-keynote -p litchi-pages -p litchi-numbers -p litchi-numbers-wire -p litchi-iwa-text-wire"
-TOOL_MODULES="tools.test_check_api_glossary tools.test_api_debt_inventory tools.test_validate_api_disposition tools.test_final_api_inventory tools.test_raw_api_coverage tools.test_officecli_corpus tools.test_officecli_capability_delta tools.test_no_3rdparty_references tools.test_check_crate_boundaries tools.test_non_iwork_gate tools.test_check_iwork_leaf_public_api tools.test_gate_runner tools.test_check_docs_policy"
+TOOL_MODULES="tools.test_check_api_glossary tools.test_api_debt_inventory tools.test_validate_api_disposition tools.test_final_api_inventory tools.test_raw_api_coverage tools.test_officecli_corpus tools.test_officecli_capability_delta tools.test_no_3rdparty_references tools.test_check_crate_boundaries tools.test_non_iwork_gate tools.test_check_iwork_leaf_public_api tools.test_gate_runner tools.test_check_docs_policy tools.test_sccache_env"
 # Every crates/*/fuzz workspace has a tracked Cargo.lock; all are checked --locked.
 FUZZ='set -e; export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/fuzz"
 for m in crates/*/fuzz/Cargo.toml; do echo "+ check $m"; cargo check -q --locked --manifest-path "$m" --bins --all-features; done
@@ -110,7 +114,7 @@ row tests-leaves "$CHUNKED $LEAF --all-features"
 row tests-ods-full "$CHUNKED -p litchi-ods --all-features"
 row clippy-workspace "cargo clippy -q --workspace --all-targets --all-features -- -D warnings"
 row tests-workspace-excluding-ods-ops "$CHUNKED --workspace --exclude litchi-ods --exclude litchi-ops --all-features"
-row wsdoc "CARGO_BUILD_JOBS=1 RUSTDOCFLAGS=-Dwarnings cargo doc -q --workspace --no-deps --all-features"
+row wsdoc "RUSTDOCFLAGS=-Dwarnings cargo doc -q --workspace --no-deps --all-features"
 row ppt-alone "cargo test -q -p litchi-ppt --all-features --lib"
 row rustdoc-core-ops-facade "RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps --all-features -p litchi-core -p litchi-ops -p litchi"
 row cli-tests "$CHUNKED -p litchi-cli --all-features"
