@@ -499,6 +499,15 @@ impl Package {
         }
     }
 
+    /// Starts a body edit on the package returned by [`crate::flat::Document::to_package`].
+    /// Automatic styles in a flat document are shared by the two projected XML parts.
+    #[must_use]
+    pub fn edit_flat_projection(&self) -> Edit {
+        let mut edit = self.edit();
+        edit.body = Some(Box::new(crate::body::BodyEdits::flat_projection()));
+        edit
+    }
+
     /// Starts a detached edit of the document properties in `meta.xml`.
     #[must_use]
     pub fn edit_metadata(&self) -> crate::metadata::Edit {
@@ -1561,6 +1570,35 @@ impl Edit {
             },
             _ => self.push(Operation::Body { count: 1 }),
         }
+    }
+
+    /// Applies paragraph and character formatting to a cell, including a staged text replacement.
+    /// Nested tables and text in notes or drawings retain their own formatting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid properties, an invalid cell or overlapping edits.
+    pub fn set_cell_text_format(
+        &mut self,
+        node: crate::body::NodeId,
+        text: &crate::body::TextPropertyUpdate,
+        paragraph: &crate::body::ParagraphPropertyUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_cell_text_format(body, node, text, paragraph))
+    }
+
+    /// Sets table, row or cell properties, keeping the source style shared by other nodes.
+    /// Lengths and colours use OpenDocument spellings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid property, a mismatched node or overlapping edits.
+    pub fn set_table_properties(
+        &mut self,
+        node: crate::body::NodeId,
+        properties: &[(crate::body::TableProperty, String)],
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_table_properties(body, node, properties))
     }
 
     /// Stages replacement of a body node's text (paragraph, heading, run,

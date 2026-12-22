@@ -524,8 +524,8 @@ impl Slide<'_> {
                     .iter()
                     .map(|(_, cell_anchor)| cell_anchor.top())
                     .collect();
-                let column_positions: Vec<_> = columns.into_iter().collect();
-                let row_positions: Vec<_> = rows.into_iter().collect();
+                let mut column_positions: Vec<_> = columns.into_iter().collect();
+                let mut row_positions: Vec<_> = rows.into_iter().collect();
 
                 let mut table = shape_enum::TableShape::new(
                     shape_id,
@@ -567,6 +567,10 @@ impl Slide<'_> {
                     );
                 }
 
+                if let (Some(right), Some(bottom)) = (right, bottom) {
+                    column_positions.push(right);
+                    row_positions.push(bottom);
+                }
                 table.set_grid(row_positions, column_positions);
                 Ok(Some(ShapeEnum::Table(table)))
             },

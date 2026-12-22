@@ -9801,7 +9801,7 @@ fn paragraph_has_revision_range_marker(
     }
 }
 
-fn is_revision_range_marker(local: &[u8]) -> bool {
+pub(crate) fn is_revision_range_marker(local: &[u8]) -> bool {
     matches!(
         local,
         b"moveFromRangeStart"

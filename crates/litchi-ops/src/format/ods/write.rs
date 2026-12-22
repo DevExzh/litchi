@@ -11,6 +11,7 @@
 
 pub(crate) mod coalesce;
 pub(crate) mod find;
+pub(super) mod formatting;
 pub(crate) mod import;
 
 use std::collections::BTreeMap;
@@ -34,6 +35,7 @@ use super::spec::{
 use super::{Nav, Ods, OdsOwner, core_error, odf_error};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
+use crate::node::Value;
 use crate::path::PathArg;
 use crate::placement::Placement;
 use crate::props::{IntoProps, PropValue, Props};
@@ -42,7 +44,6 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use litchi_ods::advanced::sheet_features::layout::Target as LayoutTarget;
-use litchi_ods::document::{CellProperties, TextProperties};
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
@@ -494,7 +495,7 @@ pub(super) struct CellAssignments {
     clear: bool,
     formula: Option<Option<String>>,
     style: Option<Option<String>>,
-    format: Option<Box<(CellProperties, TextProperties)>>,
+    format: Vec<(FormatKey, &'static str, Value<'static>)>,
     merge: Option<bool>,
     bytes: usize,
 }
@@ -560,37 +561,14 @@ impl CellAssignments {
                             });
                         },
                         CellSetter::Format(key) => {
-                            let (cell, text) = out.format.get_or_insert_default().as_mut();
-                            match (key, scalar) {
-                                (FormatKey::Bold, Some(Scalar::Bool(b))) => text.bold = Some(b),
-                                (FormatKey::Italic, Some(Scalar::Bool(b))) => text.italic = Some(b),
-                                (FormatKey::Wrap, Some(Scalar::Bool(b))) => cell.wrap = Some(b),
-                                (FormatKey::Name, Some(Scalar::Text(s))) => {
-                                    text.font_family = Some(s.to_owned())
-                                },
-                                (FormatKey::Size, Some(Scalar::Length(l))) => {
-                                    text.font_size_pt = Some(l.points())
-                                },
-                                (FormatKey::Color | FormatKey::Fill, Some(Scalar::Color(c))) => {
-                                    // OpenDocument 1.3 Part 3 §20.182 permits a transparent background.
-                                    let fill = key == FormatKey::Fill;
-                                    let color = match c.base() {
-                                        crate::value::Base::Rgb(rgb) if !rgb.is_opaque() => {
-                                            if !fill || rgb.alpha()!=0 || !c.transforms().is_empty() {
-                                                return Err(refusal(Code::InvalidValue, "ODS cell colors must be opaque except for transparent fills"));
-                                            }
-                                            "transparent".to_owned()
-                                        }
-                                        _ => super::feature_write::rgb(entry.spec.name, &c)?,
-                                    };
-                                    if fill {cell.background=Some(color);}else{text.color=Some(color);}
-                                },
-                                _ => {
-                                    return Err(refusal(
-                                        Code::InvalidValue,
-                                        "invalid ODS cell formatting",
-                                    ));
-                                },
+                            let scalar = scalar.ok_or_else(|| {
+                                refusal(Code::InvalidValue, "missing ODS format value")
+                            })?;
+                            let value = Value::from(scalar).into_owned();
+                            if let Some(previous) = out.format.iter_mut().find(|p| p.0 == key) {
+                                previous.2 = value;
+                            } else {
+                                out.format.push((key, entry.spec.name, value));
                             }
                         },
                         CellSetter::Style => {
@@ -622,7 +600,7 @@ impl CellAssignments {
 
     /// Whether only content keys (no merge, no style) are assigned.
     pub(super) fn is_content_only(&self) -> bool {
-        self.merge.is_none() && self.style.is_none() && self.format.is_none()
+        self.merge.is_none() && self.style.is_none() && self.format.is_empty()
     }
 
     /// The staged bytes of one target.
@@ -927,7 +905,8 @@ fn set_cells(
         validate_style(file, style)?;
     }
     let mut staged = None;
-    if let Some(format) = assignments.format.take() {
+    let mut splice = false;
+    if !assignments.format.is_empty() {
         let mut base = None;
         let sheets = file.worksheets()?;
         for (sheet, coords) in cell_coordinates(targets, limits)? {
@@ -955,12 +934,25 @@ fn set_cells(
                 }
             }
         }
-        let mut edit = file.leaf_edit()?;
-        let name = edit
-            .ensure_cell_format(base.flatten(), &format.0, &format.1)
-            .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
-        assignments.style = Some(Some(name));
-        staged = Some(edit);
+        let base = base.flatten();
+        let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
+        // With the direct style assignment and the common base known, omit
+        // unchanged properties before attempting to reproduce producer XML.
+        if let Some(format) = formatting::Format::prepare(&assignments.format, current)? {
+            splice = format.extended;
+            let mut edit = file.leaf_edit()?;
+            let name = edit
+                .ensure_cell_format_with(
+                    base,
+                    &format.cell,
+                    &format.text,
+                    &format.attrs,
+                    format.number.as_deref(),
+                )
+                .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
+            assignments.style = Some(Some(name));
+            staged = Some(edit);
+        }
     }
     let changes = cell_changes(file, targets, &assignments, limits)?;
     if changes.values().all(BTreeMap::is_empty) {
@@ -970,6 +962,28 @@ fn set_cells(
         Some(edit) => edit,
         None => file.leaf_edit()?,
     };
+    if splice
+        && assignments.value.is_none()
+        && assignments.formula.is_none()
+        && !assignments.clear
+        && assignments.merge.is_none()
+        && let Some(Some(name)) = &assignments.style
+        && let [target] = targets
+    {
+        let (sheet, rect) = match *target {
+            Target::Cell { sheet, row, column } => (sheet, (row, column, row, column)),
+            Target::Range { sheet, rect } => (sheet, rect),
+            _ => return Err(super::node::missing_sheet()),
+        };
+        let data = &file.worksheets()?[sheet as usize];
+        if data.cell(rect.2 as usize, rect.3 as usize).is_some()
+            && edit
+                .try_style_cells(&data.name, rect, name)
+                .map_err(|e| odf_leaf(e, Code::InvalidValue))?
+        {
+            return finish(file, edit, 1, limits);
+        }
+    }
     stage_cells(&mut edit, changes)?;
     finish(file, edit, 1, limits)
 }

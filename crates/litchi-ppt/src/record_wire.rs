@@ -60,3 +60,78 @@ pub(crate) fn sequence(bytes: &[u8]) -> Result<Vec<&[u8]>> {
     }
     Ok(records)
 }
+
+/// Office discards the alternate DrawingML representation on edit
+/// ([MS-ODRAW] 2.3.4.41). A table's copy belongs to its group header,
+/// so a changed cell invalidates both its own copy and the table's.
+pub(crate) fn finish_drawing_edit(before: &[u8], out: &mut Vec<u8>, start: usize) -> Result<()> {
+    let shape = match record_type(before)? {
+        0xf004 => start,
+        0xf003 => start + HEADER_LEN,
+        _ => return Ok(()),
+    };
+    if before == &out[start..] || out.len() == shape || record_type(&out[shape..])? != 0xf004 {
+        return Ok(());
+    }
+    let old = out.len();
+    drop_metro_blob(out, shape)?;
+    if shape != start && old != out.len() {
+        let len = (out.len() - start - HEADER_LEN) as u32;
+        out[start + 4..start + 8].copy_from_slice(&len.to_le_bytes());
+    }
+    Ok(())
+}
+
+pub(crate) fn drop_metro_blob(out: &mut Vec<u8>, shape: usize) -> Result<()> {
+    use crate::odraw::{
+        Limits, Record,
+        prop::{Id, Props},
+    };
+    const METRO: u16 = 0x03a9;
+    let mut at = shape + HEADER_LEN;
+    let mut end = at + payload(&out[shape..])?.len();
+    while at < end {
+        let child = &out[at..end];
+        let data = payload(child)?;
+        let len = HEADER_LEN + data.len();
+        if !matches!(record_type(child)?, 0xf00b | 0xf121 | 0xf122) {
+            at += len;
+            continue;
+        }
+        let count = record_instance(child)?;
+        let index = data
+            .chunks_exact(6)
+            .take(usize::from(count))
+            .position(|h| u16::from_le_bytes([h[0], h[1]]) & 0x3fff == METRO);
+        let Some(index) = index else {
+            at += len;
+            continue;
+        };
+        // Use the property decoder for complex offsets. Some array lengths
+        // exclude the array header, so summing the descriptors is unsafe.
+        let limits = Limits::default();
+        let (record, _) = Record::parse(child, 0, limits)?;
+        let props = Props::parse_with_duplicate_ids(&record, limits)?;
+        let blob = props.get_binary(Id::from(METRO)).map(|b| {
+            let start = b.as_ptr() as usize - out.as_ptr() as usize;
+            start..start + b.len()
+        });
+        let old = out.len();
+        if count == 1 {
+            out.drain(at..at + len);
+        } else {
+            if let Some(range) = blob {
+                out.drain(range);
+            }
+            let field = at + HEADER_LEN + index * 6;
+            out.drain(field..field + 6);
+            out[at..at + 2].copy_from_slice(&(((count - 1) << 4) | 3).to_le_bytes());
+            let size = (len - HEADER_LEN - (old - out.len())) as u32;
+            out[at + 4..at + 8].copy_from_slice(&size.to_le_bytes());
+        }
+        end -= old - out.len();
+    }
+    let len = (end - shape - HEADER_LEN) as u32;
+    out[shape + 4..shape + 8].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}

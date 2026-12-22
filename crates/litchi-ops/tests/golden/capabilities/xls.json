@@ -365,7 +365,7 @@
         "protect": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zoom": {
@@ -395,6 +395,48 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "printArea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tabColor": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "password": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1186,6 +1228,78 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "catTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapWidth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "overlap": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "varyColors": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1283,6 +1397,48 @@
         },
         "minorUnit": {
           "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": true

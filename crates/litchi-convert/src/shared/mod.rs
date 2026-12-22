@@ -5,7 +5,9 @@
 //! [`Recorder`](crate::report::Recorder).
 
 pub(crate) mod color;
+#[cfg(feature = "equations")]
 pub(crate) mod equation;
+#[cfg(feature = "images")]
 pub(crate) mod image;
 #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
 pub(crate) mod odf;

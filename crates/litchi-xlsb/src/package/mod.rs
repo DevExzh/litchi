@@ -218,6 +218,8 @@ impl Package {
     /// Create a deterministic workbook containing one visible worksheet.
     pub fn new() -> Result<Self> {
         let mut builder = Builder::new();
+        // Only the blank template selects Excel's default. Conversions supply their own styles.
+        builder.styles_mut().default_vertical = crate::styles::VerticalAlignment::Bottom;
         builder.add_worksheet(builder::Worksheet::new("Sheet1"));
         builder.build()
     }

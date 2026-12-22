@@ -490,6 +490,11 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
             {
                 return set_title_in_node(&source, &document, tx, title);
             }
+            // A title without tx displays automatic text but reads back as empty.
+            if node.is_some() && matches!(title, TitleText::Literal(value) if value.text.is_empty())
+            {
+                return Ok(source);
+            }
             if matches!(title, TitleText::Literal(_))
                 && document.namespace_prefix(NamespaceKind::Drawing).is_none()
             {

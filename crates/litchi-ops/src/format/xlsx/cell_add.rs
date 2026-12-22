@@ -40,7 +40,7 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let sheet = parent.sheet_position();
-        let (reference, props) = cell_add::split_ref(FileFormat::Xlsx, node.props())?;
+        let (reference, props) = cell_add::split_ref(FileFormat::Xlsx, node)?;
         let from_parent = match parent.item() {
             Item::Cell(_) => parent.write_cell_target().map(|(_, at)| at),
             Item::Sheet(_) | Item::Row(_) => None,
