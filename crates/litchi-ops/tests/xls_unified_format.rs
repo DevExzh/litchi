@@ -1070,6 +1070,10 @@ fn add_styled_cells_round_trips_as_one_edit() {
                         .prop(Key::wire("font.bold"), true)
                         .prop(Key::wire("numberformat"), "0.0000")
                         .prop(Key::wire("fill"), "#FF0000")
+                        .prop(Key::wire("border"), "thick")
+                        .prop(Key::wire("border.all.color"), "#FF0000")
+                        .prop(Key::wire("rotation"), 255)
+                        .prop(Key::wire("dir"), "ltr")
                         .prop(Key::wire("border.bottom"), "thin")
                         .prop(Key::wire("alignment.horizontal"), "center")
                         .prop(Key::wire("locked"), false),
@@ -1117,6 +1121,10 @@ fn add_styled_cells_round_trips_as_one_edit() {
             ("numberformat", "0.0000"),
             ("fill", "#FF0000"),
             ("border.bottom", "thin"),
+            ("border.left", "thick"),
+            ("border.bottom.color", "#FF0000"),
+            ("alignment.textRotation", "255"),
+            ("alignment.readingOrder", "ltr"),
             ("alignment.horizontal", "center"),
             ("protection.locked", "false"),
         ] {
@@ -1714,6 +1722,9 @@ fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
         assert!(cleared.to_bytes().unwrap() == bytes, "{name}");
     }
 }
+
+#[path = "xls_unified_format/extended_cell_format.rs"]
+mod extended_cell_format;
 
 #[test]
 fn inserting_a_colored_sheet_is_one_reversible_edit() {
