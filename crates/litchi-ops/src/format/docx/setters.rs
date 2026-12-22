@@ -855,7 +855,12 @@ impl Setter {
             Self::CellHideMark => set_bool(&mut cell.hide_mark, value),
             Self::CellFit => set_bool(&mut cell.fit_text, value),
             Self::CellSpan => {
-                cell.grid_span = value.map(int).transpose()?.map(|n| n as u32);
+                cell.grid_span = value
+                    .map(int)
+                    .transpose()?
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| invalid("invalid cell column span"))?;
                 Ok(())
             },
             Self::ParagraphShadingFill => {

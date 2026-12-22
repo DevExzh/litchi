@@ -3867,7 +3867,7 @@ fn cell_shortcuts_respect_paragraph_and_run_boundaries() {
     let original = layout_file(SourceMode::Auto, &body);
     assert_eq!(layout_value(&original, CELL_PATH, "bold"), None);
     let file=original.set(CELL_PATH,props!{
-        Key::wire("align")=>"center", Key::wire("direction")=>"rtl", Key::wire("fitText")=>true,
+        Key::wire("textDirection")=>"tbRl", Key::wire("align")=>"center", Key::wire("direction")=>"rtl", Key::wire("fitText")=>true,
         Key::wire("font")=>"A & B", Key::wire("size")=>"10.5pt", Key::wire("bold")=>true,
         Key::wire("italic")=>true, Key::wire("underline")=>"double", Key::wire("strike")=>true,
         Key::wire("color")=>"#AABBCC", Key::wire("highlight")=>"yellow",Key::wire("fill")=>"#113355"

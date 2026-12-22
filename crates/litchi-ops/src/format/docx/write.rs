@@ -479,33 +479,29 @@ impl Docx {
             return O::publish(WorkEdit::from(editor)?, self);
         }
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
-        if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell)
-            && let Some(layout) = table_layout(&assignments)?
-        {
-            self.owner().check_source()?;
-            let mut work = WorkEdit::from(editor)?;
-            for target in &targets {
-                let Selection::Element(path) = &target.selection else {
-                    return Err(element::refusal(
-                        "table layout requires a main-body element",
-                    ));
-                };
-                both!(&mut work, |edit| edit
-                    .set_table_properties_at(path, &layout)
-                    .map(|_| ()))?;
+        if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
+            let cell = targets[0].kind == TargetKind::Cell;
+            let layout = table_layout(&assignments, cell)?;
+            if cell || layout.is_some() {
+                self.owner().check_source()?;
+                let mut work = WorkEdit::from(editor)?;
+                for target in &targets {
+                    let Selection::Element(path) = &target.selection else {
+                        return Err(element::refusal(
+                            "table formatting requires a main-body element",
+                        ));
+                    };
+                    if let Some(update) = &layout {
+                        both!(&mut work, |edit| edit
+                            .set_table_properties_at(path, update)
+                            .map(|_| ()))?;
+                    }
+                    if cell {
+                        work.format_cell(path, &assignments)?;
+                    }
+                }
+                return O::publish(work, self);
             }
-            return O::publish(work, self);
-        }
-        if targets[0].kind == TargetKind::Cell {
-            self.owner().check_source()?;
-            let mut work = WorkEdit::from(editor)?;
-            for target in &targets {
-                let Selection::Element(path) = &target.selection else {
-                    return Err(element::refusal("expected a main-body cell"));
-                };
-                work.format_cell(path, &assignments)?;
-            }
-            return O::publish(work, self);
         }
         self.resolve_style_names(&mut assignments)?;
         if targets
@@ -951,6 +947,7 @@ impl WorkEdit {
         let mut fit = None;
         for a in assignments {
             match a.setter() {
+                Setter::TableLayout(_) => {},
                 Setter::CellText => self
                     .apply_element(path, TargetKind::Cell, a)
                     .map_err(|error| property_error(error, &a.key))?,
@@ -968,7 +965,12 @@ impl WorkEdit {
             let apply = |cell: &mut Cell| {
                 for a in assignments {
                     let s = a.setter();
-                    if !s.cell_text() && !matches!(s, Setter::CellText | Setter::CellFitRuns) {
+                    if !s.cell_text()
+                        && !matches!(
+                            s,
+                            Setter::CellText | Setter::CellFitRuns | Setter::TableLayout(_)
+                        )
+                    {
                         result = a
                             .entry
                             .prepare(Operation::Set, &a.value, |s, v| s.apply_cell(cell, v))
@@ -1770,6 +1772,7 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
+    cell: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments.iter().any(|a| {
         matches!(
@@ -1785,6 +1788,9 @@ fn table_layout(
             .entry
             .prepare(Operation::Set, &assignment.value, |setter, value| {
                 let Setter::TableLayout(key) = setter else {
+                    if cell && setter != Setter::CellText {
+                        return Ok(());
+                    }
                     return Err(element::refusal(
                         "set table layout separately from text, style or borders",
                     ));

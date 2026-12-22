@@ -171,7 +171,12 @@ pub(crate) fn splice_cell_text(
                 let mut after = splice_run(bytes, &current, &target, &inner)?;
                 if fit.is_some() {
                     let xml = after.as_deref().unwrap_or(bytes);
-                    if width.is_some() || xml.windows(7).any(|s| s == b"fitText") {
+                    // Clearing absent fitting must not create an empty rPr,
+                    // even when the run's literal text contains "fitText".
+                    if width.is_some()
+                        || super::child(&scan(xml, b"r", b"rPr", &[], &inner)?.tree, "rPr")?
+                            .is_some_and(|p| p.children.iter().any(|c| c.is("fitText")))
+                    {
                         let change = Change {
                             local: "fitText",
                             plan: width.clone().map(|w| single_value(Kind::Exact, w)),
@@ -182,7 +187,7 @@ pub(crate) fn splice_cell_text(
                             b"r",
                             "rPr",
                             super::RUN_ORDER,
-                            &[],
+                            &[b"fitText"],
                             &[],
                             &[change],
                             &inner,
