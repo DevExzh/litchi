@@ -524,7 +524,10 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
-        if same_name(prop.name, "link") || same_name(prop.name, "tooltip") {
+        if same_name(prop.name, "link")
+            || same_name(prop.name, "tooltip")
+            || same_name(prop.name, "display")
+        {
             prop.access.set = true;
             prop.access.add = true;
             prop.admission.clear = true;

@@ -803,8 +803,9 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "superscript": {

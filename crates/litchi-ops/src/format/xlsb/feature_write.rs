@@ -321,6 +321,7 @@ impl Xlsb {
         let mut rest = Props::new();
         let mut target_value = None;
         let mut tooltip = None;
+        let mut display = None;
         for (key, v) in props.iter() {
             let Some(kind) = cell_link_key(key.as_str()) else {
                 rest.push(key.reborrow(), v.reborrow());
@@ -334,10 +335,10 @@ impl Xlsb {
                         .to_owned(),
                 ),
             };
-            let slot = if kind == "link" {
-                &mut target_value
-            } else {
-                &mut tooltip
+            let slot = match kind {
+                "link" => &mut target_value,
+                "display" => &mut display,
+                _ => &mut tooltip,
             };
             if slot.replace(value).is_some() {
                 return Err(invalid(kind, "duplicate hyperlink property"));
@@ -358,6 +359,24 @@ impl Xlsb {
                 .as_ref()
                 .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
         });
+        if display.is_some() {
+            if clear || (current.is_none() && target_value.is_none()) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "display text needs a link on the cell",
+                )
+                .with_property_wire("display")
+                .with_format(FileFormat::Xlsb));
+            }
+            if current.is_some_and(|(_, link)| {
+                link.row_first != link.row_last || link.col_first != link.col_last
+            }) {
+                return Err(invalid(
+                    "display",
+                    "edit a multi-cell link through its hyperlink path",
+                ));
+            }
+        }
         if clear {
             if let Some((i, _)) = current {
                 edit.remove(sheet, i)?;
@@ -371,6 +390,9 @@ impl Xlsb {
             }
             if let Some(tooltip) = tooltip {
                 link.tooltip = tooltip;
+            }
+            if let Some(display) = display {
+                link.display = display.filter(|text| !text.is_empty());
             }
             if link.location.is_none() && link.target.is_none() {
                 return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
@@ -3623,6 +3645,8 @@ pub(super) fn cell_link_key(key: &str) -> Option<&'static str> {
         .any(|v| key.eq_ignore_ascii_case(v))
     {
         Some("tooltip")
+    } else if key.eq_ignore_ascii_case("display") {
+        Some("display")
     } else {
         None
     }

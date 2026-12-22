@@ -817,8 +817,8 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "superscript": {

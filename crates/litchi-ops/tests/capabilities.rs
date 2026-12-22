@@ -2447,7 +2447,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
                     || metadata
                     || sheet_setting
-                    || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
+                    || (element.name() == "cell" && matches!(name, "link" | "tooltip" | "display"))
                     || (element.name() == "namedrange" && name == "ref")
                     || (element.name() == "cell" && CELL_WRITES.contains(&name))
                     || (element.name() == "range"
@@ -2468,7 +2468,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 sheet_add
                     || (element.name() == "cell"
                         && (CELL_WRITES.contains(&name)
-                            || matches!(name, "link" | "tooltip" | "ref"))),
+                            || matches!(name, "link" | "tooltip" | "display" | "ref"))),
                 "{}.{}",
                 element.name(),
                 property.name()

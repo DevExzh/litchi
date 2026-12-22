@@ -160,6 +160,46 @@ fn notes_add_get_set_remove() {
 }
 
 #[test]
+fn cell_display_changes_only_the_link_label() {
+    use litchi_ops::Key;
+    let file = workbook();
+    let path = "/Sheet1/B8";
+    let label = || props! { Key::wire("display") => "Visit" };
+    assert!(file.set(path, label()).is_err());
+    let file = file
+        .set(
+            path,
+            props! {
+                Key::wire("link") => "https://example.org/",
+                Key::wire("display") => "Open",
+                Key::wire("value") => "Stored",
+            },
+        )
+        .unwrap();
+    for eager in [false, true] {
+        let edited = reopen(&file, eager).set(path, label()).unwrap();
+        let saved = reopen(&edited, eager);
+        assert_eq!(prop(&saved, path, "display").as_deref(), Some("Stored"));
+        assert_eq!(
+            prop(&saved, "/Sheet1/hyperlink[1]", "display").as_deref(),
+            Some("Visit")
+        );
+        assert_eq!(
+            saved.set(path, label()).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
+        assert!(
+            saved
+                .set(
+                    path,
+                    props! { Key::wire("link") => "none", Key::wire("display") => "Ignored" }
+                )
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn hyperlinks_as_elements() {
     let file = workbook()
         .add(
