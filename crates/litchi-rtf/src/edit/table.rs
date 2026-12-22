@@ -240,11 +240,30 @@ impl Edit {
         let bytes = source.source_bytes().ok_or_else(ambiguous)?;
         let input = std::str::from_utf8(bytes).map_err(|_| ambiguous())?;
         let mut rows = std::collections::BTreeMap::<_, Vec<usize>>::new();
-        let cell = matches!(targets.first(), Some(TableTarget::Cell(..)));
+        let first_target = targets.first().ok_or_else(ambiguous)?;
+        let cell = matches!(first_target, TableTarget::Cell(..));
+        let table = matches!(first_target, TableTarget::Table(_));
+        if (!table
+            && (!patch.columns.is_empty() || patch.indent.is_some() || patch.alignment.is_some()))
+            || (cell
+                && (patch.spacing.is_some()
+                    || patch.header.is_some()
+                    || patch.keep.is_some()
+                    || patch.height.is_some()))
+            || (!cell
+                && (patch.fill.is_some()
+                    || patch.vertical.is_some()
+                    || patch.flow.is_some()
+                    || patch.fit.is_some()
+                    || patch.nowrap.is_some()
+                    || patch.hide_mark.is_some()))
+        {
+            return Err(Error::unsupported_operation(
+                "the formatting does not apply to this RTF table target",
+            ));
+        }
         for &target in targets {
-            if std::mem::discriminant(&target)
-                != std::mem::discriminant(targets.first().ok_or_else(ambiguous)?)
-            {
+            if std::mem::discriminant(&target) != std::mem::discriminant(first_target) {
                 return Err(ambiguous());
             }
             match target {
@@ -381,13 +400,21 @@ impl Edit {
                     .next()
                     .unwrap_or_default();
                 let replace = controls.replace.contains(&name);
-                if matches!(token, Token::Control(C::TableBorder(..))) {
-                    border = replace;
-                }
+                // Border modifiers are local to their preceding side selector.
                 let component = border
-                    && (name == "brsp"
-                        || name.starts_with("brdr")
-                            && !matches!(token, Token::Control(C::Unknown(..))));
+                    && !matches!(
+                        token,
+                        Token::Control(
+                            C::Unknown(..)
+                                | C::BorderTop
+                                | C::BorderLeft
+                                | C::BorderBottom
+                                | C::BorderRight
+                        )
+                    )
+                    && (name == "brsp" || name.starts_with("brdr"));
+                border =
+                    component || (replace && matches!(token, Token::Control(C::TableBorder(..))));
                 if replace
                     || component
                     || (patch.fill.is_some()
@@ -417,7 +444,7 @@ impl Edit {
             ));
         }
         super::ensure_changed_publication_allowed(source)?;
-        let candidate = Package::from_bytes_with_options(&output, source.options())?;
+        let candidate = crate::Package::from_bytes_with_options(&output, source.options())?;
         if source.text() != candidate.text() || source.tables().len() != candidate.tables().len() {
             return Err(ambiguous());
         }
