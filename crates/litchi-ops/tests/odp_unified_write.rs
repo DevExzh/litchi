@@ -766,6 +766,25 @@ fn outline_colour_preserves_local_and_inherited_dashes() {
 }
 
 #[test]
+fn style_edits_preserve_styles_referenced_by_class_lists() {
+    let style = r#"<style:style style:name="shared" style:family="graphic"/>"#;
+    for prefix in ["draw", "presentation"] {
+        let objects = format!(
+            r#"<draw:rect draw:style-name="shared"/><draw:rect {prefix}:class-names="other&#9;sh&#97;red last"/>"#
+        );
+        let path = "/slide[1]/shape[1]";
+        let edited = drawing_with_styles(style, &objects, "")
+            .set(path, props! { litchi_ops::Key::wire("fill") => "abcdef" })
+            .unwrap();
+        assert!(content(&edited).contains(style));
+        assert_eq!(
+            prop(&reopen(&edited), path, "fill").as_deref(),
+            Some("#ABCDEF")
+        );
+    }
+}
+
+#[test]
 fn repeated_style_edits_preserve_identity_and_compact_percentages() {
     use litchi_ops::Key;
     let path = "/slide[1]/shape[1]";
