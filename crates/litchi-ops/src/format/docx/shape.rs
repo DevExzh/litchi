@@ -23,7 +23,7 @@ use litchi_docx::{
     drawing::ShapeChange,
     textbox::TextBoxAnchor,
 };
-use litchi_drawingml::{chart::edit::formatting::Fill, line::PresetDash};
+use litchi_drawingml::{chart::edit::formatting::Fill, geom::Preset, line::PresetDash};
 
 #[derive(Clone, Copy)]
 enum Field {
@@ -146,7 +146,6 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
     let mut p = ShapeChange::default();
     let mut text = String::new();
     let mut compound = false;
-    let mut gradient = None;
     let (specs, setters) = if kind == Kind::TextBox {
         (TEXT_BOX_PROPS, BOX.1.as_slice())
     } else {
@@ -175,6 +174,12 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
         }
         row.prepare(operation, value, |field, v| {
             use Field as F;
+            if matches!(field, F::Fill | F::Gradient) && p.fill.is_some() {
+                return Err(Error::new(
+                    Code::InvalidValue,
+                    "specify one fill or fill.gradient",
+                ));
+            }
             let dash = |s: &str| PresetDash::from_token_ignore_case(s.trim()).ok_or_else(invalid);
             let solid = |s: &str| {
                 fill(s.trim(), false)
@@ -186,7 +191,19 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                 (F::Text, Scalar::Text(s)) => text = s.to_owned(),
                 (F::Alt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
                 (F::Geometry, Scalar::Text(s)) => {
-                    p.geometry = Some(s.parse().map_err(|_| invalid())?)
+                    // Text boxes report Rust preset names, including RightTriangle for rtTriangle.
+                    let token = if s == "RightTriangle" {
+                        "rtTriangle"
+                    } else {
+                        s
+                    };
+                    p.geometry = Some(
+                        Preset::ALL
+                            .iter()
+                            .copied()
+                            .find(|g| g.token().eq_ignore_ascii_case(token))
+                            .ok_or_else(invalid)?,
+                    );
                 },
                 (F::Size(i), Scalar::Length(n)) => p.extent[usize::from(i)] = Some(n.emu()),
                 (F::Rotation, Scalar::Number(n)) => {
@@ -204,7 +221,7 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                 },
                 (F::Fill, Scalar::Text(s)) => p.fill = Some(solid(s)?),
                 (F::Gradient, Scalar::Text(s)) => {
-                    gradient = Some(fill(&s.replace(',', "-"), true).ok_or_else(invalid)?)
+                    p.fill = Some(fill(&s.replace(',', "-"), true).ok_or_else(invalid)?)
                 },
                 (F::Opacity, Scalar::Text(s)) => {
                     p.opacity = Some(
@@ -263,6 +280,9 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                 (F::Fit, Scalar::Bool(v)) => p.auto_fit = Some(v),
                 (F::Wrap, Scalar::Text(s)) => {
                     let pos = p.placement.get_or_insert_default();
+                    if pos.wrap.is_some() {
+                        return Err(Error::new(Code::InvalidValue, "specify wrap only once"));
+                    }
                     pos.wrap = Some(match s {
                         "behind" | "front" => {
                             pos.behind_text = Some(s == "behind");
@@ -281,6 +301,14 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                     } else {
                         &mut pos.vertical
                     };
+                    if matches!(field, F::Align(_)) && axis.offset.is_some()
+                        || matches!(field, F::Offset(_)) && axis.alignment.is_some()
+                    {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            "specify either alignment or offset on each axis",
+                        ));
+                    }
                     match (field, v) {
                         (F::Offset(_), Scalar::Length(n)) => axis.offset = Some(n.emu()),
                         (F::Relative(_), Scalar::Text(s)) => axis.relative = Some(s.to_owned()),
@@ -293,7 +321,6 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
             Ok(())
         })?;
     }
-    p.fill = gradient.or(p.fill);
     Ok((p, text))
 }
 
@@ -313,14 +340,73 @@ impl Docx {
             let Value::Mark(mark) = &node.value else {
                 return Err(invalid());
             };
-            let direct = matches!(node.address.steps(), [body,_,_] if body.kind==Kind::Body);
+            let context = |reason: &str| {
+                Error::new(
+                    Code::UnsupportedCapability,
+                    format!("{} {reason}", node.canonical_path()),
+                )
+                .with_format(litchi_core::FileFormat::Docx)
+            };
             let id = match mark.as_ref() {
-                MarkValue::Shape(shape) if direct => shape.drawing_id(),
-                MarkValue::TextBox(t) if t.anchor != TextBoxAnchor::Vml => t.id,
+                MarkValue::Shape(shape) => {
+                    let path = node.address.steps();
+                    if !matches!(path, [body, _, _] if body.kind == Kind::Body) {
+                        return Err(context(if path.iter().any(|s| s.kind == Kind::Table) {
+                            "cannot edit a drawing inside a table"
+                        } else {
+                            "only drawings in direct body paragraphs can be edited"
+                        }));
+                    }
+                    shape.drawing_id()
+                },
+                MarkValue::TextBox(t) if t.anchor == TextBoxAnchor::Vml => {
+                    return Err(context("cannot edit a VML text box or fallback"));
+                },
+                MarkValue::TextBox(t) => t.id,
                 _ => None,
             }
-            .ok_or_else(|| refusal("select a DrawingML shape without a VML fallback"))?;
-            owner.set_shape(id, &change)?;
+            .ok_or_else(|| context("the drawing has no valid identifier"))?;
+            // The public point spelling rounds offsets to two decimals. Preserve
+            // the stored EMUs when the caller passes that exact spelling back.
+            let mut adjusted = std::borrow::Cow::Borrowed(&change);
+            if let MarkValue::Shape(shape) = mark.as_ref()
+                && let Some(current) = shape.floating_position()
+                && change.placement.is_some()
+            {
+                for (horizontal, key, offset) in [
+                    (true, "anchor.x", current.horizontal.offset),
+                    (false, "anchor.y", current.vertical.offset),
+                ] {
+                    if let Some(n) = offset
+                        && let Some(value) =
+                            props.get(crate::Key::wire(key)).and_then(|v| v.as_text())
+                        && value == Length::from_emu(n).display(SIGNED_POINTS.style).to_string()
+                    {
+                        let position = adjusted.to_mut().placement.get_or_insert_default();
+                        if horizontal {
+                            position.horizontal.offset = None;
+                        } else {
+                            position.vertical.offset = None;
+                        }
+                    }
+                }
+            }
+            owner.set_shape(id, &adjusted).map_err(|error| {
+                if let litchi_docx::document::Error::Refused { position, reason } = error {
+                    let path = if node.kind == Kind::TextBox {
+                        super::structure::paragraph_path(Position::new(position))
+                    } else {
+                        path_with(node, None)
+                    };
+                    Error::new(
+                        crate::error::refusal_code(reason.kind()),
+                        format!("{path} {reason}"),
+                    )
+                    .with_format(litchi_core::FileFormat::Docx)
+                } else {
+                    error.into()
+                }
+            })?;
         }
         edit.commit(self)
     }

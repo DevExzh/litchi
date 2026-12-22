@@ -541,6 +541,29 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+fn validate_shape(change: &crate::drawing::ShapeChange) -> Result<()> {
+    if let Some(pos) = &change.placement
+        && [&pos.horizontal, &pos.vertical]
+            .iter()
+            .any(|axis| axis.offset.is_some() && axis.alignment.is_some())
+    {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            "position drawing",
+            "alignment and offset are mutually exclusive",
+        )
+        .into());
+    }
+    validate_layout(&[None; 4], change.placement.as_ref()).map_err(|_| {
+        crate::Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            "position drawing",
+            "invalid drawing placement",
+        )
+        .into()
+    })
+}
+
 impl Edit<Package> {
     /// Change a DrawingML shape or text box by its unique `wp:docPr` identifier.
     ///
@@ -548,7 +571,7 @@ impl Edit<Package> {
     /// Refuses invalid values, ambiguous identifiers, VML, alternate content
     /// and shapes outside direct body paragraph runs.
     pub fn set_shape(&mut self, id: u32, change: &crate::drawing::ShapeChange) -> Result<()> {
-        validate_layout(&[None; 4], change.placement.as_ref())?;
+        validate_shape(change)?;
         self.inner_mut()?.rewrite_shape(id, change)
     }
 
@@ -563,7 +586,7 @@ impl Edit<Package> {
         text: Option<&str>,
         change: &crate::drawing::ShapeChange,
     ) -> Result<u32> {
-        validate_layout(&[None; 4], change.placement.as_ref())?;
+        validate_shape(change)?;
         use super::super::transaction::Edit as MainEdit;
         let mut maximum = MainEdit::drawing_ids(self.inner_mut()?.main_xml(), None)?.0;
         for part in self.package.opc_package().iter_parts().filter(|p| {
@@ -574,10 +597,16 @@ impl Edit<Package> {
                 maximum = maximum.max(MainEdit::drawing_ids(&xml, None)?.0);
             }
         }
-        let id = maximum.checked_add(1).ok_or(Error::Refused {
-            position: 0,
-            reason: Refusal::InvalidPropertyValue,
-        })?;
+        let id = maximum
+            .checked_add(1)
+            .filter(|&n| i32::try_from(n).is_ok())
+            .ok_or_else(|| {
+                crate::Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "insert drawing",
+                    "no greater signed 32-bit drawing identifier is available",
+                )
+            })?;
         self.inner_mut()?
             .insert_shape(paragraph, id, text, change)?;
         Ok(id)
