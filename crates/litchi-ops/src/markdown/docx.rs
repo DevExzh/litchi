@@ -199,6 +199,7 @@ pub(super) struct PackageContext<'p, 'b> {
     relationships: &'p litchi_opc::rel::Relationships,
     opc: &'p litchi_opc::OpcPackage,
     images: &'b ImageBudget,
+    in_cell: bool,
 }
 
 impl<'p> Bundle<'p> {
@@ -214,6 +215,7 @@ impl<'p> Bundle<'p> {
         let opc = document.opc_package();
         let main_part = opc.main_document_part()?;
         let package = PackageContext {
+            in_cell: false,
             relationships: main_part.rels(),
             opc,
             images,
@@ -386,15 +388,15 @@ impl<'p> PackageContext<'p, '_> {
         paragraph: &litchi_docx::Paragraph,
     ) -> Option<ParagraphProjection<'p>> {
         self.images.export?;
-        if !paragraph.embedded_objects().ok()?.iter().any(|object| {
-            object
-                .prog_id()
-                .is_some_and(litchi_docx::object::is_equation_prog_id)
-        }) || !paragraph.paragraph_level_equations().ok()?.is_empty()
-        {
+        // The addressed object list excludes runs in inline content controls.
+        if paragraph.equation_objects().ok()?.is_empty() {
             return None;
         }
-        project_paragraph(paragraph, self, &mut None).ok()
+        let cell = Self {
+            in_cell: true,
+            ..*self
+        };
+        project_paragraph(paragraph, &cell, &mut None).ok()
     }
 }
 
@@ -478,11 +480,13 @@ fn project_inlines<'p>(
                 // Bookmark boundaries are invisible anchors with no Markdown
                 // representation; dropping them loses no content.
             },
-            // Display math is written by the display-equation paragraph
-            // writer, which reads the paragraph's math paragraphs itself.
-            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::MathParagraph => {},
-            // Inline math beside the runs, as Word writes it.
-            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::Math => {
+            // Cells use inline delimiters even for display equations.
+            // The body writer handles display paragraphs separately.
+            litchi_docx::Inline::Unknown(child)
+                if child.kind() == InlineKind::MathParagraph && !package.in_cell => {},
+            litchi_docx::Inline::Unknown(child)
+                if matches!(child.kind(), InlineKind::Math | InlineKind::MathParagraph) =>
+            {
                 if deleted {
                     continue;
                 }
@@ -503,6 +507,9 @@ fn project_inlines<'p>(
             // and bidirectional embeddings. A tracked deletion or the
             // source of a move is no longer shown.
             litchi_docx::Inline::Unknown(child) => {
+                if child.kind() == InlineKind::ContentControl && !package.in_cell {
+                    return Err(refused_child(child.kind()));
+                }
                 let removed =
                     deleted || matches!(child.kind(), InlineKind::Deletion | InlineKind::MoveFrom);
                 let Some(children) = child.children_with_relationships(package.relationships)?
@@ -1610,6 +1617,7 @@ fn repeated_equation_parts_share_decodes_but_spend_per_rendering() -> Result<()>
     let mut images = ImageBudget::with_limit(32);
     images.export = Some(export);
     let package = PackageContext {
+        in_cell: false,
         relationships: opc.main_document_part()?.rels(),
         opc: &opc,
         images: &images,

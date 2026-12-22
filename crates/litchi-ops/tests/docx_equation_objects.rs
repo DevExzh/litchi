@@ -678,6 +678,24 @@ mod markdown_cells {
     }
 
     #[test]
+    fn equation_inside_inline_content_control() {
+        check(
+            "<w:r><w:t>a</w:t></w:r><w:sdt><w:sdtContent><w:r>OBJECT</w:r></w:sdtContent></w:sdt>",
+            "a",
+            "aOBJECT",
+        );
+    }
+
+    #[test]
+    fn display_math_beside_an_object() {
+        check(
+            &format!("<w:r>OBJECT</w:r><m:oMathPara>{MATH}</m:oMathPara>"),
+            "$q$",
+            "OBJECT$q$",
+        );
+    }
+
+    #[test]
     fn text_and_tab_in_the_object_run() {
         check(
             "<w:r><w:t>x</w:t><w:tab/>OBJECT<w:t>y</w:t></w:r>",
