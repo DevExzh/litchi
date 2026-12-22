@@ -297,6 +297,83 @@ fn hyperlinks_as_elements_and_cell_properties() {
 }
 
 #[test]
+fn picture_crop_opacity_and_shared_clicks() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/picture[1]";
+    let link = "https://example.org/a?x=1&b=2";
+    let picture = || {
+        NewNode::wire("picture")
+            .prop(Key::wire("src"), PNG)
+            .prop(Key::wire("hyperlink"), link)
+    };
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("crop.l"), "12.5%")
+                .prop(Key::wire("cropTop"), "2")
+                .prop(Key::wire("crop.r"), "3")
+                .prop(Key::wire("cropBottom"), "0")
+                .prop(Key::wire("decorative"), true)
+                .prop(Key::wire("opacity"), "75%"),
+        )
+        .unwrap()
+        .file;
+    let file = file.add("/Sheet1", picture()).unwrap().file;
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        let before = file.to_bytes().unwrap();
+        for (key, value) in [
+            ("crop", "12.5,2,3,0"),
+            ("cropLeft", "12.5"),
+            ("opacity", "0.75"),
+            ("decorative", "true"),
+            ("hyperlink", link),
+        ] {
+            assert_eq!(prop(&file, path, key).as_deref(), Some(value), "{key}");
+            let same = file.set(path, props! {Key::wire(key) => value}).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), before, "{key}");
+        }
+        let tx = file
+            .edit(|edit| {
+                edit.set(
+                    path,
+                    props! {
+                        Key::wire("srcRect") => "5,6",
+                        Key::wire("opacity") => 0.25,
+                        Key::wire("decorative") => false,
+                        Key::wire("hyperlink") => "none"
+                    },
+                )
+            })
+            .unwrap();
+        let restored = tx.patch().inverse().apply(tx.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), before);
+        let after = reopen(tx.file(), eager);
+        assert_eq!(prop(&after, path, "crop").as_deref(), Some("6,5,6,5"));
+        assert_eq!(prop(&after, path, "opacity").as_deref(), Some("0.25"));
+        assert_eq!(prop(&after, path, "decorative"), None);
+        assert_eq!(prop(&after, path, "hyperlink"), None);
+        assert_eq!(
+            prop(&after, "/Sheet1/picture[2]", "hyperlink").as_deref(),
+            Some(link)
+        );
+        for props in [
+            props! {Key::wire("cropLeft") => "5", Key::wire("crop.l") => "6"},
+            props! {Key::wire("crop.b") => "0", Key::wire("crop") => "1"},
+            props! {Key::wire("srcRect") => "1", Key::wire("crop.t") => "5"},
+            props! {Key::wire("alt") => "new", Key::wire("crop") => "1,2,3"},
+            props! {Key::wire("crop.l") => "97", Key::wire("decorative") => false},
+            props! {Key::wire("alt") => "new", Key::wire("opacity") => "1.1"},
+            props! {Key::wire("alt") => "new", Key::wire("hyperlink") => "#Sheet1!A1"},
+        ] {
+            assert!(file.set(path, props).is_err());
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
 fn pictures_and_shapes() {
     let file = workbook()
         .add(

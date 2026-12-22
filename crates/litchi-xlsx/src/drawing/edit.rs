@@ -60,8 +60,8 @@ pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
     Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
-    MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
-    canonical,
+    MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS,
+    VerticalAlign, canonical,
 };
 
 fn unsupported_drawing() -> Error {
@@ -371,6 +371,24 @@ pub struct Edit {
     staged: Staged,
 }
 
+// Only newly authored anchors and empty drawing roots pass through here.
+// Each carries local declarations, independent of the parent's prefixes.
+fn picture_markup(xml: String, strict: bool) -> String {
+    if !strict {
+        return xml;
+    }
+    xml.replacen(
+        "http://schemas.openxmlformats.org/drawingml/2006/",
+        "http://purl.oclc.org/ooxml/drawingml/",
+        2,
+    )
+    .replacen(
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#,
+        r#"xmlns:r="http://purl.oclc.org/ooxml/officeDocument/relationships""#,
+        1,
+    )
+}
+
 impl Edit {
     /// The staged elements of the worksheet at `sheet`.
     ///
@@ -386,6 +404,10 @@ impl Edit {
     /// The worksheet's drawing part, created (with its relationship and the
     /// worksheet's `drawing` element) when it has none.
     fn drawing(&mut self, sheet: usize) -> Result<PackURI> {
+        self.drawing_for(sheet, false)
+    }
+
+    fn drawing_for(&mut self, sheet: usize, strict: bool) -> Result<PackURI> {
         let worksheet = self.staged.worksheet(sheet)?;
         if let Some(drawing) = objects::drawing_of(self.staged.opc().get_part(&worksheet)?.rels())?
         {
@@ -397,11 +419,16 @@ impl Edit {
         opc.add_part(Box::new(BlobPart::new(
             drawing.clone(),
             ct::OFC_DRAWING.to_owned(),
-            objects::EMPTY_DRAWING.as_bytes().to_vec(),
+            picture_markup(objects::EMPTY_DRAWING.to_owned(), strict).into_bytes(),
         )));
-        let id = opc
-            .get_part_mut(&worksheet)?
-            .relate_to(&drawing.relative_ref(worksheet.base_uri()), rt::DRAWING);
+        let id = opc.get_part_mut(&worksheet)?.relate_to(
+            &drawing.relative_ref(worksheet.base_uri()),
+            if strict {
+                rt::STRICT_DRAWING
+            } else {
+                rt::DRAWING
+            },
+        );
         let xml =
             layout.insert_relationship_child(opc.get_part(&worksheet)?.blob(), "drawing", &id)?;
         opc.get_part_mut(&worksheet)?.set_blob(xml);
@@ -616,9 +643,37 @@ impl Edit {
     /// Returns an error for a missing sheet or a chartsheet, an invalid
     /// placement, name or content type, a full drawing, or a signed workbook.
     pub fn add_picture(&mut self, sheet: usize, spec: &PictureSpec) -> Result<usize> {
+        self.insert_picture(sheet, spec, false)
+    }
+
+    /// Add an image with optional source crop, opacity, accessibility and click properties.
+    ///
+    /// # Errors
+    /// As [`Self::add_picture`], also refusing invalid picture formatting.
+    pub fn add_formatted_picture(
+        &mut self,
+        sheet: usize,
+        spec: &PictureSpec,
+        format: &PictureFormat,
+    ) -> Result<usize> {
+        if format == &PictureFormat::default() {
+            return self.add_picture(sheet, spec);
+        }
+        let strict =
+            WorksheetLayout::scan(self.staged.blob(&self.staged.worksheet(sheet)?)?)?.strict;
+        let mut candidate = Self {
+            staged: self.staged.clone(),
+        };
+        let index = candidate.insert_picture(sheet, spec, strict)?;
+        candidate.format_picture(sheet, index, format)?;
+        *self = candidate;
+        Ok(index)
+    }
+
+    fn insert_picture(&mut self, sheet: usize, spec: &PictureSpec, strict: bool) -> Result<usize> {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         objects::check_picture(spec, &limits)?;
-        let drawing = self.drawing(sheet)?;
+        let drawing = self.drawing_for(sheet, strict)?;
         let id = objects::next_id(self.staged.blob(&drawing)?, &limits)?;
         let media = self
             .staged
@@ -629,13 +684,51 @@ impl Edit {
             spec.content_type.clone(),
             spec.image.clone(),
         )));
-        let relationship_id = opc
-            .get_part_mut(&drawing)?
-            .relate_to(&media.relative_ref(drawing.base_uri()), rt::IMAGE);
+        let relationship_id = opc.get_part_mut(&drawing)?.relate_to(
+            &media.relative_ref(drawing.base_uri()),
+            if strict { rt::STRICT_IMAGE } else { rt::IMAGE },
+        );
         self.staged.touch(&media);
         self.staged.touch(&drawing);
         let fragment = objects::picture_fragment(spec, id, &relationship_id, &limits)?;
-        Ok(self.append(&drawing, &fragment, ElementKind::Picture)? - 1)
+        Ok(self.append(
+            &drawing,
+            &picture_markup(fragment, strict),
+            ElementKind::Picture,
+        )? - 1)
+    }
+
+    /// Change the source crop, opacity, decorative flag or external click link of a picture.
+    ///
+    /// # Errors
+    /// Refuses an invalid value, a shared drawing or ambiguous picture markup.
+    pub fn format_picture(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        format: &PictureFormat,
+    ) -> Result<bool> {
+        if let Some(Some(url)) = &format.hyperlink {
+            crate::hyperlinks::model::validate_text(url, "picture hyperlink")?;
+            if url.trim().is_empty() || url.trim().starts_with('#') {
+                return Err(invalid("a picture hyperlink needs an external target"));
+            }
+        }
+        let drawing = self.checked_drawing(sheet)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let part = self.staged.opc().get_part(&drawing)?;
+        let Some((xml, rels)) =
+            objects::format_picture(part.blob(), part.rels(), index, format, &limits)?
+        else {
+            return Ok(false);
+        };
+        let part = self.staged.opc_mut()?.get_part_mut(&drawing)?;
+        part.set_blob(xml);
+        if let Some(rels) = rels {
+            *part.rels_mut() = rels;
+        }
+        self.staged.touch(&drawing);
+        Ok(true)
     }
 
     /// Add a preset shape; returns its index among the worksheet's shapes.

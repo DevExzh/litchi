@@ -36,8 +36,8 @@ use xlsx::conditional_formatting::{
     Rule, Value as Threshold, ValueKind,
 };
 use xlsx::drawing::edit::{
-    Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureSpec, Placement,
-    ROW_EMU, ShapeSpec, VerticalAlign,
+    Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureFormat, PictureSpec,
+    Placement, ROW_EMU, ShapeSpec, VerticalAlign,
 };
 use xlsx::workbook::comments::{RunColor, RunFont, TextRun};
 
@@ -1539,6 +1539,79 @@ fn arg_color(key: &'static str, arg: &Arg, context: ColorContext) -> Result<xlsx
     }
 }
 
+fn picture_property(
+    format: &mut PictureFormat,
+    key: PictureKey,
+    name: &'static str,
+    arg: &Arg,
+) -> Result<()> {
+    use litchi_drawingml::lexical::{percentage, percentage_in};
+
+    let raw = arg.text().unwrap_or_default();
+    let value = raw.trim();
+    let bad = || invalid(name, "invalid picture formatting value");
+    let edge = |s: &str| {
+        let s = s.trim();
+        if s.ends_with('%') {
+            percentage(s)
+        } else {
+            percentage(&format!("{s}%"))
+        }
+        .map_err(|_| bad())
+    };
+    match key {
+        PictureKey::Decorative => format.decorative = Some(arg.flag()),
+        PictureKey::Hyperlink => {
+            format.hyperlink = Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                check_url(name, &raw)?;
+                if value.starts_with('#') || (!value.contains(':') && value.contains('!')) {
+                    return Err(invalid(
+                        name,
+                        "a picture hyperlink needs an external target",
+                    ));
+                }
+                Some(raw)
+            });
+        },
+        PictureKey::Opacity => {
+            format.opacity = Some(if value.ends_with('%') {
+                percentage_in(value, 0, 100_000).map_err(|_| bad())?
+            } else {
+                let fraction = arg.number(name)?;
+                if !(0.0..=1.0).contains(&fraction) {
+                    return Err(bad());
+                }
+                (fraction * 100_000.0).round() as i32
+            });
+        },
+        PictureKey::Crop if format.crop == [None; 4] => {
+            let mut parts = value.split(',');
+            let left = edge(parts.next().ok_or_else(bad)?)?;
+            format.crop = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                (None, None, None, None) => [left; 4],
+                (Some(h), None, None, None) => {
+                    let h = edge(h)?;
+                    [h, left, h, left]
+                },
+                (Some(t), Some(r), Some(b), None) => [left, edge(t)?, edge(r)?, edge(b)?],
+                _ => return Err(bad()),
+            }
+            .map(Some);
+        },
+        _ => {
+            let Some(i) = key.side() else {
+                return Err(bad());
+            };
+            if format.crop[i].replace(edge(value)?).is_some() {
+                return Err(invalid(name, "use crop or individual edges separately"));
+            }
+        },
+    }
+    Ok(())
+}
+
 impl Xlsx {
     fn drawing_count(&self, sheet: usize, kind: Kind) -> Result<usize> {
         Ok(self.features_of(sheet, kind)?.len())
@@ -1557,6 +1630,7 @@ impl Xlsx {
         let mut rotation = None;
         let (mut flip_h, mut flip_v) = (false, false);
         let mut geometry = Geometry::default();
+        let mut format = PictureFormat::default();
         for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
             match key {
                 PictureKey::Src => src = arg.text(),
@@ -1586,11 +1660,7 @@ impl Xlsx {
                     }
                 },
                 PictureKey::AnchorMode => geometry.mode = arg.text(),
-                PictureKey::Decorative
-                | PictureKey::Hyperlink
-                | PictureKey::ContentType
-                | PictureKey::FileSize
-                | PictureKey::Pending => {},
+                _ => picture_property(&mut format, key, name_key, &arg)?,
             }
         }
         let src = src.ok_or_else(|| {
@@ -1632,7 +1702,9 @@ impl Xlsx {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
-        let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
+        let index = edit
+            .add_formatted_picture(parent.sheet, &spec, &format)
+            .map_err(authored)?;
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();
@@ -1829,6 +1901,7 @@ impl Xlsx {
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
+        let mut format = PictureFormat::default();
         // A new image for the picture.
         let mut image = None;
         let style = if picture {
@@ -1897,6 +1970,10 @@ impl Xlsx {
                 (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
                 (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
                 (Some(PictureKey::Src), _) => "src",
+                (Some(key), _) => {
+                    picture_property(&mut format, key, name, &arg)?;
+                    continue;
+                },
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
@@ -1954,7 +2031,11 @@ impl Xlsx {
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         // A `src`-only set leaves the anchor alone: no anchor rewrite.
-        if image.is_none() || change != Change::default() {
+        if format != PictureFormat::default() {
+            edit.format_picture(sheet, feature.index as usize, &format)
+                .map_err(authored)?;
+        }
+        if (image.is_none() && format == PictureFormat::default()) || change != Change::default() {
             edit.set(sheet, kind, feature.index as usize, &change)
                 .map_err(authored)?;
         }

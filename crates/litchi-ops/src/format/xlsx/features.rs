@@ -903,8 +903,6 @@ const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     }
 }
 
-static PICTURE_CROP_GAP: GapSpec = effect_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = effect_gap("picture", "opacity");
 static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
 static PICTURE_GLOW_GAP: GapSpec = effect_gap("picture", "glow");
 static PICTURE_REFLECTION_GAP: GapSpec = effect_gap("picture", "reflection");
@@ -916,8 +914,10 @@ static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
 
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
+    (PictureKey, $($fields:tt)*) => { keyed!(@table static PictureKey, $($fields)*); };
+    ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
+    (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        pub(crate) $storage $table: Table<
             $setter,
             { <[&str]>::len(&[$(stringify!($variant)),+]) },
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
@@ -1098,6 +1098,12 @@ pub(crate) enum PictureKey {
     Alt,
     Title,
     Decorative,
+    Crop,
+    CropLeft,
+    CropTop,
+    CropRight,
+    CropBottom,
+    Opacity,
     Hyperlink,
     X,
     Y,
@@ -1120,8 +1126,8 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
-    entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
+    entry(read("decorative", BOOL), Access::SetAndAdd(PictureKey::Decorative)) => Decorative,
+    clearable(read("hyperlink", TEXT), Access::SetAndAdd(PictureKey::Hyperlink)) => Hyperlink,
     entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
     entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
@@ -1137,8 +1143,12 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
     entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
     entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
+    entry(read("crop", TEXT), Access::SetAndAdd(PictureKey::Crop)) => Crop,
+    entry(read("opacity", TEXT), Access::SetAndAdd(PictureKey::Opacity)) => Opacity,
+    entry(read("cropLeft", TEXT), Access::SetAndAdd(PictureKey::CropLeft)) => CropLeft,
+    entry(read("cropTop", TEXT), Access::SetAndAdd(PictureKey::CropTop)) => CropTop,
+    entry(read("cropRight", TEXT), Access::SetAndAdd(PictureKey::CropRight)) => CropRight,
+    entry(read("cropBottom", TEXT), Access::SetAndAdd(PictureKey::CropBottom)) => CropBottom,
     entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
     entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
     entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
@@ -1148,6 +1158,11 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     alias("description", 1),
     alias("image", 14),
     alias("path", 14),
+    alias("srcRect", 19),
+    alias("crop.l", 21),
+    alias("crop.t", 22),
+    alias("crop.r", 23),
+    alias("crop.b", 24),
 ]);
 
 /// Shape keys.
@@ -1268,8 +1283,33 @@ fn geometry(element: &Element, axis: usize) -> Option<Value<'static>> {
     }
 }
 
+impl PictureKey {
+    pub(super) fn side(self) -> Option<usize> {
+        match self {
+            Self::CropLeft => Some(0),
+            Self::CropTop => Some(1),
+            Self::CropRight => Some(2),
+            Self::CropBottom => Some(3),
+            _ => None,
+        }
+    }
+}
+
 fn picture_value(element: &Element, key: PictureKey) -> Option<Value<'_>> {
     match key {
+        PictureKey::Crop => {
+            let edges = element.crop?.map(|v| (f64::from(v) / 1000.0).to_string());
+            Some(Value::Text(Cow::Owned(edges.join(","))))
+        },
+        PictureKey::CropLeft
+        | PictureKey::CropTop
+        | PictureKey::CropRight
+        | PictureKey::CropBottom => Some(Value::Text(Cow::Owned(
+            (f64::from(element.crop?[key.side()?]) / 1000.0).to_string(),
+        ))),
+        PictureKey::Opacity => Some(Value::Text(Cow::Owned(
+            (f64::from(element.opacity?) / 100_000.0).to_string(),
+        ))),
         PictureKey::Name => element.name.as_deref().map(text),
         PictureKey::Alt => element.description.as_deref().map(text),
         PictureKey::Title => element.title.as_deref().map(text),

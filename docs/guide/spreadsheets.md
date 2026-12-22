@@ -186,6 +186,21 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
+## XLSX pictures
+
+When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
+use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
+and horizontal edges, or four in left, top, right, bottom order. For example,
+`10,0,5,0` crops 10% from the left and 5% from the right. To keep the other
+edges, set `crop.l`, `crop.t`, `crop.r` or `crop.b` individually. These are
+aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
+must leave some of the picture visible.
+
+Set `opacity` to a fraction from 0 to 1 or a percentage such as `75%`.
+Set `decorative` to `true` to mark the image as decorative. Set `hyperlink`
+to an external target or clear it with `none` or null. Litchi stores the
+target without opening it.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range

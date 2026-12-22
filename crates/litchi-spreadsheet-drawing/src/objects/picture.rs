@@ -1,0 +1,429 @@
+//! Source-preserving picture edits. Only the selected anchor's direct picture
+//! owns these properties. Other anchors can share its click relationship.
+
+use std::ops::Range;
+
+use litchi_core::xml::ReaderOrigin;
+use litchi_drawingml::lexical;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_opc::{Relationships, constants::relationship_type as rt};
+use quick_xml::{
+    NsReader,
+    events::{BytesStart, Event},
+    name::ResolveResult,
+};
+
+use super::{ElementKind, Error, Limits, Result, invalid, scan};
+
+const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+const DECORATIVE: &str = "http://schemas.microsoft.com/office/drawing/2017/decorative";
+const EXT: &str = "{C183D7F6-B498-43B3-948B-1728B52AA6E4}";
+
+/// Partial assignments to a picture. Unspecified fields retain their source bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PictureFormat {
+    /// Left, top, right and bottom crop in thousandths of one percent.
+    pub crop: [Option<i32>; 4],
+    /// Fixed alpha modulation in thousandths of one percent.
+    pub opacity: Option<i32>,
+    /// Whether assistive technology should skip the picture.
+    pub decorative: Option<bool>,
+    /// External click target, or `Some(None)` to remove the link.
+    pub hyperlink: Option<Option<String>>,
+}
+
+type Edits = Vec<(Range<usize>, String)>;
+
+fn ambiguous() -> Error {
+    invalid("ambiguous picture markup or click relationship")
+}
+
+struct Tag<'a> {
+    tag: BytesStart<'a>,
+    start: usize,
+    open: usize,
+    close: usize,
+    end: usize,
+}
+
+impl Tag<'_> {
+    // Expand an empty parent only if it actually gains children.
+    fn insert(&self, edits: &mut Edits, at: usize, child: String) -> Result<()> {
+        if self.close == self.end {
+            let name = self.tag.name();
+            let name = std::str::from_utf8(name.as_ref()).map_err(|_| ambiguous())?;
+            edits.push((self.end - 2..self.end, format!(">{child}</{name}>")));
+        } else {
+            edits.push((at..at, child));
+        }
+        Ok(())
+    }
+
+    // The caller supplies only numbers, flags or a relationship ID.
+    fn set(&self, edits: &mut Edits, name: &str, value: String) -> Result<()> {
+        for attr in self.tag.checked_attributes() {
+            let attr = attr.map_err(|_| ambiguous())?;
+            if attr.key.local_name().as_ref() != name.as_bytes() {
+                continue;
+            }
+            if (name == "id") != attr.key.prefix().is_some() {
+                return Err(ambiguous());
+            }
+            let offset = (attr.value.as_ptr() as usize)
+                .checked_sub(self.tag.as_ptr() as usize)
+                .ok_or_else(ambiguous)?;
+            if self.tag.get(offset..offset + attr.value.len()) != Some(attr.value.as_ref()) {
+                return Err(ambiguous());
+            }
+            let start = self.start + 1 + offset;
+            edits.push((start..start + attr.value.len(), value));
+            return Ok(());
+        }
+        let at = self.start + 1 + self.tag.name().as_ref().len();
+        edits.push((at..at, format!(" {name}=\"{value}\"")));
+        Ok(())
+    }
+}
+
+/// Format one top-level picture, returning the changed drawing and, only for a
+/// link edit, its new relationship collection.
+///
+/// # Errors
+/// Refuses an ambiguous owner, invalid values or a drawing exceeding its limits.
+pub fn format_picture(
+    xml: &[u8],
+    rels: &Relationships,
+    index: usize,
+    change: &PictureFormat,
+    limits: &Limits,
+) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
+    let limits = limits.validate()?;
+    let object = scan::<u32>(xml, limits)?
+        .0
+        .into_iter()
+        .filter(|e| e.kind == ElementKind::Picture)
+        .nth(index)
+        .ok_or_else(ambiguous)?;
+    let old = object.link.as_deref();
+    let Picture {
+        slots,
+        uses,
+        dml,
+        rel,
+        link_type,
+    } = locate(xml, object.span.clone(), old)?;
+    let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
+
+    let blip = get(BLIP)?;
+    let identity = get(IDENTITY)?;
+    let mut edits = Vec::new();
+    let percent = |v: i32| {
+        if dml == DML {
+            v.to_string()
+        } else {
+            format!("{}%", f64::from(v) / 1000.0)
+        }
+    };
+    if change.crop.iter().any(Option::is_some) {
+        let mut edges = object.crop.unwrap_or_default();
+        if object.crop.is_none()
+            && let Some(rect) = &slots[CROP]
+        {
+            super::read_crop(&rect.tag)?;
+        }
+        let mut attrs = String::new();
+        for ((edge, new), key) in edges.iter_mut().zip(change.crop).zip(["l", "t", "r", "b"]) {
+            if let Some(v) = new
+                && (v != *edge || object.crop.is_none())
+            {
+                *edge = v;
+                if let Some(tag) = &slots[CROP] {
+                    tag.set(&mut edits, key, percent(v))?;
+                } else {
+                    attrs.push_str(&format!(" {key}=\"{}\"", percent(v)));
+                }
+            }
+        }
+        if !attrs.is_empty() {
+            edits.push((
+                blip.end..blip.end,
+                format!("<a:srcRect xmlns:a=\"{dml}\"{attrs}/>"),
+            ));
+        }
+        let [l, t, r, b] = edges.map(i64::from);
+        if !edits.is_empty() && (l + r >= 100_000 || t + b >= 100_000) {
+            return Err(invalid(
+                "opposite crop edges must leave some of the picture visible",
+            ));
+        }
+    }
+    if let Some(v) = change.opacity
+        && object.opacity != Some(v)
+    {
+        if !(0..=100_000).contains(&v) {
+            return Err(invalid("invalid picture opacity"));
+        }
+        if let Some(tag) = &slots[ALPHA] {
+            tag.set(&mut edits, "amt", percent(v))?;
+        } else {
+            blip.insert(
+                &mut edits,
+                blip.open,
+                format!("<a:alphaModFix xmlns:a=\"{dml}\" amt=\"{}\"/>", percent(v)),
+            )?;
+        }
+    }
+    let mut relationships = None;
+    let mut click = String::new();
+    if let Some(target) = &change.hyperlink {
+        let current = old
+            .map(|id| {
+                rels.get(id)
+                    .filter(|r| r.is_external() && r.reltype() == link_type)
+                    .ok_or_else(ambiguous)
+            })
+            .transpose()?;
+        if current.is_some() != slots[CLICK].is_some() || (old.is_some() && uses == 0) {
+            return Err(ambiguous());
+        }
+        if target.as_deref() != current.map(|r| r.target_ref()) {
+            if let Some(tag) = &slots[CLICK]
+                && (lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
+                    .is_some_and(|v| !v.is_empty())
+                    || (target.is_none() && tag.close > tag.open))
+            {
+                return Err(ambiguous());
+            }
+            let mut updated = rels.clone();
+            if let Some(url) = target {
+                if url.trim().is_empty()
+                    || url.trim().starts_with('#')
+                    || url.chars().any(char::is_control)
+                {
+                    return Err(invalid("a picture hyperlink needs an external target"));
+                }
+                let id = updated.get_or_add_ext_rel(link_type, url);
+                if let Some(tag) = &slots[CLICK] {
+                    tag.set(&mut edits, "id", lexical::escape_attribute(&id))?;
+                } else {
+                    click = format!(
+                        "<a:hlinkClick xmlns:a=\"{dml}\" xmlns:r=\"{rel}\" r:id=\"{}\"/>",
+                        lexical::escape_attribute(&id)
+                    );
+                }
+            } else if let Some(tag) = &slots[CLICK] {
+                edits.push((tag.start..tag.end, String::new()));
+            }
+            if let Some(id) = old
+                && uses == 1
+            {
+                updated.remove(id);
+            }
+            relationships = Some(updated);
+        }
+    }
+    let mut tail = String::new();
+    if let Some(flag) = change.decorative
+        && flag != object.decorative
+    {
+        if let Some(tag) = &slots[FLAG] {
+            tag.set(&mut edits, "val", u8::from(flag).to_string())?;
+        } else if slots[EXTENSION].is_some() {
+            return Err(ambiguous());
+        } else {
+            let ext = format!(
+                r#"<a:ext xmlns:a="{dml}" uri="{EXT}"><adec:decorative xmlns:adec="{DECORATIVE}" val="1"/></a:ext>"#
+            );
+            if let Some(list) = &slots[LIST] {
+                list.insert(&mut edits, list.close, ext)?;
+            } else {
+                tail = format!(r#"<a:extLst xmlns:a="{dml}">{ext}</a:extLst>"#);
+            }
+        }
+    }
+    if identity.close == identity.end {
+        click.push_str(&tail);
+    } else if !tail.is_empty() {
+        edits.push((identity.close..identity.close, tail));
+    }
+    if !click.is_empty() {
+        identity.insert(&mut edits, identity.open, click)?;
+    }
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    let length = edits.iter().try_fold(xml.len(), |len, (span, text)| {
+        len.checked_sub(span.len())
+            .and_then(|n| n.checked_add(text.len()))
+            .ok_or_else(ambiguous)
+    })?;
+    limits.drawing_bytes(length)?;
+    let mut out = Vec::with_capacity(length);
+    let mut cursor = 0;
+    for (range, text) in edits {
+        out.extend_from_slice(xml.get(cursor..range.start).ok_or_else(ambiguous)?);
+        out.extend_from_slice(text.as_bytes());
+        cursor = range.end;
+    }
+    out.extend_from_slice(xml.get(cursor..).ok_or_else(ambiguous)?);
+    Ok(Some((out, relationships)))
+}
+
+const PIC: usize = 0;
+const NV: usize = 1;
+const IDENTITY: usize = 2;
+const FILL: usize = 3;
+const BLIP: usize = 4;
+const CROP: usize = 5;
+const ALPHA: usize = 6;
+const CLICK: usize = 7;
+const LIST: usize = 8;
+const FLAG: usize = 9;
+const EXTENSION: usize = 10;
+const OTHER: usize = 11;
+
+struct Picture<'a> {
+    slots: [Option<Tag<'a>>; OTHER],
+    uses: usize,
+    dml: &'static str,
+    rel: &'static str,
+    link_type: &'static str,
+}
+
+// Match expanded names within the selected anchor. Count references throughout
+// the part, including extensions and objects that have no public projection.
+fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Picture<'a>> {
+    let mut uses = 0usize;
+    let mut slots: [Option<Tag<'_>>; OTHER] = Default::default();
+    let mut click_id = false;
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    let mut stack: Vec<usize> = Vec::new();
+    let mut dml = DML;
+    let mut xdr = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    let mut rel = super::RELATIONSHIP_NS;
+    let mut link_type = rt::HYPERLINK;
+    loop {
+        let pos = reader.buffer_position();
+        let (ns, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let start = origin.offset(pos).ok_or_else(ambiguous)?;
+        let empty = matches!(event, Event::Empty(_));
+        let tag = match event {
+            Event::Start(tag) | Event::Empty(tag) => tag,
+            Event::End(_) => {
+                let slot = stack.pop().ok_or_else(ambiguous)?;
+                if let Some(t) = slots.get_mut(slot).and_then(Option::as_mut) {
+                    t.close = start;
+                    t.end = origin
+                        .offset(reader.buffer_position())
+                        .ok_or_else(ambiguous)?;
+                }
+                continue;
+            },
+            Event::Eof => break,
+            _ => continue,
+        };
+        let uri = match ns {
+            ResolveResult::Bound(ns) => ns.into_inner(),
+            _ => b"".as_slice(),
+        };
+        if stack.is_empty() && uri == b"http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing" {
+            xdr = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
+            dml = STRICT_DML;
+            rel = STRICT_REL;
+            link_type = rt::STRICT_HYPERLINK;
+        }
+        if stack.is_empty() && (uri != xdr.as_bytes() || tag.local_name().as_ref() != b"wsDr") {
+            return Err(ambiguous());
+        }
+        let mut slot = OTHER;
+        if span.contains(&usize::try_from(pos).map_err(|_| ambiguous())?) {
+            if stack.len() == 1
+                && (uri != xdr.as_bytes()
+                    || !matches!(
+                        tag.local_name().as_ref(),
+                        b"oneCellAnchor" | b"twoCellAnchor" | b"absoluteAnchor"
+                    ))
+            {
+                return Err(ambiguous());
+            }
+            let parent = stack.last().copied().unwrap_or(OTHER);
+            let local = tag.local_name();
+            slot = match (parent, local.as_ref()) {
+                (_, b"pic") if stack.len() == 2 && uri == xdr.as_bytes() => PIC,
+                (PIC, b"nvPicPr") if uri == xdr.as_bytes() => NV,
+                (NV, b"cNvPr") if uri == xdr.as_bytes() => IDENTITY,
+                (PIC, b"blipFill") if uri == xdr.as_bytes() => FILL,
+                (FILL, b"blip") if uri == dml.as_bytes() => BLIP,
+                (FILL, b"srcRect") if uri == dml.as_bytes() => CROP,
+                (BLIP, b"alphaModFix") if uri == dml.as_bytes() => ALPHA,
+                (IDENTITY, b"hlinkClick") if uri == dml.as_bytes() => CLICK,
+                (IDENTITY, b"extLst") if uri == dml.as_bytes() => LIST,
+                (LIST, b"ext")
+                    if uri == dml.as_bytes()
+                        && lexical::attribute(&tag, b"uri", tag.decoder())?.as_deref()
+                            == Some(EXT) =>
+                {
+                    EXTENSION
+                },
+                (EXTENSION, b"decorative") if uri == DECORATIVE.as_bytes() => FLAG,
+                (_, b"AlternateContent" | b"decorative" | b"hlinkClick")
+                | (FILL, b"srcRect")
+                | (BLIP, b"alphaModFix") => return Err(ambiguous()),
+                _ => OTHER,
+            };
+        }
+        for attr in tag.checked_attributes() {
+            let attr = attr.map_err(|_| ambiguous())?;
+            let (ns, key) = reader.resolver().resolve_attribute(attr.key);
+            let relationship = matches!(ns, ResolveResult::Bound(n) if n.as_ref() == STRICT_REL.as_bytes() || n.as_ref() == super::RELATIONSHIP_NS.as_bytes());
+            if slot == CLICK
+                && key.as_ref() == b"id"
+                && (!relationship || old.is_none() || std::mem::replace(&mut click_id, true))
+            {
+                return Err(ambiguous());
+            }
+            if relationship
+                && let Some(id) = old
+                && lexical::string(&attr, tag.decoder())? == id
+            {
+                uses += 1;
+            }
+        }
+        if let Some(entry) = slots.get_mut(slot) {
+            let open = origin
+                .offset(reader.buffer_position())
+                .ok_or_else(ambiguous)?;
+            if entry
+                .replace(Tag {
+                    tag,
+                    start,
+                    open,
+                    close: open,
+                    end: open,
+                })
+                .is_some()
+            {
+                return Err(ambiguous());
+            }
+        }
+        if !empty {
+            if stack.len() >= crate::shape::MAX_XML_DEPTH {
+                return Err(ambiguous());
+            }
+            stack.push(slot);
+        }
+    }
+
+    Ok(Picture {
+        slots,
+        uses,
+        dml,
+        rel,
+        link_type,
+    })
+}
