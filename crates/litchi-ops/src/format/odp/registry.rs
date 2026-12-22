@@ -260,7 +260,7 @@ pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_C
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
 pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
-static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
+pub(super) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut props = SHAPE_WRITE_TABLE.readable();
     let mut i = 0;
     while i < props.len() {

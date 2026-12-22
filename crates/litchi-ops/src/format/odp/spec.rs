@@ -275,7 +275,8 @@ pub(crate) const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("master", ValueType::Text),
 ];
 
-/// A text frame or drawing shape, and a placeholder.
+// The read view borrows the capability tables without the trailing
+// write-only text entry. These inputs only build the registry.
 pub(crate) static SHAPE_PROPS: &[PropSpec] = &extend::<
     _,
     { SHAPE_BASE.len() + super::graphic::SHAPE.len() },
@@ -657,7 +658,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph, Kind::Hyperlink],
             SHAPE_IDS,
             &["/slide[N]/shape[N]"],
-            SHAPE_PROPS,
+            super::registry::SHAPE_CAPABILITY_PROPS
+                .split_at(SHAPE_PROPS.len())
+                .0,
         ),
         element(
             Kind::Placeholder,
@@ -667,7 +670,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             SHAPE_IDS,
             &["/slide[N]/placeholder[N]", "/slide[N]/placeholder[TYPE]"],
-            SHAPE_PROPS,
+            super::registry::PLACEHOLDER_CAPABILITY_PROPS
+                .split_at(SHAPE_PROPS.len())
+                .0,
         ),
         element(
             Kind::Picture,
@@ -787,7 +792,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Run, Kind::LineBreak],
             &[],
             &["/slide[N]/shape[N]/paragraph[N]"],
-            PARAGRAPH_PROPS,
+            super::registry::PARAGRAPH_CAPABILITY_PROPS
+                .split_at(PARAGRAPH_PROPS.len())
+                .0,
         ),
         element(
             Kind::Run,
@@ -797,7 +804,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Hyperlink],
             &[],
             &["/slide[N]/shape[N]/paragraph[N]/run[N]"],
-            RUN_PROPS,
+            super::registry::RUN_CAPABILITY_PROPS
+                .split_at(RUN_PROPS.len())
+                .0,
         ),
         element(
             Kind::LineBreak,

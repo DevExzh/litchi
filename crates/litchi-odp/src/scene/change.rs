@@ -1,6 +1,6 @@
 //! Scene changes and their checked byte-splice plans.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -1402,11 +1402,43 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         let styles = self.scene.automatic_styles(self.xml)?;
-        // A common style can be referenced without being defined in content.xml.
-        let mut used = BTreeSet::new();
+        // Edit a style in place only if every reference receives the same
+        // overrides. A reference through a parent or hidden drawing also counts.
+        let mut targets = BTreeMap::new();
+        for change in &self.drawings {
+            if let Change::SetGraphicProperties { object, properties } = change {
+                let shape = self.object(object)?;
+                let family = self.scene.graphic_family(self.xml, shape).ok_or_else(|| {
+                    unsupported("the ODP shape specifies both drawing and presentation styles")
+                })?;
+                if let Some(name) = shape.style_name()
+                    && styles.get(family, name).is_some()
+                {
+                    let edit = targets.entry(name).or_insert(GraphicEdit {
+                        family,
+                        properties,
+                        targets: 0,
+                        references: 0,
+                        applied: false,
+                    });
+                    if edit.family == family && edit.properties == properties.as_slice() {
+                        edit.targets += 1;
+                    }
+                }
+            }
+        }
+        // Do not shadow common styles referenced from the content. Count
+        // graphic references and reserve generated names in the same pass.
+        let mut used = Vec::new();
         super::parts::style_references(self.xml, |name| {
-            if name.starts_with(['P', 'T', 'G']) && name[1..].bytes().all(|c| c.is_ascii_digit()) {
-                used.insert(name.to_owned());
+            if let Some(edit) = targets.get_mut(name) {
+                edit.references += 1;
+            }
+            if let Some(suffix) = name.strip_prefix(['P', 'T', 'G'])
+                && let Ok(number) = suffix.parse::<usize>()
+                && number > styles.as_slice().len()
+            {
+                used.push(number);
             }
         })?;
         let mut derived = DerivedStyles {
@@ -1470,38 +1502,6 @@ impl<'a> Planner<'a> {
                     self.push(format.range, Fragment::Markup(markup));
                 },
             }
-        }
-        // Edit a style in place only if every reference receives the same
-        // overrides. A reference through a parent or hidden drawing also counts.
-        let mut targets = BTreeMap::new();
-        for change in &self.drawings {
-            if let Change::SetGraphicProperties { object, properties } = change {
-                let shape = self.object(object)?;
-                let family = self.scene.graphic_family(self.xml, shape).ok_or_else(|| {
-                    unsupported("the ODP shape specifies both drawing and presentation styles")
-                })?;
-                if let Some(name) = shape.style_name()
-                    && styles.get(family, name).is_some()
-                {
-                    let edit = targets.entry(name).or_insert(GraphicEdit {
-                        family,
-                        properties,
-                        targets: 0,
-                        references: 0,
-                        applied: false,
-                    });
-                    if edit.family == family && edit.properties == properties.as_slice() {
-                        edit.targets += 1;
-                    }
-                }
-            }
-        }
-        if !targets.is_empty() {
-            super::parts::style_references(self.xml, |name| {
-                if let Some(edit) = targets.get_mut(name) {
-                    edit.references += 1;
-                }
-            })?;
         }
         // A multi-target set often applies the same overrides to siblings
         // sharing a style. Keep their style shared after the edit.
@@ -2189,7 +2189,7 @@ impl<'a> Planner<'a> {
 struct DerivedStyles<'a> {
     styles: &'a super::AutomaticStyles,
     xml: &'a str,
-    used: BTreeSet<String>,
+    used: Vec<usize>,
     // Markup without the generated name, its insertion point and the name.
     pending: Vec<(String, usize, String)>,
 }
@@ -2229,7 +2229,8 @@ impl DerivedStyles<'_> {
         let mut number = self.styles.as_slice().len() + self.pending.len() + 1;
         loop {
             let name = format!("{letter}{number}");
-            if !self.styles.has_name(&name) && self.used.insert(name.clone()) {
+            if !self.styles.has_name(&name) && !self.used.contains(&number) {
+                self.used.push(number);
                 self.pending.push((definition, at, name.clone()));
                 return Ok(name);
             }
