@@ -1,9 +1,16 @@
 //! Resolve BIFF8 settings against the staged stream before changing any bytes.
 
 use super::{Edit, Error, Globals, RefusalKind, Result, refused, stream, u16_at};
+use crate::view::{self, PANE_RECORD_TYPE, PaneType, SCL_RECORD_TYPE, SELECTION_RECORD_TYPE};
+use crate::writer::{
+    FrozenPanes, biff,
+    view::{Pane, Selection},
+};
 use stream::{CONTINUE, CONTINUE_FRT12, Raw};
 
 const DATE1904: u16 = 0x0022;
+const PLV: u16 = 0x088b;
+const FROZEN: u16 = 0x0108;
 
 pub(super) fn unsupported(reason: &'static str) -> Error {
     refused(RefusalKind::UnsupportedContent, reason)
@@ -66,9 +73,9 @@ impl Edit {
             // [MS-XLS] 2.1.7.20.4 puts Scl after Window2 and optional PLV,
             // ahead of Pane and Selection. Its ratio is the current scale
             // ([MS-XLS] 2.4.247), independent of the inactive view's zoom.
-            let scale = crate::view::SCL_RECORD_TYPE;
+            let scale = SCL_RECORD_TYPE;
             let mut start = window.end;
-            if let Some(plv) = unique(&layout.records, 0x088b)?.filter(|r| r.start == start) {
+            if let Some(plv) = unique(&layout.records, PLV)?.filter(|r| r.start == start) {
                 start = plv.end;
             }
             let old = unique(&layout.records, scale)?;
@@ -102,6 +109,96 @@ impl Edit {
         Ok(())
     }
 
+    /// Freeze rows and columns from the top left, or unfreeze with two zero counts.
+    /// Unfreezing an unfrozen window preserves its split. Selections in panes
+    /// that still exist retain their original records.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous or malformed worksheet window records.
+    pub fn set_frozen_panes(&mut self, sheet: usize, panes: FrozenPanes) -> Result<()> {
+        let next = self.next_operation()?;
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let records = &layout.records;
+        let window = unique(records, stream::WINDOW2)?
+            .ok_or_else(|| unsupported("expected a BIFF8 worksheet window"))?;
+        // [MS-XLS] 2.1.7.20.6 orders Window2, optional PLV, Scl and
+        // Pane, then the selections. Only replace the pane and its selections.
+        let mut views = view::ViewCollector::new();
+        views.feed_record_at(window.kind, window.payload(&self.stream), 0)?;
+        let mut end = window.end;
+        let mut start = end;
+        for kind in [PLV, SCL_RECORD_TYPE, PANE_RECORD_TYPE] {
+            if let Some(record) = unique(records, kind)? {
+                if record.start != end {
+                    return Err(unsupported("misplaced worksheet window record"));
+                }
+                views.feed_record_at(kind, record.payload(&self.stream), 0)?;
+                end = record.end;
+                if kind != PANE_RECORD_TYPE {
+                    start = end;
+                }
+            }
+        }
+        let selections = records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == SELECTION_RECORD_TYPE);
+        for (index, record) in selections.clone() {
+            if record.start != end || continued(records, index) {
+                return Err(unsupported("misplaced or continued worksheet selection"));
+            }
+            views.feed_record_at(record.kind, record.payload(&self.stream), 0)?;
+            end = record.end;
+        }
+        let (views, _) = views.finish_reporting()?;
+        let view = &views[0];
+        let (rows, cols) = (panes.rows().index(), panes.columns().index());
+        let current = view
+            .pane()
+            .filter(|_| view.has_frozen_panes())
+            .map(|p| (p.vertical_split(), p.horizontal_split()));
+        if current == (!panes.is_empty()).then_some((rows, u16::from(cols))) {
+            self.operations = next;
+            return Ok(());
+        }
+        let mut replacement = Vec::new();
+        let active = if panes.is_empty() {
+            PaneType::UpperLeft
+        } else {
+            let pane = Pane::frozen(rows, cols)?;
+            biff::write_pane_options(&mut replacement, &pane)?;
+            pane.active()
+        };
+        let mut selected = false;
+        for ((_, record), selection) in selections.zip(view.selections()) {
+            if view::pane_exists(u16::from(cols), rows, selection.pane()) {
+                replacement.extend_from_slice(record.bytes(&self.stream));
+                selected |= selection.pane() == active;
+            }
+        }
+        if !selected {
+            biff::write_selection_options(&mut replacement, &Selection::cell(active, rows, cols))?;
+        }
+        stream::splice(&mut self.stream, start, end, &replacement)?;
+        let at = window.start + 4;
+        let mut flags = u16_at(&self.stream, at) & !FROZEN;
+        if !panes.is_empty() {
+            flags |= FROZEN;
+            // Anchors count from A1 even if the original view was scrolled.
+            if rows != 0 || view.first_visible_row() == u16::MAX {
+                self.stream[at + 2..at + 4].fill(0);
+            }
+            if cols != 0 || view.first_visible_column() == u8::MAX {
+                self.stream[at + 4..at + 6].fill(0);
+            }
+        }
+        self.stream[at..at + 2].copy_from_slice(&flags.to_le_bytes());
+        self.operations = next;
+        Ok(())
+    }
+
     /// Select the workbook's 1904 date system. Existing serial numbers are unchanged.
     ///
     /// # Errors
@@ -129,6 +226,30 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_follows_scale_and_unfreezing_restores_the_original_selection() {
+        use crate::writer::{Column, Row};
+        let panes = |row, col| FrozenPanes::new(Row::new(row).unwrap(), Column::new(col).unwrap());
+        let package = crate::Package::new().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.set_sheet_view(0, Some(120), Some(true)).unwrap();
+        let before = edit.stream.clone();
+        edit.set_frozen_panes(0, panes(2, 1)).unwrap();
+        let (_, sheet) = edit.sheet(0).unwrap();
+        let scale = unique(&sheet.records, SCL_RECORD_TYPE).unwrap().unwrap();
+        let pane = unique(&sheet.records, PANE_RECORD_TYPE).unwrap().unwrap();
+        assert_eq!(scale.end, pane.start);
+        assert_eq!(pane.payload(&edit.stream), &[1, 0, 2, 0, 2, 0, 1, 0, 0, 0]);
+        edit.set_frozen_panes(0, panes(0, 0)).unwrap();
+        assert_eq!(edit.stream, before);
+
+        edit.stream
+            .splice(scale.end..scale.end, stream::record(CONTINUE, &[]).unwrap());
+        let malformed = edit.stream.clone();
+        assert!(edit.set_frozen_panes(0, panes(0, 1)).is_err());
+        assert_eq!(edit.stream, malformed);
+    }
 
     #[test]
     fn date_changes_only_one_byte_and_refuses_ambiguous_records() {
