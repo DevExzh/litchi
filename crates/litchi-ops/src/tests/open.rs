@@ -986,9 +986,9 @@ mod zip_candidates {
         }
     }
 
-    #[cfg(all(feature = "ods", not(feature = "odf-encryption")))]
+    #[cfg(feature = "ods")]
     #[test]
-    fn encrypted_ods_reports_missing_support_before_parsing_content() {
+    fn encrypted_ods_reports_missing_support_or_password_before_parsing_content() {
         let manifest = br#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
             <m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
             <m:file-entry m:full-path="content.xml" m:media-type="text/xml" m:size="8">
@@ -1014,15 +1014,20 @@ mod zip_candidates {
             #[cfg(any(unix, windows))]
             crate::open(temporary.path()),
         ] {
-            let error = result.expect_err("encrypted ODS requires decryption support");
-            assert_eq!(
-                error.code(),
-                crate::Code::UnsupportedCapability,
-                "{error:?}"
-            );
+            let error = result.expect_err("encrypted ODS requires decryption");
             assert_eq!(error.format(), Some(litchi_core::FileFormat::Ods));
             assert!(error.message().starts_with("ODF open refused"), "{error:?}");
-            assert!(error.message().contains("`encryption`"), "{error:?}");
+            if cfg!(feature = "odf-encryption") {
+                assert_eq!(error.code(), crate::Code::DocumentProtected, "{error:?}");
+                assert!(error.message().contains("password"), "{error:?}");
+            } else {
+                assert_eq!(
+                    error.code(),
+                    crate::Code::UnsupportedCapability,
+                    "{error:?}"
+                );
+                assert!(error.message().contains("`encryption`"), "{error:?}");
+            }
         }
     }
 

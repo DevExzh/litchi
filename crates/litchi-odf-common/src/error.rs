@@ -51,7 +51,7 @@ pub enum Error {
     /// A well-formed request that this route refuses, classified by its
     /// [`litchi_core::edit::RefusalKind`]. The refusal carries static
     /// operation and reason strings only.
-    #[error("{prefix}{0}", prefix = if *.0 == ENCRYPTED_OPEN { "" } else { "ODF edit refused: " })]
+    #[error("{prefix}{0}", prefix = if .0.operation() == ENCRYPTED_OPEN.operation() { "" } else { "ODF edit refused: " })]
     Refused(litchi_core::edit::Refusal),
     /// A patch or staged plan was made against another package base.
     #[error("ODF patch conflict in {operation}: {reason}")]

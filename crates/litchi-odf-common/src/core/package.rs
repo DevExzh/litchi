@@ -26,6 +26,12 @@ use std::path::Path;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+const PASSWORD_REQUIRED: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
+    litchi_core::edit::RefusalKind::Protected,
+    "ODF open",
+    "a password is required for this encrypted ODF package",
+);
+
 pub(crate) fn zeroizing_password(password: impl Into<String>) -> Zeroizing<String> {
     Zeroizing::new(password.into())
 }
@@ -1019,11 +1025,10 @@ impl SourceBackedPackage {
                     "Encrypted ODF entry '{path}' must use ZIP Store"
                 )));
             }
-            let password = self.password.as_ref().ok_or_else(|| {
-                Error::InvalidFormat(format!(
-                    "Password required for encrypted ODF entry '{path}'"
-                ))
-            })?;
+            let password = self
+                .password
+                .as_ref()
+                .ok_or(Error::Refused(PASSWORD_REQUIRED))?;
             let size = entry.size.ok_or_else(|| {
                 Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2327,11 +2332,7 @@ impl<'data> Package<'data> {
                 "Encrypted ODF entry '{path}' must use ZIP Store"
             )));
         }
-        let password = self.password.ok_or_else(|| {
-            Error::InvalidFormat(format!(
-                "Password required for encrypted ODF entry '{path}'"
-            ))
-        })?;
+        let password = self.password.ok_or(Error::Refused(PASSWORD_REQUIRED))?;
         let size = entry.size.ok_or_else(|| {
             Error::InvalidFormat(format!(
                 "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2760,7 +2761,7 @@ mod tests {
         let after_open = source.read_count();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::InvalidFormat(message)) if message.contains("Password required")
+            Err(Error::Refused(PASSWORD_REQUIRED))
         ));
         assert_eq!(source.read_count(), after_open);
     }
@@ -2936,7 +2937,7 @@ mod tests {
         let package = SourceBackedPackage::from_read_at(source.clone()).unwrap();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::InvalidFormat(message)) if message.contains("Password required")
+            Err(Error::Refused(PASSWORD_REQUIRED))
         ));
         source.bump_version();
         assert!(matches!(
