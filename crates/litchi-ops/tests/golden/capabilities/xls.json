@@ -579,7 +579,8 @@
             "mediumDashDot",
             "dashDotDot",
             "mediumDashDotDot",
-            "slantDashDot"
+            "slantDashDot",
+            "none"
           ],
           "add": true,
           "set": true,
@@ -600,7 +601,8 @@
             "mediumDashDot",
             "dashDotDot",
             "mediumDashDotDot",
-            "slantDashDot"
+            "slantDashDot",
+            "none"
           ],
           "add": true,
           "set": true,
@@ -621,7 +623,8 @@
             "mediumDashDot",
             "dashDotDot",
             "mediumDashDotDot",
-            "slantDashDot"
+            "slantDashDot",
+            "none"
           ],
           "add": true,
           "set": true,
@@ -642,7 +645,89 @@
             "mediumDashDot",
             "dashDotDot",
             "mediumDashDotDot",
-            "slantDashDot"
+            "slantDashDot",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.diagonalDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.textRotation": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.readingOrder": {
+          "type": "enum",
+          "values": [
+            "context",
+            "ltr",
+            "rtl"
           ],
           "add": true,
           "set": true,
@@ -753,6 +838,62 @@
           "type": "string",
           "add": true,
           "set": false,
+          "get": false
+        },
+        "border": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.all.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
           "get": false
         }
       },
@@ -2810,7 +2951,7 @@
       "context": "non-scalar-properties",
       "code": "unsupported_capability",
       "followUp": "XLS extended cell formatting",
-      "reason": "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette. Border colors, rotation and reading order have no setter"
+      "reason": "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette."
     },
     {
       "subject": "operation",
