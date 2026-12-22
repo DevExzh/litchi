@@ -60,14 +60,7 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
     workbook::WORKBOOK_PROPS[11],
 ];
 
-/// Direct sheet name and Calc view settings.
-pub(crate) static SHEET_PROPS: &[PropSpec] = &[
-    SHEET_WRITE_PROPS[0],
-    PropSpec::new("zoom", ValueType::Int),
-    PropSpec::new("gridlines", ValueType::Bool),
-    PropSpec::new("headings", ValueType::Bool),
-    PropSpec::new("freeze", ValueType::Text),
-];
+pub(super) use super::layout::{COLUMN_PROPS, ROW_PROPS, SHEET_PROPS};
 
 /// The cell keys, in [`CELL_PROPS`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,24 +319,6 @@ pub(crate) const MERGE_WRITE_TABLE: Table<MergeSetter, 1, 0> = Table::new(
 
 pub(crate) const MERGE_WRITE_PROPS: &[PropSpec] = &MERGE_WRITE_TABLE.readable();
 
-/// Worksheet assignments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SheetSetter {
-    Name,
-}
-
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 1, 0> = Table::new(
-    [Entry {
-        spec: PropSpec::new("name", ValueType::Text),
-        access: Access::SetAndAdd(SheetSetter::Name),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    }],
-    [],
-);
-
-pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
-
 /// Named-range assignments; `add` takes `name` and `ref` (required) and an
 /// optional sheet `scope`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -600,8 +575,8 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
     with_props(&workbook::SPEC.elements[2], CELL_PROPS),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS),
-    with_props(&workbook::SPEC.elements[4], &[]),
-    with_props(&workbook::SPEC.elements[5], &[]),
+    with_props(&workbook::SPEC.elements[4], ROW_PROPS),
+    with_props(&workbook::SPEC.elements[5], COLUMN_PROPS),
     with_gap(&workbook::SPEC.elements[6], &TABLE_GAP),
     with_props(&workbook::SPEC.elements[7], NAMED_RANGE_PROPS),
     with_props(&workbook::SPEC.elements[8], COMMENT_PROPS),
@@ -675,18 +650,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             reason: "queries enumerate content cells (a value, text, formula, link or merge span); styled blank padding runs are addressable by coordinate only",
         },
         property_gap(
-            "sheet",
-            "hidden",
-            FOLLOW_UP,
-            "ODS sheet visibility lives in the table's automatic style, which is not resolved yet",
-        ),
-        property_gap(
-            "sheet",
-            "visibility",
-            FOLLOW_UP,
-            "ODS sheet visibility lives in the table's automatic style, which is not resolved yet",
-        ),
-        property_gap(
             "cell",
             "numberformat",
             FOLLOW_UP,
@@ -697,30 +660,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "computedValue",
             FOLLOW_UP,
             "ODS formulas use OpenFormula syntax; `File::evaluate` covers the Excel-syntax workbook formats only",
-        ),
-        property_gap(
-            "row",
-            "height",
-            FOLLOW_UP,
-            "ODS row heights live in row styles, which are not resolved yet",
-        ),
-        property_gap(
-            "row",
-            "hidden",
-            FOLLOW_UP,
-            "ODS row visibility is not modeled by the leaf worksheet projection",
-        ),
-        property_gap(
-            "column",
-            "width",
-            FOLLOW_UP,
-            "ODS column widths live in column styles, which are not resolved yet",
-        ),
-        property_gap(
-            "column",
-            "hidden",
-            FOLLOW_UP,
-            "ODS column visibility is not modeled by the leaf worksheet projection",
         ),
     ],
 };
@@ -733,6 +672,8 @@ pub(crate) const SETTABLE: &[&str] = &[
     "workbook",
     "cell",
     "range",
+    "row",
+    "col",
     "sheet",
     "namedrange",
     "comment",
@@ -801,7 +742,7 @@ const fn operation_gap(
 /// Write families that remain element- or property-level gaps. The
 /// integrated verbs are listed by [`SETTABLE`], [`ADDABLE`] and
 /// [`REMOVABLE`]; these rows keep the rest visible.
-pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     operation_gap(
         "get",
         "metadata",
@@ -849,12 +790,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "col",
         "native-editor",
         "inserting or removing a column that shifts cells needs a logical column editor the leaf does not have",
-    ),
-    operation_gap(
-        "set",
-        "row",
-        "layout",
-        "row height and visibility, and column width and visibility, live in automatic styles the unified writer does not author yet",
     ),
     operation_gap(
         "set",
