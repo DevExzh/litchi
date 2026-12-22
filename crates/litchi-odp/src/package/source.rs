@@ -781,7 +781,7 @@ impl SourceBackedPresentation {
     fn parse_slides_from_source(
         &self,
         manual_break: char,
-        mut texts: Option<&mut Vec<String>>,
+        mut texts: Option<&mut crate::codec::SlideTexts>,
     ) -> Result<(Vec<Slide>, litchi_odf_common::leniency::ToleranceReport)> {
         self.check_source()?;
         // The optional styles part was validated during open.  Reuse its
@@ -1051,7 +1051,7 @@ impl SourceBackedPresentation {
     fn scan_slides(
         &self,
         manual_break: char,
-        texts: Option<&mut Vec<String>>,
+        texts: Option<&mut crate::codec::SlideTexts>,
     ) -> Result<Vec<Slide>> {
         let (slides, content) = self.parse_slides_from_source(manual_break, texts)?;
         if self.tolerance.get().is_none() {
@@ -1068,12 +1068,21 @@ impl SourceBackedPresentation {
     /// # Errors
     /// Returns a source-change, XML or resource error when the slides cannot be read.
     pub fn slide_texts_with_line_breaks(&self) -> Result<Vec<String>> {
+        self.slide_texts_with_pictures().map(|(values, _)| values)
+    }
+
+    /// Return text with manual breaks and whether a slide contains a picture.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::slide_texts_with_line_breaks].
+    pub fn slide_texts_with_pictures(&self) -> Result<(Vec<String>, bool)> {
         if self.deferred.is_some() {
-            return self.effective()?.slide_texts_with_line_breaks();
+            return self.effective()?.slide_texts_with_pictures();
         }
-        let mut texts = Vec::new();
+        let mut texts = crate::codec::SlideTexts::default();
         self.scan_slides('\x0b', Some(&mut texts))?;
-        Ok(texts)
+        Ok((texts.values, texts.has_pictures))
     }
 
     /// Parse one slide while retaining the parser's complete-document
@@ -1226,8 +1235,9 @@ impl SourceBackedPresentation {
     fn text_uncached(&self) -> Result<String> {
         // Keep the text selector's established threshold and freshness shape
         // independent of the broader slide projection cache.
-        let mut all_text = Vec::new();
-        self.scan_slides('\n', Some(&mut all_text))?;
+        let mut output = crate::codec::SlideTexts::default();
+        self.scan_slides('\n', Some(&mut output))?;
+        let mut all_text = output.values;
         all_text.retain(|text| !text.is_empty());
         self.check_source()?;
         Ok(all_text.join("\n\n"))
