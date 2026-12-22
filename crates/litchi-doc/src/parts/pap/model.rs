@@ -55,6 +55,7 @@ paragraph_flags! {
     AutoSpaceDN => SPRM_P_F_AUTO_SPACE_DN, auto_space_dn;
     MirrorIndents => SPRM_P_F_MIRROR_INDENTS, mirror_indents;
     SuppressOverlap => SPRM_P_F_NO_ALLOW_OVERLAP, no_allow_overlap;
+    RightToLeft => SPRM_P_F_BI_DI, bi_directional;
 }
 
 /// Boolean properties supplied by the selected paragraph style or PAPX.

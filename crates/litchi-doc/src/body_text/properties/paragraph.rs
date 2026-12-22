@@ -2,7 +2,9 @@
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
-use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties, PhysicalJustification};
+use crate::parts::pap::{
+    Justification, LineSpacingType, ParagraphFlag, ParagraphProperties, PhysicalJustification,
+};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
@@ -23,6 +25,9 @@ pub enum ParagraphValue {
     Flag(ParagraphFlag, bool),
     /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
     OutlineLevel(u8),
+    /// Change the spacing rule, keeping the magnitude of the existing LSPD
+    /// (default 240). The multiple-line types all select automatic spacing.
+    LineRule(LineSpacingType),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -50,6 +55,7 @@ impl ParagraphValue {
         match self {
             Self::Flag(flag, _) => flag.opcodes(),
             Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
+            Self::LineRule(_) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
             Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
@@ -80,9 +86,19 @@ impl ParagraphValue {
         }
     }
 
-    fn encode(self, output: &mut Vec<u8>) -> Result<()> {
+    fn encode(self, output: &mut Vec<u8>, line: Option<i16>) -> Result<()> {
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::LineRule(rule) => {
+                let magnitude = line.filter(|&height| height != 0).unwrap_or(240).abs();
+                let (height, multiple) = match rule {
+                    LineSpacingType::Exactly => (-magnitude, 0u16),
+                    LineSpacingType::AtLeast => (magnitude, 0),
+                    _ => (magnitude, 1),
+                };
+                output.extend_from_slice(&height.to_le_bytes());
+                output.extend_from_slice(&multiple.to_le_bytes());
+            },
             Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
             Self::Flag(_, value)
@@ -125,13 +141,20 @@ impl ParagraphValue {
                 .iter()
                 .any(|v| matches!(v, Self::Flag(key, _) if *key == flag))
         };
-        let horizontal =
-            !p.bi_directional && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
+        let horizontal = (!p.bi_directional || specified(ParagraphFlag::RightToLeft))
+            && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
         let indent = horizontal
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
         match self {
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
+            Self::LineRule(rule) => {
+                let mode = |r| match r {
+                    LineSpacingType::Exactly | LineSpacingType::AtLeast => r,
+                    _ => LineSpacingType::Multiple,
+                };
+                Ok(p.line_spacing.is_some() && mode(p.line_spacing_type) == mode(rule))
+            },
             // Heading styles 1 through 9 determine their own level ([MS-DOC] 2.6.2).
             Self::OutlineLevel(v)
                 if !matches!(p.style_index, Some(1..=9))
@@ -213,7 +236,7 @@ impl Edit {
             if remove.contains(&value.opcodes()[0]) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            value.encode(&mut encoded)?;
+            value.encode(&mut encoded, None)?;
             remove.extend_from_slice(value.opcodes());
         }
         if values.is_empty() {
@@ -289,13 +312,15 @@ impl Edit {
             if !value.holds(&properties, values)?
                 || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
             {
-                value.encode(&mut encoded)?;
+                value.encode(&mut encoded, properties.line_spacing)?;
                 remove.extend_from_slice(value.opcodes());
             }
         }
         let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
-            if !properties.mirror_indents
+            if !properties.bi_directional
+                && !values.contains(&ParagraphValue::Flag(ParagraphFlag::RightToLeft, true))
+                && !properties.mirror_indents
                 && !values.contains(&ParagraphValue::Flag(ParagraphFlag::MirrorIndents, true))
             {
                 let start = layout.len();

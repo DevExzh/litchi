@@ -349,11 +349,50 @@ pub enum CharacterProperty {
     Underline,
 }
 
+/// Independently selectable script fonts in a Word character property group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScriptFont {
+    /// The ASCII and high ANSI faces together.
+    Latin,
+    /// The East Asian face.
+    EastAsian,
+    /// The complex-script face.
+    Complex,
+}
+
+impl ScriptFont {
+    /// The selected font index, absent if the two Latin faces differ.
+    #[must_use]
+    pub fn index(self, p: &crate::parts::chp::CharacterProperties) -> Option<u16> {
+        match self {
+            Self::Latin => p.font_index.filter(|_| p.font_index == p.font_index_other),
+            Self::EastAsian => p.font_index_fe,
+            Self::Complex => p.font_index_bidi,
+        }
+    }
+}
+
 /// Valued direct character formatting set without creating or rewriting
 /// style-table or font-table resources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// Right-to-left layout.
+    RightToLeft(bool),
+    /// Bold complex-script text.
+    ComplexBold(bool),
+    /// Italic complex-script text.
+    ComplexItalic(bool),
+    /// Exclude text from proofing.
+    NoProof(bool),
+    /// Complex-script font size in half-points.
+    ComplexSize(u16),
+    /// Kerning threshold in half-points, or zero to disable.
+    Kerning(u16),
+    /// Vertical offset from the baseline.
+    Position(crate::parts::chp::CharacterPosition),
+    /// Script font registered in the document's font table.
+    ScriptFont(ScriptFont, &'a str),
     /// Extra space between characters in signed twips.
     Spacing(i16),
     /// Underlining pattern (sprmCKul, codes 0 through 4).
@@ -395,6 +434,14 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::RightToLeft(_) => CharacterValueProperty::RightToLeft,
+            Self::ComplexBold(_) => CharacterValueProperty::ComplexBold,
+            Self::ComplexItalic(_) => CharacterValueProperty::ComplexItalic,
+            Self::NoProof(_) => CharacterValueProperty::NoProof,
+            Self::ComplexSize(_) => CharacterValueProperty::ComplexSize,
+            Self::Kerning(_) => CharacterValueProperty::Kerning,
+            Self::Position(_) => CharacterValueProperty::Position,
+            Self::ScriptFont(slot, _) => CharacterValueProperty::ScriptFont(*slot),
             Self::Spacing(_) => CharacterValueProperty::Spacing,
             Self::Underline(_) => CharacterValueProperty::Underline,
             Self::Baseline | Self::Superscript | Self::Subscript => {
@@ -416,6 +463,22 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// Right-to-left layout.
+    RightToLeft,
+    /// Bold complex-script text.
+    ComplexBold,
+    /// Italic complex-script text.
+    ComplexItalic,
+    /// Exclude text from proofing.
+    NoProof,
+    /// Complex-script font size in half-points.
+    ComplexSize,
+    /// Kerning threshold in half-points, or zero to disable.
+    Kerning,
+    /// Vertical offset from the baseline.
+    Position,
+    /// An independent script font assignment.
+    ScriptFont(ScriptFont),
     /// Extra character spacing.
     Spacing,
     /// Underlining pattern.
@@ -445,6 +508,16 @@ impl CharacterValueProperty {
         match self {
             Self::Underline => "underline",
             Self::VerticalPosition => "vertAlign",
+            Self::RightToLeft => "rtl",
+            Self::ComplexBold => "bold.cs",
+            Self::ComplexItalic => "italic.cs",
+            Self::NoProof => "noproof",
+            Self::ComplexSize => "size.cs",
+            Self::Kerning => "kern",
+            Self::Position => "position",
+            Self::ScriptFont(ScriptFont::Latin) => "font.latin",
+            Self::ScriptFont(ScriptFont::EastAsian) => "font.ea",
+            Self::ScriptFont(ScriptFont::Complex) => "font.cs",
             Self::Spacing => "charSpacing",
             Self::Effect(effect) => effect.wire_name(),
             Self::Highlight => "highlight",
@@ -460,6 +533,18 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::RightToLeft => &[crate::sprm_operations::SPRM_C_F_BI_DI],
+            Self::ComplexBold => &[crate::sprm_operations::SPRM_C_F_BOLD_BI],
+            Self::ComplexItalic => &[crate::sprm_operations::SPRM_C_F_ITALIC_BI],
+            Self::NoProof => &[crate::sprm_operations::SPRM_C_F_NO_PROOF],
+            Self::ComplexSize => &[crate::sprm_operations::SPRM_C_HPS_BI],
+            Self::Kerning => &[crate::sprm_operations::SPRM_C_HPS_KERN],
+            Self::Position => &[crate::sprm_operations::SPRM_C_HPS_POS],
+            Self::ScriptFont(ScriptFont::Latin) => {
+                &[SPRM_C_RG_FTC0, crate::sprm_operations::SPRM_C_RG_FTC2]
+            },
+            Self::ScriptFont(ScriptFont::EastAsian) => &[crate::sprm_operations::SPRM_C_RG_FTC1],
+            Self::ScriptFont(ScriptFont::Complex) => &[crate::sprm_operations::SPRM_C_FTC_BI],
             // [MS-DOC] 2.6.1, sprmCDxaSpace (0x8840) uses a signed XAS.
             Self::Spacing => &[crate::sprm_operations::SPRM_C_DXA_SPACE],
             // [MS-DOC] 2.6.1, sprmCKul (0x2A3E) and sprmCIss (0x2A48).
@@ -2790,6 +2875,24 @@ impl Edit {
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         match value {
+            CharacterValue::RightToLeft(on)
+            | CharacterValue::ComplexBold(on)
+            | CharacterValue::ComplexItalic(on)
+            | CharacterValue::NoProof(on) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(u8::from(on));
+            },
+            CharacterValue::Kerning(n) | CharacterValue::ComplexSize(n) => {
+                if n > 3276 {
+                    return Err(Error::Refused(Refusal::InvalidProperty));
+                }
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.extend_from_slice(&n.to_le_bytes());
+            },
+            CharacterValue::Position(offset) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.extend_from_slice(&offset.half_points().to_le_bytes());
+            },
             CharacterValue::Spacing(twips) => {
                 if twips.unsigned_abs() > 31_680 {
                     return Err(Error::Refused(Refusal::InvalidProperty));
@@ -2836,7 +2939,9 @@ impl Edit {
                 fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
                 fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
             },
-            CharacterValue::Font(name) | CharacterValue::DefaultFont(name) => {
+            CharacterValue::Font(name)
+            | CharacterValue::DefaultFont(name)
+            | CharacterValue::ScriptFont(_, name) => {
                 let ftc = self.font_index(name)?;
                 for opcode in value.property().opcodes() {
                     fragment.extend_from_slice(&opcode.to_le_bytes());
@@ -3006,6 +3111,19 @@ impl Edit {
                 return Ok(());
             }
             Some(request)
+        } else if matches!(
+            property,
+            CharacterValueProperty::RightToLeft
+                | CharacterValueProperty::ComplexBold
+                | CharacterValueProperty::ComplexItalic
+                | CharacterValueProperty::NoProof
+                | CharacterValueProperty::ComplexSize
+                | CharacterValueProperty::Kerning
+                | CharacterValueProperty::Position
+                | CharacterValueProperty::ScriptFont(_)
+        ) {
+            self.checked_run_papx(&span)?;
+            None
         } else {
             if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
                 return Err(Error::Refused(Refusal::TrackedText));
