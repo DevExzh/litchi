@@ -1,4 +1,4 @@
-//! Row heights, column widths and hidden flags for the opened-workbook edit.
+//! Row heights, column widths, hidden flags and outlines for the opened-workbook edit.
 //!
 //! A row's layout lives in its `Row` record (`[MS-XLS]` 2.4.221: `miyRw`
 //! height in twips, `fDyZero` hidden, `fUnsynced` custom height); a column's
@@ -31,6 +31,43 @@ pub(crate) const MAX_ROW_TWIPS: u16 = 8_180;
 /// The largest column width Excel accepts, 255 characters.
 pub(crate) const MAX_COLUMN_WIDTH: u16 = 255 * 256;
 
+/// [MS-XLS] Row and ColInfo store iOutLevel and fCollapsed in the same
+/// bit positions within the low and high flag bytes respectively.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Outline {
+    pub(super) level: u8,
+    pub(super) collapsed: bool,
+}
+
+impl Outline {
+    const MASK: u16 = 0x17;
+
+    fn decode(flags: u16) -> Self {
+        Self {
+            level: (flags & 7) as u8,
+            collapsed: flags & 0x10 != 0,
+        }
+    }
+
+    fn flags(self) -> u16 {
+        u16::from(self.level) | u16::from(self.collapsed) << 4
+    }
+
+    pub(super) fn validate(level: Option<u8>) -> Result<()> {
+        if level.is_some_and(|n| n > 7) {
+            return Err(Error::InvalidData(
+                "outline level must be 0 through 7".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn update(&mut self, level: Option<u8>, collapsed: Option<bool>) {
+        self.level = level.unwrap_or(self.level);
+        self.collapsed = collapsed.unwrap_or(self.collapsed);
+    }
+}
+
 /// One row's layout.  `present` is whether a `Row` record exists; an absent
 /// row reports the worksheet default height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +76,7 @@ pub(super) struct RowState {
     pub(super) height: u16,
     pub(super) custom: bool,
     pub(super) hidden: bool,
+    pub(super) outline: Outline,
 }
 
 /// One column's layout.  `present` is whether a `ColInfo` range covers it.
@@ -48,6 +86,7 @@ pub(super) struct ColumnState {
     pub(super) width: u16,
     pub(super) user_set: bool,
     pub(super) hidden: bool,
+    pub(super) outline: Outline,
 }
 
 /// One staged layout transition with its exact precondition.
@@ -74,20 +113,17 @@ impl LayoutChange {
         }
     }
 
-    pub(super) const fn is_noop(&self) -> bool {
+    pub(super) fn is_noop(&self) -> bool {
         match self {
-            Self::Row { before, after, .. } => {
-                before.present == after.present
-                    && before.height == after.height
-                    && before.custom == after.custom
-                    && before.hidden == after.hidden
-            },
-            Self::Column { before, after, .. } => {
-                before.present == after.present
-                    && before.width == after.width
-                    && before.user_set == after.user_set
-                    && before.hidden == after.hidden
-            },
+            Self::Row { before, after, .. } => before == after,
+            Self::Column { before, after, .. } => before == after,
+        }
+    }
+
+    pub(super) fn changes_outline(&self) -> bool {
+        match self {
+            Self::Row { before, after, .. } => before.outline != after.outline,
+            Self::Column { before, after, .. } => before.outline != after.outline,
         }
     }
 }
@@ -147,6 +183,7 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
         height,
         custom: flags & ROW_CUSTOM_HEIGHT != 0,
         hidden: flags & ROW_HIDDEN != 0,
+        outline: Outline::decode(flags),
     })
 }
 
@@ -164,6 +201,7 @@ pub(super) fn row_state(stream: &[u8], row: u16) -> Result<RowState> {
         height: default_row_height(stream, &frames)?,
         custom: false,
         hidden: false,
+        outline: Outline::default(),
     })
 }
 
@@ -181,6 +219,7 @@ pub(super) fn column_state(stream: &[u8], column: u8) -> Result<ColumnState> {
         width: 0,
         user_set: false,
         hidden: false,
+        outline: Outline::default(),
     })
 }
 
@@ -194,7 +233,9 @@ pub(super) fn patch_row_record(record: &mut [u8], after: RowState) -> Result<()>
     }
     let height = (binary::read_u16_le_at(record, 10)? & 0x8000) | (after.height & 0x7fff);
     record[10..12].copy_from_slice(&height.to_le_bytes());
-    let mut flags = binary::read_u16_le_at(record, 16)? & !(ROW_HIDDEN | ROW_CUSTOM_HEIGHT);
+    let mut flags =
+        binary::read_u16_le_at(record, 16)? & !(ROW_HIDDEN | ROW_CUSTOM_HEIGHT | Outline::MASK);
+    flags |= after.outline.flags();
     if after.hidden {
         flags |= ROW_HIDDEN;
     }
@@ -220,7 +261,7 @@ pub(super) fn new_row_record(row: u16, after: RowState) -> Result<Vec<u8>> {
     Ok(record)
 }
 
-/// One decoded `ColInfo` range.  The undecoded tail (`ixfe`, outline and
+/// One decoded `ColInfo` range.  The undecoded tail (`ixfe` and
 /// reserved bits) is retained exactly when a range is split.  The reader
 /// accepts the 11-byte record older producers write (one byte of the
 /// trailing unused field); an untouched range keeps it, and a changed or
@@ -267,11 +308,13 @@ impl ColInfo {
             width: self.width,
             user_set: self.flags & COLUMN_USER_SET != 0,
             hidden: self.flags & COLUMN_HIDDEN != 0,
+            outline: Outline::decode(self.flags >> 8),
         }
     }
 
     fn with_state(&self, first: u16, last: u16, state: ColumnState) -> Self {
-        let mut flags = self.flags & !(COLUMN_HIDDEN | COLUMN_USER_SET);
+        let mut flags = self.flags & !(COLUMN_HIDDEN | COLUMN_USER_SET | (Outline::MASK << 8));
+        flags |= state.outline.flags() << 8;
         if state.hidden {
             flags |= COLUMN_HIDDEN;
         }
@@ -374,6 +417,7 @@ pub(super) fn apply_columns(between: &[u8], changes: &[&LayoutChange]) -> Result
                 width: 0,
                 user_set: false,
                 hidden: false,
+                outline: Outline::default(),
             },
             |index| infos[index].state(),
         );

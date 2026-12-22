@@ -870,6 +870,42 @@ impl Edit {
             .map_err(Error::from)
     }
 
+    /// Set a row's outline level (0 through 7) or collapsed marker.
+    /// An omitted field keeps its value. Visibility is independent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed range, selector, axis-overlap or bound refusal.
+    pub fn set_row_outline<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        row: u16,
+        level: Option<u8>,
+        collapsed: Option<bool>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_row_outline(selector.into(), row, level, collapsed)
+            .map_err(Error::from)
+    }
+
+    /// Set a column's outline level (0 through 7) or collapsed marker.
+    /// An omitted field keeps its value. Visibility is independent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed range, selector, axis-overlap or bound refusal.
+    pub fn set_column_outline<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        column: u8,
+        level: Option<u8>,
+        collapsed: Option<bool>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_column_outline(selector.into(), column, level, collapsed)
+            .map_err(Error::from)
+    }
+
     /// Change one cell's alignment, border styles or fill.
     ///
     /// # Errors

@@ -4277,6 +4277,38 @@ impl Edit {
         })
     }
 
+    pub(crate) fn set_row_outline(
+        &mut self,
+        selector: Selector<'_>,
+        row: u16,
+        level: Option<u8>,
+        collapsed: Option<bool>,
+    ) -> Result<()> {
+        layout::Outline::validate(level)?;
+        self.stage_row_layout(selector, row, |state| {
+            state.outline.update(level, collapsed);
+            state.present |= state.outline != layout::Outline::default();
+        })
+    }
+
+    pub(crate) fn set_column_outline(
+        &mut self,
+        selector: Selector<'_>,
+        column: u8,
+        level: Option<u8>,
+        collapsed: Option<bool>,
+    ) -> Result<()> {
+        layout::Outline::validate(level)?;
+        let width = self.default_column_width(selector)?;
+        self.stage_column_layout(selector, column, |state| {
+            state.outline.update(level, collapsed);
+            if !state.present && state.outline != layout::Outline::default() {
+                state.width = width;
+                state.present = true;
+            }
+        })
+    }
+
     /// The source substream of one editable worksheet.
     fn sheet_stream(&self, sheet: usize) -> Result<&[u8]> {
         let workbook_index = self.source.inner.sheets[sheet].workbook_index;
@@ -7482,6 +7514,8 @@ fn row_state_json(state: layout::RowState) -> serde_json::Value {
         "height": state.height,
         "custom": state.custom,
         "hidden": state.hidden,
+        "level": state.outline.level,
+        "collapsed": state.outline.collapsed,
     })
 }
 
@@ -7491,6 +7525,8 @@ fn column_state_json(state: layout::ColumnState) -> serde_json::Value {
         "width": state.width,
         "user_set": state.user_set,
         "hidden": state.hidden,
+        "level": state.outline.level,
+        "collapsed": state.outline.collapsed,
     })
 }
 
@@ -7509,21 +7545,43 @@ fn json_u16(value: &serde_json::Value, key: &str) -> Result<u16> {
         .ok_or_else(|| Error::InvalidData("layout patch state is malformed".into()))
 }
 
-fn parse_row_state(value: &serde_json::Value) -> Result<layout::RowState> {
+// Layout operations written before outline editing leave both bits alone.
+fn parse_outline(value: &serde_json::Value, current: layout::Outline) -> Result<layout::Outline> {
+    if value.get("level").is_none() && value.get("collapsed").is_none() {
+        return Ok(current);
+    }
+    let level = u8::try_from(json_u16(value, "level")?)
+        .map_err(|_| Error::InvalidData("layout patch level exceeds u8".into()))?;
+    layout::Outline::validate(Some(level))?;
+    Ok(layout::Outline {
+        level,
+        collapsed: json_bool(value, "collapsed")?,
+    })
+}
+
+fn parse_row_state(
+    value: &serde_json::Value,
+    current: layout::Outline,
+) -> Result<layout::RowState> {
     Ok(layout::RowState {
         present: json_bool(value, "present")?,
         height: json_u16(value, "height")?,
         custom: json_bool(value, "custom")?,
         hidden: json_bool(value, "hidden")?,
+        outline: parse_outline(value, current)?,
     })
 }
 
-fn parse_column_state(value: &serde_json::Value) -> Result<layout::ColumnState> {
+fn parse_column_state(
+    value: &serde_json::Value,
+    current: layout::Outline,
+) -> Result<layout::ColumnState> {
     Ok(layout::ColumnState {
         present: json_bool(value, "present")?,
         width: json_u16(value, "width")?,
         user_set: json_bool(value, "user_set")?,
         hidden: json_bool(value, "hidden")?,
+        outline: parse_outline(value, current)?,
     })
 }
 
@@ -7608,25 +7666,27 @@ fn apply_layout_semantic(
     let selector = Selector::Position(Position::new(sheet_position));
     match (operation.op.as_str(), axis) {
         ("row.layout", Some("row")) => {
-            if layout::row_state(stream, index)? != parse_row_state(expected)? {
+            let observed = layout::row_state(stream, index)?;
+            if observed != parse_row_state(expected, observed.outline)? {
                 return Err(Error::PatchConflict {
                     operation: "edit cells",
                     reason: "row layout patch precondition is stale",
                 });
             }
-            let after = parse_row_state(&operation.value)?;
+            let after = parse_row_state(&operation.value, observed.outline)?;
             transaction.stage_row_layout(selector, index, |state| *state = after)
         },
         ("column.layout", Some("column")) => {
             let column = u8::try_from(index)
                 .map_err(|_error| Error::InvalidData("layout patch column exceeds u8".into()))?;
-            if layout::column_state(stream, column)? != parse_column_state(expected)? {
+            let observed = layout::column_state(stream, column)?;
+            if observed != parse_column_state(expected, observed.outline)? {
                 return Err(Error::PatchConflict {
                     operation: "edit cells",
                     reason: "column layout patch precondition is stale",
                 });
             }
-            let after = parse_column_state(&operation.value)?;
+            let after = parse_column_state(&operation.value, observed.outline)?;
             transaction.stage_column_layout(selector, column, |state| *state = after)
         },
         _ => Err(Error::InvalidData(
