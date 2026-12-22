@@ -449,6 +449,102 @@
           "get": true,
           "set": true,
           "type": "string"
+        },
+        "theme.color.dk1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent3": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent4": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent5": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent6": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.hlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.folHlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.latin": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.font.minor.latin": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.font.major.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.font.minor.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -551,6 +647,12 @@
         }
       ],
       "properties": {
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "advanceClick": {
           "type": "bool",
           "add": false,
@@ -1456,6 +1558,12 @@
         ]
       },
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "add": false,
           "get": true,
@@ -2356,7 +2464,7 @@
         "connection"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2368,32 +2476,73 @@
         ]
       },
       "properties": {
-        "alt": {
+        "id": {
+          "type": "int",
           "add": false,
+          "set": false,
+          "get": true
+        },
+        "shape": {
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "startIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alt": {
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "color": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "flipH": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "flipV": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "headEnd": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -2408,7 +2557,7 @@
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2419,7 +2568,7 @@
           "get": true
         },
         "lineDash": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -2438,7 +2587,7 @@
           ]
         },
         "lineJoin": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -2449,25 +2598,25 @@
           ]
         },
         "lineWidth": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
         },
         "miterLimit": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "number"
         },
         "name": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "rotation": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "number"
@@ -2479,7 +2628,7 @@
           "get": true
         },
         "tailEnd": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -2494,25 +2643,25 @@
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "zorder": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }
@@ -3427,7 +3576,7 @@
       "parent": "presentation",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3438,6 +3587,12 @@
         ]
       },
       "properties": {
+        "background": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "bodySizePt": {
           "type": "int",
           "add": false,
@@ -3572,7 +3727,7 @@
       "parent": "presentation",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3586,37 +3741,37 @@
         "accent1": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "accent2": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "accent3": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "accent4": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "accent5": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "accent6": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bodyFont": {
@@ -3640,19 +3795,19 @@
         "dk1": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "dk2": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "followedhyperlink": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "headingFont": {
@@ -3676,19 +3831,19 @@
         "hyperlink": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lt1": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lt2": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "name": {
@@ -4392,7 +4547,7 @@
       "context": "theme-package",
       "code": "unsupported_capability",
       "followUp": "PPT theme writes",
-      "reason": "the theme is an OPC package inside each master's RoundTripThemeAtom; re-encoding it (and the masters' legacy color schemes that PowerPoint 97-2003 reads) is not modeled"
+      "reason": "editing legacy colors requires a deck without embedded round-trip themes or color mappings"
     },
     {
       "subject": "operation",
