@@ -84,6 +84,10 @@ impl TextAttribute {
             Self::Asian => Some(Self::AsianName),
             Self::Complex => Some(Self::ComplexName),
             Self::Language => Some(Self::LanguageTag),
+            // Impress maps both attributes to one setting. A competing
+            // reset can win on import regardless of XML attribute order.
+            Self::Transform => Some(Self::Variant),
+            Self::Variant => Some(Self::Transform),
             _ => None,
         }
     }

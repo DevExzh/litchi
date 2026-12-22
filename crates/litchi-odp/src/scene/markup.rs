@@ -190,13 +190,6 @@ impl<'a> StartTag<'a> {
         })
     }
 
-    /// Append changed text attributes in the requested order even if
-    /// the source has one or both capitalization attributes already.
-    pub(super) fn order_text_changes(&mut self, changes: &[(String, Option<String>)]) {
-        self.attributes
-            .retain(|attr| !changes.iter().any(|(name, _)| name == attr.key));
-    }
-
     /// Write the tag with `changes` applied (`None` removes an attribute;
     /// an absent attribute is appended), as an open tag or a self-closing
     /// one, dropping identity attributes when `strip_ids` is set.

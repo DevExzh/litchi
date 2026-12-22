@@ -157,19 +157,9 @@ pub(super) fn stage(
     let start = update.attributes.len();
     let mut put = |attr, s: &str| update.attributes.push((attr, s.to_owned()));
     match (attr, value) {
+        (Attr::Transform, Scalar::Token("small")) => put(Attr::Variant, "small-caps"),
         (Attr::Transform, Scalar::Token(s)) => {
-            // Impress maps both attributes to one case setting. Apply
-            // the reset first so the selected capitalization wins.
-            if s == "all" {
-                put(Attr::Variant, "normal");
-                put(attr, "uppercase");
-            } else {
-                put(attr, "none");
-                put(
-                    Attr::Variant,
-                    if s == "small" { "small-caps" } else { "normal" },
-                );
-            }
+            put(attr, if s == "all" { "uppercase" } else { "none" })
         },
         (Attr::Position, _) => {
             let pos = match value {

@@ -693,7 +693,7 @@ fn styled_run(attrs: &str) -> File {
 }
 
 #[test]
-fn active_capitalization_follows_the_reset_for_impress() {
+fn impress_gets_only_the_selected_capitalization() {
     use litchi_ops::Key;
     for attrs in [
         "",
@@ -701,24 +701,31 @@ fn active_capitalization_follows_the_reset_for_impress() {
         r#"fo:text-transform="none""#,
         r#"fo:text-transform="none" fo:font-variant="normal""#,
     ] {
-        let upper = styled_run(attrs)
-            .set(FIRST, props! {Key::wire("cap")=>"all"})
-            .unwrap();
-        let small = upper
-            .set(FIRST, props! {Key::wire("cap")=>"small"})
-            .unwrap();
-        for (file, expected) in [
+        let mut file = styled_run(attrs);
+        for (mode, expected, other) in [
+            ("all", r#"fo:text-transform="uppercase""#, "fo:font-variant"),
             (
-                upper,
-                r#"fo:font-variant="normal" fo:text-transform="uppercase""#,
+                "small",
+                r#"fo:font-variant="small-caps""#,
+                "fo:text-transform",
             ),
-            (
-                small,
-                r#"fo:text-transform="none" fo:font-variant="small-caps""#,
-            ),
+            ("none", r#"fo:text-transform="none""#, "fo:font-variant"),
         ] {
+            file=file.set(FIRST,props!{Key::wire("cap")=>mode,Key::wire("spacing")=>2.5,Key::wire("font.ea")=>"Noto Sans",Key::wire("font.cs")=>"Amiri",Key::wire("lang")=>"zh-Hans-CN",Key::wire("strike")=>"double"}).unwrap();
+            assert_eq!(prop(&file, FIRST, "cap").as_deref(), Some(mode));
+            let name = prop(&file, FIRST, "style").unwrap();
             let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
-            assert!(xml.contains(expected), "{attrs}: {expected}");
+            let tag = xml
+                .split_once(&format!(r#"style:name="{name}""#))
+                .unwrap()
+                .1
+                .split_once("</style:style>")
+                .unwrap()
+                .0;
+            assert!(
+                tag.contains(expected) && !tag.contains(other),
+                "{attrs}: {tag}"
+            );
         }
     }
 }
