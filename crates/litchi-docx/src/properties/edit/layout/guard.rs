@@ -162,11 +162,14 @@ impl Order {
 pub(super) fn resolve(
     document: &Snapshot,
     path: &ElementPath,
-    update: &TablePropertyUpdate,
+    update: Option<&TablePropertyUpdate>,
 ) -> Result<Target> {
+    let cell_format = update.is_none();
+    let defaults = TablePropertyUpdate::default();
+    let update = update.unwrap_or(&defaults);
     use ElementStep::{Cell, Row, Table};
     let layout = &update.layout;
-    let extended = update.has_table_properties() || update.text_direction.is_some();
+    let extended = cell_format || update.has_table_properties() || update.text_direction.is_some();
     let (table, cell) = match path.steps() {
         [Table(table)] => (*table, None),
         [Table(table), Row(row), Cell(col)] => (*table, Some((*row, *col))),
@@ -402,6 +405,11 @@ pub(super) fn resolve(
             }
             owner_name = Some(tag.name().as_ref().to_vec());
             scope = Some(resolver_bindings(resolver).map_err(|_| SCOPE)?);
+            // Cell formatting uses the same physical identity proof. The
+            // property splicer owns the contents, including extension children.
+            if cell_format {
+                break;
+            }
         }
         // The splicer uses the owner's prefix for newly added attributes.
         // A descendant can shadow it while using an alias for its own name.
