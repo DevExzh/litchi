@@ -19,7 +19,6 @@ sign = ["dep:litchi-sign"]
 performance-diagnostics = []
 
 [dependencies]
-atoi_simd     = { workspace = true }
 itoa          = { workspace = true }
 litchi-core   = { workspace = true }
 litchi-sign   = { workspace = true, optional = true }

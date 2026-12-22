@@ -272,6 +272,30 @@ impl Parser<'_> {
                                         result.len();
                                     self.parse_group()?;
                                 },
+                                Token::OpenBrace
+                                    if in_result
+                                        && matches!(
+                                            self.tokens.get(self.pos + 1),
+                                            Some(Token::Control(ControlWord::Picture))
+                                        ) =>
+                                {
+                                    // A picture's hex data is not cached field text, but a
+                                    // rewrite must still know about its unknown controls.
+                                    self.text_provenance.discarded_field_result_controls = true;
+                                    let start = self.pos;
+                                    self.skip_group()?;
+                                    for token in start..self.pos {
+                                        if matches!(
+                                            self.tokens.get(token),
+                                            Some(Token::Control(ControlWord::Unknown(_, _)))
+                                        ) {
+                                            self.preserve_unknown_control_in(
+                                                token,
+                                                crate::opaque::Context::Field,
+                                            )?;
+                                        }
+                                    }
+                                },
                                 Token::OpenBrace if in_instruction => {
                                     let destination = match (
                                         self.tokens.get(self.pos + 1),

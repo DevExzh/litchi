@@ -635,7 +635,7 @@ impl Relationships {
     /// Get the next available relationship ID.
     ///
     /// Generates IDs in the format "rId1", "rId2", etc., filling in gaps
-    /// if any exist. Uses efficient integer parsing with `atoi_simd`.
+    /// if any exist.
     fn next_r_id(&self) -> String {
         // Find the highest existing rId number and any gaps
         let mut used_numbers: Vec<u32> = self
@@ -644,7 +644,7 @@ impl Relationships {
             .filter_map(|r_id| {
                 // Extract number from "rId123" format using fast byte searching
                 if r_id.len() > 3 && &r_id[..3] == "rId" {
-                    atoi_simd::parse::<u32, false, false>(&r_id.as_bytes()[3..]).ok()
+                    crate::xml_attributes::parse_decimal_u32(&r_id.as_bytes()[3..])
                 } else {
                     None
                 }

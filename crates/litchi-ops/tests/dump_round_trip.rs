@@ -482,3 +482,32 @@ fn xlsx_dump_replays_hyperlinks_without_stored_cells() {
     assert!(props.contains(&("tooltip", "Report".into())));
     assert_eq!(rebuilt.dump().unwrap().items(), dump.items());
 }
+
+#[test]
+#[cfg(feature = "odt")]
+fn odt_dump_removes_unavailable_table_styles_and_reports_layout_once() {
+    for relative in [
+        "odf/corpus/writer-table.odt",
+        "odf/odt/table-cell-column-span.odt",
+        "odfpy/tests/examples/simpletable.odt",
+    ] {
+        let file = litchi_ops::open(data(relative)).unwrap();
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("style")),
+            "{relative}"
+        );
+        replay(FileFormat::Odt, dump.items()).unwrap_or_else(|error| panic!("{relative} {error}"));
+    }
+    let file = litchi_ops::open(data("odf/corpus/writer-table.odt")).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("row or cell formatting"))
+            .count(),
+        1
+    );
+}

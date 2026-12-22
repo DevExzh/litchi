@@ -87,7 +87,7 @@ pub(crate) fn refresh(
             }
             .into());
         }
-        let mut edit = file.package()?.edit();
+        let mut edit = file.body_edit()?;
         let operations = updates.len();
         for (field, text) in updates {
             edit.set_field_text(field, &text).map_err(staging_error)?;

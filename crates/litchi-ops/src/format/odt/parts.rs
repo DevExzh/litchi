@@ -206,6 +206,27 @@ pub(super) fn tab_count(odt: &Odt, paragraph: NodeId) -> Result<usize> {
         .map_or(0, |node| litchi_odt::body::parts::tab_stops(node).len()))
 }
 
+/// Comma-separated twips for the table's declared columns.
+pub(super) fn column_widths(
+    odt: &Odt,
+    table: litchi_odt::body::Node<'_>,
+) -> Option<Value<'static>> {
+    use std::fmt::Write as _;
+    let (_, view, _) = view(odt).ok()?;
+    let mut widths = String::new();
+    for (i, column) in view.columns(table).enumerate() {
+        if i >= 16_384 {
+            return None;
+        }
+        if i != 0 {
+            widths.push(',');
+        }
+        let width = Length::parse(&column.width()?).ok()?;
+        write!(widths, "{}", width.emu().checked_add(317)? / 635).ok()?;
+    }
+    (!widths.is_empty()).then(|| Value::Text(widths.into()))
+}
+
 /// The number of declared columns of a table.
 pub(super) fn column_count(odt: &Odt, table: NodeId) -> Result<usize> {
     let (body, view, _) = view(odt)?;
