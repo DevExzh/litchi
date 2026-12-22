@@ -267,7 +267,16 @@ impl RunTables {
         result
     }
 
-    pub(super) fn extend(mut self) -> Result<Package, Error> {
+    pub(super) fn extend(self) -> Result<Package, Error> {
+        self.splice(Vec::new())
+    }
+
+    // Place the header before body controls even when the first run starts
+    // exactly where a new table is inserted. Stable sorting keeps that order.
+    pub(super) fn splice(
+        mut self,
+        changes: Vec<(std::ops::Range<usize>, Vec<u8>)>,
+    ) -> Result<Package, Error> {
         self.layout()?;
         let layout = self.layout.ok_or(Error::Internal("missing RTF header"))?;
         let mut inserts = Vec::new();
@@ -295,6 +304,8 @@ impl RunTables {
             }
             inserts.push((offset..offset, entries));
         }
+        let tables_only = changes.is_empty();
+        inserts.extend(changes);
         inserts.sort_by_key(|(range, _)| range.start);
         let source = &self.source;
         let bytes = source
@@ -302,7 +313,7 @@ impl RunTables {
             .ok_or(Error::unsupported_source("missing RTF source"))?;
         let output = super::splice_body_ranges(bytes, &inserts, source.limits())?;
         let next = Package::from_bytes_with_options(&output, source.options())?;
-        if !super::same_source_runs(source, &next)
+        if (tables_only && !super::same_source_runs(source, &next))
             || !same_resources(source, &next)
             || !self.fonts.iter().all(|(name, id)| {
                 id.is_none_or(|id| {
@@ -321,6 +332,37 @@ impl RunTables {
             ));
         }
         Ok(next)
+    }
+
+    /// Publish run formatting and table additions in the same source splice.
+    /// Other edits retain their own publication and validation rules.
+    ///
+    /// # Errors
+    /// Returns the native refusal for invalid resources, limits or readback.
+    pub fn commit_runs(self, mut edit: Edit) -> Result<Commit, Error> {
+        if self.is_empty()
+            || !edit.marks.is_empty()
+            || edit.operations.is_empty()
+            || !edit.operations.iter().all(|op| {
+                matches!(
+                    op,
+                    super::Operation::RunFormat {
+                        text_after: None,
+                        text_before: None,
+                        ..
+                    }
+                )
+            })
+        {
+            return self.commit(edit, Edit::commit);
+        }
+        if !edit.source.same_snapshot(&self.source) {
+            return Err(Error::PatchConflict);
+        }
+        edit.ensure_operation_room_for(0)?;
+        edit.charge_replacement(self.staged_bytes())?;
+        let count = edit.operations.len();
+        super::commit_body_run_formats(edit, count, Some(self))
     }
 
     /// Publish a run or formatted paragraph edit with its table additions.

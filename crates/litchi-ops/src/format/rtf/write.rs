@@ -960,9 +960,7 @@ fn publish_run_updates(
             edit.patch_body_run_formats(updates.as_slice())
                 .map_err(Error::from)?;
         }
-        tables
-            .commit(edit, litchi_rtf::edit::Edit::commit)
-            .map_err(Error::from)?
+        tables.commit_runs(edit).map_err(Error::from)?
     };
 
     publish_format(file, native, limits)

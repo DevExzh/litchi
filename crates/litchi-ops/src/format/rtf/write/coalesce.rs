@@ -534,7 +534,7 @@ impl Run {
         let mut edit = super::native_edit(&base, &limits)?;
         let result = stage_native(&mut edit, &base, &items).and_then(|()| {
             match tables {
-                Some(tables) => tables.commit(edit, litchi_rtf::edit::Edit::commit),
+                Some(tables) => tables.commit_runs(edit),
                 None => edit.commit(),
             }
             .map_err(Error::from)
