@@ -551,3 +551,313 @@ fn inherited_values_and_empty_text_boxes() {
     assert_eq!(prop(&next, new, "align"), None);
     assert_eq!(prop(&next, shape, "highlight").as_deref(), Some("#44CC11"));
 }
+
+const BOX: &str = "/slide[1]/shape[1]";
+const FIRST: &str = "/slide[1]/shape[1]/p[1]/r[1]";
+
+fn text_fixture(styles: &str, body: &str) -> File {
+    let xml = FLAT.replace(
+        "</office:automatic-styles>",
+        &format!("{styles}</office:automatic-styles>"),
+    );
+    let (head, rest) = xml.split_once("<draw:text-box>").unwrap();
+    let (_, tail) = rest.split_once("</draw:text-box>").unwrap();
+    litchi_ops::open_bytes(
+        format!("{head}<draw:text-box>{body}</draw:text-box>{tail}").into_bytes(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn impress_link_inside_a_styled_span_keeps_its_formatting() {
+    use litchi_ops::Key;
+    let file = text_fixture(
+        r##"<style:style style:name="T2" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="20pt"/></style:style>"##,
+        r#"<text:p text:style-name="P1">see <text:span text:style-name="T2"><text:a xlink:href="https://example.com/" xlink:type="simple">link</text:a></text:span></text:p>"#,
+    );
+    let link = "/slide[1]/shape[1]/p[1]/r[2]";
+    assert_eq!(prop(&file, link, "size").as_deref(), Some("20pt"));
+    assert_eq!(prop(&file, link, "color").as_deref(), Some("#FF0000"));
+    let edited = file
+        .set(
+            BOX,
+            props! {Key::wire("bold")=>false, Key::wire("color")=>"00FF00"},
+        )
+        .unwrap()
+        .set(
+            "/slide[1]/shape[1]/p[1]",
+            props! {Key::wire("underline")=>"single"},
+        )
+        .unwrap()
+        .set(link, props! {Key::wire("size")=>"30pt"})
+        .unwrap();
+    let edited = reopen(&edited);
+    for (key, value) in [
+        ("size", "30pt"),
+        ("color", "#00FF00"),
+        ("bold", "false"),
+        ("underline", "true"),
+    ] {
+        assert_eq!(prop(&edited, link, key).as_deref(), Some(value));
+    }
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(
+                r#"<text:a xlink:href="https://example.com/" xlink:type="simple">link</text:a>"#
+            )
+    );
+}
+
+#[test]
+fn nested_styles_only_block_overridden_keys() {
+    use litchi_ops::Key;
+    let file = text_fixture(
+        r#"<style:style style:family="text" style:name="It"><style:text-properties fo:font-style="italic"/></style:style><style:style style:family="text" style:name="Inner" style:parent-style-name="It"/>"#,
+        r#"<text:p text:style-name="P1"><text:span>outer <text:span text:style-name="Inner">inner</text:span></text:span></text:p>"#,
+    );
+    for target in [BOX, "/slide[1]/shape[1]/p[1]", FIRST] {
+        assert_eq!(prop(&file, target, "bold").as_deref(), Some("true"));
+        let edited = file
+            .set(target, props! {Key::wire("underline")=>"single"})
+            .unwrap();
+        assert_eq!(prop(&edited, FIRST, "underline").as_deref(), Some("true"));
+        assert_eq!(prop(&edited, target, "italic"), None);
+        assert_eq!(
+            file.set(target, props! {Key::wire("italic")=>false})
+                .map(drop)
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+    }
+}
+
+#[test]
+fn a_reused_fill_cannot_be_an_in_place_target() {
+    use litchi_odf_common::flat::{Limits, Parts};
+    use litchi_ops::Key;
+    let mut styles = String::new();
+    let mut frames = String::new();
+    for (name, color) in [("g1", "0000FF"), ("g2", "ff0000")] {
+        styles.push_str(&format!(r##"<style:style style:name="{name}" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#{color}"/></style:style>"##));
+    }
+    for name in ["g1", "g2", "g2"] {
+        frames.push_str(&format!(r#"<draw:frame draw:style-name="{name}"><draw:text-box><text:p>box</text:p></draw:text-box></draw:frame>"#));
+    }
+    let (head, rest) = FLAT.split_once("<draw:frame").unwrap();
+    let (_, tail) = rest.split_once("</draw:frame>").unwrap();
+    let xml = format!("{head}{frames}{tail}").replace(
+        "</office:automatic-styles>",
+        &format!("{styles}</office:automatic-styles>"),
+    );
+    let limits = Limits::default();
+    let bytes = Parts::split(xml.as_bytes(), &limits)
+        .unwrap()
+        .to_bytes(&limits)
+        .unwrap();
+    for source in [bytes, xml.into_bytes()] {
+        let file = litchi_ops::open_bytes(source).unwrap();
+        let mut edits = [(BOX, "00FF00"), ("/slide[1]/shape[2]", "0000FF")];
+        for _ in 0..2 {
+            let result = file
+                .edit(|tx| {
+                    for (path, value) in edits {
+                        tx.set(path, props! {Key::wire("fill")=>value})?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let output = reopen(result.file());
+            for (i, color) in ["#00FF00", "#0000FF", "#FF0000"].iter().enumerate() {
+                assert_eq!(
+                    prop(&output, &format!("/slide[1]/shape[{}]", i + 1), "fill")
+                        .as_ref()
+                        .unwrap(),
+                    color
+                );
+            }
+            edits.reverse();
+        }
+    }
+}
+
+fn styled_run(attrs: &str) -> File {
+    text_fixture(
+        &format!(
+            r#"<style:style style:name="T" style:family="text"><style:text-properties {attrs}/></style:style>"#
+        ),
+        r#"<text:p><text:span text:style-name="T">Mixed case</text:span></text:p>"#,
+    )
+}
+
+#[test]
+fn active_capitalization_follows_the_reset_for_impress() {
+    use litchi_ops::Key;
+    for attrs in [
+        "",
+        r#"fo:font-variant="small-caps""#,
+        r#"fo:text-transform="none""#,
+        r#"fo:text-transform="none" fo:font-variant="normal""#,
+    ] {
+        let upper = styled_run(attrs)
+            .set(FIRST, props! {Key::wire("cap")=>"all"})
+            .unwrap();
+        let small = upper
+            .set(FIRST, props! {Key::wire("cap")=>"small"})
+            .unwrap();
+        for (file, expected) in [
+            (
+                upper,
+                r#"fo:font-variant="normal" fo:text-transform="uppercase""#,
+            ),
+            (
+                small,
+                r#"fo:text-transform="none" fo:font-variant="small-caps""#,
+            ),
+        ] {
+            let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+            assert!(xml.contains(expected), "{attrs}: {expected}");
+        }
+    }
+}
+
+#[test]
+fn references_take_priority_in_either_attribute_order() {
+    use litchi_ops::Key;
+    let family = r#"fo:language="ca" fo:country="ES" style:font-family-asian="Family" style:font-family-complex="Other""#;
+    let names = r#"style:rfc-language-tag="ca-ES-valencia" style:font-name-asian="Face" style:font-name-complex="CS""#;
+    for attrs in [format!("{family} {names}"), format!("{names} {family}")] {
+        let file = styled_run(&attrs);
+        for (key, want) in [
+            ("lang", "ca-ES-valencia"),
+            ("font.ea", "Face"),
+            ("font.cs", "CS"),
+        ] {
+            assert_eq!(prop(&file, BOX, key).as_deref(), Some(want));
+        }
+        let edited = file.set(BOX, props! {Key::wire("lang")=>"ca-ES"}).unwrap();
+        assert_ne!(file.to_bytes().unwrap(), edited.to_bytes().unwrap());
+        assert_eq!(prop(&edited, BOX, "lang").as_deref(), Some("ca-ES"));
+    }
+}
+
+#[test]
+fn old_and_new_inherited_values_are_exact_noops() {
+    use litchi_ops::Key;
+    let file = open("odf/corpus/impress-basic.odp");
+    let bytes = file.to_bytes().unwrap();
+    for key in ["bold", "italic", "underline", "size", "color", "font"] {
+        let value = prop(&file, BOX, key).unwrap();
+        let edited = file.set(BOX, props! {Key::wire(key)=>value}).unwrap();
+        assert!(edited.to_bytes().unwrap() == bytes, "{key}");
+    }
+    let file = litchi_ops::open_bytes(FLAT.as_bytes().to_vec()).unwrap();
+    for props in [
+        props! {Key::wire("bold")=>true,Key::wire("align")=>"center"},
+        props! {Key::wire("align")=>"center",Key::wire("bold")=>true},
+    ] {
+        assert_eq!(
+            file.set(BOX, props).unwrap().to_bytes().unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn paragraph_spacing_rejects_negative_lengths() {
+    use litchi_ops::Key;
+    for key in ["spaceBefore", "spaceAfter"] {
+        assert_eq!(
+            styled_run("")
+                .set(BOX, props! {Key::wire(key)=>"-1cm"})
+                .map(drop)
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn direct_and_inherited_scripts_do_not_leak_across_language_changes() {
+    use litchi_ops::Key;
+    let lang = r#"fo:language="zh" fo:script="Hant" fo:country="TW""#;
+    let inherited = text_fixture(
+        &format!(
+            r#"<style:style style:name="H" style:family="paragraph"><style:text-properties {lang}/></style:style>"#
+        ),
+        "<text:p text:style-name=\"H\">text</text:p>",
+    );
+    for file in [styled_run(lang), inherited] {
+        assert_eq!(prop(&file, FIRST, "lang").as_deref(), Some("zh-Hant-TW"));
+        let edited = file
+            .set(FIRST, props! {Key::wire("lang")=>"en-US"})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited), FIRST, "lang").as_deref(),
+            Some("en-US")
+        );
+        let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+        assert!(!xml.split("<style:text-properties").any(|tag| {
+            tag.split('>')
+                .next()
+                .is_some_and(|t| t.contains("Hant") && t.contains("language=\"en\""))
+        }));
+    }
+}
+
+#[test]
+fn independent_styles_batch_and_overlapping_reads_see_pending_changes() {
+    use litchi_ops::Key;
+    let shapes=r#"<draw:frame><draw:text-box><text:p text:style-name="P1">another</text:p></draw:text-box></draw:frame>"#.repeat(49);
+    let file = litchi_ops::open_bytes(
+        FLAT.replace("</draw:page>", &format!("{shapes}</draw:page>"))
+            .into_bytes(),
+    )
+    .unwrap();
+    let result = file
+        .edit(|tx| {
+            for i in 1..=50 {
+                tx.set(
+                    format!("/slide[1]/shape[{i}]").as_str(),
+                    props! {Key::wire("align")=>"end"},
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    let result = file
+        .edit(|tx| {
+            tx.set(
+                BOX,
+                props! {Key::wire("bold")=>false,Key::wire("align")=>"end"},
+            )?;
+            tx.set(
+                BOX,
+                props! {Key::wire("bold")=>true,Key::wire("align")=>"center"},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(prop(result.file(), BOX, "align").as_deref(), Some("center"));
+    assert_eq!(prop(result.file(), BOX, "bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn excessive_offsets_and_unreadable_letter_spacing_are_refused() {
+    use litchi_ops::Key;
+    for (key, value) in [
+        ("baseline", "500%"),
+        ("baseline", "-101%"),
+        ("spacing", "1e300"),
+    ] {
+        assert!(
+            styled_run("")
+                .set(FIRST, props! {Key::wire(key)=>value})
+                .is_err(),
+            "{key} {value}"
+        );
+    }
+}
