@@ -37,6 +37,7 @@ litchi_odf_common::odf_keyword_enum! {
         Kerning => "style:letter-kerning",
         Language => "fo:language",
         Country => "fo:country",
+        Script => "fo:script",
         LanguageTag => "style:rfc-language-tag",
         Latin => "fo:font-family",
         Asian => "style:font-family-asian",
@@ -78,7 +79,7 @@ impl TextAttribute {
         match self {
             AsianName => Asian,
             ComplexName => Complex,
-            LanguageTag | Country => Language,
+            LanguageTag | Country | Script => Language,
             StrikeType => Strike,
             Variant => Transform,
             _ => self,
@@ -122,6 +123,7 @@ impl TextAttribute {
             Language => {
                 (2..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphabetic())
             },
+            Script => value.len() == 4 && value.bytes().all(|b| b.is_ascii_alphabetic()),
             Country => {
                 value == "none"
                     || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
@@ -180,6 +182,7 @@ impl TextProperties {
     #[must_use]
     pub fn specifies(&self, key: TextAttribute) -> bool {
         self.attribute(key).is_some()
+            || key == TextAttribute::Language && self.attribute(TextAttribute::Script).is_some()
             || key
                 .overridden_reference()
                 .and_then(|k| self.attribute(k))
@@ -245,13 +248,20 @@ impl TextProperties {
                 field.clone_from(value);
             }
         };
+        // The family and face (or language and RFC tag) on a single
+        // style coexist. Only attributes on the child mask the parent.
+        let local = self.attributes.len();
         for (key, value) in &parent.attributes {
-            if !self.specifies(*key)
-                && !self
-                    .attributes
-                    .iter()
-                    .any(|(local, _)| local.overridden_reference() == Some(*key))
-            {
+            use TextAttribute::*;
+            if !self.attributes[..local].iter().any(|&(child, _)| {
+                child == *key
+                    || child.overridden_reference() == Some(*key)
+                    || key.overridden_reference() == Some(child)
+                    || matches!(
+                        (child, *key),
+                        (Language | LanguageTag, Script) | (Script | Country, LanguageTag)
+                    )
+            }) {
                 self.attributes.push((*key, Arc::clone(value)));
             }
         }
@@ -270,6 +280,12 @@ impl TextProperties {
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
         edit.attributes.iter().all(|(key, value)| {
             self.attribute(*key) == Some(value.as_str())
+                && (*key != TextAttribute::Language
+                    || self.attribute(TextAttribute::Script).is_none()
+                    || edit
+                        .attributes
+                        .iter()
+                        .any(|(k, _)| *k == TextAttribute::Script))
                 && key
                     .overridden_reference()
                     .and_then(|k| self.attribute(k))
@@ -993,6 +1009,9 @@ impl TextPropertyUpdate {
             };
             changes.push((key.qualified(style, fo), Some(value)));
             match key {
+                Language if !self.attributes.iter().any(|(k, _)| *k == Script) => {
+                    changes.push((Script.qualified(style, fo), None));
+                },
                 Indent => changes.push((format!("{style}:auto-text-indent"), Some("false".into()))),
                 WritingMode => changes.push((
                     format!("{style}:writing-mode-automatic"),

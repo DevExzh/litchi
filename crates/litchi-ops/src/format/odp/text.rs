@@ -123,10 +123,14 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
             if lang == "none" {
                 return None;
             }
-            text(match get(Attr::Country) {
-                Some(country) if country != "none" => format!("{lang}-{country}"),
-                _ => lang.to_owned(),
-            })
+            let mut tag = lang.to_owned();
+            for part in [Attr::Script, Attr::Country] {
+                if let Some(value) = get(part).filter(|s| *s != "none") {
+                    tag.push('-');
+                    tag.push_str(value);
+                }
+            }
+            text(tag)
         },
         Attr::Spacing => Value::number(if raw? == "normal" {
             0.
@@ -191,9 +195,17 @@ pub(super) fn stage(
             put(attr, pos);
         },
         (Attr::Language, Scalar::Text(lang)) => {
-            let (language, country) = lang.split_once('-').unwrap_or((lang, "none"));
-            put(attr, language);
-            put(Attr::Country, country);
+            let mut parts = lang.split('-');
+            put(attr, parts.next().unwrap_or_default());
+            let mut country = parts.next();
+            if let Some(script) = country.filter(|s| s.len() == 4) {
+                put(Attr::Script, script);
+                country = parts.next();
+            }
+            if parts.next().is_some() {
+                return Err(invalid());
+            }
+            put(Attr::Country, country.unwrap_or("none"));
         },
         (Attr::Spacing, Scalar::Number(n)) if n.is_finite() => put(attr, &format!("{n}pt")),
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
