@@ -1955,5 +1955,5 @@ fn crop_splices_preserve_the_blip_and_other_drawings() {
 #[path = "shape/tests.rs"]
 mod shape;
 
-#[path = "breadth_tests/alternate_drawing.rs"]
+#[path = "shape/alternate_tests.rs"]
 mod alternate_drawing;
