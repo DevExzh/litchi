@@ -4,8 +4,7 @@ use litchi_odf_common::{
     core::{OwnedPackage, PackageWriter},
 };
 use litchi_odg::{
-    Builder, DocumentSigner, EncryptionProfile, FormControl, Package, SignatureAlgorithm,
-    SignatureValidity, edit,
+    FormControl, Package, edit,
     page::Page,
     shape::{Shape, ShapeKind},
     style::Style,
@@ -352,6 +351,14 @@ fn dtd_is_refused_and_noncompact_source_requires_checked_splices() {
 fn signed_and_encrypted_security_state_is_inert_and_rewrite_is_refused() {
     for (encrypted, signed) in [(true, false), (false, true), (true, true)] {
         let drawing = Package::from_bytes(&raw_security_fixture(encrypted, signed)).unwrap();
+        let capabilities = drawing.security_capabilities();
+        assert_eq!(
+            capabilities.can_open_with_password(),
+            cfg!(feature = "encryption")
+        );
+        assert_eq!(capabilities.can_encrypt_new(), cfg!(feature = "encryption"));
+        assert_eq!(capabilities.can_verify_signatures(), cfg!(feature = "sign"));
+        assert_eq!(capabilities.can_sign_new(), cfg!(feature = "sign"));
         assert_eq!(drawing.security().is_encrypted(), encrypted);
         assert_eq!(drawing.security().is_signed(), signed);
         assert!(!drawing.security().allows_rewrite());
@@ -510,8 +517,12 @@ fn advanced_named_style_resources_are_dependency_checked_and_durable() {
     );
 }
 
+#[cfg(all(feature = "encryption", feature = "sign"))]
 #[test]
 fn fresh_password_and_signing_lifecycle_is_explicit_and_verifiable() {
+    use litchi_odg::{
+        Builder, DocumentSigner, EncryptionProfile, SignatureAlgorithm, SignatureValidity,
+    };
     const RSA_KEY: &[u8] =
         include_bytes!("../../litchi-odf-common/tests/fixtures/signatures/rsa-key.pk8");
     const RSA_CERT: &[u8] =

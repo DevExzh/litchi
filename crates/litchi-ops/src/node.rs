@@ -73,23 +73,6 @@ macro_rules! dispatch {
             Node::Iwork($inner) => $body,
             #[cfg(any(test, feature = "test-support"))]
             Node::Fake($inner) => $body,
-            #[cfg(not(any(
-                feature = "doc",
-                feature = "docx",
-                feature = "ppt",
-                feature = "pptx",
-                feature = "xls",
-                feature = "xlsx",
-                feature = "xlsb",
-                feature = "rtf",
-                feature = "odt",
-                feature = "ods",
-                feature = "odp",
-                odf_objects,
-                iwork_adapter,
-                test,
-                feature = "test-support"
-            )))]
             Node::Unavailable($inner) => $body,
         }
     };
@@ -230,23 +213,6 @@ pub enum Node<'f> {
     #[doc(hidden)]
     Fake(fake::Node<'f>),
     /// Keeps `'f` in use when no format is compiled in; uninhabited.
-    #[cfg(not(any(
-        feature = "doc",
-        feature = "docx",
-        feature = "ppt",
-        feature = "pptx",
-        feature = "xls",
-        feature = "xlsx",
-        feature = "xlsb",
-        feature = "rtf",
-        feature = "odt",
-        feature = "ods",
-        feature = "odp",
-        odf_objects,
-        iwork_adapter,
-        test,
-        feature = "test-support"
-    )))]
     #[doc(hidden)]
     Unavailable(Pending<'f, ()>),
 }

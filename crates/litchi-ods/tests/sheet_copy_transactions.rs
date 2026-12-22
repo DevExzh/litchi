@@ -1,9 +1,5 @@
 use litchi_core::{Result, xml::escape_xml};
-use litchi_odf_common::{
-    constants,
-    core::{PackageWriter, Profile},
-    package::raw_identical_members,
-};
+use litchi_odf_common::{constants, core::PackageWriter, package::raw_identical_members};
 use litchi_ods::{
     Package,
     document::{Limits, Patch, SheetPosition},
@@ -451,12 +447,16 @@ fn dependent_package_members_signatures_and_encryption_refuse() -> Result<()> {
         assert_eq!(edit.as_bytes(), source);
     }
 
-    let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
-    writer.set_mimetype(constants::ODF_SPREADSHEET)?;
-    writer.set_encryption("secret", Profile::compatible())?;
-    writer.add_file("content.xml", ordinary.as_bytes())?;
-    let encrypted = writer.finish_to_bytes()?;
-    assert!(Package::from_bytes(&encrypted).is_err());
+    #[cfg(feature = "encryption")]
+    {
+        let mut writer =
+            PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
+        writer.set_mimetype(constants::ODF_SPREADSHEET)?;
+        writer.set_encryption("secret", litchi_odf_common::core::Profile::compatible())?;
+        writer.add_file("content.xml", ordinary.as_bytes())?;
+        let encrypted = writer.finish_to_bytes()?;
+        assert!(Package::from_bytes(&encrypted).is_err());
+    }
     Ok(())
 }
 

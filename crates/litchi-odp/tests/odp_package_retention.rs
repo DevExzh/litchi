@@ -1,10 +1,11 @@
-use litchi_odf_common::core::{PackageWriter, Profile};
+use litchi_odf_common::core::PackageWriter;
 use litchi_odp::{Builder, Package, edit};
 use soapberry_zip::office::StreamingArchiveWriter;
 
 const MIME: &str = "application/vnd.oasis.opendocument.presentation";
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const DRAW: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+#[cfg(feature = "encryption")]
 const PASSWORD: &str = "retention-password";
 
 fn package(content: &str) -> Vec<u8> {
@@ -20,11 +21,12 @@ fn simple_package() -> Vec<u8> {
     ))
 }
 
+#[cfg(feature = "encryption")]
 fn password_package() -> Vec<u8> {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
-        .set_encryption(PASSWORD, Profile::compatible())
+        .set_encryption(PASSWORD, litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer
         .add_file(
@@ -219,6 +221,7 @@ fn ordinary_presentation_snapshot_transfers_the_existing_index() {
     assert_eq!(snapshot.prepared_index_identity(), identity);
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn password_opened_editing_and_chart_snapshots_drop_credentials_after_validation() {
     let snapshot = Package::from_bytes_with_password(&password_package(), PASSWORD).unwrap();

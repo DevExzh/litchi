@@ -186,6 +186,8 @@ enum EntryState {
 
 #[derive(Default)]
 struct TypedManifestObserver {
+    #[cfg(not(feature = "encryption"))]
+    opening_package: bool,
     entry: EntryState,
     encrypted_entries: HashMap<String, ManifestEncryption>,
 }
@@ -207,6 +209,16 @@ impl TypedManifestObserver {
     fn enter_encryption_data(&mut self) -> Result<(String, Option<u64>)> {
         match std::mem::take(&mut self.entry) {
             EntryState::Entry { path, size } | EntryState::Encrypted { path, size, .. } => {
+                // An encrypted attachment does not prevent reading clear content.
+                #[cfg(not(feature = "encryption"))]
+                if self.opening_package
+                    && matches!(
+                        path.as_str(),
+                        crate::constants::ODF_CONTENT | "encrypted-package"
+                    )
+                {
+                    return Err(Error::Refused(crate::error::ENCRYPTED_OPEN));
+                }
                 Ok((path, size))
             },
             EntryState::Idle | EntryState::Encrypting { .. } => Err(Error::InvalidFormat(
@@ -370,7 +382,24 @@ impl Manifest {
     /// Returns an error when the XML is malformed or its ODF manifest and
     /// encryption descriptors are invalid.
     pub fn parse(xml: &str, limits: XmlStreamLimits) -> Result<Self> {
-        let mut observer = TypedManifestObserver::default();
+        Self::parse_with_observer(xml, limits, TypedManifestObserver::default())
+    }
+
+    // Standalone manifest inspection can still decode encryption descriptors.
+    pub(super) fn for_package(xml: &str) -> Result<Self> {
+        let observer = TypedManifestObserver {
+            #[cfg(not(feature = "encryption"))]
+            opening_package: true,
+            ..TypedManifestObserver::default()
+        };
+        Self::parse_with_observer(xml, XmlStreamLimits::owner_default_value(), observer)
+    }
+
+    fn parse_with_observer(
+        xml: &str,
+        limits: XmlStreamLimits,
+        mut observer: TypedManifestObserver,
+    ) -> Result<Self> {
         let (
             common_package::Manifest {
                 mimetype,
