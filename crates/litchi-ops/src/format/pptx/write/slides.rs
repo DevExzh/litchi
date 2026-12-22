@@ -22,7 +22,9 @@ pub(super) fn accepts(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
             .last()
             .is_some_and(|step| step.name().eq_ignore_ascii_case("slide"))
     }) || props.iter().any(|(key, _)| {
-        key.as_str().eq_ignore_ascii_case("name") || key.as_str().eq_ignore_ascii_case("hidden")
+        ["name", "hidden", "advanceTime", "advanceClick"]
+            .iter()
+            .any(|k| key.as_str().eq_ignore_ascii_case(k))
     })
 }
 
@@ -33,6 +35,7 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        let mut advance = super::super::advance::Advance::default();
         let mut name = None;
         let mut hidden = None;
         // The layout retargets the slide's layout relationship.
@@ -50,6 +53,14 @@ impl Pptx {
                     "a slide property was assigned more than once",
                 )
                 .with_property_wire(entry.spec.name));
+            }
+            if entry.spec.name == "advanceTime"
+                && value
+                    .as_text()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("none"))
+            {
+                advance.assign(SlideProperty::AdvanceTime, None);
+                continue;
             }
             entry.prepare(Operation::Set, value, |setter, value| {
                 match setter {
@@ -75,6 +86,9 @@ impl Pptx {
                             unreachable!("slide visibility coercion")
                         };
                         hidden = Some(value);
+                    },
+                    SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
+                        advance.assign(setter, value)
                     },
                     SlideProperty::Transition => {
                         transition = Some(match value {
@@ -105,13 +119,23 @@ impl Pptx {
                 Ok(())
             })?;
         }
+        if advance.assigned() && matches!(transition, Some(None)) {
+            return Err(error(
+                Code::InvalidValue,
+                "cannot clear the transition and assign its timing together",
+            ));
+        }
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         let charge = name
             .as_ref()
             .map_or(0, String::len)
             .saturating_add(size_of::<usize>() + size_of::<Option<bool>>())
-            .saturating_add(if transition.is_some() { 64 } else { 0 })
+            .saturating_add(if transition.is_some() || advance.assigned() {
+                size_of::<litchi_pptx::transition::Transition>()
+            } else {
+                0
+            })
             .saturating_add(layout.as_ref().map_or(0, String::len));
         let metadata = name.is_some() || hidden.is_some();
         let mut append = |node: crate::format::pptx::Node<'_>| -> Result<()> {
@@ -137,7 +161,16 @@ impl Pptx {
             )?;
             targets.try_reserve(1).map_err(allocation)?;
             seen.try_reserve(1).map_err(allocation)?;
-            targets.push(Position::new(slide.position as usize));
+            let value = if advance.assigned() {
+                let effect = match &transition {
+                    Some(value) => value.clone(),
+                    None => slide.facts(self)?.transition.clone(),
+                };
+                Some(advance.apply(effect))
+            } else {
+                transition.clone()
+            };
+            targets.push((Position::new(slide.position as usize), value));
             seen.insert(slide.position);
             Ok(())
         };
@@ -178,11 +211,11 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(native_error)?;
-                for position in &targets {
+                for (position, value) in &targets {
                     if metadata {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
-                    if let Some(value) = &transition {
+                    if let Some(value) = value {
                         edit.set_slide_transition(*position, value.as_ref())?;
                     }
                 }
@@ -194,11 +227,11 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(native_error)?;
-                for position in &targets {
+                for (position, value) in &targets {
                     if metadata {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
-                    if let Some(value) = &transition {
+                    if let Some(value) = value {
                         edit.set_slide_transition(*position, value.as_ref())?;
                     }
                     if let Some(layout) = &layout {

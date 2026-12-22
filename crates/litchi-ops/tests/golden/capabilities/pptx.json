@@ -651,6 +651,18 @@
           "set": true,
           "get": true
         },
+        "advanceTime": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "notes": {
           "type": "string",
           "add": false,

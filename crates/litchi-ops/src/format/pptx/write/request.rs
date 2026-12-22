@@ -179,7 +179,11 @@ const RULES: &[Rules] = &[
     },
     Rules {
         kinds: &[Kind::Slide],
-        rules: &[Rule::Alone("notes")],
+        rules: &[
+            Rule::Alone("notes"),
+            Rule::Retain("transition", "advanceTime"),
+            Rule::Retain("transition", "advanceClick"),
+        ],
     },
     Rules {
         kinds: &[Kind::Equation],

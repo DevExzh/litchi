@@ -188,7 +188,7 @@ impl SlideItem {
         Ok(self.scene.get_or_init(|| scene))
     }
 
-    fn facts(&self, file: &Pptx) -> Result<&SlideFacts> {
+    pub(super) fn facts(&self, file: &Pptx) -> Result<&SlideFacts> {
         if let Some(facts) = self.facts.get() {
             return Ok(facts);
         }
@@ -2494,10 +2494,12 @@ impl<'a> Props<'a> {
                 SlideKey::Background => background
                     .as_ref()
                     .map(|s| Value::Text(Cow::Owned(s.clone()))),
-                SlideKey::Transition => facts
-                    .transition
-                    .as_deref()
-                    .map(|name| Value::Text(Cow::Borrowed(name))),
+                SlideKey::Transition => super::owner::transition_name(facts.transition.as_ref()?)
+                    .map(|name| Value::Text(Cow::Owned(name))),
+                SlideKey::AdvanceTime => Some(Value::Int(i64::from(
+                    facts.transition.as_ref()?.after()?.get(),
+                ))),
+                SlideKey::AdvanceClick => Some(Value::Bool(facts.transition.as_ref()?.click())),
                 SlideKey::Layout => facts
                     .layout
                     .as_deref()

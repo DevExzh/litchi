@@ -600,6 +600,23 @@
           "set": true,
           "get": true
         },
+        "advanceTime": {
+          "type": "int",
+          "clearable": true,
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "notes": {
           "type": "string",
           "clearable": true,

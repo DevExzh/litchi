@@ -49,6 +49,7 @@ use crate::error::{Error, Result};
 use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
+mod advance;
 mod borders;
 mod chart;
 mod children;

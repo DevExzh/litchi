@@ -642,6 +642,8 @@ props! {
         Hidden = "hidden": ValueType::Bool,
         Background = "background": ValueType::Text,
         Transition = "transition": ValueType::Text,
+        AdvanceTime = "advanceTime": ValueType::Int,
+        AdvanceClick = "advanceClick": ValueType::Bool,
     }
 }
 
@@ -2660,6 +2662,8 @@ pub(super) enum SlideProperty {
     Hidden,
     /// Speaker-notes text; set only, routed before slide metadata.
     Notes,
+    AdvanceTime,
+    AdvanceClick,
     /// The slide's direct transition, OfficeCLI's shorthand.
     Transition,
     /// OfficeCLI's `title` shorthand on add: the title placeholder's text.
@@ -2700,6 +2704,21 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         access: Access::Set(SlideProperty::Notes),
         constraint: Constraint::None,
         clear: true,
+    };
+    entries[SlideKey::AdvanceTime as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::AdvanceTime as usize],
+        access: Access::SetAndAdd(SlideProperty::AdvanceTime),
+        constraint: Constraint::Int {
+            min: 0,
+            max: litchi_pptx::transition::MAX_MS as i64,
+        },
+        clear: true,
+    };
+    entries[SlideKey::AdvanceClick as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::AdvanceClick as usize],
+        access: Access::SetAndAdd(SlideProperty::AdvanceClick),
+        constraint: Constraint::None,
+        clear: false,
     };
     entries[SlideKey::Transition as usize] = Entry {
         spec: SLIDE_PROPS[SlideKey::Transition as usize],

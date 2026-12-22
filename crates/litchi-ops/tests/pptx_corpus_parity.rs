@@ -291,3 +291,64 @@ fn encrypted_sources_refuse_the_new_writes_until_reencrypted() {
         );
     }
 }
+
+#[test]
+fn slide_advance_preserves_the_effect_and_obeys_explicit_times_in_either_order() {
+    use litchi_ops::{Key, props::wire_entries};
+    let slide = "/slide[1]";
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let start=file.set(slide,props!{Key::wire("transition")=>"push-right-slow",Key::wire("advanceClick")=>false,Key::wire("advanceTime")=>1234}).unwrap();
+        let after = start
+            .set(slide, props! {Key::wire("advanceTime")=>2500})
+            .unwrap();
+        assert!(slide_xml(&after).contains(r#"<p:push dir="r"/>"#));
+        assert!(slide_xml(&after).contains(r#"spd="slow""#));
+        let bytes = after.to_bytes().unwrap();
+        let after = open(&bytes, eager);
+        assert_eq!(prop(&after, slide, "advanceTime").as_deref(), Some("2500"));
+        assert_eq!(
+            prop(&after, slide, "advanceClick").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            after
+                .set(
+                    slide,
+                    props! {Key::wire("advanceTime")=>2500,Key::wire("advanceClick")=>false}
+                )
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for order in [
+            ["transition=fade", "advanceClick=false", "advanceTime=2500"],
+            ["advanceTime=2500", "advanceClick=false", "transition=fade"],
+        ] {
+            let changed = after.set(slide, wire_entries(&order[..])).unwrap();
+            assert_eq!(prop(&changed, slide, "transition").as_deref(), Some("fade"));
+            assert_eq!(
+                prop(&changed, slide, "advanceTime").as_deref(),
+                Some("2500")
+            );
+            assert_eq!(
+                prop(&changed, slide, "advanceClick").as_deref(),
+                Some("false")
+            );
+        }
+        assert!(
+            after
+                .set(
+                    slide,
+                    props! {Key::wire("transition")=>"none",Key::wire("advanceClick")=>false}
+                )
+                .is_err()
+        );
+        assert!(
+            after
+                .set(slide, props! {Key::wire("advanceTime")=>-1})
+                .is_err()
+        );
+    }
+}
