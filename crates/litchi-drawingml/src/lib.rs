@@ -22,6 +22,10 @@ pub mod chart;
 pub mod color;
 pub mod coordinate;
 pub mod diagram;
+/// DrawingML shape effects.
+pub mod effect {
+    pub use crate::chart::edit::codec::series::drop_shadow;
+}
 pub mod ext;
 pub mod fill;
 pub mod geom;
