@@ -80,83 +80,19 @@ pub(super) fn alternate_style(
     Ok(None)
 }
 
-impl Fill {
-    /// Render a self-contained DrawingML fill. Opacity is in thousandths of a percent.
-    ///
-    /// # Errors
-    /// Rejects unknown drawing namespaces, invalid gradients and invalid opacity.
-    pub fn drawing_xml(&self, namespace: &str, opacity: Option<u32>) -> Result<String> {
-        let strict = namespace.as_bytes() == super::DRAWING_STRICT;
-        if (!strict && namespace.as_bytes() != super::DRAWING_TRANSITIONAL)
-            || opacity.is_some_and(|n| n > 100_000 || matches!(self, Self::None))
-        {
-            return Err(Error::Invalid("invalid drawing fill".into()));
-        }
-        let mut xml = self.render(b"a", strict, opacity, None)?;
-        let at = xml
-            .find(['/', '>'])
-            .ok_or_else(|| Error::Invalid("missing fill tag".into()))?;
-        xml.insert_str(at, &format!(r#" xmlns:a="{namespace}""#));
-        Ok(xml)
-    }
-
-    fn render(
-        &self,
-        a: &[u8],
-        strict: bool,
-        opacity: Option<u32>,
-        sheet: Option<&Update<'_>>,
-    ) -> Result<String> {
-        let percent = |n: u32| {
-            if strict {
-                format!("{}%", f64::from(n) / 1000.0)
-            } else {
-                n.to_string()
-            }
-        };
-        let alpha = opacity
-            .map(|n| element(a, "alpha", &format!(r#" val="{}""#, percent(n)), ""))
-            .unwrap_or_default();
-        let color_xml = |color: Color| {
-            let (name, value) = match color {
-                Color::Rgb(v) => ("srgbClr", v.to_string()),
-                Color::Scheme(v) => ("schemeClr", v.token().to_owned()),
-            };
-            let attr = format!(r#" val="{value}""#);
-            match sheet {
-                Some(u) => u.leaf(a, name, &attr),
-                None => element(a, name, &attr, &alpha),
-            }
-        };
-        Ok(match self {
-            Fill::None => match sheet {
-                Some(u) => u.leaf(a, "noFill", ""),
-                None => element(a, "noFill", "", ""),
-            },
-            Fill::Solid(c) => element(a, "solidFill", "", &color_xml(*c)),
+impl Update<'_> {
+    fn fill_xml(&self, a: &[u8], fill: &Fill) -> Result<String> {
+        Ok(match fill {
+            Fill::None => self.leaf(a, "noFill", ""),
+            Fill::Solid(Color::Rgb(c)) => self.solid_fill(a, (*c).into()),
+            Fill::Solid(c) => element(
+                a,
+                "solidFill",
+                "",
+                &crate::fill::color_xml(a, *c, self.worksheet),
+            ),
             Fill::Linear(colors, degrees) => {
-                if !(2..=256).contains(&colors.len()) || *degrees >= 360 {
-                    return Err(Error::Invalid("invalid chart gradient".into()));
-                }
-                let mut stops = String::new();
-                for (i, c) in colors.iter().enumerate() {
-                    let pos = percent((i * 100_000 / (colors.len() - 1)) as u32);
-                    stops.push_str(&element(
-                        a,
-                        "gs",
-                        &format!(r#" pos="{pos}""#),
-                        &color_xml(*c),
-                    ));
-                }
-                let mut body = element(a, "gsLst", "", &stops);
-                let angle = u32::from(*degrees) * 60_000;
-                body.push_str(&element(
-                    a,
-                    "lin",
-                    &format!(r#" ang="{angle}" scaled="1""#),
-                    "",
-                ));
-                element(a, "gradFill", "", &body)
+                crate::fill::linear_xml(a, colors, &[], *degrees, false, self.worksheet)?
             },
         })
     }
@@ -166,7 +102,7 @@ impl Patch {
     pub(super) fn fill(&mut self, i: usize, fill: &Fill) -> Result<()> {
         let drawing = self.drawing()?;
         let update = self.update();
-        let xml = fill.render(&drawing, false, None, update.worksheet.then_some(&update))?;
+        let xml = update.fill_xml(&drawing, fill)?;
         self.replace(update.fill(i, Some(xml))?)
     }
 

@@ -5,55 +5,6 @@ use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 use NamespaceKind::{Chart, Drawing};
 
 use super::order::Update;
-
-/// A black, 35% opaque drop shadow offset three points towards the lower right.
-/// The caller binds the `a` prefix to the given DrawingML namespace.
-///
-/// # Errors
-/// Returns an error for an unknown drawing namespace.
-pub fn drop_shadow(namespace: &str) -> Result<String> {
-    let strict = namespace.as_bytes() == DRAWING_STRICT;
-    if !strict && namespace.as_bytes() != DRAWING_TRANSITIONAL {
-        return Err(Error::Invalid("invalid drawing namespace".into()));
-    }
-    shadow_xml(
-        b"a",
-        crate::color::Rgb::new(0, 0, 0),
-        50_800,
-        38_100,
-        2_700_000,
-        35_000,
-        strict,
-    )
-}
-
-fn shadow_xml(
-    prefix: &[u8],
-    rgb: crate::color::Rgb,
-    blur: u32,
-    dist: u32,
-    dir: u32,
-    opacity: u32,
-    strict: bool,
-) -> Result<String> {
-    if opacity > 100_000 || dir >= 21_600_000 {
-        return Err(invalid());
-    }
-    let value = if strict {
-        format!("{}%", f64::from(opacity) / 1000.)
-    } else {
-        opacity.to_string()
-    };
-    let alpha = element(prefix, "alpha", &format!(r#" val="{value}""#), "");
-    let clr = element(prefix, "srgbClr", &format!(r#" val="{rgb}""#), &alpha);
-    Ok(element(
-        prefix,
-        "outerShdw",
-        &format!(r#" blurRad="{blur}" dist="{dist}" dir="{dir}" rotWithShape="0""#),
-        &clr,
-    ))
-}
-
 impl Update<'_> {
     // Only the type and its parameters belong to the assignment. Preserve
     // the producer's spelling of every other child, including extensions.
@@ -194,7 +145,14 @@ impl Update<'_> {
             },
             F::Shadow(shadow) => {
                 if let Some((rgb, blur, dist, dir, opacity)) = shadow {
-                    body = shadow_xml(drawing, rgb, blur, dist, dir, opacity, false)?;
+                    let color = crate::chart::edit::formatting::Color::Rgb(rgb);
+                    body = crate::fill::shadow_xml(
+                        drawing,
+                        (color, blur, dist, dir, opacity),
+                        false,
+                        false,
+                    )
+                    .map_err(|_| invalid())?;
                 } else {
                     clear = true;
                 }
