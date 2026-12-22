@@ -489,8 +489,12 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
     let title_node = document.child(chart, b"title", NamespaceKind::Chart)?;
     match (title_node, title) {
         (Some(node), None) => remove_node(&source, &document, node),
-        (Some(node), Some(title)) => set_title_in_node(&source, &document, node, title),
-        (None, Some(title)) => {
+        (node, Some(title)) => {
+            if let Some(node) = node
+                && let Some(tx) = document.child(node, b"tx", NamespaceKind::Chart)?
+            {
+                return set_title_in_node(&source, &document, tx, title);
+            }
             if matches!(title, TitleText::Literal(_))
                 && document.namespace_prefix(NamespaceKind::Drawing).is_none()
             {
@@ -502,6 +506,16 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
             let drawing = document
                 .namespace_prefix(NamespaceKind::Drawing)
                 .unwrap_or_else(|| b"a".to_vec());
+            if let Some(node) = node {
+                // An automatic title can already have layout and text properties.
+                let tx = title_text_fragment(&document.prefix(node), &drawing, title);
+                return Update {
+                    xml: &source,
+                    doc: &document,
+                    worksheet: false,
+                }
+                .insert(node, "tx", NamespaceKind::Chart, tx);
+            }
             let fragment = title_fragment(&prefix, &drawing, title);
             insert_before_child(&source, &document, chart, b"plotArea", &fragment)
         },
@@ -1296,8 +1310,13 @@ fn set_title_in_node(
 
 fn title_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) -> String {
     let title_name = qname(prefix, "title");
-    let tx_name = qname(prefix, "tx");
     let overlay_name = qname(prefix, "overlay");
+    let tx = title_text_fragment(prefix, drawing_prefix, title);
+    format!(r#"<{title_name}>{tx}<{overlay_name} val="0"/></{title_name}>"#)
+}
+
+fn title_text_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) -> String {
+    let tx_name = qname(prefix, "tx");
     match title {
         TitleText::Literal(value) => {
             let rich_name = qname(prefix, "rich");
@@ -1307,7 +1326,7 @@ fn title_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) -> St
             let run = qname(drawing_prefix, "r");
             let text = qname(drawing_prefix, "t");
             format!(
-                "<{title_name}><{tx_name}><{rich_name}><{body}/><{list}/><{paragraph}><{run}><{text}>{}</{text}></{run}></{paragraph}></{rich_name}></{tx_name}><{overlay_name} val=\"0\"/></{title_name}>",
+                "<{tx_name}><{rich_name}><{body}/><{list}/><{paragraph}><{run}><{text}>{}</{text}></{run}></{paragraph}></{rich_name}></{tx_name}>",
                 escape_xml(&value.text)
             )
         },
@@ -1315,7 +1334,7 @@ fn title_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) -> St
             let reference = qname(prefix, "strRef");
             let formula = qname(prefix, "f");
             format!(
-                "<{title_name}><{tx_name}><{reference}><{formula}>{}</{formula}></{reference}></{tx_name}><{overlay_name} val=\"0\"/></{title_name}>",
+                "<{tx_name}><{reference}><{formula}>{}</{formula}></{reference}></{tx_name}>",
                 escape_xml(&value.formula)
             )
         },

@@ -1795,3 +1795,20 @@ fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() 
         );
     }
 }
+
+#[test]
+fn binary_chart_can_add_text_to_a_formatted_title() {
+    use litchi_ops::{Key, Props};
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-chart-families.xlsb"
+    ))
+    .unwrap();
+    let path = "/sheet[1]/chart[1]";
+    let changed = file
+        .set(path, Props::new().with(Key::wire("title"), "Sales"))
+        .unwrap();
+    let reopened = reopen(&changed, false);
+    assert_eq!(prop(&reopened, path, "title").as_deref(), Some("Sales"));
+    assert_eq!(prop(&reopened, path, "title.size").as_deref(), Some("14pt"));
+}

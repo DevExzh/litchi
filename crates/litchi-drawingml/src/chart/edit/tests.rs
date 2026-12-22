@@ -544,3 +544,22 @@ fn title_run_inherits_the_paragraph_font_without_reading_extensions() {
     assert_eq!(font.size.unwrap().get(), 1100);
     assert_eq!(font.color, Some(Color::Rgb(Rgb::new(17, 34, 51))));
 }
+
+#[test]
+fn title_without_text_keeps_its_overlay_and_formatting() {
+    let body = r#"<c:overlay val="1"/><c:txPr><a:bodyPr/><a:p/></c:txPr>"#;
+    let xml = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("<c:chart>", &format!("<c:chart><c:title>{body}</c:title>"));
+    let chart = Package::from_xml(xml.as_bytes().to_vec()).unwrap();
+    let mut edit = chart.edit();
+    edit.set_title(Some(TitleText::from_string("A & B")))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let out = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    let start = out.find("<c:tx>").unwrap();
+    let end = out.find("</c:tx>").unwrap() + "</c:tx>".len();
+    assert!(out[start..end].contains("<a:t>A &amp; B</a:t>"));
+    assert!(out[end..].starts_with(body));
+    assert_eq!(format!("{}{}", &out[..start], &out[end..]), xml);
+}
