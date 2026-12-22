@@ -151,10 +151,12 @@ pub fn format_picture(
     };
     if change.crop.iter().any(Option::is_some) {
         let mut edges = object.crop.unwrap_or_default();
-        if object.crop.is_none()
+        if change.crop.iter().any(Option::is_none)
+            && object.crop.is_none()
             && let Some(rect) = &slots[CROP]
         {
-            read_crop(&rect.tag)?;
+            read_crop(&rect.tag)
+                .map_err(|_| invalid("the current crop is unreadable, set all four edges"))?;
         }
         let mut attrs = String::new();
         for ((edge, new), key) in edges.iter_mut().zip(change.crop).zip(["l", "t", "r", "b"]) {
@@ -201,24 +203,35 @@ pub fn format_picture(
     let mut relationships = None;
     let mut click = String::new();
     if let Some(target) = &change.hyperlink {
-        let current = old
-            .map(|id| {
-                rels.get(id)
-                    .filter(|r| r.is_external() && r.reltype() == link_type)
-                    .ok_or_else(ambiguous)
-            })
-            .transpose()?;
-        if current.is_some() != slots[CLICK].is_some() || (old.is_some() && uses == 0) {
-            return Err(ambiguous());
-        }
-        if target.as_deref() != current.map(|r| r.target_ref()) {
-            if let Some(tag) = &slots[CLICK]
-                && (lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
-                    .is_some_and(|v| !v.is_empty())
-                    || (target.is_none()
-                        && !xml[tag.open..tag.close].iter().all(u8::is_ascii_whitespace)))
+        let current = old.and_then(|id| rels.get(id));
+        if target.as_deref() != current.map(|r| r.target_ref())
+            || (target.is_none() && slots[CLICK].is_some())
+        {
+            if current.is_some_and(|r| !matches!(r.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK))
             {
-                return Err(ambiguous());
+                return Err(invalid(
+                    "the click ID refers to a non-hyperlink relationship",
+                ));
+            }
+            if let Some(tag) = &slots[CLICK] {
+                if lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    return Err(invalid(
+                        "the picture has a click action that cannot be replaced or removed",
+                    ));
+                }
+                if target.is_none() && !xml[tag.open..tag.close].iter().all(u8::is_ascii_whitespace)
+                {
+                    return Err(invalid(
+                        "clearing the picture link would discard its child content",
+                    ));
+                }
+                if target.is_some() && old.is_none() {
+                    return Err(invalid(
+                        "the picture link has no relationship ID, clear it before replacing it",
+                    ));
+                }
             }
             let mut updated = rels.clone();
             if let Some(url) = target {
@@ -242,10 +255,10 @@ pub fn format_picture(
             } else if let Some(tag) = &slots[CLICK] {
                 edits.push((tag.start..tag.end, String::new()));
             }
-            if let Some(id) = old
+            if let Some(link) = current
                 && uses == 1
             {
-                updated.remove(id);
+                updated.remove(link.r_id());
             }
             relationships = Some(updated);
         }

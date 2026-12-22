@@ -1745,6 +1745,12 @@ impl Xlsx {
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
+        let remaining = element
+            .hyperlink
+            .as_deref()
+            .filter(|_| picture)
+            .and_then(|link| picture::without_unchanged_link(props, link));
+        let props = remaining.as_ref().unwrap_or(props);
         let mut format = PictureFormat::default();
         // A new image for the picture.
         let mut image = None;

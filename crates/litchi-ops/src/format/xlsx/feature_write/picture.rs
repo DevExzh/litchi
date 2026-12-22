@@ -8,6 +8,24 @@ use super::{
     invalid, link_target, measure, part_edit_options, read_source,
 };
 
+// Existing click targets are inert, including workbook jumps and schemes
+// that cannot be authored. Keep duplicates for the normal admission error.
+pub(super) fn without_unchanged_link<'a>(props: &'a Props<'_>, current: &str) -> Option<Props<'a>> {
+    let mut links = props
+        .iter()
+        .filter(|(key, _)| key.as_str().eq_ignore_ascii_case("hyperlink"));
+    if links.next()?.1.as_text()? != current || links.next().is_some() {
+        return None;
+    }
+    let mut remaining = Props::with_capacity(props.len() - 1);
+    for (key, value) in props.iter() {
+        if !key.as_str().eq_ignore_ascii_case("hyperlink") {
+            remaining.push(key.reborrow(), value.reborrow());
+        }
+    }
+    Some(remaining)
+}
+
 pub(super) fn admit(
     operation: Operation,
     props: &Props<'_>,

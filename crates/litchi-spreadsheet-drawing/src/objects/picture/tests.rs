@@ -74,3 +74,44 @@ fn strict_picture_keeps_other_attributes_and_shared_references() {
         assert_eq!(result, expected.as_bytes());
     }
 }
+
+#[test]
+fn repairing_broken_links_and_crop_preserves_unrelated_markup() {
+    let rels = Relationships::new("/xl/drawings".into());
+    let drawing = |link: &str| {
+        EMPTY_DRAWING.replace("</xdr:wsDr>", &format!(
+        "<xdr:twoCellAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id='7'>{link}</xdr:cNvPr></xdr:nvPicPr><xdr:blipFill><a:blip/><a:srcRect l='abc' t='12' other='keep'/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>"
+    ))
+    };
+    let mut change = PictureFormat {
+        hyperlink: Some(None),
+        ..Default::default()
+    };
+    for id in ["", "absent"] {
+        let src = drawing(&format!(
+            "<a:hlinkClick xmlns:r='{}' r:id='{id}'/>",
+            super::super::RELATIONSHIP_NS
+        ));
+        let (bytes, _) = format_picture(src.as_bytes(), &rels, 0, &change, &Limits::DEFAULT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(bytes, drawing("").as_bytes());
+    }
+    let src = drawing("<a:hlinkClick><a:snd/></a:hlinkClick>");
+    let err = format_picture(src.as_bytes(), &rels, 0, &change, &Limits::DEFAULT).unwrap_err();
+    assert!(err.to_string().contains("child content"));
+    let src = drawing("");
+    change.crop[1] = Some(1000);
+    assert!(format_picture(src.as_bytes(), &rels, 0, &change, &Limits::DEFAULT).is_err());
+    change.crop = [Some(1000); 4];
+    let (bytes, _) = format_picture(src.as_bytes(), &rels, 0, &change, &Limits::DEFAULT)
+        .unwrap()
+        .unwrap();
+    let output = String::from_utf8(bytes).unwrap();
+    assert!(output.contains("l='1000' t='1000' other='keep'"));
+    assert!(
+        format_picture(output.as_bytes(), &rels, 0, &change, &Limits::DEFAULT)
+            .unwrap()
+            .is_none()
+    );
+}
