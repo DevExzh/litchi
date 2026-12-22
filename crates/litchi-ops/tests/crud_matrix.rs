@@ -301,6 +301,7 @@ const SPECS: &[Spec] = &[
         fixtures: &[
             "odf/corpus/calc-formulas.ods",
             "odf/corpus/calc-two-sheets.ods",
+            "odf/charts/shared-axis.ods",
             "odfdo/tests/samples/simple_table_named_range.ods",
             "odf/ods/grid-padding-package.ods",
         ],
