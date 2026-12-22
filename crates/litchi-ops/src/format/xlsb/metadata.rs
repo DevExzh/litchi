@@ -107,14 +107,14 @@ fn commit(
 }
 
 impl Xlsb {
-    /// Set document properties on `/metadata`; `None` for other targets.
+    /// Set document properties on `/metadata` or the workbook root.
     pub(super) fn try_set_metadata(
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        if !metadata::is_target(target) {
+        if !(metadata::is_target(target) || metadata::is_root(target) && !props.is_empty()) {
             return Ok(None);
         }
         let assignments = metadata::admit(props, FileFormat::Xlsb)?;

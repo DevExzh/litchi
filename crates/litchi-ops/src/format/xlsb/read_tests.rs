@@ -494,6 +494,21 @@ fn source_change_fences_acquired_nodes_queries_iterators_and_views() {
 }
 
 #[test]
+fn cached_values_cannot_establish_that_a_cell_is_free_to_add() {
+    let source = open(indexed_pivot_workbook(), SourceMode::Auto);
+    for parent in ["/sheet[1]", "/sheet[1]/Z99"] {
+        let error = source
+            .add(
+                parent,
+                crate::NewNode::wire("cell").prop(crate::Key::wire("value"), 1),
+            )
+            .expect_err("cell insertion needs merge metadata");
+        assert_code(&error, Code::UnsupportedCapability);
+        assert!(error.message().contains("merged-cell metadata"));
+    }
+}
+
+#[test]
 fn indexed_cached_fallback_projects_scalars_without_formula_or_style_metadata() {
     let bytes = indexed_pivot_workbook();
     let source = open(bytes.clone(), SourceMode::Auto);
