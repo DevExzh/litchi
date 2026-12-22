@@ -1359,6 +1359,57 @@ impl Edit {
         Ok((id, position, ordinal))
     }
 
+    /// Attach the start and end of a connector to slide drawings. Each pair
+    /// holds a nonvisual shape ID and zero-based connection site. An absent
+    /// pair leaves that endpoint alone. The drawn bounds are unchanged.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or ambiguous target, a self-connection,
+    /// or a connector without editable nonvisual properties.
+    pub fn set_connector_connections(
+        &mut self,
+        slide: usize,
+        shape: litchi_core::Position,
+        sites: [Option<(u32, u32)>; 2],
+    ) -> Result<bool> {
+        let selected = self.resolve_slide(slide.into())?;
+        let xml = self.working.get_part(&selected.part_name)?.blob();
+        let limits = self.semantic_limits().shape();
+        let scene = crate::shape::Scene::read(xml, limits)?;
+        let target = scene.shape(shape.get())?;
+        if scene.is_rewritten() || !matches!(target, crate::shape::Shape::Connector(_)) {
+            return Err(invalid("expected an editable connector"));
+        }
+        for &(id, _) in sites.iter().flatten() {
+            if target.id() == Some(id) || scene.iter().filter(|s| s.id() == Some(id)).count() != 1 {
+                return Err(invalid(
+                    "a connection must identify one other drawing on the slide",
+                ));
+            }
+        }
+        let conformance = crate::media_parts::document_conformance_with_limits(
+            xml,
+            self.semantic_limits()
+                .media_parts()
+                .constrained_by_source(self.working.read_limits()),
+        )?;
+        let next = super::property_guard::connector(
+            xml,
+            target.common().span()?.range(xml.len())?,
+            sites,
+            conformance_namespaces(conformance).1,
+        )?;
+        if next == xml {
+            return Ok(false);
+        }
+        crate::shape::Scene::read(&next, limits)?;
+        self.working
+            .get_part_mut(&selected.part_name)?
+            .set_blob(next);
+        self.note_scene_read(&selected.part_name);
+        Ok(true)
+    }
+
     /// Add a rectangular preset shape with an optional six-digit sRGB fill.
     ///
     /// # Errors

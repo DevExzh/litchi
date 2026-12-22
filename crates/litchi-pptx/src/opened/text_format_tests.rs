@@ -97,7 +97,7 @@ fn run_formatting_round_trips() -> Result<()> {
 }
 
 #[test]
-fn table_cells_refuse_text_frame_wrap() -> Result<()> {
+fn table_cells_set_and_clear_text_frame_wrap() -> Result<()> {
     let package = deck()?;
     let mut edit = package.edit()?;
     let target = TextTarget::Cell {
@@ -110,12 +110,9 @@ fn table_cells_refuse_text_frame_wrap() -> Result<()> {
             wrap: Some(wrap),
             ..Default::default()
         });
-        let error = edit
-            .set_text_properties(0usize, &[TextAssignment::new(target, properties)])
-            .expect_err("cell wrapping is read-only");
         assert_eq!(
-            error.refusal().unwrap().kind(),
-            litchi_core::edit::RefusalKind::UnsupportedProperty
+            edit.set_text_properties(0usize, &[TextAssignment::new(target, properties)])?,
+            1
         );
     }
     assert_eq!(
