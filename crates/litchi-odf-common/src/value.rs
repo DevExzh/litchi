@@ -395,20 +395,8 @@ impl fmt::Display for Angle {
 ///
 /// Returns [`InvalidValue`] when `text` is not a `dateTime` or `date`.
 pub fn parse_date_time(text: &str) -> Result<Timestamp, InvalidValue> {
-    use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
-
-    let normalized = text.strip_suffix('Z').map(|base| format!("{base}+00:00"));
-    let zoned = normalized.as_deref().unwrap_or(text);
-    if let Ok(instant) = DateTime::parse_from_rfc3339(zoned) {
-        return Ok(Timestamp::Utc(instant.with_timezone(&Utc)));
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f") {
-        return Ok(Timestamp::Unzoned(naive));
-    }
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
-        .map(Timestamp::Unzoned)
+    Timestamp::parse_exact(text)
+        .or_else(|| litchi_core::metadata::WallTime::date(text)?.unzoned())
         .ok_or_else(|| InvalidValue::new("ODF dateTime", text))
 }
 
@@ -417,10 +405,7 @@ pub fn parse_date_time(text: &str) -> Result<Timestamp, InvalidValue> {
 /// UTC instants use the `Z` suffix; zone-less values keep no zone.
 #[must_use]
 pub fn format_date_time(timestamp: Timestamp) -> String {
-    match timestamp {
-        Timestamp::Utc(instant) => instant.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-        Timestamp::Unzoned(naive) => naive.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),
-    }
+    timestamp.to_string()
 }
 
 // ============================================================================
