@@ -642,3 +642,26 @@ fn queries_list_features() {
         Some("dataBar")
     );
 }
+
+#[test]
+fn calc_view_replaces_the_original_sheet_entry_and_preserves_other_parts() {
+    use litchi_ops::Key;
+    let file = calc();
+    let edited = file
+        .set(
+            "/sheet1",
+            props! {Key::wire("freeze") => "B3", Key::wire("zoom") => 130},
+        )
+        .must();
+    for path in ["content.xml", "styles.xml", "meta.xml"] {
+        assert_eq!(part(&edited, path), part(&file, path));
+    }
+    let count = |f: &File| {
+        part(f, "settings.xml")
+            .matches("<config:config-item-map-entry")
+            .count()
+    };
+    assert_eq!(count(&file), count(&edited));
+    assert_eq!(prop(&edited, "/sheet1", "freeze").as_deref(), Some("B3"));
+    assert_eq!(prop(&edited, "/sheet1", "zoom").as_deref(), Some("130"));
+}

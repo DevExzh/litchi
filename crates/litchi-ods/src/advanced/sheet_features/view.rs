@@ -50,6 +50,31 @@ impl ViewChange {
     }
 }
 
+// Both the view and each table are config-item-map-entry elements.
+// Only the innermost opening tag identifies the selected sheet.
+fn config_name(xml: &str, spans: &[super::Span], i: usize) -> Result<Option<String>> {
+    let (openings, depth) = super::super::resolved_element_openings(xml, spans, i)?;
+    let mut reader = quick_xml::reader::NsReader::from_str(&openings);
+    for level in 0..=depth {
+        use quick_xml::events::Event;
+        let event = reader
+            .read_event()
+            .map_err(|_| invalid_error("invalid Calc view entry"))?;
+        if level == depth
+            && let Event::Start(tag) | Event::Empty(tag) = event
+        {
+            return crate::model::protection::optional_attribute_resolved(
+                reader.resolver(),
+                reader.decoder(),
+                &tag,
+                CONFIG.as_bytes(),
+                b"name",
+            );
+        }
+    }
+    invalid("missing Calc view entry")
+}
+
 pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> Result<Vec<u8>> {
     use litchi_odf_common::package::{Addition, rebuild_package};
     let package = Archive::from_bytes(source.to_vec())?;
@@ -80,9 +105,7 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
                 found = Some(i);
                 break;
             }
-            if super::super::resolved_attribute(&xml, &spans, i, CONFIG, "name")?.as_deref()
-                == Some(name)
-                && found.replace(i).is_some()
+            if config_name(&xml, &spans, i)?.as_deref() == Some(name) && found.replace(i).is_some()
             {
                 return invalid("ambiguous Calc view");
             }
@@ -100,9 +123,7 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
         );
         if remaining.is_empty() {
             for i in children(&spans, parent, CONFIG, "config-item") {
-                if super::super::resolved_attribute(&xml, &spans, i, CONFIG, "name")?.as_deref()
-                    == Some(name)
-                {
+                if config_name(&xml, &spans, i)?.as_deref() == Some(name) {
                     let span = &spans[i];
                     edits.push((span.start..span.end, item.clone().into_bytes()));
                     found = true;

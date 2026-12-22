@@ -371,21 +371,21 @@ pub(crate) fn set(
             (span.start..span.end, markup.into_bytes())
         }
     } else {
-        let (pos, end) = if let Some(last) = runs.last() {
-            (spans[last.span].end, last.first.saturating_add(last.repeat))
-        } else {
-            let first = row_runs(&xml, &spans, table)?
-                .first()
-                .ok_or_else(|| invalid_error("ODS table has no rows"))?
-                .span;
-            let mut i = first;
-            while let Some(parent) = spans[i].parent
-                && parent != table
-            {
-                i = parent;
+        let table_span = &spans[table];
+        let end = runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
+        let mut pos = super::after_rows(&spans, table);
+        if matches!(target, Target::Column(_)) {
+            if let Some(first) = spans.iter().find(|span| {
+                span.parent == Some(table)
+                    && span.namespace.as_deref() == Some(super::TABLE)
+                    && matches!(
+                        span.local.as_str(),
+                        "table-row" | "table-rows" | "table-row-group" | "table-header-rows"
+                    )
+            }) {
+                pos = first.start;
             }
-            (spans[i].start, 0)
-        };
+        }
         let (tag, tail) = match target {
             Target::Row(_) => ("<table:table-row>", "<table:table-cell/></table:table-row>"),
             _ => ("<table:table-column/>", ""),
@@ -397,7 +397,16 @@ pub(crate) fn set(
         }
         markup.push_str(&retag(tag.to_owned())?);
         markup.push_str(tail);
-        (pos..pos, markup.into_bytes())
+        if super::is_self_closing_span(&xml, table_span)? {
+            let opening = &xml[table_span.start..table_span.tag_end - 2];
+            let name = super::super::start_qname(&xml, table_span)?;
+            (
+                table_span.start..table_span.end,
+                format!("{opening}>{markup}</{name}>").into_bytes(),
+            )
+        } else {
+            (pos..pos, markup.into_bytes())
+        }
     };
     edits.push(item);
     splice_part(source, "content.xml", edits, max)

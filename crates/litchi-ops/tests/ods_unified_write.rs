@@ -1205,6 +1205,10 @@ fn sheet_layout_and_calc_view_round_trip() {
 fn added_lines_and_new_views_are_addressed_by_logical_position() {
     use litchi_ops::Key;
     let base = litchi_ops::create(FileFormat::Ods).must();
+    for (path, key) in [("/Sheet1/col[C]", "width"), ("/Sheet1/row[3]", "height")] {
+        let edited = base.set(path, props! {Key::wire(key) => "18pt"}).must();
+        assert_eq!(json(&reopen(&edited), path)["format"][key], "18pt");
+    }
     let row = base
         .add(
             "/Sheet1",
