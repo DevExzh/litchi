@@ -1851,9 +1851,12 @@ fn exercise_native_existing_owner(descriptor: &[u8]) {
         include_bytes!("../../../../test-data/iwork/pages/body-table-hidden-axes-native.pages");
     let starts_hidden = descriptor.first().copied().unwrap_or_default() & 1 != 0;
     let source = if starts_hidden { HIDDEN } else { VISIBLE };
+    // The entry budget also covers the text-table entries that a text read
+    // charges for each header and footer slot, so it needs headroom above
+    // the fixture's archive entry count.
     let limits = Limits::new(
         2 * 1024 * 1024,
-        128,
+        1024,
         2 * 1024 * 1024,
         4 * 1024 * 1024,
         2 * 1024 * 1024,
@@ -2984,8 +2987,22 @@ fn assert_owner_creation_state(source: &[u8], target: &[u8], index: usize, after
     let target_archive = document_archive(target)
         .unwrap_or_else(|error| panic!("owner-creation target archive is present: {error}"));
     let added_ids = assert_owner_creation_objects(&source_archive, &target_archive);
-    let formula_ids = &added_ids[..2];
-    let filter_ids = &added_ids[2..];
+    // The writer may allocate the two helper kinds in either order, so group
+    // the appended identifiers by message type instead of by position.
+    let created_of_type = |message_type: u32| {
+        added_ids
+            .iter()
+            .copied()
+            .filter(|identifier| {
+                target_archive
+                    .object(*identifier)
+                    .is_some_and(|object| object.messages[0].type_ == message_type)
+            })
+            .collect::<Vec<_>>()
+    };
+    let formula_ids = created_of_type(HIDDEN_STATE_FORMULA_OWNER_MESSAGE_TYPE);
+    let filter_ids = created_of_type(FILTER_SET_MESSAGE_TYPE);
+    assert_eq!((formula_ids.len(), filter_ids.len()), (2, 2));
 
     let target_model_object = target_archive
         .object(table_model(index))
@@ -3480,7 +3497,10 @@ fn exercise_malformed(source: &[u8], descriptor: &[u8]) {
                 let edit = match command {
                     COMMAND_CLEAR => edit.clear(),
                     COMMAND_RESET => edit.reset(),
-                    _ => edit.set(requested.clone()),
+                    COMMAND_SET => edit.set(requested.clone()),
+                    // The oracles below treat the fourth command as setting
+                    // the current axes again.
+                    _ => edit.set(before_axes.clone().unwrap_or_else(|| requested.clone())),
                 };
                 edit.commit()
             });
