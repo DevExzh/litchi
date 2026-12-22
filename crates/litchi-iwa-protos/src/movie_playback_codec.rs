@@ -1158,6 +1158,9 @@ fn parse_field(
                     options.recursion_limit,
                 ));
             }
+            // A group needs one more nesting level than its key, even when it
+            // is empty; report it so exact replay limits admit the group.
+            budget.max_depth = budget.max_depth.max(depth + 1);
             let mut cursor = key_end;
             let mut found_end = false;
             let mut count = 0usize;
@@ -1671,6 +1674,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(restored, bytes);
+    }
+
+    #[test]
+    fn empty_unknown_group_replays_with_exact_limits() {
+        let mut bytes = source();
+        bytes.extend_from_slice(&[0x53, 0x54]);
+        let options = DecodeOptions::for_source(&bytes).with_max_output_bytes(1024);
+        let prepared =
+            prepare_movie_playback_rewrite(&bytes, MoviePlaybackWrite::new(2.0), options).unwrap();
+        let requirements = prepared.execution_requirements();
+        assert_eq!(requirements.max_depth, 2);
+        let output = prepared.execute(requirements.exact()).unwrap();
+        assert!(output.output().ends_with(&[0x53, 0x54]));
     }
 
     #[test]
