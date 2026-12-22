@@ -2396,3 +2396,77 @@ fn connector_ids_take_priority_over_positions_and_reapply_exactly() {
         }
     }
 }
+
+#[test]
+fn connector_add_draws_between_sites_or_facing_edges() {
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            xml.replace(
+                r#"<a:off x="3391270" y="2095130"/>"#,
+                r#"<a:off x="100" y="100"/>"#,
+            )
+            .replace(
+                r#"<a:off x="7176119" y="3289176"/>"#,
+                r#"<a:off x="900" y="300"/>"#,
+            )
+            .replace(
+                r#"<a:ext cx="1189608" cy="985421"/>"#,
+                r#"<a:ext cx="200" cy="100"/>"#,
+            )
+        },
+    );
+    let path = "/slide[1]/connector[2]";
+    let add = |file: &File, node| {
+        let added = file.add("/slide[1]", node).unwrap();
+        open_bytes(added.file.to_bytes().unwrap()).unwrap()
+    };
+    let connector = || NewNode::wire("connector");
+    for file in owners(&bytes) {
+        // From the bottom of the second rectangle to the top of the first.
+        let reverse = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 9)
+                .prop(Key::wire("to"), 8)
+                .prop(Key::wire("fromIdx"), 2)
+                .prop(Key::wire("toIdx"), 0),
+        );
+        assert!(
+            slide_xml(&reverse).contains(r#"<a:off x="200" y="100"/><a:ext cx="800" cy="300"/>"#)
+        );
+        for key in ["flipH", "flipV"] {
+            assert_eq!(value(&reverse, path, key).as_deref(), Some("true"));
+        }
+        // Unknown site indices use the same facing-edge fallback as omitted ones.
+        let forward = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("to"), 9)
+                .prop(Key::wire("toIdx"), 99),
+        );
+        assert!(
+            slide_xml(&forward).contains(r#"<a:off x="300" y="150"/><a:ext cx="600" cy="200"/>"#)
+        );
+        for key in ["from", "to"] {
+            let err = file
+                .add("/slide[1]", connector().prop(Key::wire(key), 8))
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.message().contains("explicit bounds"));
+        }
+        let fixed = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("x"), "10emu")
+                .prop(Key::wire("y"), "20emu")
+                .prop(Key::wire("width"), "80emu")
+                .prop(Key::wire("height"), "0emu"),
+        );
+        assert!(slide_xml(&fixed).contains(r#"<a:off x="10" y="20"/><a:ext cx="80" cy="0"/>"#));
+    }
+}

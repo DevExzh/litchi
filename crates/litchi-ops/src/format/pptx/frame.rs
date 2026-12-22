@@ -6,7 +6,7 @@ use litchi_drawingml::geom::Preset;
 use litchi_pptx::opened::{
     DrawingFormat, ShapePropertiesReplacement, TextAssignment, TextProperties, TextTarget,
 };
-
+use litchi_pptx::shape::Bounds;
 use litchi_pptx::shape::appearance::{Appearance, Attribute};
 use litchi_pptx::shape::owned::Handle;
 
@@ -249,15 +249,17 @@ impl Connections {
                     endpoints.targets[i] = Some(handle);
                     id
                 },
-                None if self.indices[i].is_some() => previous
-                    .ok_or_else(|| {
-                        error(
-                            Code::InvalidValue,
-                            "the connector end is not attached to a drawing",
-                        )
-                        .with_property_wire(["fromIdx", "toIdx"][i])
-                    })?
-                    .0,
+                None if self.indices[i].is_some() => {
+                    previous
+                        .ok_or_else(|| {
+                            error(
+                                Code::InvalidValue,
+                                "the connector end is not attached to a drawing",
+                            )
+                            .with_property_wire(["fromIdx", "toIdx"][i])
+                        })?
+                        .0
+                },
                 None => continue,
             };
             // Reapplying the reported ID must also retain a nonzero site.
@@ -271,6 +273,35 @@ impl Connections {
 }
 
 impl Endpoints {
+    fn position(
+        &self,
+        indices: [Option<u32>; 2],
+        drawing: &mut DrawingFormat,
+    ) -> Result<(i64, i64, i64, i64)> {
+        let [Some(start), Some(end)] = &self.targets else {
+            return Err(error(
+                Code::InvalidValue,
+                "a connector with only one attached end needs explicit bounds or a second target",
+            )
+            .with_property_wire(if self.targets[0].is_some() {
+                "from"
+            } else {
+                "to"
+            }));
+        };
+        let a = target_bounds(start, "from")?;
+        let b = target_bounds(end, "to")?;
+        let (x1, y1) = connection_point(start, a, b, indices[0]);
+        let (x2, y2) = connection_point(end, b, a, indices[1]);
+        if x2 < x1 {
+            drawing.flip_h.get_or_insert(true);
+        }
+        if y2 < y1 {
+            drawing.flip_v.get_or_insert(true);
+        }
+        Ok((x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()))
+    }
+
     fn attach(
         &self,
         edit: &mut litchi_pptx::opened::Edit,
@@ -281,6 +312,93 @@ impl Endpoints {
             edit.set_connector_connections(slide, shape, self.sites)?;
         }
         Ok(())
+    }
+}
+
+fn target_bounds(handle: &Handle, key: &'static str) -> Result<Bounds> {
+    use litchi_drawingml::coordinate::{MAX_EMU, MIN_EMU};
+    handle
+        .view()
+        .bounds()
+        .filter(|b| {
+            (MIN_EMU..=MAX_EMU).contains(&b.x())
+                && (MIN_EMU..=MAX_EMU).contains(&b.y())
+                && b.width() <= MAX_EMU
+                && b.height() <= MAX_EMU
+        })
+        .ok_or_else(|| {
+            error(
+                Code::InvalidValue,
+                "supply explicit connector bounds because the drawing has no usable bounds",
+            )
+            .with_property_wire(key)
+        })
+}
+
+/// DrawingML preset sites start at the top and run towards the left for
+/// rectangles and ellipses. The ellipse also has four diagonal sites.
+fn preset_site(handle: &Handle, b: Bounds, index: u32) -> Option<(i64, i64)> {
+    use std::f64::consts::FRAC_1_SQRT_2 as D;
+    static DIRECTIONS: [(f64, f64); 8] = [
+        (0., -1.),
+        (-D, -D),
+        (-1., 0.),
+        (-D, D),
+        (0., 1.),
+        (D, D),
+        (1., 0.),
+        (D, -D),
+    ];
+    let shape = handle.view();
+    let geometry = Appearance::of_shape(shape).ok()?.geometry?;
+    let slot = match geometry.as_str() {
+        "rect"
+        | "roundRect"
+        | "round1Rect"
+        | "diamond"
+        | "flowChartProcess"
+        | "flowChartDecision"
+        | "flowChartTerminator"
+            if index < 4 =>
+        {
+            index * 2
+        },
+        "ellipse" | "donut" | "flowChartConnector" if index < 8 => index,
+        _ => return None,
+    };
+    let transform = shape.transform().ok()??;
+    let (mut dx, mut dy) = DIRECTIONS[slot as usize];
+    if transform.flip_horizontal() {
+        dx = -dx;
+    }
+    if transform.flip_vertical() {
+        dy = -dy;
+    }
+    let (w, h) = (b.width() as f64 / 2., b.height() as f64 / 2.);
+    let (sin, cos) = (f64::from(transform.rotation().value()) / 60_000.)
+        .to_radians()
+        .sin_cos();
+    Some((
+        b.x() + (w + dx * w * cos - dy * h * sin).round() as i64,
+        b.y() + (h + dx * w * sin + dy * h * cos).round() as i64,
+    ))
+}
+
+fn connection_point(handle: &Handle, b: Bounds, other: Bounds, index: Option<u32>) -> (i64, i64) {
+    if let Some(point) = index.and_then(|idx| preset_site(handle, b, idx)) {
+        return point;
+    }
+    // Without a known site, use the edge facing the other frame.
+    let x = b.x() + b.width() / 2;
+    let y = b.y() + b.height() / 2;
+    let dx = other.x() + other.width() / 2 - x;
+    let dy = other.y() + other.height() / 2 - y;
+    if dx == 0 && dy == 0 {
+        (x, y)
+    } else if dx.abs() >= dy.abs() {
+        (if dx > 0 { b.x() + b.width() } else { b.x() }, y)
+    } else {
+        (x, if dy > 0 { b.y() + b.height() } else { b.y() })
     }
 }
 
@@ -368,29 +486,31 @@ impl Pptx {
         let FrameValues {
             name,
             alt,
-            axes: [x, y, width, height],
-            drawing,
+            axes,
+            mut drawing,
             preset,
             connections,
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
         let endpoints = connections.resolve(self, slide, None)?;
-        let source = self.editable_owner()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native =
-            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
-        // Default to a one-inch horizontal line.
-        let (id, shape, ordinal) = native.add_connector(
-            slide,
-            preset.unwrap_or(Preset::StraightConnector1),
+        let bounds = if axes == [None; 4] && endpoints.sites != [None; 2] {
+            endpoints.position(connections.indices, &mut drawing)?
+        } else {
+            let [x, y, width, height] = axes;
             (
                 x.unwrap_or(0),
                 y.unwrap_or(0),
                 width.unwrap_or(914_400),
                 height.unwrap_or(0),
-            ),
-        )?;
+            )
+        };
+        let source = self.editable_owner()?;
+        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
+        let mut native =
+            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
+        let (id, shape, ordinal) =
+            native.add_connector(slide, preset.unwrap_or(Preset::StraightConnector1), bounds)?;
         endpoints.attach(&mut native, slide, shape)?;
         if let Some(name) = name {
             native.set_shape_name(slide, shape.get(), &name)?;
@@ -540,7 +660,7 @@ impl Pptx {
                 || drawing.flip_h.is_some()
                 || drawing.flip_v.is_some());
         let mut ancestors = std::collections::HashSet::new();
-        let geometry = |handle: &litchi_pptx::shape::owned::Handle| {
+        let geometry = |handle: &Handle| {
             let b = handle.view().bounds().ok_or_else(|| {
                 error(Code::UnsupportedCapability, "the frame has no local bounds")
             })?;
