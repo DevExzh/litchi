@@ -2,8 +2,6 @@ use crate::engine::{EvalCtx, evaluate_expression, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::Timelike;
-
 use super::helpers::{
     SECONDS_PER_DAY, calendar_serial, make_date_serial, number_arg, parse_date_string,
     parse_time_string,
@@ -154,7 +152,7 @@ pub(crate) fn eval_timevalue(
         },
     };
 
-    let total_seconds = time.num_seconds_from_midnight() as f64;
+    let total_seconds = super::helpers::seconds_from_midnight(time) as f64;
     let fraction = total_seconds / SECONDS_PER_DAY;
     Ok(CellValue::DateTime(fraction))
 }

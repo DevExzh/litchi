@@ -20,7 +20,7 @@ use super::run::{Run, RunProperties};
 use crate::error::{Error, Result};
 use crate::revision::WORD_2023_DATE_UTC_NAMESPACE;
 use crate::revision::conflict::Metadata as ConflictMetadata;
-use chrono::DateTime;
+use litchi_core::metadata::OffsetDateTime;
 use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::properties::time::DateTime as XmlDateTime;
 use std::fmt::Write as _;
@@ -204,7 +204,7 @@ impl RevisionMetadata {
         let candidate = date.map(Into::into);
         if let Some(value) = &candidate {
             validate_nonempty_xml("revision date", value)?;
-            DateTime::parse_from_rfc3339(value).map_err(|_source_error| {
+            OffsetDateTime::parse(value).ok_or_else(|| {
                 Error::InvalidFormat("revision date must be valid W3CDTF/RFC 3339".into())
             })?;
         }

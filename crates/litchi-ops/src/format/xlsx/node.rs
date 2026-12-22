@@ -1901,26 +1901,6 @@ fn optional(value: Option<&String>) -> Option<Value<'_>> {
     value.map(|value| text(value))
 }
 
-/// A core-properties timestamp in .NET's round-trip form (`"o"`), as
-/// OfficeCLI writes it: seven fraction digits, and `Z` for UTC.
-macro_rules! timestamp {
-    ($utc:expr, $local:expr) => {
-        match ($utc, $local) {
-            (Some(utc), _) => Some(Value::Text(Cow::Owned(format!(
-                "{}.{:07}Z",
-                utc.format("%Y-%m-%dT%H:%M:%S"),
-                utc.timestamp_subsec_nanos() / 100
-            )))),
-            (None, Some(local)) => Some(Value::Text(Cow::Owned(format!(
-                "{}.{:07}",
-                local.format("%Y-%m-%dT%H:%M:%S"),
-                local.and_utc().timestamp_subsec_nanos() / 100
-            )))),
-            (None, None) => None,
-        }
-    };
-}
-
 fn workbook_value(file: &Xlsx, key: WorkbookKey) -> Option<Value<'_>> {
     let metadata = file.projected_metadata();
     match key {
@@ -1932,30 +1912,12 @@ fn workbook_value(file: &Xlsx, key: WorkbookKey) -> Option<Value<'_>> {
         WorkbookKey::Category => optional(metadata.category.as_ref()),
         WorkbookKey::LastModifiedBy => optional(metadata.last_modified_by.as_ref()),
         WorkbookKey::RevisionNumber => optional(metadata.revision.as_ref()),
-        WorkbookKey::Created => {
-            timestamp!(
-                metadata
-                    .created
-                    .and_then(litchi_core::metadata::Timestamp::utc)
-                    .as_ref(),
-                metadata
-                    .created
-                    .and_then(litchi_core::metadata::Timestamp::unzoned)
-                    .as_ref()
-            )
-        },
-        WorkbookKey::Modified => {
-            timestamp!(
-                metadata
-                    .modified
-                    .and_then(litchi_core::metadata::Timestamp::utc)
-                    .as_ref(),
-                metadata
-                    .modified
-                    .and_then(litchi_core::metadata::Timestamp::unzoned)
-                    .as_ref()
-            )
-        },
+        WorkbookKey::Created => metadata
+            .created
+            .map(|time| Value::Text(Cow::Owned(crate::format::metadata::round_trip(time)))),
+        WorkbookKey::Modified => metadata
+            .modified
+            .map(|time| Value::Text(Cow::Owned(crate::format::metadata::round_trip(time)))),
         WorkbookKey::ExtendedTemplate => metadata.template.as_ref().map(|value| text(value)),
         WorkbookKey::ExtendedManager => metadata.manager.as_ref().map(|value| text(value)),
         WorkbookKey::ExtendedCompany => metadata.company.as_ref().map(|value| text(value)),
