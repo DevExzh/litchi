@@ -276,7 +276,19 @@ impl Run {
 
     /// Publish the run as one leaf commit.
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
-        let commit = commit_changes(&self.base, &self.changes, limits)?;
+        // Independent stories can all be replaced in one splice before
+        // formatting their new paragraphs. Overlaps already closed the run.
+        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+            let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
+                matches!(
+                    change,
+                    Change::SetStoryText { .. } | Change::SetParagraphText { .. }
+                )
+            });
+            super::commit_scene(&self.base, &text, &rest, limits)?
+        } else {
+            commit_changes(&self.base, &self.changes, limits)?
+        };
         Ok((self.base, commit))
     }
 }

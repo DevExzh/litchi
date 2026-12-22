@@ -890,3 +890,46 @@ fn a_shape_font_shortcut_sees_the_preceding_run_override() {
         );
     }
 }
+
+#[test]
+fn independent_replacements_keep_new_text_and_overrides_in_one_batch() {
+    use litchi_ops::Key;
+    let frame = r#"<draw:frame><draw:text-box><text:p>old</text:p></draw:text-box></draw:frame>"#;
+    let xml = FLAT.replace("</draw:page>", &format!("{}{}</draw:page>", frame, frame));
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let edited = file.edit(|tx|{
+        for i in 2..=3 {
+            tx.set(format!("/slide[1]/shape[{i}]").as_str(), props!{ Key::wire("text")=>format!("new {i}\nnext"),Key::wire("align")=>"right"})?;
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(edited.diagnostics().commits(), 1);
+    for i in 2..=3 {
+        let path = format!("/slide[1]/shape[{i}]");
+        assert_eq!(
+            prop(edited.file(), &path, "align").as_deref(),
+            Some("right")
+        );
+        assert_eq!(
+            edited
+                .file()
+                .get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(format!("new {i}\nnext").as_str())
+        );
+    }
+    assert_eq!(
+        edited
+            .patch()
+            .inverse()
+            .apply(edited.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
