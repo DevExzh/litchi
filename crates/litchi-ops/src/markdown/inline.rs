@@ -31,6 +31,7 @@ pub(super) struct EmbeddedImage<T = Rc<String>> {
 impl<T> EmbeddedImage<T> {
     /// The alternative-text placeholder of an image whose bytes are not
     /// available.
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(super) fn placeholder(alt: String) -> Self {
         Self {
             alt,
@@ -57,6 +58,7 @@ impl EmbeddedImage {
 }
 
 impl<T> EmbeddedImage<T> {
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     /// Whether the image is its alternative-text placeholder.
     pub(super) fn is_placeholder(&self) -> bool {
         self.source.is_none()
@@ -69,7 +71,19 @@ impl<T> EmbeddedImage<T> {
 
     fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
         output.push_str("![");
-        output.push_str(&escape::text(&self.alt));
+        let mut separator = false;
+        for line in self
+            .alt
+            .split(['\r', '\n', '\u{000b}', '\u{2028}', '\u{2029}'])
+        {
+            if !line.is_empty() {
+                if separator {
+                    output.push(' ');
+                }
+                output.push_str(&escape::text(line));
+                separator = true;
+            }
+        }
         output.push(']');
         let Some(data_uri) = &self.source else {
             return;
@@ -86,7 +100,7 @@ impl<T> EmbeddedImage<T> {
     }
 }
 
-#[cfg(feature = "doc")]
+#[cfg(any(feature = "doc", feature = "rtf"))]
 impl EmbeddedImage {
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
@@ -118,6 +132,7 @@ impl EmbeddedImage {
 /// export unbounded.
 pub(super) struct ImageBudget {
     remaining: Cell<u64>,
+    warned: Cell<bool>,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
     /// Distinct sources can produce identical files after conversion.
@@ -146,6 +161,7 @@ impl ImageBudget {
     pub(super) fn with_limit(limit: u64) -> Self {
         Self {
             remaining: Cell::new(limit),
+            warned: Cell::new(false),
             export: None,
             assets: RefCell::default(),
             asset_indices: RefCell::default(),
@@ -159,6 +175,14 @@ impl ImageBudget {
         usize::try_from(data_uri_len(mime, len)).is_ok_and(|size| self.spend(size))
     }
 
+    pub(super) fn exhausted(&self) {
+        if !self.warned.replace(true)
+            && let Some(warn) = self.export.and_then(|e| e.on_image_limit)
+        {
+            warn();
+        }
+    }
+
     /// Spend `bytes` bytes, if that many remain.
     pub(super) fn spend(&self, bytes: usize) -> bool {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
@@ -167,19 +191,14 @@ impl ImageBudget {
                 self.remaining.set(rest);
                 true
             },
-            None => false,
+            None => {
+                self.exhausted();
+                false
+            },
         }
     }
 
-    #[cfg(any(
-        test,
-        feature = "doc",
-        feature = "rtf",
-        feature = "odt",
-        feature = "pages",
-        presentation_view,
-        workbook_view
-    ))]
+    #[cfg(any(feature = "doc", all(test, feature = "docx")))]
     /// The image of the stored bytes `source`, of MIME type `mime`, with
     /// `load` making the bytes to embed from them (inflating them, or
     /// adding a file header; it spends what it inflates). Bytes stored once
@@ -203,6 +222,37 @@ impl ImageBudget {
         }
     }
 
+    /// A part name or BLIP id identifies an immutable resource in one export.
+    /// Use the same keyed cache as byte sources, with an impossible slice length.
+    /// An empty entry remembers an unavailable or over-budget resource.
+    #[cfg(any(
+        feature = "pptx",
+        feature = "ppt",
+        feature = "xls",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "docx"
+    ))]
+    pub(super) fn cached(
+        &self,
+        id: &[u8],
+        load: &mut dyn FnMut() -> Option<Rc<String>>,
+    ) -> Option<Rc<String>> {
+        let key = (
+            usize::MAX,
+            self.hashers.0.hash_one(id),
+            self.hashers.1.hash_one(id),
+        );
+        if let Some(uri) = self.uris.borrow().get(&key) {
+            return (!uri.is_empty() && self.spend(uri.len())).then(|| Rc::clone(uri));
+        }
+        let uri = load();
+        self.uris
+            .borrow_mut()
+            .insert(key, uri.clone().unwrap_or_default());
+        uri
+    }
+
     fn source<'s>(
         &self,
         mime: &str,
@@ -210,6 +260,7 @@ impl ImageBudget {
         load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
     ) -> Option<Rc<String>> {
         if self.remaining.get() == 0 {
+            self.exhausted();
             return None;
         }
         let key = (
@@ -243,7 +294,10 @@ impl ImageBudget {
         {
             return Some(uri);
         }
-        self.store(mime, bytes, export.external_images)
+        self.store(mime, bytes, export.external_images).or_else(|| {
+            self.exhausted();
+            None
+        })
     }
 
     fn store(
@@ -325,9 +379,29 @@ fn write_data_uri(uri: &mut String, mime: &str, bytes: &[u8]) {
     workbook_view
 ))]
 impl ImageBudget {
-    /// Resolve only known image types. In particular, never interpolate an
-    /// arbitrary package content type into a Markdown data URI.
     pub(super) fn picture(&self, hint: &str, data: &[u8], alt: &str) -> Option<EmbeddedImage> {
+        self.labeled(self.picture_uri(hint, data), alt)
+    }
+
+    pub(super) fn labeled(&self, source: Option<Rc<String>>, alt: &str) -> Option<EmbeddedImage> {
+        let alt = if source.is_none() && alt.trim().is_empty() {
+            if self.export.is_some_and(|e| e.omit_empty) {
+                return None;
+            }
+            "Image"
+        } else {
+            alt
+        };
+        Some(EmbeddedImage {
+            source,
+            alt: alt.to_owned(),
+            title: None,
+        })
+    }
+
+    /// Resolve only known image types. Never interpolate an arbitrary
+    /// package content type into a Markdown data URI.
+    pub(super) fn picture_uri(&self, hint: &str, data: &[u8]) -> Option<Rc<String>> {
         let ext = hint.rsplit('.').next().unwrap_or_default();
         let mime = match data {
             [0x89, b'P', b'N', b'G', ..] => "image/png",
@@ -353,24 +427,16 @@ impl ImageBudget {
             },
             _ => "",
         };
-        let mut image = if mime.is_empty() || data.is_empty() {
-            EmbeddedImage::placeholder(alt.to_owned())
-        } else {
-            self.image(alt.to_owned(), None, mime, data, |_, data| {
-                #[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
-                if ext == "dib" && !data.starts_with(b"BM") {
-                    return bmp(data).map(std::borrow::Cow::Owned);
-                }
-                Some(std::borrow::Cow::Borrowed(data))
-            })
-        };
-        if image.is_placeholder() && image.alt.trim().is_empty() {
-            if self.export.is_some_and(|e| e.omit_empty) {
-                return None;
-            }
-            image.alt = "Image".into();
+        if mime.is_empty() || data.is_empty() {
+            return None;
         }
-        Some(image)
+        self.source(mime, data, |_, data| {
+            #[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+            if ext == "dib" && !data.starts_with(b"BM") {
+                return bmp(data).map(std::borrow::Cow::Owned);
+            }
+            Some(std::borrow::Cow::Borrowed(data))
+        })
     }
 
     #[cfg(any(feature = "xls", feature = "ppt"))]
@@ -446,7 +512,7 @@ pub(super) type PackageImage<'p> = EmbeddedImage<PackageSource<'p>>;
 #[cfg(feature = "docx")]
 #[derive(Clone, Debug)]
 pub(super) enum PackageSource<'p> {
-    Inline(&'static str, std::borrow::Cow<'p, [u8]>),
+    Inline(&'static str, std::borrow::Cow<'p, [u8]>, &'p str),
     Reference(Rc<String>),
 }
 
@@ -458,6 +524,7 @@ impl<'p> PackageImage<'p> {
         title: Option<String>,
         mime: &'static str,
         bytes: std::borrow::Cow<'p, [u8]>,
+        part: &'p str,
     ) -> Self {
         if budget.export.is_some() && bytes.is_empty() {
             return Self::placeholder(alt);
@@ -468,24 +535,26 @@ impl<'p> PackageImage<'p> {
         Self {
             alt,
             title,
-            source: Some(PackageSource::Inline(mime, bytes)),
+            source: Some(PackageSource::Inline(mime, bytes, part)),
         }
     }
 
     /// Resolve resources only after fields have hidden their instruction runs.
     pub(super) fn prepare(&mut self, budget: &ImageBudget) {
-        let Some(PackageSource::Inline(mime, bytes)) = &self.source else {
+        let Some(PackageSource::Inline(mime, bytes, part)) = &self.source else {
             return;
         };
         if let Some(export) = budget.export {
             if export.external_images
                 || (export.convert_image.is_some() && mime.starts_with("image/x-"))
             {
-                self.source = budget
-                    .source(mime, bytes, |_, bytes| {
+                let mut load = || {
+                    budget.source(mime, bytes, |_, bytes| {
                         Some(std::borrow::Cow::Borrowed(bytes))
                     })
-                    .map(PackageSource::Reference);
+                };
+                let uri = budget.cached(part.as_bytes(), &mut load);
+                self.source = uri.map(PackageSource::Reference);
             } else if !budget.spend_inline(mime, bytes.len()) {
                 self.source = None;
             }
@@ -494,7 +563,7 @@ impl<'p> PackageImage<'p> {
 
     pub(super) fn write(&self, output: &mut String) {
         self.write_to(output, |output, source| match source {
-            PackageSource::Inline(mime, bytes) => write_data_uri(output, mime, bytes),
+            PackageSource::Inline(mime, bytes, _) => write_data_uri(output, mime, bytes),
             PackageSource::Reference(uri) => output.push_str(uri),
         });
     }
@@ -746,6 +815,7 @@ mod tests {
                 Some("title".to_owned()),
                 "image/png",
                 Cow::Borrowed(b"abc"),
+                "/word/media/logo.png",
             )
         };
         let first = image();
@@ -757,6 +827,35 @@ mod tests {
             output,
             r#"prefix ![alt]![alt](<data:image/png;base64,YWJj> "title")"#
         );
+    }
+
+    #[cfg(feature = "docx")]
+    #[test]
+    fn repeated_part_reuses_the_uri_but_spends_every_reference() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static WARNINGS: AtomicUsize = AtomicUsize::new(0);
+        let mut budget = ImageBudget::with_limit(6);
+        budget.export = Some(crate::markdown::MarkdownExport {
+            on_image_limit: Some(|| {
+                WARNINGS.fetch_add(1, Ordering::Relaxed);
+            }),
+            ..Default::default()
+        });
+        let loads = Cell::new(0);
+        let mut load = || {
+            loads.set(loads.get() + 1);
+            budget
+                .spend(3)
+                .then(|| std::rc::Rc::new(String::from("uri")))
+        };
+        for present in [true, true, false, false] {
+            assert_eq!(
+                budget.cached(b"/ppt/media/photo.png", &mut load).is_some(),
+                present
+            );
+        }
+        assert_eq!(loads.get(), 1);
+        assert_eq!(WARNINGS.load(Ordering::Relaxed), 1);
     }
 
     #[test]

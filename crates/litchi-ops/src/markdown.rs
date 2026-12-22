@@ -60,6 +60,8 @@ pub struct MarkdownExport {
     pub omit_empty: bool,
     /// Optional image conversion before encoding or collecting the image.
     pub convert_image: Option<ImageConverter>,
+    /// Called once if an image cannot be included within the export image budget.
+    pub on_image_limit: Option<fn()>,
 }
 
 impl MarkdownExport {

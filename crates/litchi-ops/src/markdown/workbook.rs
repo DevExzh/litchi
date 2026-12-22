@@ -145,6 +145,7 @@ pub(crate) struct Book<'a> {
 }
 
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
+#[derive(Clone, Copy)]
 pub(crate) enum Parts<'a> {
     Eager(&'a litchi_opc::OpcPackage),
     Source(&'a litchi_opc::SourceBackedPackage),
@@ -160,18 +161,25 @@ impl Book<'_> {
         let Some((package, uri)) = part else {
             return self.picture("", &[], alt);
         };
-        let data;
-        let bytes = match package {
-            Parts::Eager(package) => package.get_part(&uri).ok().and_then(|p| {
-                p.ensure_payload().ok()?;
-                Some(p.blob())
-            }),
-            Parts::Source(package) => {
-                data = package.part(&uri).ok().and_then(|p| p.data().ok());
-                data.as_ref().map(|p| p.as_bytes())
-            },
+        let Some(images) = self.images else {
+            return self.placeholder("Image");
         };
-        self.picture(uri.as_str(), bytes.unwrap_or_default(), alt)
+        let source = images.cached(uri.as_str().as_bytes(), &mut || {
+            let data;
+            let bytes = match package {
+                Parts::Eager(package) => {
+                    let part = package.get_part(&uri).ok()?;
+                    part.ensure_payload().ok()?;
+                    part.blob()
+                },
+                Parts::Source(package) => {
+                    data = package.part(&uri).ok()?.data().ok()?;
+                    data.as_bytes()
+                },
+            };
+            images.picture_uri(uri.as_str(), bytes)
+        });
+        self.write_picture(images.labeled(source, alt))
     }
 }
 
@@ -229,7 +237,11 @@ impl<'a> Book<'a> {
         let Some(images) = self.images else {
             return self.placeholder("Image");
         };
-        if let Some(image) = images.picture(hint, data, alt) {
+        self.write_picture(images.picture(hint, data, alt))
+    }
+
+    fn write_picture(&mut self, image: Option<super::inline::EmbeddedImage>) -> Result<()> {
+        if let Some(image) = image {
             let mut text = String::new();
             image.write(&mut text);
             writeln!(self.out, "{text}\n").map_err(byte_limit)?;
@@ -628,22 +640,29 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
                         continue;
                     }
                     // Both projections use the same OfficeArt stacking order.
-                    let file = lookup.as_ref().and_then(|(images, pictures, objects)| {
-                        let object = objects.get(order)?;
-                        if object.drawing.shape_id != drawing.shape_id {
-                            return None;
-                        }
-                        let file = pictures.get(object.picture_id?).ok()??;
-                        Some((file, images.remaining()))
+                    let alt = drawing.description.as_deref().unwrap_or_default();
+                    let Some((images, pictures, objects)) = lookup.as_ref() else {
+                        book.picture("", &[], alt)?;
+                        continue;
+                    };
+                    let id = objects
+                        .get(order)
+                        .filter(|o| o.drawing.shape_id == drawing.shape_id)
+                        .and_then(|o| o.picture_id);
+                    let source = id.and_then(|id| {
+                        images.cached(&id.to_le_bytes(), &mut || {
+                            let file = pictures.get(id).ok()??;
+                            let data =
+                                file.file_data_within(images.remaining())
+                                    .ok()?
+                                    .or_else(|| {
+                                        images.exhausted();
+                                        None
+                                    })?;
+                            images.picture_uri(file.extension(), &data)
+                        })
                     });
-                    let data = file
-                        .as_ref()
-                        .and_then(|(f, limit)| f.file_data_within(*limit).ok().flatten());
-                    book.picture(
-                        file.as_ref().map_or("", |(f, _)| f.extension()),
-                        data.as_deref().unwrap_or_default(),
-                        drawing.description.as_deref().unwrap_or_default(),
-                    )?;
+                    book.write_picture(images.labeled(source, alt))?;
                 }
             },
             Err(error) => book.optional_inventory(error.into(), "Drawing inventory unavailable")?,

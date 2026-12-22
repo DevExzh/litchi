@@ -1126,7 +1126,21 @@ fn package_image<'p>(
     image: &litchi_docx::image::InlineImage,
     package: &PackageContext<'p, '_>,
 ) -> Result<PackageImage<'p>> {
-    let bytes = image.data(package.opc, package.relationships)?;
+    // The OPC owner keeps the decoded part alive through all body and note
+    // projections. Its canonical name also keys the conversion cache.
+    let part = if package.images.export.is_some() {
+        package
+            .relationships
+            .get(image.r_embed())
+            .and_then(|r| r.target_partname().ok())
+            .and_then(|uri| package.opc.get_part(&uri).ok())
+    } else {
+        None
+    };
+    let bytes = match part {
+        Some(part) => Cow::Borrowed(part.blob()),
+        None => image.data(package.opc, package.relationships)?,
+    };
     // PICT has no fixed magic. A damaged metafile can also lose its signature.
     let fallback = package.images.export.and_then(|_| {
         let target = package.relationships.get(image.r_embed())?.target_path();
@@ -1152,6 +1166,7 @@ fn package_image<'p>(
         (!image.name().is_empty()).then(|| image.name().to_owned()),
         mime,
         bytes,
+        part.map_or("", |p| p.partname().as_str()),
     ))
 }
 
