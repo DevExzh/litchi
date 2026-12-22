@@ -224,8 +224,10 @@ debug = false
 lto = true
 panic = "abort"
 # One codegen unit lets fat LTO see every function together: the release
-# CLI binary is about 4% smaller, faults fewer pages and starts faster,
-# for a few percent more clean build time.
+# CLI binary is about 4% smaller, faults fewer pages and starts faster.
+# The price is the link: fat LTO optimizes the whole program on one core
+# after every change, however small, which takes minutes for the CLI. Use the
+# `release-fast` profile while you iterate.
 codegen-units = 1
 
 [profile.release.package.litchi-cli]
@@ -236,9 +238,17 @@ opt-level = 3
 strip = true
 codegen-units = 1
 
+# An optimized build for iteration: ThinLTO links on several cores, but the
+# binary is larger. Judge size and performance on `release` or `profiling`.
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
+# The same optimization as `release`, with the line tables a profiler needs.
 [profile.profiling]
 inherits = "release"
-debug = true
+debug = "line-tables-only"
 
 # Package overrides take precedence over the profile's own strip setting.
 [profile.profiling.package.litchi-cli]
