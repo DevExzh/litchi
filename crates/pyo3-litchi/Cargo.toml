@@ -22,6 +22,8 @@ litchi = { path = "../litchi", default-features = false, features = [
     "legacy",
     "ooxml",
     "odf",
+    "odf-encryption",
+    "odf-sign",
     "iwork",
     "rtf",
     "equation",

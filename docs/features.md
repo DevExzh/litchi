@@ -50,8 +50,10 @@ to the unified API and shared OpenDocument support; open it through
 | Feature | What it adds |
 |---|---|
 | `conversion` | DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. Add `ods` for Excel to ODS export. |
-| `sign` | Digital signature support. No format implies it. |
-| `encryption` | Opening password-encrypted files (`Locked::unlock`) and re-encrypting OOXML packages on save. |
+| `odf-sign` | OpenDocument signing and verification. Signature descriptors remain readable without this feature. |
+| `odf-encryption` | Reading and writing password-encrypted OpenDocument packages. |
+| `sign` | Digital signature support, including `odf-sign`. |
+| `encryption` | Opening password-encrypted files (`Locked::unlock`), re-encrypting OOXML packages on save, and `odf-encryption`. |
 | `vba-inspection` | Read-only inspection of VBA projects in DOCX, PPT, PPTX, XLSX and XLSB files. Macros are never run. |
 | `equation` | MathType, Equation Editor and Office Math equations as LaTeX (`litchi::equation`). |
 | `fonts` | Font embedding (`litchi::fonts`). |
@@ -64,6 +66,12 @@ to the unified API and shared OpenDocument support; open it through
 | `markdown` | Markdown output for documents, presentations, and Excel, ODS and Numbers workbooks (`litchi::markdown::ToMarkdown`). |
 | `yaml` | YAML output of document metadata (`litchi::MetadataYaml`). |
 | `sheet-text` | Delimited (CSV, TSV, PRN), SYLK, DIF and fixed-width text workbooks; enables `sheet`. |
+
+The OpenDocument crates, including `litchi-odf-common`, call their default
+features `encryption` and `sign`. Without the matching feature, opening an
+encrypted package, configuring encryption, signing or verifying returns
+an `UnsupportedOperation` refusal. Standalone manifest inspection remains
+available.
 
 ## Image codecs
 

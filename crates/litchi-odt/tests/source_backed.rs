@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 use litchi_core::{Error, ReadAt, SourceVersion};
-use litchi_odf_common::core::{OwnedPackage, PackageWriter, Profile};
+use litchi_odf_common::core::{OwnedPackage, PackageWriter};
 use litchi_odt::{Package, SourceBackedDocument};
 use soapberry_zip::office::StreamingArchiveWriter;
 
@@ -106,11 +106,12 @@ fn oversized_text_package() -> Vec<u8> {
     archive.finish_to_bytes().unwrap()
 }
 
+#[cfg(feature = "encryption")]
 fn password_package(password: &str) -> Vec<u8> {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
-        .set_encryption(password, Profile::compatible())
+        .set_encryption(password, litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer
         .add_file("content.xml", content_xml().as_bytes())
@@ -612,6 +613,7 @@ fn source_facade_retains_lazy_semantic_meta_errors() {
     assert!(source.odf_metadata().is_err());
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn source_facade_supports_passwords_and_exported_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
