@@ -93,6 +93,36 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## PPTX shape fills and effects
+
+Use these properties when adding a shape or editing one at a path such as
+`/slide[1]/shape[2]`. Colors in gradients, patterns, shadows and glows can
+be RGB hex values such as `4472C4`, color names or theme slots such as
+`accent1`. A leading `#` is optional on six-digit hex values.
+
+| Property | Example | Meaning and defaults |
+| --- | --- | --- |
+| `opacity`, `lineOpacity` | `fill=4472C4` with `opacity=0.6` | A fraction from 0 (transparent) to 1 (opaque). The shape or outline needs a direct color, supplied in the same edit or already present. Applies to all stops or both pattern colors. |
+| `gradient`, `lineGradient` | `linear;FF0000;0000FF;135` | Linear gradients only. Use 2 to 256 evenly spaced colors and a clockwise angle in whole degrees. The short form `red-blue` defaults to 0 degrees. In `red-blue-45` the last number is the angle. Three bare hex digits are a color, so use the explicit form for a three-digit angle. |
+| `pattern` | `diagBrick:4472C4:FFFFFF` | DrawingML preset, foreground and background. The default foreground is black and background is white. |
+| `shadow`, `innerShadow` | `000000-4-45-3-40` | Color, blur in points, clockwise angle in degrees, distance in points and opacity in percent. A color alone uses the numbers shown. `true` uses black. |
+| `glow` | `4472C4-8-75` | Color, radius in points and opacity in percent. A color alone uses 8 points and 75 percent. `true` uses the example color. |
+| `softEdge` | `2pt` | A nonnegative radius. Bare numbers are points. |
+| `reflection` | `half` | `tight` (also `true`), `half` and `full` end the fade at 50, 75 and 100 percent. |
+
+For explicit gradient positions, give each stop a percentage as in
+`FF0000@0,00FF00@30,0000FF@100,angle=90deg`. Each fill replaces the previous
+fill on the same shape or outline. Use `none` to clear a particular gradient,
+pattern or effect. A null assignment removes the direct property, including
+an explicit opacity.
+
+Reads describe direct formatting only. Setting an effect creates or updates
+the local effect list, which takes precedence over the entire theme effect
+list. Clearing a local shadow leaves other local effects alone.
+`shadow=none` does not turn off an inherited shadow. By contrast, `fill=none`
+explicitly suppresses the fill. When a direct paint or effect cannot be
+represented by these properties, `dump` warns once for the affected slide.
+
 ## Chart text and fills
 
 On a PPTX chart such as `/slide[1]/chart[1]`, set `title.font`, `title.size`
