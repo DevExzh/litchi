@@ -70,7 +70,7 @@ fn decode(input: &[u8], limits: Limits, mut header: Option<&mut Header>) -> Resu
     )
     .map_err(map_mce_error)?
     .xml;
-    let mut xml_reader = ChartXmlReader::from_reader(xml.as_ref(), limits);
+    let mut xml_reader = ChartXmlReader::from_reader(std::io::Cursor::new(xml.as_ref()), limits);
     xml_reader.config_mut().trim_text(false);
 
     let mut chart = Chart::new();
