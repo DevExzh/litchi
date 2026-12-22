@@ -484,12 +484,21 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         .element(litchi_ops::ElementKind::Run)
         .expect("DOC run capability");
     assert!(run.operations().get && run.operations().set && run.operations().remove);
-    assert!(!run.operations().add);
-    for key in ["bold", "italic", "underline", "size", "color", "font"] {
+    assert!(run.operations().add);
+    for key in [
+        "text",
+        "bold",
+        "italic",
+        "underline",
+        "size",
+        "color",
+        "font",
+        "rStyle",
+    ] {
         let property = run
             .property(litchi_ops::Key::wire(key))
             .expect("DOC run property");
-        assert!(property.get() && property.set(), "{key}");
+        assert!(property.get() && property.set() && property.add(), "{key}");
     }
     for element in [
         "table", "row", "cell", "header", "footer", "footnote", "endnote", "comment",
