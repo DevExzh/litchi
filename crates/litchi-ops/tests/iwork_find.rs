@@ -281,3 +281,77 @@ mod page_numbers {
         assert_eq!(text(&after, "/body/p[1]"), "aa 🦀 bb tail");
     }
 }
+
+#[cfg(feature = "pages")]
+mod pages_objects {
+    use super::*;
+    use litchi_pages::{
+        DrawableSelector, Package, TextPosition,
+        drawable::{Point, Size, annotation::TextRange},
+    };
+    fn body() -> Package {
+        let file = read("pages/basic.pages")
+            .set("/section[1]", wire_props! {"text" => "aa draft bb tail"})
+            .unwrap();
+        Package::from_bytes(&file.to_bytes().unwrap()).unwrap()
+    }
+    fn opened(package: &Package) -> File {
+        open_bytes(package.to_bytes().unwrap()).unwrap()
+    }
+    #[test]
+    fn comments_and_bookmarks_are_never_stretched_or_reported_as_corrupt() {
+        use litchi_pages::bookmark::{Name, Settings};
+        let p = body();
+        let mut edit = p.edit_body_media();
+        edit.add_text_box(
+            TextPosition::ZERO,
+            "aa draft bb tail",
+            Point { x: 30., y: 40. },
+            Size {
+                width: 100.,
+                height: 60.,
+            },
+        )
+        .unwrap();
+        let boxed = edit.commit().unwrap().into_package();
+        let mut edit = boxed
+            .edit_body_drawable_annotations(DrawableSelector::text_box(0))
+            .unwrap();
+        let span = TextRange::from_utf16_indexes(3, 8).unwrap();
+        edit.add_comment(span, "note").unwrap();
+        let annotated = opened(edit.commit().unwrap().package());
+        let mut edit = p.edit_body_bookmarks().unwrap();
+        edit.add(span, Settings::new().with_name(Name::new("Intro").unwrap()))
+            .unwrap();
+        let bookmarked = opened(edit.commit().unwrap().package());
+        for (file, object, location) in [
+            (annotated, "comment", "box"),
+            (bookmarked, "bookmark", "section"),
+        ] {
+            for (from, to) in [("a dr", "x"), ("ft b", "x"), ("draft", "")] {
+                let error = file.replace("/", from, to).unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+                let message = error.to_string().to_lowercase();
+                assert!(
+                    message.contains(object) && message.contains(location),
+                    "{message}"
+                );
+            }
+            assert!(file.replace("/", "aa ", "").is_ok());
+        }
+    }
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn floating_drawings_name_the_uneditable_target() {
+    let file = read("pages/floating-text.pages");
+    for (needle, position) in [("TEXT_BOX", 1), ("SHAPE", 2)] {
+        let err = file.replace("/", needle, "x").unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(
+            err.to_string().contains(&format!("/drawing[{position}]")),
+            "{err}"
+        );
+    }
+}

@@ -1,4 +1,4 @@
-use super::super::find::{Search, commit_text, record};
+use super::super::find::{Search, at, commit_text, record};
 use super::{
     BTreeMap, Chain, Commit, HeaderFooterSelector, HeaderKind, Iwork, LeafError, Owner, Package,
     Pages, Result, TargetArg, check_table_catalog, commit_cells, failure, resolve, template_of,
@@ -56,7 +56,17 @@ pub(in crate::format::iwork) fn find(
                             },
                             _ => continue,
                         };
-                        let error = |e| failure(LeafError::PagesShapeText(e));
+                        let error = |e| {
+                            let kind = if matches!(selector, DrawableSelector::TextBox(_)) {
+                                "text box"
+                            } else {
+                                "shape"
+                            };
+                            at(
+                                failure(LeafError::PagesShapeText(e)),
+                                format_args!("body {kind} {}", selector.position().get() + 1),
+                            )
+                        };
                         for (span, change) in search.storage(text, None)? {
                             commit_text!(
                                 chain,
@@ -77,7 +87,12 @@ pub(in crate::format::iwork) fn find(
                     section..section + 1
                 };
                 for index in sections {
-                    let error = |e| failure(LeafError::PagesText(e));
+                    let error = |e| {
+                        at(
+                            failure(LeafError::PagesText(e)),
+                            format_args!("/section[{}]", index + 1),
+                        )
+                    };
                     let text = package.section_text(index).map_err(error)?;
                     for (span, change) in search.storage(text, lines)? {
                         commit_text!(
@@ -103,7 +118,12 @@ pub(in crate::format::iwork) fn find(
                 };
                 let selector =
                     HeaderFooterSelector::index(section, template_of(line), kind, slot as usize);
-                let error = |e| failure(LeafError::PagesHeaderFooter(e));
+                let error = |e| {
+                    at(
+                        failure(LeafError::PagesHeaderFooter(e)),
+                        format_args!("{}", node.path()),
+                    )
+                };
                 let mut edit = chain
                     .package
                     .edit_header_footer_text(selector)
@@ -128,9 +148,13 @@ pub(in crate::format::iwork) fn find(
                 }
             },
             "drawing" | "footnote" | "endnote" => {
-                search.fixed(item.text().unwrap_or_default())?;
+                search
+                    .fixed(item.text().unwrap_or_default())
+                    .map_err(|e| at(e, format_args!("{}", node.path())))?;
                 if let Some(mark) = item.value("mark").and_then(crate::node::Value::as_str) {
-                    search.fixed(mark)?;
+                    search
+                        .fixed(mark)
+                        .map_err(|e| at(e, format_args!("{}", node.path())))?;
                 }
             },
             _ => {},
@@ -138,7 +162,18 @@ pub(in crate::format::iwork) fn find(
         file.check_expansion(node.at())?;
     }
     for (table, values) in cells {
-        commit_cells(&mut chain, table, values)?;
+        let (row, col, _) = values[0];
+        commit_cells(&mut chain, table, values).map_err(|e| {
+            at(
+                e,
+                format_args!(
+                    "/body/tbl[{}]/tr[{}]/tc[{}] and the other matched cells",
+                    table + 1,
+                    row + 1,
+                    col + 1
+                ),
+            )
+        })?;
         record(&mut chain.patches)?;
     }
     search.finish(file, Owner::Pages(chain.package), chain.changed)

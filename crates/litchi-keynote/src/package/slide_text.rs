@@ -125,6 +125,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// The source cannot support a changed exact-source slide-text transaction.
     #[error("this Keynote source does not support physical slide-text edits")]
     UnsupportedSource,
@@ -191,6 +194,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::UnsupportedSource { .. }
             | Self::UnsupportedKind { .. }
             | Self::ObjectMarkerReplacement { .. }
@@ -2549,6 +2553,9 @@ fn map_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 pub(super) fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
         litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,

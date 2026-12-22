@@ -84,6 +84,14 @@ macro_rules! commit_text {
 #[cfg(any(feature = "pages", feature = "keynote"))]
 pub(super) use commit_text;
 
+/// Keep the typed native error and give users a location without quoting
+/// the matched text.
+#[cold]
+pub(super) fn at(error: Error, location: std::fmt::Arguments<'_>) -> Error {
+    let suggestion = format!("Check {location}. {}", error.message());
+    error.with_suggestion(suggestion)
+}
+
 /// Only changed text reaches the native editors. Check each result before
 /// releasing its intermediate archive. The unified patch already retains
 /// both immutable endpoints for exact undo and redo.

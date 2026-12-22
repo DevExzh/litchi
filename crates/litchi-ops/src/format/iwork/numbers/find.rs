@@ -45,7 +45,19 @@ pub(in crate::format::iwork) fn find(
                 }
             }
             if !changes.is_empty() {
-                commit_table(&mut chain, sheet, table, changes, &matches)?;
+                commit_table(&mut chain, sheet, table, changes, &matches).map_err(|e| {
+                    let cell = matches[0].0;
+                    super::super::find::at(
+                        e,
+                        format_args!(
+                            "/sheet[{}]/table[{}] matches starting at row {}, column {}",
+                            sheet + 1,
+                            table + 1,
+                            cell.row() + 1,
+                            cell.column() + 1
+                        ),
+                    )
+                })?;
                 record(&mut chain.patches)?;
             }
         }

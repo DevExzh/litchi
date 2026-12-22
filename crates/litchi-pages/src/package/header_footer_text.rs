@@ -397,6 +397,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     #[error("the Pages header/footer selector did not match a logical slot")]
     NotFound,
     #[error("the Pages header/footer selector is ambiguous")]
@@ -419,6 +422,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::NotFound { .. } => RefusalKind::NotFound,
             Self::AmbiguousSelector { .. }
             | Self::PositionOutOfBounds { .. }
@@ -2887,6 +2891,9 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
         litchi_iwa_text_wire::RewriteError::SmartField => {
             Error::Refused(Refusal::UnsupportedDependency)
         },

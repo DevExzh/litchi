@@ -1,4 +1,4 @@
-use super::super::super::find::{Search, commit_text, record};
+use super::super::super::find::{Search, at, commit_text, record};
 use super::{
     Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Pending,
     Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal, failure,
@@ -42,7 +42,12 @@ pub(crate) fn find(
                 let selector = SlideSelector::index(slide);
                 for (span, change) in search.storage(text, lines)? {
                     if role as usize == NOTES {
-                        let error = |e| failure(LeafError::KeynoteNotes(e));
+                        let error = |e| {
+                            at(
+                                failure(LeafError::KeynoteNotes(e)),
+                                format_args!("{}", node.path()),
+                            )
+                        };
                         commit_text!(
                             chain,
                             change,
@@ -52,7 +57,12 @@ pub(crate) fn find(
                             span
                         );
                     } else {
-                        let error = |e| failure(LeafError::KeynoteText(e));
+                        let error = |e| {
+                            at(
+                                failure(LeafError::KeynoteText(e)),
+                                format_args!("{}", node.path()),
+                            )
+                        };
                         let role = if role as usize == TITLE {
                             Role::Title
                         } else {

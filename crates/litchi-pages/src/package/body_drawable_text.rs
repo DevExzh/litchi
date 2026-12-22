@@ -97,6 +97,9 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// No body drawable of the selected kind is at the selected position.
     #[error("the Pages body has no {kind} at position {position:?}")]
     NotFound {
@@ -135,6 +138,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::NotFound { .. } => RefusalKind::NotFound,
             Self::NoText { .. } => RefusalKind::UnsupportedTarget,
             Self::InvalidSpan | Self::ReservedMarker => RefusalKind::InvalidValue,
@@ -766,6 +770,9 @@ fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Com
         matches,
     )
     .map_err(|error| match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
         litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         _ => Error::InvalidSource,
     })?;

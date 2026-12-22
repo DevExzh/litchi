@@ -106,6 +106,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// More than one section matched an exact-name selector.
     #[error(
         "the Pages section-text selector is ambiguous at positions {first:?} and {duplicate:?}"
@@ -171,6 +174,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::AmbiguousSelector { .. }
             | Self::SpanOutOfBounds { .. }
             | Self::SurrogateBoundary { .. } => RefusalKind::InvalidValue,
@@ -1956,6 +1960,9 @@ fn map_core_error(core_error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
         litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
