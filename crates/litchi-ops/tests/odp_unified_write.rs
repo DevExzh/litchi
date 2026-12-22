@@ -816,6 +816,23 @@ fn rotating_an_svg_position_precludes_appending_a_translation() {
 }
 
 #[test]
+fn a_translation_before_rotation_is_not_a_slide_position() {
+    let file = drawing_with_styles(
+        "",
+        r#"<draw:rect draw:transform="translate (6cm 14cm) rotate (0.3)"/>"#,
+        "",
+    );
+    let path = "/slide[1]/shape[1]";
+    for axis in ["x", "y"] {
+        assert_eq!(prop(&file, path, axis), None);
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire(axis) => "4cm" })
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+}
+
+#[test]
 fn transformed_position_updates_both_coordinates_without_losing_rotation() {
     use litchi_ops::Key;
     let path = "/slide[1]/shape[1]";

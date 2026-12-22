@@ -423,7 +423,10 @@ pub struct Object {
 fn translation(transform: &str) -> Option<(&str, [&str; 2], &str)> {
     let (before, tail) = transform.rsplit_once("translate")?;
     let params = tail.trim_start().strip_prefix('(')?;
-    let (values, _) = params.split_once(')')?;
+    let (values, after) = params.split_once(')')?;
+    if !after.trim().is_empty() {
+        return None;
+    }
     let mut parts = values
         .split([',', ' ', '\t', '\n', '\r'])
         .filter(|s| !s.is_empty());
@@ -527,7 +530,7 @@ impl Object {
         self.height.as_deref()
     }
 
-    /// The translation lengths from a single `translate` in `draw:transform`.
+    /// Translation lengths when the only `translate` ends `draw:transform`.
     #[must_use]
     pub fn translation(&self) -> Option<[&str; 2]> {
         translation(self.transform()?).map(|(_, xy, _)| xy)
