@@ -388,7 +388,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(
                     (property.add(), property.set()),
-                    (write, write && !matches!(name, "text" | "shadow")),
+                    (write, write && name != "shadow"),
                     "{} {name}",
                     element.name()
                 );

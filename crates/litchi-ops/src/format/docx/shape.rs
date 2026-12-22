@@ -54,7 +54,7 @@ enum Field {
 const fn entry(name: &'static str, ty: ValueType, field: Field) -> Entry<Field> {
     let access = match field {
         Field::Read => Access::ReadOnly,
-        Field::Text | Field::Shadow => Access::Add(field),
+        Field::Shadow => Access::Add(field),
         _ => Access::SetAndAdd(field),
     };
     Entry {
@@ -183,7 +183,10 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
             };
             let width = |l: Length| u32::try_from(l.emu()).map_err(|_| invalid());
             match (field, v.ok_or_else(invalid)?) {
-                (F::Text, Scalar::Text(s)) => text = s.to_owned(),
+                (F::Text, Scalar::Text(s)) => match operation {
+                    Operation::Add => text = s.to_owned(),
+                    Operation::Set => p.text = Some(s.to_owned()),
+                },
                 (F::Alt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
                 (F::Geometry, Scalar::Text(s)) => {
                     p.geometry = Some(s.parse().map_err(|_| invalid())?)
@@ -319,7 +322,9 @@ impl Docx {
                 MarkValue::TextBox(t) if t.anchor != TextBoxAnchor::Vml => t.id,
                 _ => None,
             }
-            .ok_or_else(|| refusal("select a DrawingML shape without a VML fallback"))?;
+            .ok_or_else(|| {
+                refusal("select a standalone DrawingML shape or a single Word shape choice")
+            })?;
             owner.set_shape(id, &change)?;
         }
         edit.commit(self)
