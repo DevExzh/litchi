@@ -28,7 +28,7 @@ const fn prop(attr: Attr, name: &'static str, ty: ValueType) -> Property {
 
 // Each target uses a contiguous slice. Language belongs to all three.
 const LENGTH: ValueType = ValueType::Length(LengthSpec::POSITION);
-pub(super) static PROPERTIES: &[Property] = &[
+static PROPERTIES: &[Property] = &[
     prop(Attr::Left, "marginLeft", LENGTH),
     prop(Attr::Right, "marginRight", LENGTH),
     prop(Attr::Indent, "indent", LENGTH),
@@ -59,15 +59,6 @@ const LANGUAGE: usize = 8;
 pub(super) static PARAGRAPH: &[Property] = PROPERTIES.split_at(LANGUAGE + 1).0;
 pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 3).0.split_at(3).1;
 pub(super) static RUN: &[Property] = PROPERTIES.split_at(LANGUAGE).1;
-
-pub(super) fn reads_style(props: &crate::props::Props<'_>) -> bool {
-    props.iter().any(|(key, _)| {
-        key.as_str().eq_ignore_ascii_case("textDirection")
-            || PROPERTIES
-                .iter()
-                .any(|(_, spec)| key.as_str().eq_ignore_ascii_case(spec.name))
-    })
-}
 
 pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
     let &(attr, _) = PROPERTIES.iter().find(|(_, spec)| spec.name == key)?;

@@ -165,9 +165,7 @@ impl Odp {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        // Style shortcuts read the effective value before deciding whether to write.
-        if super::super::text::reads_style(props) || crate::format::odf_metadata::is_target(target)
-        {
+        if crate::format::odf_metadata::is_target(target) {
             return Ok(None);
         }
         let Some(path) = target.path() else {
@@ -223,6 +221,16 @@ impl Run {
             || self.staged.saturating_add(plan.staged) > limits.max_staged_bytes()
         {
             return !self.changes.is_empty();
+        }
+        if let Some(story) = &plan.style_read
+            && (self.index.formats.contains(story)
+                || self.index.stories.contains_key(story)
+                || self
+                    .index
+                    .positions
+                    .contains_key(&Footprint::Graphic(story.object.clone())))
+        {
+            return true;
         }
         plan.changes.iter().any(|change| {
             Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))

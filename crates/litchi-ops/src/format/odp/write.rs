@@ -68,6 +68,8 @@ pub(crate) struct WriteCommit {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
     pub(crate) changes: Vec<Change>,
+    /// A positional set can depend on the original style even when it stages no changes.
+    style_read: Option<StoryRef>,
     /// Text bytes the changes stage.
     pub(crate) staged: usize,
 }
@@ -80,6 +82,7 @@ struct Values {
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
+    reads_style: bool,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
 }
@@ -351,6 +354,15 @@ pub(crate) fn plan_set(
     let mut plan = Plan::default();
     for node in nodes {
         let values = admit(Some(node), node.element(), props, limits)?;
+        // Only direct positional sets join a pending run. A suppressed
+        // equal-value set still depends on the original style.
+        if values.reads_style && nodes.len() == 1 {
+            plan.style_read = match node.item() {
+                Item::Run(story, ..) | Item::Paragraph(story, ..) => Some(story.clone()),
+                Item::Object(object, _) => Some(StoryRef::object(object.clone())),
+                _ => node.own_story(),
+            };
+        }
         plan_node(node, values, &mut plan)?;
         bound(
             LimitKind::StagedBytes,
@@ -376,7 +388,7 @@ fn admit(
     };
     let mut values = Values::default();
     let mut current = None;
-    let mut same_style = super::text::reads_style(props);
+    let mut same_style = true;
     let mut position = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
@@ -415,6 +427,13 @@ fn admit(
         entry
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
+                values.reads_style |= matches!(
+                    setter,
+                    Setter::Style(_)
+                        | Setter::Graphic(
+                            litchi_odf_common::drawing::GraphicAttribute::WritingMode
+                        )
+                );
                 if same_style
                     && let Some(node) = target
                     && matches!(
@@ -563,6 +582,7 @@ fn admit(
         && !values.format.is_empty()
         && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
     {
+        values.reads_style = true;
         values.format = TextPropertyUpdate::default();
     }
     Ok(values)
