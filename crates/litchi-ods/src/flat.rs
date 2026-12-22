@@ -563,7 +563,11 @@ impl Edit {
         let after: Arc<str> = Arc::from(xml);
         let snapshot = Workbook::from_source(after.clone(), self.limits)?;
         for (index, expected) in &self.staged {
-            if snapshot.sheets().get(*index) != Some(expected) {
+            if !snapshot
+                .sheets()
+                .get(*index)
+                .is_some_and(|sheet| crate::worksheet::codec::matches_staged_sheet(sheet, expected))
+            {
                 return Err(invalid(
                     "flat ODS typed readback does not match the staged edit",
                 ));
