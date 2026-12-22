@@ -815,6 +815,7 @@ fn theme_reads_the_round_trip_theme_like_pptx() {
     );
 }
 
+#[path = "ppt_elements/chart.rs"]
 mod chart;
 use chart::chart_deck;
 

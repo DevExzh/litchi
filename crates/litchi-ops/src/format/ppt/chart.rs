@@ -295,11 +295,7 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
                     .series()
                     .iter()
                     .map(|s| Series {
-                        name: s
-                            .ai
-                            .get(litchi_ppt::chart::semantic::Role::Name)
-                            .text()
-                            .map(str::to_owned),
+                        name: s.ai.get(Role::Name).text().map(str::to_owned),
                         points: [None, None],
                         categories: s.category_count.get(),
                         values: s.value_count.get(),

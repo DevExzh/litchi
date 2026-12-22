@@ -245,3 +245,38 @@ fn chart_storage_requires_exclusive_ownership() {
         );
     }
 }
+
+#[test]
+fn chart_query_compares_each_original_before_changing_any() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::{props::wire_entries, query::Query};
+    let all = || {
+        Query::parse("chart")
+            .unwrap()
+            .with_scope(Scope::Path(Box::new(Path::parse("/slide[1]").unwrap())))
+    };
+    let first = "/slide[1]/chart[1]";
+    let second = "/slide[1]/chart[2]";
+    let file = eager(&chart_deck())
+        .set(first, wire_entries(&["title=First"][..]))
+        .unwrap();
+    let original = file.to_bytes().unwrap();
+    for values in [
+        ["title=First", "varyColors=true"],
+        ["varyColors=true", "title=First"],
+    ] {
+        let after = reopen(&file.set(all(), wire_entries(&values[..])).unwrap());
+        for path in [first, second] {
+            assert_eq!(prop(&after, path, "title").as_deref(), Some("First"));
+            assert_eq!(prop(&after, path, "varyColors").as_deref(), Some("true"));
+        }
+        let same = after.set(all(), wire_entries(&values[..])).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), after.to_bytes().unwrap());
+    }
+    // The pie cannot accept the bar's gap width.
+    assert!(
+        file.set(all(), wire_entries(&["title=Other", "gapWidth=75"][..]))
+            .is_err()
+    );
+    assert_eq!(original, file.to_bytes().unwrap());
+}
