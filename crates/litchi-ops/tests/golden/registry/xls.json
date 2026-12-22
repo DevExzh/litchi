@@ -772,14 +772,20 @@
         },
         "outlineLevel": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "customHeight": {
@@ -787,6 +793,21 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "outline": {
+          "type": "int",
+          "aliases": [
+            "group",
+            "outlinelevel"
+          ],
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -841,15 +862,36 @@
         },
         "outlineLevel": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
+        },
+        "outline": {
+          "type": "int",
+          "aliases": [
+            "group",
+            "outlinelevel"
+          ],
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2917,10 +2959,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "row",
-      "context": "outline-and-defaults",
+      "context": "layout-defaults",
       "code": "unsupported_capability",
-      "followUp": "XLS outline and default-layout setters",
-      "reason": "row height and hidden and column width and hidden are written; outline level, collapsed state, clearing a custom size and worksheet default sizes are read-only"
+      "followUp": "XLS default-layout setters",
+      "reason": "clearing a custom size and setting worksheet default sizes are unsupported"
     },
     {
       "subject": "operation",

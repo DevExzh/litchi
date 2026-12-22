@@ -271,7 +271,8 @@ fn layout_path_writes_publish_the_native_edit_bytes() {
 
 #[test]
 fn outline_markers_clear_independently_and_replay_without_cells() {
-    use litchi_ops::{BatchMode, FileFormat, Key, PropValue, create};
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, Key, PropValue, create};
     let bytes = fixture();
     for eager in [false, true] {
         let owner = open_owner(&bytes, eager);

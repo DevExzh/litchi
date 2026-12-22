@@ -3407,7 +3407,7 @@ pub mod column {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `outline` (int), scoped to the `column` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `column` element.
@@ -8361,7 +8361,7 @@ pub mod row {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `outline` (int), scoped to the `row` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `row` element.

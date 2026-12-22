@@ -71,6 +71,14 @@ worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
 
+## XLS outlines
+
+Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
+`/Sheet1/col[B]`. Levels run from 0 (ungrouped) through 7. Read the level
+as `outlineLevel`. Set `collapsed` on the summary row or column and
+`hidden` on the detail rows or columns separately. Use `null` to clear
+either the level or the collapsed marker.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
