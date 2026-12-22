@@ -80,6 +80,7 @@ impl Docx {
                 matches!(
                     node.element_kind(),
                     Kind::Sdt
+                        | Kind::Cell
                         | Kind::Chart
                         | Kind::Series
                         | Kind::Axis
