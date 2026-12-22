@@ -43,3 +43,18 @@ layer: `parts()` and the explicit wire helper `raw_wire("/content")` (see
 
 The `litchi::odt`, `litchi::ods` and `litchi::odp` modules are the format
 crates for text, spreadsheet and presentation documents.
+
+## Embedded spreadsheet charts
+
+Use `/Sheet1/chart[1]` for a packaged chart and
+`/Sheet1/chart[1]/axis[@role=value]` for its value axis. You can set the
+chart title and its font, size, bold and color, legend position, axis titles,
+bounds, intervals, direction, visibility, gridlines and bar spacing. A minor
+interval must divide an explicit major interval evenly. Logarithmic axes
+use base 10.
+
+An edit changes only the chart's `content.xml`. The package keeps its
+replacement image and manifest entry. LibreOffice loads the edited chart,
+but preview-only viewers can still display the old image. Flat spreadsheets
+and inline objects do not support these edits. Dump and replay omit charts
+because creating a chart requires its data and package resources.

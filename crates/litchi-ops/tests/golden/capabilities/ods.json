@@ -988,9 +988,9 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1008,11 +1008,121 @@
           "pathSegment": "axis"
         }
       ],
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "ODS adapter follow-up",
-        "reason": "ODS chart objects are read by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "catTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisVisible": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapWidth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "overlap": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        }
       }
     },
     {
@@ -1044,21 +1154,84 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/<sheet>/chart[N]/axis[@role=<role>]"
+          "/<sheet>/chart[N]/axis[@role=<role>]",
+          "/<sheet>/chart[N]/axis[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "ODS adapter follow-up",
-        "reason": "ODS chart axes are not projected into unified nodes yet"
+      "properties": {
+        "role": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "min": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "max": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "visible": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
       }
     },
     {
@@ -2254,24 +2427,10 @@
     },
     {
       "subject": "element",
-      "element": "chart",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "ODS chart objects are read by the leaf but not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
       "element": "series",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "ODS chart series are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "axis",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "ODS chart axes are not projected into unified nodes yet"
     },
     {
       "subject": "element",
