@@ -1008,7 +1008,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
             .map_err(|error| property_error(error, key))?;
         let entry = *entry;
         let normalized_fill_pattern = (entry.spec.name == "fillPattern")
-            .then(|| crate::format::workbook::spec::normalize_fill_pattern_value(value))
+            .then(|| crate::format::workbook::fill::normalize_fill_pattern_value(value))
             .flatten();
         let prepared_value = normalized_fill_pattern.as_ref().unwrap_or(value);
         entry

@@ -55,6 +55,7 @@ pub(crate) mod calc;
 mod chart;
 mod children;
 pub(crate) mod create;
+mod dump;
 mod feature_write;
 mod features;
 mod header;

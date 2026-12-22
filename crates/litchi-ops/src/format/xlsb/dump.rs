@@ -1,0 +1,36 @@
+//! Select cell style properties that a fresh XLSB workbook can replay.
+
+use super::{Node, node::CellState};
+use crate::error::Result;
+use crate::node::{Prop, Value};
+use crate::{Key, Props};
+
+impl Node<'_> {
+    pub(crate) fn omit_dump_property(
+        &self,
+        prop: &Prop<'_>,
+        props: &Props<'_>,
+        dropped: &mut Vec<&'static str>,
+    ) -> Result<bool> {
+        let key = prop.key();
+        // Repeating the workbook defaults on each value would split a
+        // scalar batch into a separate workbook edit for every cell.
+        match (key, prop.value()) {
+            ("alignment.horizontal", Value::Token("general"))
+            | ("alignment.vertical", Value::Token("bottom"))
+            | ("protection.locked", Value::Bool(false)) => return Ok(true),
+            ("protection.locked", _) => {
+                return Ok(
+                    matches!(self.cell_state()?, Some(CellState::Stored(cell)) if cell.style_id() == 0),
+                );
+            },
+            // A partial source style may lack a writable line or pattern.
+            ("border.diagonalUp" | "border.diagonalDown", _)
+                if props.get(Key::wire("border.diagonal")).is_none() => {},
+            ("fillBg", _) if props.get(Key::wire("fillPattern")).is_none() => {},
+            _ => return Ok(false),
+        }
+        dropped.push(key);
+        Ok(true)
+    }
+}

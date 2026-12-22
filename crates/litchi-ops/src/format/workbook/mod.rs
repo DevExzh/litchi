@@ -6,6 +6,8 @@ pub(crate) mod cell_add;
 pub(crate) mod detected;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod dimensions;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod fill;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;

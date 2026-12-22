@@ -459,30 +459,12 @@ impl Out {
         };
         for prop in format {
             let key = prop.key();
-            // Keep plain XLSB values in a single replay batch. A fresh
-            // workbook already supplies the default alignment and lock.
             #[cfg(feature = "xlsb")]
             if element == ElementKind::Cell
                 && let Node::Xlsb(cell) = node
+                && cell.omit_dump_property(&prop, &props, &mut dropped)?
             {
-                match (key, prop.value()) {
-                    ("alignment.horizontal", Value::Token("general"))
-                    | ("alignment.vertical", Value::Token("bottom"))
-                    | ("protection.locked", Value::Bool(false)) => continue,
-                    ("protection.locked", _) if cell.dump_default_xf()? => continue,
-                    // A partial source style may lack a writable line or pattern.
-                    ("border.diagonalUp" | "border.diagonalDown", _)
-                        if props.get(crate::Key::wire("border.diagonal")).is_none() =>
-                    {
-                        dropped.push(key);
-                        continue;
-                    },
-                    ("fillBg", _) if props.get(crate::Key::wire("fillPattern")).is_none() => {
-                        dropped.push(key);
-                        continue;
-                    },
-                    _ => {},
-                }
+                continue;
             }
             if exclude.contains(&key) {
                 continue;

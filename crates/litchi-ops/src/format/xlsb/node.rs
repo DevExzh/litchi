@@ -738,12 +738,6 @@ impl<'f> Node<'f> {
         })
     }
 
-    /// A default XF's lock flag is workbook-wide. Repeating it per cell
-    /// would turn a scalar replay into one workbook rewrite per value.
-    pub(crate) fn dump_default_xf(&self) -> Result<bool> {
-        Ok(matches!(self.cell_state()?, Some(CellState::Stored(cell)) if cell.style_id() == 0))
-    }
-
     pub(super) fn cell_text(&self) -> Result<Option<Cow<'_, str>>> {
         Ok(self.cell_state()?.map(|state| match state {
             CellState::Stored(cell) => display_text(cell),
