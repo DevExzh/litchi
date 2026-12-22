@@ -561,6 +561,7 @@ fn title_without_text_keeps_its_overlay_and_formatting() {
     let xml = std::str::from_utf8(CHART)
         .unwrap()
         .replace("<c:chart>", &format!("<c:chart><c:title>{body}</c:title>"));
+    let xml = format!("\u{feff}{xml}");
     let chart = Package::from_xml(xml.as_bytes().to_vec()).unwrap();
     let mut edit = chart.edit();
     edit.set_title(Some(TitleText::from_string("A & B")))

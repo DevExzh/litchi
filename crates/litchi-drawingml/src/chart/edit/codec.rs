@@ -82,12 +82,9 @@ impl Document {
             ));
         }
 
-        let mut reader = Reader::from_reader(Cursor::new(xml));
-        // A cursor's first fill holds the whole input, so the reader drops a
-        // leading byte-order mark exactly as a slice reader does.
+        let mut reader = Reader::from_reader(xml);
         let origin = ReaderOrigin::of(xml);
         reader.config_mut().trim_text(false);
-        let mut buffer = Vec::new();
         let mut stack = Vec::new();
         let mut nodes = Vec::new();
         let mut count = 0;
@@ -95,7 +92,7 @@ impl Document {
 
         loop {
             let event = reader
-                .read_event_into(&mut buffer)
+                .read_event()
                 .map_err(|error| Error::Xml(error.to_string()))?;
             let end = origin
                 .offset(reader.buffer_position())
@@ -125,7 +122,6 @@ impl Document {
                             && element.local_name().as_ref() == b"ser")
                     {
                         skipped += 1;
-                        buffer.clear();
                         continue;
                     }
                     let start = tag_start(xml, end)?;
@@ -182,7 +178,6 @@ impl Document {
                 | Event::PI(_)
                 | Event::GeneralRef(_) => {},
             }
-            buffer.clear();
         }
 
         if !stack.is_empty() || skipped != 0 {
