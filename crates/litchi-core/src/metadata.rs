@@ -19,9 +19,10 @@
 
 pub mod keywords;
 
-use std::fmt;
+mod time;
+pub use time::{OffsetDateTime, WallTime};
 
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 pub use keywords::Keywords;
@@ -31,42 +32,41 @@ pub use keywords::Keywords;
 /// Formats either store an instant (an explicit UTC offset) or a
 /// producer-local wall-clock time without a zone. The two stay distinct so a
 /// zone-less value is never reinterpreted as UTC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Timestamp {
     /// An instant, normalized to UTC.
-    Utc(DateTime<Utc>),
+    Utc(jiff::Timestamp),
     /// A wall-clock time the source stores without a time zone.
-    Unzoned(NaiveDateTime),
+    Unzoned(DateTime),
+    /// A leap second or calendar value outside the corresponding Jiff range.
+    Extended { clock: WallTime, utc: bool },
 }
 
 impl Timestamp {
-    /// The instant, when the source stores one.
+    /// The stored instant when Jiff can represent it exactly.
     #[must_use]
-    pub const fn utc(self) -> Option<DateTime<Utc>> {
+    pub const fn utc(self) -> Option<jiff::Timestamp> {
         match self {
             Self::Utc(value) => Some(value),
-            Self::Unzoned(_) => None,
+            _ => None,
         }
     }
 
-    /// The zone-less wall-clock time, when the source stores one.
+    /// The zone-less clock when Jiff can represent it exactly.
     #[must_use]
-    pub const fn unzoned(self) -> Option<NaiveDateTime> {
+    pub const fn unzoned(self) -> Option<DateTime> {
         match self {
-            Self::Utc(_) => None,
+            Self::Extended { .. } | Self::Utc(_) => None,
             Self::Unzoned(value) => Some(value),
         }
     }
 
     /// The wall-clock reading: the UTC reading of an instant, or the stored
     /// zone-less time.
+    /// Returns `None` for leap seconds and years outside the civil range.
     #[must_use]
-    pub fn naive(self) -> NaiveDateTime {
-        match self {
-            Self::Utc(value) => value.naive_utc(),
-            Self::Unzoned(value) => value,
-        }
+    pub fn naive(self) -> Option<DateTime> {
+        self.clock().civil()
     }
 
     /// Parse an RFC 3339 instant (`2024-01-02T03:04:05Z`, any offset), or a
@@ -77,36 +77,19 @@ impl Timestamp {
     /// Returns [`TimestampError`] for any other text.
     pub fn parse(text: &str) -> Result<Self, TimestampError> {
         let text = text.trim();
-        if let Ok(value) = DateTime::parse_from_rfc3339(text) {
-            return Ok(Self::Utc(value.with_timezone(&Utc)));
-        }
-        NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
-            .map(Self::Unzoned)
-            .map_err(|_| TimestampError(text.to_owned()))
+        Self::parse_exact(text).ok_or_else(|| TimestampError(text.to_owned()))
     }
 }
 
-impl From<DateTime<Utc>> for Timestamp {
-    fn from(value: DateTime<Utc>) -> Self {
+impl From<jiff::Timestamp> for Timestamp {
+    fn from(value: jiff::Timestamp) -> Self {
         Self::Utc(value)
     }
 }
 
-impl From<NaiveDateTime> for Timestamp {
-    fn from(value: NaiveDateTime) -> Self {
+impl From<DateTime> for Timestamp {
+    fn from(value: DateTime) -> Self {
         Self::Unzoned(value)
-    }
-}
-
-impl fmt::Display for Timestamp {
-    /// RFC 3339 with `Z` for an instant; ISO 8601 without a zone otherwise.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Utc(value) => {
-                formatter.write_str(&value.to_rfc3339_opts(SecondsFormat::AutoSi, true))
-            },
-            Self::Unzoned(value) => write!(formatter, "{}", value.format("%Y-%m-%dT%H:%M:%S%.f")),
-        }
     }
 }
 
@@ -472,9 +455,9 @@ mod tests {
         assert!(metadata_with_title.has_data());
 
         let metadata_with_unzoned_time = Metadata {
-            created: chrono::NaiveDate::from_ymd_opt(2026, 7, 26)
-                .and_then(|date| date.and_hms_opt(12, 0, 0))
-                .map(Timestamp::Unzoned),
+            created: Some(Timestamp::Unzoned(
+                jiff::civil::date(2026, 7, 26).at(12, 0, 0, 0),
+            )),
             ..Default::default()
         };
         assert!(metadata_with_unzoned_time.has_data());
