@@ -288,3 +288,23 @@ fn repeated_queries_are_deterministic() {
         assert_eq!(listing(&file, "cell"), first);
     }
 }
+
+#[test]
+fn cell_selectors_compare_stored_values_independently_of_localized_display() {
+    let file = open("libreoffice-core/sc/qa/unit/data/ods/formats.ods");
+    let hits = listing(&file, "cell[value>1000]");
+    assert!(hits.iter().any(|hit| hit.starts_with("/sheet[1]/A3=$12")));
+    let negatives = listing(&file, "cell[value<-1.5]");
+    assert!(!negatives.iter().any(|hit| hit.contains("/B2=")));
+    assert!(
+        listing(&file, "cell[display~=VRAI]")
+            .iter()
+            .any(|hit| hit.ends_with("/B6=VRAI"))
+    );
+    assert!(listing(&file, "cell[value~=VRAI]").is_empty());
+    let styled = open("odf/corpus/calc-cell-styles.ods");
+    assert_eq!(
+        listing(&styled, "cell[fill=#FFFF00]"),
+        ["/sheet[1]/C3=Yellow"]
+    );
+}

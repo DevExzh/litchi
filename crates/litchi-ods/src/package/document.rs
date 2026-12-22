@@ -393,9 +393,9 @@ impl Archive {
                 self.xml_limits,
             );
         }
-        let content_xml = commit.into_owned();
-        let bytes = self.rebuild(&content_xml, Part::Preserve, Part::Preserve, Part::Preserve)?;
-        Self::from_bytes_with_xml_limits(bytes, self.xml_limits)
+        // Calculation settings own only content.xml. Keep producer styles,
+        // metadata and view settings as untouched package members.
+        self.replace_content_xml(&commit.into_owned())
     }
 
     /// Replace or remove the document styles part while preserving every
