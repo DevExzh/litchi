@@ -7,7 +7,7 @@ use litchi_odb::{
     Patch, ProtectionDecision, ProtectionOperation, ProtectionRefusal, ProtectionSupport, Query,
     QueryDependencyReason, QueryDependencySupport, QueryJoinKind, QueryParameterKind,
     QueryRelationRole, QueryStatementKind, QueryUpdateTarget, RelationResolution, SealedPatch,
-    SignaturePolicy, SubEdit, Table, TableKind,
+    SignatureCapability, SignaturePolicy, SubEdit, Table, TableKind,
 };
 
 const SOURCE: &str = r#"<?xml version="1.0" encoding="UTF-8"?><o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:database:1.0" xmlns:x="http://www.w3.org/1999/xlink"><o:body><o:database><d:data-source/><d:queries/></o:database></o:body></o:document-content>"#;
@@ -19,6 +19,33 @@ fn source() -> Package {
 
 fn limits() -> CompositionLimits {
     CompositionLimits::new(16, 16, 64, 16)
+}
+
+#[test]
+fn signature_capabilities_are_public_with_or_without_verification() {
+    let removal_only = SignatureCapability::InvalidationRemovalOnly;
+    let unavailable = ProtectionRefusal::VerificationUnavailable;
+    assert!(removal_only.can_remove_invalidated());
+    assert!(!removal_only.can_verify());
+    assert_eq!(
+        unavailable.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedOperation
+    );
+
+    let capabilities = source().database().protection_capabilities();
+    let (signature, decision) = if cfg!(feature = "sign") {
+        (
+            SignatureCapability::VerificationAndInvalidationRemovalOnly,
+            ProtectionDecision::Supported,
+        )
+    } else {
+        (removal_only, ProtectionDecision::Refused(unavailable))
+    };
+    assert_eq!(capabilities.signature(), signature);
+    assert_eq!(
+        capabilities.decision(ProtectionOperation::VerifySignatures),
+        decision
+    );
 }
 
 #[test]
@@ -427,6 +454,7 @@ fn signed_real_odb_is_inventoried_and_changed_publication_is_refused() {
 
 #[test]
 #[expect(clippy::unwrap_used, reason = "unexpected fixture failure")]
+#[cfg(feature = "encryption")]
 fn encrypted_package_open_and_edit_lifecycle_is_explicit_and_fail_closed() {
     use litchi_odf_common::core::{PackageWriter, Profile};
 
@@ -1147,7 +1175,7 @@ fn active_content_inventory_is_inert_bounded_and_source_located() {
     }));
 
     let capabilities = database.database().protection_capabilities();
-    assert!(capabilities.can_verify_signatures());
+    assert_eq!(capabilities.can_verify_signatures(), cfg!(feature = "sign"));
     assert!(capabilities.can_remove_invalidated_signatures());
     assert!(!capabilities.can_re_sign());
     assert!(!capabilities.can_re_encrypt());
@@ -1155,7 +1183,11 @@ fn active_content_inventory_is_inert_bounded_and_source_located() {
         database
             .database()
             .protection_support(ProtectionOperation::VerifySignatures),
-        ProtectionSupport::Supported
+        if cfg!(feature = "sign") {
+            ProtectionSupport::Supported
+        } else {
+            ProtectionSupport::Unsupported
+        }
     );
     assert_eq!(
         database

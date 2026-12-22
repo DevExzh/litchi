@@ -1292,22 +1292,15 @@ dependencies = [
 name = "litchi-crypto"
 version = "0.1.0"
 dependencies = [
- "aes",
- "base64",
  "bitflags",
- "cbc",
- "hmac",
  "litchi-cfb",
  "litchi-core",
  "litchi-ole-common",
  "md-5",
  "quick-xml 0.41.0",
- "rand",
  "rc4",
  "sha1",
- "sha2",
  "subtle",
- "thiserror",
  "zeroize",
 ]
 

@@ -1023,13 +1023,17 @@ impl Package {
     /// Returns the stable supported password and signature lifecycle.
     #[must_use]
     pub fn security_capabilities(&self) -> SecurityCapabilities {
+        let mut supported = SecurityCapabilities::REMOVE_INVALIDATED_SIGNATURES;
+        if cfg!(feature = "encryption") {
+            supported |=
+                SecurityCapabilities::OPEN_WITH_PASSWORD | SecurityCapabilities::ENCRYPT_NEW;
+        }
+        if cfg!(feature = "sign") {
+            supported |= SecurityCapabilities::VERIFY_SIGNATURES | SecurityCapabilities::SIGN_NEW;
+        }
         SecurityCapabilities {
             source: self.0.security,
-            supported: SecurityCapabilities::OPEN_WITH_PASSWORD
-                | SecurityCapabilities::ENCRYPT_NEW
-                | SecurityCapabilities::VERIFY_SIGNATURES
-                | SecurityCapabilities::SIGN_NEW
-                | SecurityCapabilities::REMOVE_INVALIDATED_SIGNATURES,
+            supported,
         }
     }
 
