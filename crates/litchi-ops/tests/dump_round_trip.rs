@@ -177,6 +177,33 @@ fn corpus_round_trips() {
     }
 }
 
+/// A new RTF document has no font or colour table entries, so a dump leaves
+/// those choices out and says so once per property.
+#[test]
+fn rtf_dump_leaves_out_font_and_colour_choices() {
+    let source = br"{\rtf1{\fonttbl{\f0 Arial;}{\f1 Georgia;}}{\colortbl;\red255\green0\blue0;}\pard{\f1\cf1\b one}{\f1\cf1 two}\par}";
+    let file = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    for key in ["font", "color"] {
+        let reported = dump
+            .warnings()
+            .iter()
+            .filter(|warning| warning.property_wire() == Some(key))
+            .count();
+        assert_eq!(reported, 1, "{key}");
+        assert!(dump.items().iter().all(|item| {
+            item.props
+                .as_ref()
+                .is_none_or(|props| props.get(litchi_ops::Key::wire(key)).is_none())
+        }));
+    }
+    let replayed = replay(FileFormat::Rtf, dump.items()).unwrap();
+    assert_eq!(
+        replayed.view(Mode::Text).unwrap(),
+        file.view(Mode::Text).unwrap()
+    );
+}
+
 /// A deck the unified verbs built: slides by layout, placeholders, shapes
 /// and notes round-trip exactly.
 #[test]

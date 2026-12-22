@@ -357,6 +357,27 @@ impl Out {
         ));
     }
 
+    /// Reports once per document that `key` depends on the source tables.
+    fn skip_rtf_table_entry(&mut self, key: &'static str) {
+        if self
+            .warnings
+            .iter()
+            .any(|warning| warning.property_wire() == Some(key))
+        {
+            return;
+        }
+        self.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!(
+                    "dump skipped {key}: a new RTF document has no matching font or color table entry"
+                ),
+            )
+            .with_property_wire(key)
+            .with_format(FileFormat::Rtf),
+        );
+    }
+
     /// The node's readable properties that `command` can write to its
     /// element, in property-table order, minus `exclude`.
     fn props(
@@ -400,6 +421,7 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
+        let mut table_entries: Vec<&'static str> = Vec::new();
         for prop in node.view().format()? {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
@@ -461,6 +483,15 @@ impl Out {
                 );
                 continue;
             }
+            // RTF selects fonts and colours from tables that a new document
+            // does not share, so the replay could not resolve them. The
+            // automatic values are the defaults of a new run.
+            if self.format == FileFormat::Rtf && matches!(key, "font" | "color" | "highlight") {
+                if !matches!(prop.to_string().as_str(), "auto" | "none") {
+                    table_entries.push(key);
+                }
+                continue;
+            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -503,6 +534,9 @@ impl Out {
                 }
             }
             props.push(crate::Key::wire(key), value);
+        }
+        for key in table_entries {
+            self.skip_rtf_table_entry(key);
         }
         for key in dropped {
             self.warnings.push(
