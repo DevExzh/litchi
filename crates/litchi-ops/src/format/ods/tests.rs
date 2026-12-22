@@ -376,10 +376,10 @@ fn listed_properties_keep_formatting_when_the_source_changes_later() {
     bytes.push(0);
     std::fs::write(temporary.path(), &bytes).unwrap();
     let shown: Vec<_> = format
-        .map(|entry| format!("{}={:?}", entry.key(), entry.value()))
+        .map(|entry| format!("{}={entry}", entry.key()))
         .collect();
     assert!(
-        shown.iter().any(|entry| entry == "font.bold=Bool(true)"),
+        shown.iter().any(|entry| entry == "font.bold=true"),
         "{shown:?}"
     );
     assert!(crate::node::Project::format(&cell).is_err());
