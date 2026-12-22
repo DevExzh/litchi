@@ -25,8 +25,10 @@ pub(super) fn apply(
     match fill.local(xml) {
         b"blipFill" => {
             if let Some(alpha) = change.alpha {
-                let mut format = DrawingFormat::default();
-                format.opacity = Some(alpha);
+                let format = DrawingFormat {
+                    opacity: Some(alpha),
+                    ..Default::default()
+                };
                 drawing_format::image(
                     xml,
                     std::slice::from_ref(&fill),

@@ -404,6 +404,7 @@ fn backgrounds_inherit_and_share_embedded_images() {
         let zip = zip::ZipArchive::new(std::io::Cursor::new(deck.to_bytes().unwrap())).unwrap();
         assert_eq!(
             zip.file_names()
+                .map(Result::unwrap)
                 .filter(|name| name.starts_with("ppt/media/"))
                 .count(),
             1

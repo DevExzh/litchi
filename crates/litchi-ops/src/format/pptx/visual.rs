@@ -175,9 +175,10 @@ impl Visual {
                 (Some(Part::Image), b"blip") if dml => Part::Blip,
                 (Some(Part::Image), b"tile") if dml => {
                     let scale = |key: &[u8]| {
-                        attr(&tag, key).ok().flatten().map_or(Some(100.), |s| {
-                            litchi_drawingml::lexical::percent_value_in(&s, 1000, 500_000)
-                        })
+                        attr(&tag, key)
+                            .ok()
+                            .flatten()
+                            .map_or(Some(100.), |s| lexical::percent_value_in(&s, 1000, 500_000))
                     };
                     result.background.tiled = true;
                     if let Some(x) = scale(b"sx")
@@ -189,7 +190,7 @@ impl Visual {
                 },
                 (Some(Part::Blip), b"alphaModFix") if dml => {
                     result.background.alpha = attr(&tag, b"amt")?
-                        .and_then(|s| litchi_drawingml::lexical::percent_value_in(&s, 0, 100_000))
+                        .and_then(|s| lexical::percent_value_in(&s, 0, 100_000))
                         .map(|n| n.round() as i64);
                     Part::Other
                 },

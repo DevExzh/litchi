@@ -629,11 +629,11 @@
         },
         "advanceTime": {
           "type": "int",
-          "clearable": true,
           "constraint": {
             "min": 0,
             "max": 2147483647
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2823,9 +2823,6 @@
         },
         "border.all": {
           "type": "string",
-          "aliases": [
-            "border"
-          ],
           "clearable": true,
           "add": true,
           "set": true,
