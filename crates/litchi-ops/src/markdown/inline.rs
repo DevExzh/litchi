@@ -57,6 +57,7 @@ impl<T> EmbeddedImage<T> {
 #[cfg(any(
     test,
     feature = "doc",
+    feature = "docx",
     feature = "rtf",
     feature = "odt",
     feature = "pages",
@@ -122,7 +123,7 @@ fn write_image(
     output.push(')');
 }
 
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 impl EmbeddedImage {
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
@@ -164,13 +165,16 @@ static IMAGE_TYPES: &[(&str, &str)] = &[
     ("dib", "image/bmp"),
 ];
 
-/// The bytes one export may spend on its images: the bytes it inflates
+/// The bytes one export may spend on images and embedded equations: the bytes it inflates
 /// and saves, and each URI or path it writes. Once they are
 /// spent, an image is written as its alternative-text placeholder, so a
 /// picture referenced many times, or many large pictures, cannot make the
 /// export unbounded.
 pub(super) struct ImageBudget {
     remaining: Cell<u64>,
+    /// Resolved part names span all stories. A failed decode is cached too.
+    #[cfg(all(feature = "docx", feature = "markdown-equations"))]
+    pub(super) equations: RefCell<HashMap<litchi_opc::PackURI, Option<Rc<str>>>>,
     warned: Cell<bool>,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
@@ -200,6 +204,8 @@ impl ImageBudget {
     pub(super) fn with_limit(limit: u64) -> Self {
         Self {
             remaining: Cell::new(limit),
+            #[cfg(all(feature = "docx", feature = "markdown-equations"))]
+            equations: RefCell::default(),
             warned: Cell::new(false),
             export: None,
             assets: RefCell::default(),
@@ -597,6 +603,18 @@ impl<'p> PackageImage<'p> {
             } else if !budget.spend_inline(mime, bytes.len()) {
                 self.source = None;
             }
+        }
+    }
+
+    /// A table cell owns its data until its table style is known.
+    pub(super) fn into_embedded(self) -> EmbeddedImage {
+        EmbeddedImage {
+            alt: self.alt,
+            title: self.title,
+            source: self.source.map(|source| match source {
+                PackageSource::Inline(mime, bytes, _) => Rc::new(data_uri(mime, &bytes)),
+                PackageSource::Reference(uri) => uri,
+            }),
         }
     }
 
