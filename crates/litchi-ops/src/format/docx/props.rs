@@ -1130,6 +1130,7 @@ fn picture_value<'a>(
         NAME => (!picture.name().is_empty()).then(|| owned(picture.name())),
         REL_ID => (!picture.r_embed().is_empty()).then(|| owned(picture.r_embed())),
         _ => match super::spec::PICTURE_PROPS.get(index)?.name {
+            "anchor" => picture.floating_position().map(|_| NodeValue::Bool(true)),
             "crop" => Some(NodeValue::Text(Cow::Owned(
                 picture
                     .crop()?

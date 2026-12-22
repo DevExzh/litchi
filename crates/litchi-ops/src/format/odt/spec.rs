@@ -310,96 +310,59 @@ const fn create(name: &'static str, ty: ValueType) -> PropSpec {
 const COLOR: ValueType = ValueType::Color(ColorContext::Word);
 const SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 
-/// Character properties shared by runs and (through their style) paragraphs.
-macro_rules! character_props {
-    () => {
-        [
-            write("bold", ValueType::Bool),
-            write("italic", ValueType::Bool),
-            write("underline", ValueType::Bool),
-            write("strike", ValueType::Bool),
-            write("size", SIZE),
-            write("color", COLOR),
-            write("font", ValueType::Text),
-            write("highlight", COLOR),
-        ]
-    };
-}
+/// Entries after text and style are also the character block of a paragraph.
+pub(crate) static RUN_PROPS: &[PropSpec] = &[
+    create("text", ValueType::Text),
+    create("style", ValueType::Text),
+    create("bold", ValueType::Bool),
+    create("italic", ValueType::Bool),
+    create("underline", ValueType::Bool),
+    create("strike", ValueType::Bool),
+    create("size", SIZE),
+    create("color", COLOR),
+    create("font", ValueType::Text),
+    create("highlight", COLOR),
+    create("superscript", ValueType::Bool),
+    create("subscript", ValueType::Bool),
+    create("caps", ValueType::Bool),
+    create("smallcaps", ValueType::Bool),
+];
 
-/// The indexes of [`PARAGRAPH_PROPS`]; the heading table extends it.
-pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &{
-    let character = character_props!();
+/// The paragraph table plus the heading's outline level.
+pub(crate) static HEADING_PROPS: &[PropSpec] = &{
+    let run = RUN_PROPS;
     [
-        create("text", ValueType::Text),
-        create("style", ValueType::Text),
+        run[0],
+        run[1],
         create("align", ValueType::Token(&ALIGN)),
-        write("spaceBefore", ValueType::Length(SPACING)),
-        write("spaceAfter", ValueType::Length(SPACING)),
-        write("indent", ValueType::Length(SIGNED)),
-        write("rightIndent", ValueType::Length(SIGNED)),
-        write("firstLineIndent", ValueType::Length(SIGNED)),
-        write("lineSpacing", ValueType::Text),
-        write("keepNext", ValueType::Bool),
-        write("pageBreakBefore", ValueType::Bool),
-        write("shading", COLOR),
-        character[0],
-        character[1],
-        character[2],
-        character[3],
-        character[4],
-        character[5],
-        character[6],
-        character[7],
-    ]
-};
-
-/// The paragraph table plus the outline level.
-pub(crate) const HEADING_PROPS: &[PropSpec] = &{
-    let p = PARAGRAPH_PROPS;
-    [
-        p[0],
-        p[1],
-        p[2],
-        p[3],
-        p[4],
-        p[5],
-        p[6],
-        p[7],
-        p[8],
-        p[9],
-        p[10],
-        p[11],
-        p[12],
-        p[13],
-        p[14],
-        p[15],
-        p[16],
-        p[17],
-        p[18],
-        p[19],
+        create("spaceBefore", ValueType::Length(SPACING)),
+        create("spaceAfter", ValueType::Length(SPACING)),
+        create("indent", ValueType::Length(SIGNED)),
+        create("rightIndent", ValueType::Length(SIGNED)),
+        create("firstLineIndent", ValueType::Length(SIGNED)),
+        create("lineSpacing", ValueType::Text),
+        create("keepNext", ValueType::Bool),
+        create("pageBreakBefore", ValueType::Bool),
+        create("shading", COLOR),
+        run[2],
+        run[3],
+        run[4],
+        run[5],
+        run[6],
+        run[7],
+        run[8],
+        run[9],
+        run[10],
+        run[11],
+        run[12],
+        run[13],
+        create("keepLines", ValueType::Bool),
+        create("widowControl", ValueType::Bool),
         create("level", ValueType::Int),
     ]
 };
 
-pub(crate) const RUN_PROPS: &[PropSpec] = &{
-    let character = character_props!();
-    [
-        create("text", ValueType::Text),
-        read("style", ValueType::Text),
-        character[0],
-        character[1],
-        character[2],
-        character[3],
-        character[4],
-        character[5],
-        character[6],
-        character[7],
-        write("superscript", ValueType::Bool),
-        write("subscript", ValueType::Bool),
-        write("caps", ValueType::Bool),
-        write("smallcaps", ValueType::Bool),
-    ]
-};
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = HEADING_PROPS.split_at(HEADING_PROPS.len() - 1).0;
 
 pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
