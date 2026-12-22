@@ -29,6 +29,7 @@ enum Footprint {
     Run(StoryRef, usize, usize),
     Attribute(ObjectRef, Attribute),
     Graphic(ObjectRef),
+    Table(StoryRef),
     PageName(usize),
     /// Character formatting of a paragraph or run of the story: it reads
     /// the story's runs, so it never shares a run with a text write of
@@ -53,6 +54,7 @@ impl Footprint {
                 object, attribute, ..
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
+            Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageName { page, .. } => Self::PageName(*page),
             Change::SetTextProperties { story, .. } => Self::Format(story.clone()),
             _ => return None,
@@ -107,7 +109,7 @@ impl Index {
                 .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph)),
             Footprint::Attribute(..) => false,
             // A second edit of the same object reads its new graphic style.
-            Footprint::Graphic(_) => self.positions.contains_key(footprint),
+            Footprint::Graphic(_) | Footprint::Table(_) => self.positions.contains_key(footprint),
             Footprint::PageName(page) => self.pages.contains(page),
             Footprint::Format(story) => self.stories.get(story).is_some_and(|writes| {
                 writes.whole || !writes.paragraphs.is_empty() || !writes.runs.is_empty()
@@ -134,7 +136,7 @@ impl Index {
                     .entry(*paragraph)
                     .or_default() += 1;
             },
-            Footprint::Attribute(..) | Footprint::Graphic(_) => {},
+            Footprint::Attribute(..) | Footprint::Graphic(_) | Footprint::Table(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
@@ -242,6 +244,7 @@ impl Run {
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
                     | Footprint::Graphic(_)
+                    | Footprint::Table(_)
             );
             if indexed {
                 if let Some(&position) = self.index.positions.get(&footprint) {

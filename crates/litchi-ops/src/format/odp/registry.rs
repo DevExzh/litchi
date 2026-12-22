@@ -28,6 +28,9 @@ pub(crate) enum Setter {
     ZIndex,
     /// A graphic style property and any associated mode attributes.
     Graphic(litchi_odf_common::drawing::GraphicAttribute),
+    Table(litchi_odp::scene::TableAttribute),
+    Strike,
+    Align,
     /// Bold, through a derived automatic style.
     Bold,
     /// Italic.
@@ -133,6 +136,29 @@ const fn write_entries<const N: usize>(
     entries
 }
 
+const fn table_entries<const N: usize>(
+    props: &[PropSpec],
+    names: &[&str],
+    extra: &[(Setter, PropSpec)],
+) -> crate::registry::Table<Setter, N, 0> {
+    let mut entries = write_entries::<N>(props, names);
+    let mut i = 0;
+    while i < props.len() {
+        if i >= props.len() - extra.len() {
+            entries[i].access =
+                crate::registry::Access::Set(extra[i - (props.len() - extra.len())].0);
+        } else if same_name(props[i].name, "zorder") {
+            entries[i].access = crate::registry::Access::Set(Setter::ZIndex);
+            entries[i].constraint = crate::registry::Constraint::Int {
+                min: 0,
+                max: u32::MAX as i64,
+            };
+        }
+        i += 1;
+    }
+    crate::registry::Table::new(entries, [])
+}
+
 const GEOMETRY: &[&str] = &["name", "x", "y", "width", "height"];
 
 /// A shape's geometry and the character formatting of its whole text.
@@ -201,16 +227,16 @@ pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_
 };
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
-pub(crate) const TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(TABLE_PROPS, GEOMETRY), []);
+pub(crate) static TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_COUNT, 0> =
+    table_entries(TABLE_PROPS, GEOMETRY, super::table::TABLE);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
 pub(crate) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<Setter, PARAGRAPH_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(PARAGRAPH_PROPS, CHARACTER_KEYS), []);
 pub(crate) const RUN_WRITE_TABLE: crate::registry::Table<Setter, RUN_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(RUN_PROPS, CHARACTER_KEYS), []);
-pub(crate) const CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(CELL_PROPS, CHARACTER_KEYS), []);
+pub(crate) static CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 0> =
+    table_entries(CELL_PROPS, CHARACTER_KEYS, super::table::CELL);
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
@@ -226,11 +252,11 @@ static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
 };
 pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
-pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
+pub(crate) static TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
 pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
-pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
 static CONNECTOR_CAPABILITY_PROPS: &[PropSpec] = &super::spec::extend::<

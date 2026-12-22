@@ -18,6 +18,7 @@ mod node;
 mod parts;
 mod registry;
 mod spec;
+mod table;
 pub(crate) mod views;
 pub(crate) mod write;
 

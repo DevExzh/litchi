@@ -82,6 +82,7 @@ struct Values {
     format: TextPropertyUpdate,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
+    table: Vec<(litchi_odp::scene::TableAttribute, String)>,
 }
 
 /// A font size as ODF points (`18pt`, `10.5pt`).
@@ -92,7 +93,7 @@ fn points(length: Length) -> litchi_odf_common::value::Length {
 }
 
 /// An opaque colour as `#rrggbb`.
-fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
+pub(super) fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
     match color.base() {
         Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(
             litchi_odf_common::value::RGBColor::new(rgba.red(), rgba.green(), rgba.blue()),
@@ -406,6 +407,21 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
         entry
             .prepare(operation, value, |setter, value| {
                 match setter {
+                    Setter::Table(key) => super::table::stage(
+                        &mut values.table,
+                        key,
+                        value.expect("table property requires a value"),
+                    )?,
+                    Setter::Strike | Setter::Align => {
+                        let Some(Scalar::Token(s)) = value else {
+                            unreachable!("ODP formatting token")
+                        };
+                        if setter == Setter::Strike {
+                            values.format.strike = litchi_odp::scene::Strike::parse(s);
+                        } else {
+                            values.format.align = litchi_odf_common::value::TextAlign::parse(s);
+                        }
+                    },
                     Setter::Graphic(key) => {
                         super::graphic::stage(
                             &mut values.graphic,
@@ -500,6 +516,7 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
         && values.format.is_empty()
         && values.graphic.is_empty()
         && values.z_index.is_none()
+        && values.table.is_empty()
     {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -514,6 +531,21 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
 fn plan_node(node: &Node<'_>, values: Values, plan: &mut Plan) -> Result<()> {
     let text_len = values.text.as_ref().map_or(0, String::len);
     plan.staged = plan.staged.saturating_add(text_len);
+    if !values.table.is_empty() {
+        let target = match node.item() {
+            Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),
+            _ => node
+                .own_story()
+                .ok_or_else(|| unsupported_target("missing ODP cell"))?,
+        };
+        for (_, value) in &values.table {
+            plan.staged = plan.staged.saturating_add(value.len());
+        }
+        plan.changes.push(Change::SetTableProperties {
+            target,
+            properties: values.table,
+        });
+    }
     match node.item() {
         Item::Slide(page) => {
             if let Some(name) = values.name {
@@ -664,6 +696,14 @@ fn format_story(
         .story(story)
         .ok_or_else(|| unsupported_target("this ODP element has no text story"))?
         .paragraphs();
+    if story.cell.is_some()
+        && paragraphs.is_empty()
+        && (format.strike.is_some() || format.align.is_some())
+    {
+        return Err(unsupported_target(
+            "the ODP cell has no paragraph to format",
+        ));
+    }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
     for (index, paragraph) in paragraphs.iter().enumerate() {
@@ -679,7 +719,11 @@ fn format_story(
                     story: story.clone(),
                     paragraph: index,
                     run: Some(run),
-                    properties: format.clone(),
+                    properties: {
+                        let mut properties = format.clone();
+                        properties.align = None;
+                        properties
+                    },
                 });
             }
         }
@@ -694,6 +738,10 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
     differs(format.bold, own.bold())
         || differs(format.italic, own.italic())
         || differs(format.underline, own.underline())
+        || format
+            .strike
+            .zip(own.strike())
+            .is_some_and(|(new, old)| new != old)
         || format.size.zip(own.size()).is_some_and(|(set, held)| {
             litchi_odf_common::value::LengthOrPercent::Length(set) != held
         })

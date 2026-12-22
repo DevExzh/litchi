@@ -316,7 +316,9 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
 ];
 
 /// A table frame.
-pub(crate) const TABLE_PROPS: &[PropSpec] = &[
+pub(crate) static TABLE_PROPS: &[PropSpec] =
+    &extend::<_, { TABLE_BASE.len() + super::table::TABLE.len() }>(TABLE_BASE, super::table::TABLE);
+pub(super) static TABLE_BASE: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("rows", ValueType::Int),
@@ -352,7 +354,9 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] =
     &extend::<_, { GROUP_PROPS.len() + ENDPOINTS.len() }>(GROUP_PROPS, ENDPOINTS);
 
 /// A table cell.
-pub(crate) const CELL_PROPS: &[PropSpec] = &[
+pub(crate) static CELL_PROPS: &[PropSpec] =
+    &extend::<_, { CELL_BASE.len() + super::table::CELL.len() }>(CELL_BASE, super::table::CELL);
+pub(super) static CELL_BASE: &[PropSpec] = &[
     PropSpec::new("colSpan", ValueType::Int),
     PropSpec::new("rowSpan", ValueType::Int),
     PropSpec::new("bold", ValueType::Bool),
@@ -363,11 +367,17 @@ pub(crate) const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("font", ValueType::Text),
 ];
 
-/// The character properties of paragraphs and runs, and of shapes, table
-/// cells and notes: read through the node's style chain, common styles
-/// included, and written as derived automatic styles.
-pub(crate) const CHARACTER_KEYS: &[&str] =
-    &["bold", "italic", "underline", "size", "color", "font"];
+/// Story formatting in cache order. Each element exposes its own subset.
+pub(crate) const CHARACTER_KEYS: &[&str] = &[
+    "bold",
+    "italic",
+    "underline",
+    "size",
+    "color",
+    "font",
+    "strike",
+    "align",
+];
 
 /// A paragraph: its text is the node text.
 pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[

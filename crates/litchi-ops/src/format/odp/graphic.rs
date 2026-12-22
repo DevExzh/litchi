@@ -10,7 +10,7 @@ use litchi_odf_common::drawing::GraphicAttribute as Attr;
 use litchi_odp::scene::parts::GraphicProperties;
 use std::borrow::Cow;
 
-static VALIGN: Tokens = Tokens::new(
+pub(super) static VALIGN: Tokens = Tokens::new(
     "vertical alignment",
     &["top", "center", "bottom"],
     &[("middle", 1)],
