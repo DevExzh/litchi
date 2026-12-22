@@ -2301,6 +2301,84 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "dispBlanksAs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "plotvisonly": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dataTable": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "droplines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "hilowlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "updownbars": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "serlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "leaderlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapdepth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shape": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bubbleScale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shownegbubbles": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "sizerepresents": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
