@@ -133,6 +133,26 @@ fn cell_formats_set_and_read_back_on_both_owners() {
 }
 
 #[test]
+fn plain_cells_dump_without_formatting() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            "/sheet[1]/A1:A3",
+            props! { litchi_ops::Key::wire("value") => 42 },
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    let lengths = dump
+        .items()
+        .iter()
+        .filter_map(|item| item.props.as_ref())
+        .filter(|props| props.get(litchi_ops::Key::wire("value")).is_some())
+        .map(Props::len)
+        .collect::<Vec<_>>();
+    assert_eq!(lengths, [1, 1, 1]);
+}
+
+#[test]
 fn partial_styles_are_private_replayable_and_reversible() {
     use litchi_ops::{BatchMode, Key};
     let bytes = fixture();

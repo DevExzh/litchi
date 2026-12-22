@@ -432,28 +432,30 @@ impl Out {
             {
                 continue;
             }
-            // A fresh XLSB workbook is unlocked. Replaying another style
-            // can give a plain cell a new XF without changing that default.
+            // Keep plain XLSB values in a single replay batch. A fresh
+            // workbook already supplies the default alignment and lock.
             #[cfg(feature = "xlsb")]
-            if key == "protection.locked"
+            if element == ElementKind::Cell
                 && let Node::Xlsb(cell) = node
-                && (matches!(prop.value(), Value::Bool(false)) || cell.dump_default_xf()?)
             {
-                continue;
-            }
-            // A partial source style may have no writable line or pattern.
-            if self.format == FileFormat::Xlsb
-                && element == ElementKind::Cell
-                && match key {
-                    "border.diagonalUp" | "border.diagonalDown" => {
-                        props.get(crate::Key::wire("border.diagonal")).is_none()
+                match (key, prop.value()) {
+                    ("alignment.horizontal", Value::Token("general"))
+                    | ("alignment.vertical", Value::Token("bottom"))
+                    | ("protection.locked", Value::Bool(false)) => continue,
+                    ("protection.locked", _) if cell.dump_default_xf()? => continue,
+                    // A partial source style may lack a writable line or pattern.
+                    ("border.diagonalUp" | "border.diagonalDown", _)
+                        if props.get(crate::Key::wire("border.diagonal")).is_none() =>
+                    {
+                        dropped.push(key);
+                        continue;
                     },
-                    "fillBg" => props.get(crate::Key::wire("fillPattern")).is_none(),
-                    _ => false,
+                    ("fillBg", _) if props.get(crate::Key::wire("fillPattern")).is_none() => {
+                        dropped.push(key);
+                        continue;
+                    },
+                    _ => {},
                 }
-            {
-                dropped.push(key);
-                continue;
             }
             if exclude.contains(&key) {
                 continue;
