@@ -1,7 +1,5 @@
 use litchi_core::{Error, OwnedSource, ReadAt, SourceVersion};
-use litchi_odf_common::core::{
-    PackageWriter, Profile, SourceBackedPackage, SourceMemberReaderError,
-};
+use litchi_odf_common::core::{SourceBackedPackage, SourceMemberReaderError};
 use soapberry_zip::office::StreamingArchiveWriter;
 use std::io;
 use std::sync::{
@@ -205,7 +203,9 @@ fn open_versioned(bytes: Vec<u8>) -> (Arc<VersionedSource>, SourceBackedPackage)
     (source, package)
 }
 
+#[cfg(feature = "encryption")]
 fn encrypted_package_bytes() -> Vec<u8> {
+    use litchi_odf_common::core::{PackageWriter, Profile};
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer
         .set_mimetype(std::str::from_utf8(MIME).unwrap())
@@ -541,6 +541,7 @@ fn final_source_change_is_primary_and_retains_abortable_callback_error() {
     assert!(matches!(error.callback(), Some(&CallbackFailure)));
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn encrypted_target_refuses_before_callback() {
     let source = Arc::new(OwnedSource::new(encrypted_package_bytes()));

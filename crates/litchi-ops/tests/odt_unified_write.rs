@@ -82,6 +82,196 @@ fn run_formatting_wraps_character_data() {
 }
 
 #[test]
+fn add_formatted_paragraphs_and_runs() {
+    use litchi_ops::{Key, keys::paragraph};
+    let file = open("corpus/writer-paragraph-styles.odt");
+    let original = text(&file, "/body/p[1]");
+    let added = file
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("style"), "Standard")
+                .prop(Key::wire("text"), "Formula")
+                .prop(Key::wire("align"), "right")
+                .prop(Key::wire("spaceBefore"), "8pt")
+                .prop(Key::wire("spaceAfter"), "6pt")
+                .prop(Key::wire("indent"), "12pt")
+                .prop(Key::wire("rightIndent"), "4pt")
+                .prop(Key::wire("firstLineIndent"), "-3pt")
+                .prop(Key::wire("lineSpacing"), "125%")
+                .prop(Key::wire("keepNext"), true)
+                .prop(paragraph::KEEP_LINES, true)
+                .prop(paragraph::WIDOW_CONTROL, false)
+                .prop(Key::wire("pageBreakBefore"), false)
+                .prop(Key::wire("shading"), "#AABBCC")
+                .prop(Key::wire("bold"), true)
+                .prop(Key::wire("superscript"), true),
+        )
+        .unwrap();
+    let paragraph = added.path.to_string();
+    let run = added
+        .file
+        .add(
+            paragraph.as_str(),
+            NewNode::wire("r")
+                .prop(Key::wire("text"), "2")
+                .prop(Key::wire("subscript"), true)
+                .prop(Key::wire("font"), "Liberation Serif")
+                .prop(Key::wire("size"), "13pt")
+                .prop(Key::wire("color"), "#123456")
+                .prop(Key::wire("highlight"), "#FFEE00")
+                .prop(Key::wire("bold"), false)
+                .prop(Key::wire("italic"), true)
+                .prop(Key::wire("underline"), true)
+                .prop(Key::wire("strike"), true)
+                .prop(Key::wire("caps"), false)
+                .prop(Key::wire("smallcaps"), true),
+        )
+        .unwrap();
+    let edited = reopen(&run.file);
+    assert_eq!(text(&edited, "/body/p[1]"), original);
+    for (key, value) in [
+        ("style", "Standard"),
+        ("align", "right"),
+        ("spaceBefore", "8pt"),
+        ("spaceAfter", "6pt"),
+        ("indent", "12pt"),
+        ("rightIndent", "4pt"),
+        ("firstLineIndent", "-3pt"),
+        ("lineSpacing", "125%"),
+        ("keepNext", "true"),
+        ("keepLines", "true"),
+        ("widowControl", "false"),
+        ("pageBreakBefore", "false"),
+        ("shading", "#AABBCC"),
+        ("bold", "true"),
+        ("superscript", "true"),
+    ] {
+        assert_eq!(
+            prop(&edited, &paragraph, key).as_deref(),
+            Some(value),
+            "{key}"
+        );
+    }
+    let path = run.path.to_string();
+    for (key, value) in [
+        ("subscript", "true"),
+        ("font", "Liberation Serif"),
+        ("size", "13pt"),
+        ("color", "#123456"),
+        ("highlight", "#FFEE00"),
+        ("bold", "false"),
+        ("italic", "true"),
+        ("underline", "true"),
+        ("strike", "true"),
+        ("caps", "false"),
+        ("smallcaps", "true"),
+    ] {
+        assert_eq!(prop(&edited, &path, key).as_deref(), Some(value), "{key}");
+    }
+    let updated = edited
+        .set(
+            paragraph.as_str(),
+            props! {
+                paragraph::KEEP_LINES => false, paragraph::WIDOW_CONTROL => true
+            },
+        )
+        .unwrap();
+    let updated = reopen(&updated);
+    assert_eq!(
+        prop(&updated, &paragraph, "style").as_deref(),
+        Some("Standard")
+    );
+    assert_eq!(
+        prop(&updated, &paragraph, "keepNext").as_deref(),
+        Some("true")
+    );
+    assert!(
+        updated
+            .query("p[keepLines=false][widowControl=true]")
+            .unwrap()
+            .any(|node| node.unwrap().path().to_string() == paragraph)
+    );
+}
+
+#[test]
+fn heading_pagination_keeps_the_outline_level_and_other_style_users() {
+    use litchi_ops::keys::heading;
+    let source = r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+    <office:automatic-styles><style:style style:name="H" style:family="paragraph">
+    <style:paragraph-properties f:widows="3" f:orphans="0" f:keep-together="auto"/>
+    </style:style></office:automatic-styles><office:body><office:text>
+    <text:h text:outline-level="3" text:style-name="H">Title</text:h>
+    <text:p text:style-name="H">Body</text:p></office:text></office:body></office:document>"#;
+    let file = open_bytes(source.as_bytes().to_vec()).unwrap();
+    let path = "/body/h[1]";
+    assert_eq!(prop(&file, path, "widowControl"), None);
+    let edited = file
+        .set(
+            path,
+            props! {
+                heading::KEEP_LINES => true,
+                heading::WIDOW_CONTROL => true,
+                heading::SMALLCAPS => true
+            },
+        )
+        .unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"f:widows="2""#) && xml.contains(r#"f:orphans="2""#));
+    assert!(xml.contains(r#"f:widows="3" f:orphans="0" f:keep-together="auto""#));
+    let reopened = reopen(&edited);
+    assert_eq!(prop(&reopened, path, "level").as_deref(), Some("3"));
+    assert_eq!(prop(&reopened, path, "smallcaps").as_deref(), Some("true"));
+    assert_eq!(
+        prop(&reopened, "/body/p[1]", "keepLines").as_deref(),
+        Some("false")
+    );
+}
+
+#[test]
+fn named_character_styles_on_plain_and_formatted_runs() {
+    use litchi_ops::keys::run;
+    let common = r#"<style:style style:name="Em" style:family="text"/><style:style style:name="Body" style:family="paragraph"/>"#;
+    let file = ruby_doc(common, "", "A &amp; B");
+    let before = file.to_bytes().unwrap();
+    let path = "/body/p[1]/r[1]";
+    for style in ["Body", "Unknown"] {
+        assert_eq!(
+            file.set(path, props! {run::STYLE => style})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert!(
+            file.add("/body/p[1]", NewNode::wire("r").prop(run::STYLE, style))
+                .is_err()
+        );
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let file = file.set(path, props! {run::STYLE => "Em"}).unwrap();
+    let added = file
+        .add(
+            "/body/p[1]",
+            NewNode::wire("r")
+                .prop(run::TEXT, "C")
+                .prop(run::STYLE, "Em")
+                .prop(run::SUPERSCRIPT, true),
+        )
+        .unwrap();
+    let xml = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(common));
+    assert!(xml.contains(r#"<text:span text:style-name="Em">A &amp; B</text:span>"#));
+    assert!(xml.contains(r#"style:parent-style-name="Em""#));
+    let edited = reopen(&added.file);
+    assert_eq!(prop(&edited, path, "style").as_deref(), Some("Em"));
+    let path = added.path.to_string();
+    assert_eq!(prop(&edited, &path, "style").as_deref(), Some("Em"));
+    assert_eq!(prop(&edited, &path, "superscript").as_deref(), Some("true"));
+}
+
+#[test]
 fn exact_noop_returns_the_source_bytes() {
     let source = fixture("corpus/writer-table.odt");
     let file = open_bytes(source.clone()).unwrap();
@@ -331,7 +521,7 @@ fn property_errors_are_typed() {
             props! { litchi_ops::Key::wire("style") => "Standard" },
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::InvalidValue);
     let error = file
         .set(
             "/body/p[1]",

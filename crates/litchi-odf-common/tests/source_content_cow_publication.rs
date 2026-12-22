@@ -11,8 +11,8 @@ use litchi_core::{
     Limits as CoreLimits, OwnedSource, ReadAt, Resource, SourceVersion,
 };
 use litchi_odf_common::core::{
-    PackageWriter, Profile, SourceBackedPackage, SourceContentPublicationError,
-    SourceContentPublicationOptions, SourceContentPublicationProgress,
+    SourceBackedPackage, SourceContentPublicationError, SourceContentPublicationOptions,
+    SourceContentPublicationProgress,
 };
 use soapberry_zip::{PreservationIndex, ZipArchive};
 use std::collections::BTreeMap;
@@ -559,7 +559,9 @@ fn streaming_package() -> Vec<u8> {
     writer.finish_to_bytes().unwrap()
 }
 
+#[cfg(feature = "encryption")]
 fn encrypted_package() -> Vec<u8> {
+    use litchi_odf_common::core::{PackageWriter, Profile};
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
@@ -1055,6 +1057,7 @@ fn exact_no_op_preserves_signed_source_byte_for_byte() {
     }
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn exact_no_op_encrypted_source_is_refused_before_decryption_or_output() {
     let source = Arc::new(OwnedSource::new(encrypted_package()));
@@ -1125,6 +1128,7 @@ fn changed_publication_rejects_signed_encrypted_sized_and_aliased_sources() {
             ),
             "signed",
         ),
+        #[cfg(feature = "encryption")]
         (encrypted_package(), "encrypted"),
         (
             zip_package(

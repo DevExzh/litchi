@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 use litchi_core::{Error, ReadAt, SourceVersion};
-use litchi_odf_common::core::{PackageWriter, Profile};
+use litchi_odf_common::core::PackageWriter;
 use litchi_odp::model::Reference;
 use litchi_odp::{Builder, Package, SourceBackedPresentation};
 use soapberry_zip::office::StreamingArchiveWriter;
@@ -152,6 +152,7 @@ fn oversized_text_package() -> Vec<u8> {
     archive.finish_to_bytes().unwrap()
 }
 
+#[cfg(feature = "encryption")]
 fn password_package(password: &str) -> Vec<u8> {
     let content = format!(
         r#"<office:document-content xmlns:office="{OFFICE}"><office:body><office:presentation/></office:body></office:document-content>"#
@@ -159,7 +160,7 @@ fn password_package(password: &str) -> Vec<u8> {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
-        .set_encryption(password, Profile::compatible())
+        .set_encryption(password, litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer.add_file("content.xml", content.as_bytes()).unwrap();
     writer.finish_to_bytes().unwrap()
@@ -462,11 +463,15 @@ fn source_facade_rejects_encrypted_oversized_plaintext_before_materialization() 
     let content_range = member_range(&bytes, b"content.xml");
     let source = Arc::new(CountingSource::new(bytes));
 
-    assert!(matches!(
-        SourceBackedPresentation::from_read_at(source.clone()),
-        Err(litchi_odp::Error::Core(Error::InvalidFormat(message)))
-            if message.contains("content.xml exceeds the family limit")
-    ));
+    let result = SourceBackedPresentation::from_read_at(source.clone());
+    #[cfg(feature = "encryption")]
+    assert!(
+        matches!(result, Err(litchi_odp::Error::Core(Error::InvalidFormat(message)))
+        if message.contains("content.xml exceeds the family limit"))
+    );
+    #[cfg(not(feature = "encryption"))]
+    assert!(matches!(result, Err(litchi_odp::Error::Refused(refusal))
+        if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation));
     assert!(
         source
             .ranges()
@@ -510,6 +515,7 @@ fn source_facade_can_materialize_the_existing_mutable_owner() {
     assert_eq!(materialized.text().unwrap(), "");
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn source_facade_supports_password_protected_content() {
     let password = "source-password";

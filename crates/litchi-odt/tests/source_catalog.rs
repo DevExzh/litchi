@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 use litchi_core::{Error, ReadAt, SourceVersion};
-use litchi_odf_common::core::{PackageWriter, Profile};
+use litchi_odf_common::core::PackageWriter;
 use litchi_odt::{
     SourceBackedDocumentCatalog,
     elements::text::{Kind, TextElements},
@@ -98,11 +98,12 @@ fn oversized_declared_content_package() -> (Vec<u8>, (u64, u64)) {
     (bytes, content_range)
 }
 
+#[cfg(feature = "encryption")]
 fn password_package(content: &[u8], password: &str) -> Vec<u8> {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
-        .set_encryption(password, Profile::compatible())
+        .set_encryption(password, litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer.add_file("content.xml", content).unwrap();
     writer.finish_to_bytes().unwrap()
@@ -434,6 +435,7 @@ fn catalog_rejects_oversized_declared_content_before_decompression() {
     );
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn catalog_preserves_password_for_selection_and_materialization() {
     let password = "catalog-password";

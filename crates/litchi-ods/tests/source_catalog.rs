@@ -1,14 +1,15 @@
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
 use litchi_core::{Error as CoreError, OwnedSource, ReadAt, SourceVersion};
-use litchi_odf_common::core::{PackageWriter, Profile};
+use litchi_odf_common::core::PackageWriter;
+#[cfg(feature = "sign")]
 use litchi_odf_common::signature::{DocumentSigner, SignatureAlgorithm};
 use litchi_ods::{Package, SourceBackedSpreadsheet, SourceBackedSpreadsheetCatalog};
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 mod support;
 
@@ -17,8 +18,10 @@ const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const DDE_CONTENT: &str = r##"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.4"><office:body><office:spreadsheet><table:table table:name="Base"><office:dde-source office:dde-application="soffice" office:dde-topic="file:///never-contacted.ods" office:dde-item="Sheet1.A1:B2" office:name="Reference" office:conversion-mode="keep-text" office:automatic-update="true"/><table:table-row><table:table-cell office:value-type="string"><text:p>Pre <text:span text:style-name="Bold">styled <text:a xlink:href="https://never-fetched.invalid/" xlink:type="simple">link</text:a></text:span> tail</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Scenario"><table:scenario table:scenario-ranges="$Scenario.$A$1:.$B$2 'Q1 Sales'.$C$3:.$D$4" table:is-active="true" table:display-border="false" table:border-color="#12AbEF" table:copy-back="true" table:copy-styles="false" table:copy-formulas="true" table:comment="Best &amp; worst" table:protected="false"/><table:table-row/></table:table><table:dde-links><table:dde-link><office:dde-source office:dde-application="calc" office:dde-topic="file:///never-opened.ods" office:dde-item="Prices.A1"/><table:table><table:table-row><table:table-cell office:value-type="float" office:value="42"/></table:table-row></table:table></table:dde-link></table:dde-links></office:spreadsheet></office:body></office:document-content>"##;
+#[cfg(feature = "sign")]
 const RSA_KEY: &[u8] =
     include_bytes!("../../litchi-odf-common/tests/fixtures/signatures/rsa-key.pk8");
+#[cfg(feature = "sign")]
 const RSA_CERT: &[u8] =
     include_bytes!("../../litchi-odf-common/tests/fixtures/signatures/rsa-cert.der");
 
@@ -28,6 +31,7 @@ fn package() -> Vec<u8> {
     );
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).expect("ODS MIME");
+    #[cfg(feature = "sign")]
     writer
         .set_document_signer(
             DocumentSigner::from_pkcs8_der(
@@ -134,6 +138,7 @@ fn raw_deflated_package(content: &[u8]) -> Vec<u8> {
     output.into_inner()
 }
 
+#[cfg(feature = "encryption")]
 fn oversized_encrypted_content_package() -> (Vec<u8>, (u64, u64)) {
     let content = format!(
         r#"<office:document-content xmlns:office="{OFFICE}" xmlns:table="{TABLE}"><office:body><office:spreadsheet/></office:body></office:document-content>"#
@@ -141,7 +146,10 @@ fn oversized_encrypted_content_package() -> (Vec<u8>, (u64, u64)) {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).expect("ODS MIME");
     writer
-        .set_encryption("catalog-password", Profile::compatible())
+        .set_encryption(
+            "catalog-password",
+            litchi_odf_common::core::Profile::compatible(),
+        )
         .expect("encryption profile");
     writer
         .add_file("content.xml", content.as_bytes())
@@ -154,8 +162,10 @@ fn oversized_encrypted_content_package() -> (Vec<u8>, (u64, u64)) {
     (bytes, content_range)
 }
 
+#[cfg(feature = "encryption")]
 fn rewrite_manifest_size(bytes: &[u8], size: u64) -> Vec<u8> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("encrypted ZIP");
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("encrypted ZIP");
     let mut output = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut output);
@@ -345,7 +355,10 @@ fn catalog_keeps_opaque_members_and_signatures_deferred_until_selected() {
     assert_eq!(catalog.source_read_metrics().expect("list metrics"), before);
 
     let signatures = catalog.digital_signatures().expect("signature read");
-    assert_eq!(signatures.document_signatures.len(), 1);
+    assert_eq!(
+        signatures.document_signatures.len(),
+        usize::from(cfg!(feature = "sign"))
+    );
     let media = catalog
         .media_data("Pictures/opaque.bin")
         .expect("media read")
@@ -420,7 +433,11 @@ fn source_owners_reject_oversized_content_before_payload_read() {
             .all(|range| !overlaps(*range, content_range)),
         "catalog open must not read oversized content.xml"
     );
+}
 
+#[cfg(feature = "encryption")]
+#[test]
+fn encrypted_content_limits_precede_payload_access() {
     let (bytes, content_range) = oversized_encrypted_content_package();
     let source = ProbeSource::new(bytes);
     let error =

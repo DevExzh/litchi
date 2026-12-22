@@ -1,7 +1,6 @@
 use litchi_odf_common::package::raw_identical_members;
 use litchi_odt::{
     Package,
-    core::{PackageWriter, Profile},
     protection::Policy,
     transaction::{DurablePatch, Position},
 };
@@ -246,23 +245,28 @@ fn refuses_scripts_signatures_and_protection() {
     );
     assert_move_refused(&signed);
 
-    let mut encrypted_writer =
-        PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
-    encrypted_writer.set_mimetype(MIMETYPE).unwrap();
-    encrypted_writer
-        .set_encryption("secret", Profile::compatible())
-        .unwrap();
-    encrypted_writer
-        .add_file(
-            "content.xml",
-            content("<t:p>one</t:p><t:p>two</t:p>").as_bytes(),
+    #[cfg(feature = "encryption")]
+    {
+        use litchi_odt::core::{PackageWriter, Profile};
+        let mut encrypted_writer =
+            PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
+        encrypted_writer.set_mimetype(MIMETYPE).unwrap();
+        encrypted_writer
+            .set_encryption("secret", Profile::compatible())
+            .unwrap();
+        encrypted_writer
+            .add_file(
+                "content.xml",
+                content("<t:p>one</t:p><t:p>two</t:p>").as_bytes(),
+            )
+            .unwrap();
+        let encrypted = Package::from_bytes_with_password(
+            &encrypted_writer.finish_to_bytes().unwrap(),
+            "secret",
         )
         .unwrap();
-    let encrypted =
-        Package::from_bytes_with_password(&encrypted_writer.finish_to_bytes().unwrap(), "secret")
-            .unwrap();
-    assert_move_refused(&encrypted);
-
+        assert_move_refused(&encrypted);
+    }
     let source = snapshot("<t:p>one</t:p><t:p>two</t:p>");
     let mut protection = source.edit();
     protection
