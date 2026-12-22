@@ -104,6 +104,7 @@ struct RootCollector<'expected> {
     segments: Vec<SegmentSummary>,
     total_entries: usize,
     total_segments: usize,
+    opaque_rejected: bool,
 }
 
 impl<'expected> RootCollector<'expected> {
@@ -120,6 +121,7 @@ impl<'expected> RootCollector<'expected> {
             segments: Vec::with_capacity(MAX_RETAINED_RECORDS),
             total_entries: 0,
             total_segments: 0,
+            opaque_rejected: false,
         }
     }
 
@@ -130,6 +132,8 @@ impl<'expected> RootCollector<'expected> {
                 .get(self.total_entries)
                 .unwrap_or_else(|| panic!("streamed root entry count exceeded Buffa entry count"));
             assert_entry_matches(entry, expected);
+        } else {
+            self.opaque_rejected |= has_rejected_opaque_message(entry);
         }
         self.total_entries = self
             .total_entries
@@ -184,6 +188,7 @@ struct SegmentCollector<'expected> {
     expected_entries: Option<&'expected [litchi_iwa_protos::tst::table_data_list::ListEntry]>,
     entries: Vec<EntrySummary>,
     total_entries: usize,
+    opaque_rejected: bool,
 }
 
 impl<'expected> SegmentCollector<'expected> {
@@ -196,6 +201,7 @@ impl<'expected> SegmentCollector<'expected> {
             expected_entries,
             entries: Vec::with_capacity(MAX_RETAINED_RECORDS),
             total_entries: 0,
+            opaque_rejected: false,
         }
     }
 
@@ -206,6 +212,8 @@ impl<'expected> SegmentCollector<'expected> {
                 panic!("streamed segment entry count exceeded Buffa entry count")
             });
             assert_entry_matches(entry, expected);
+        } else {
+            self.opaque_rejected |= has_rejected_opaque_message(entry);
         }
         self.total_entries = self
             .total_entries
@@ -303,11 +311,13 @@ fn exercise_root(source: &[u8]) {
 
     // The generated Buffa oracle is intentionally consulted only after strict
     // acceptance. Buffa's permissive proto2 required-field behavior is not the
-    // acceptance policy; it is a parity oracle for strict successes.
-    let native = strict.as_ref().ok().map(|_| {
-        TableDataList::decode_from_slice(source)
-            .unwrap_or_else(|error| panic!("strict root acceptance disagreed with Buffa: {error}"))
-    });
+    // acceptance policy; it is a parity oracle for strict successes. The strict
+    // decoder keeps nested formula, format, warning and cell-spec messages
+    // opaque, so Buffa may reject a strict success only because of one of them.
+    let native = strict
+        .as_ref()
+        .ok()
+        .and_then(|_| TableDataList::decode_from_slice(source).ok());
     assert_eq!(
         source,
         before.as_slice(),
@@ -327,9 +337,13 @@ fn exercise_root(source: &[u8]) {
         (Ok((strict_snapshot, strict_report)), Ok((streamed_snapshot, streamed_report))) => {
             assert_eq!(streamed_snapshot, strict_snapshot);
             assert_eq!(streamed_report, strict_report);
-            let native = native
-                .as_ref()
-                .expect("strict root success must have a Buffa oracle");
+            let Some(native) = native.as_ref() else {
+                assert!(
+                    collector.opaque_rejected,
+                    "strict root acceptance disagreed with Buffa outside opaque messages"
+                );
+                return;
+            };
             assert_root_matches(strict_snapshot, native);
             assert_eq!(collector.total_entries, native.entries.len());
             assert_eq!(collector.total_segments, native.segments.len());
@@ -354,11 +368,11 @@ fn exercise_segment(source: &[u8]) {
         "segment scalar decode modified source"
     );
 
-    let native = strict.as_ref().ok().map(|_| {
-        TableDataListSegment::decode_from_slice(source).unwrap_or_else(|error| {
-            panic!("strict segment acceptance disagreed with Buffa: {error}")
-        })
-    });
+    // See exercise_root: Buffa may reject only because of an opaque message.
+    let native = strict
+        .as_ref()
+        .ok()
+        .and_then(|_| TableDataListSegment::decode_from_slice(source).ok());
     assert_eq!(
         source,
         before.as_slice(),
@@ -377,9 +391,13 @@ fn exercise_segment(source: &[u8]) {
         (Ok((strict_snapshot, strict_report)), Ok((streamed_snapshot, streamed_report))) => {
             assert_eq!(streamed_snapshot, strict_snapshot);
             assert_eq!(streamed_report, strict_report);
-            let native = native
-                .as_ref()
-                .expect("strict segment success must have a Buffa oracle");
+            let Some(native) = native.as_ref() else {
+                assert!(
+                    collector.opaque_rejected,
+                    "strict segment acceptance disagreed with Buffa outside opaque messages"
+                );
+                return;
+            };
             assert_segment_matches(strict_snapshot, native);
             SourceRange::new(source).assert_borrowed(strict_snapshot.key_range());
             assert_eq!(collector.total_entries, native.entries.len());
@@ -443,6 +461,17 @@ fn assert_entry_matches(
     assert_reference_matches_optional(strict.comment_storage(), native.comment_storage.as_ref());
     assert_opaque_message_matches(strict.import_warning_set(), &native.import_warning_set);
     assert_opaque_message_matches(strict.cell_spec(), &native.cell_spec);
+}
+
+fn has_rejected_opaque_message(entry: TableDataListEntrySnapshot<'_>) -> bool {
+    fn rejects<T: litchi_iwa_protos::Message + Default>(raw: Option<&[u8]>) -> bool {
+        raw.is_some_and(|raw| T::decode_from_slice(raw).is_err())
+    }
+    rejects::<litchi_iwa_protos::tsce::FormulaArchive>(entry.formula())
+        || rejects::<litchi_iwa_protos::tsk::FormatStructArchive>(entry.format())
+        || rejects::<litchi_iwa_protos::tsk::CustomFormatArchive>(entry.custom_format())
+        || rejects::<litchi_iwa_protos::tst::ImportWarningSetArchive>(entry.import_warning_set())
+        || rejects::<litchi_iwa_protos::tst::CellSpecArchive>(entry.cell_spec())
 }
 
 fn assert_opaque_message_matches<T>(strict: Option<&[u8]>, native: &Option<T>)

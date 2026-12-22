@@ -85,8 +85,10 @@ fn exercise_source(source: &[u8]) {
     };
     let requirements = prepared.execution_requirements();
     let prepare_report = prepared.prepare_report();
-    assert_eq!(prepare_report.input_bytes(), source.len());
-    assert_eq!(prepare_report.fields(), requirements.fields);
+    // The prepare report accounts for the source scan only; the execution
+    // requirements add the candidate readback on top of it.
+    assert_eq!(prepare_report, report);
+    assert!(prepare_report.fields() <= requirements.fields);
     assert!(prepare_report.work_bytes() <= requirements.work_bytes);
     assert_eq!(source, original.as_slice(), "prepare modified its source");
 
