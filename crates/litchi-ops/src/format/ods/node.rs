@@ -429,6 +429,13 @@ impl<'f> Node<'f> {
                 if resolve_style {
                     style.get();
                 }
+                // Merge edits interrupt a coalesced run of value assignments.
+                // The dump reports the omission once per sheet.
+                let merge = if dump.is_some() {
+                    None
+                } else {
+                    self.cell_merge(cell)?
+                };
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
                         *omitted = style.get().is_some_and(|s| s.has_extended_properties());
@@ -442,7 +449,7 @@ impl<'f> Node<'f> {
                     Props::Cell {
                         style,
                         cell: cell.cell,
-                        merge: self.cell_merge(cell)?,
+                        merge,
                     },
                 )
             },

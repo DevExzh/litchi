@@ -446,11 +446,7 @@ impl Out {
             {
                 continue;
             }
-            if exclude.contains(&key)
-                || (self.format == FileFormat::Ods
-                    && element == ElementKind::Cell
-                    && key == "merge")
-            {
+            if exclude.contains(&key) {
                 continue;
             }
             // DOC views expose effective values after style inheritance.
