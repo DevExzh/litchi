@@ -38,6 +38,7 @@ mod index;
 mod kept;
 pub mod parts;
 mod properties;
+mod size;
 mod text;
 pub(crate) mod xml;
 
@@ -56,6 +57,8 @@ pub use properties::{
     CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,
     TextPropertyUpdate,
 };
+#[doc(hidden)]
+pub use size::authored_size;
 use xml::{Ns, Prefixes};
 
 /// The largest text one body edit stages.

@@ -131,3 +131,113 @@ fn closure_appends_publish_on_read_and_poison_on_failure() {
         .unwrap_err();
     assert_eq!(error.item(), Some(1));
 }
+
+/// Compare one grouped batch with separate commits: paths, bytes and undo.
+fn assert_groups_match(items: &[litchi_ops::BatchItem<'_>], commits: std::ops::Range<usize>) {
+    use litchi_ops::{BatchMode, ItemResult};
+
+    let file = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .add("/body", NewNode::wire("paragraph"))
+        .unwrap()
+        .file;
+    let grouped = file
+        .batch(items, BatchMode::Atomic)
+        .unwrap_or_else(|error| panic!("item {:?}: {error}", error.item()));
+    let count = grouped.diagnostics().commits();
+    assert!(commits.contains(&count), "{count} commits");
+    let single = file.batch(items, BatchMode::BestEffort).unwrap();
+    assert_eq!(single.diagnostics().commits(), items.len());
+    for (left, right) in grouped.value().iter().zip(single.value()) {
+        let (ItemResult::Applied(left), ItemResult::Applied(right)) = (left, right) else {
+            panic!("unexpected failure")
+        };
+        assert_eq!(left.path, right.path);
+    }
+    // Do not print megabytes of package bytes on failure.
+    assert!(grouped.file().to_bytes().unwrap() == single.file().to_bytes().unwrap());
+    let undone = grouped.patch().inverse().apply(grouped.file()).unwrap();
+    assert!(undone.to_bytes().unwrap() == file.to_bytes().unwrap());
+}
+
+fn add(parent: &'static str, kind: &'static str, text: String) -> litchi_ops::BatchItem<'static> {
+    let mut item = litchi_ops::BatchItem::new("add");
+    item.parent = Some(parent.into());
+    item.kind = Some(kind.into());
+    item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), text));
+    item
+}
+
+#[test]
+fn paragraphs_above_the_authored_text_limit_publish_in_several_groups() {
+    let items: Vec<_> = (0..17)
+        .map(|n| {
+            add(
+                "/body",
+                "paragraph",
+                format!("{n} {}", "plain words ".repeat(83_000)),
+            )
+        })
+        .collect();
+    assert_groups_match(&items, 2..10);
+}
+
+#[test]
+fn runs_above_the_authored_text_limit_publish_in_several_groups() {
+    let items: Vec<_> = (0..17)
+        .map(|n| {
+            let mut item = add("/body/p[1]", "run", format!("{n}{}", "x".repeat(1_000_000)));
+            let props = item.props.take().unwrap();
+            item.props = Some(props.with(litchi_ops::Key::wire("bold"), true));
+            item
+        })
+        .collect();
+    assert_groups_match(&items, 2..10);
+}
+
+#[test]
+fn encoded_spaces_and_references_count_towards_the_group() {
+    use litchi_ops::BatchMode;
+
+    // Each paragraph authors 9,000 attributes or 80,000 parser events. All
+    // of them together exceed the audit limits of one publication.
+    for (count, sample) in [(28, "\t  ".repeat(9_000)), (14, "a&".repeat(40_000))] {
+        let items: Vec<_> = (0..count)
+            .map(|_| add("/body", "paragraph", sample.clone()))
+            .collect();
+        let file = litchi_ops::create(FileFormat::Odt).unwrap();
+        let grouped = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert!((2..count / 2).contains(&grouped.diagnostics().commits()));
+        let last = text(grouped.file(), &format!("/body/p[{count}]"));
+        assert!(last == sample);
+    }
+}
+
+#[test]
+fn an_append_that_is_too_large_by_itself_reports_its_own_item() {
+    use litchi_ops::BatchMode;
+
+    let mut items = vec![add("/body", "paragraph", "one".to_owned())];
+    items.push(add("/body", "paragraph", "\t  ".repeat(300_000)));
+    items.push(add("/body", "paragraph", "three".to_owned()));
+    let file = litchi_ops::create(FileFormat::Odt).unwrap();
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+}
+
+#[test]
+fn a_signed_document_refuses_an_append_before_returning_a_path() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/xmlsecurity/qa/unit/signing/data/signed_with_x509certificate_chain.odt");
+    let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let error = file
+        .edit(|edit| {
+            let error = edit
+                .add("/body", NewNode::wire("paragraph"))
+                .expect_err("a signed document is read-only");
+            assert_eq!(error.code(), litchi_ops::Code::DocumentProtected);
+            Err::<(), _>(error)
+        })
+        .unwrap_err();
+    assert_eq!(error.item(), Some(0));
+}

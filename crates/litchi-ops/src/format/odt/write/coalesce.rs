@@ -12,8 +12,8 @@
 
 use std::collections::BTreeMap;
 
-use litchi_odt::body::NodeId;
-use litchi_odt::transaction::Edit;
+use litchi_odt::body::{NodeId, authored_size};
+use litchi_odt::transaction::{Edit, EnvelopeKind};
 
 use super::{
     Commit, Kind, LeafKind, LeafNew, LeafPlacement, Location, NewNode, Path, PathArg, Planned,
@@ -26,6 +26,15 @@ use crate::transaction::{LimitKind, SemanticLimits};
 /// The most leaf body edits one run stages (the leaf's own ceiling).
 const MAX_RUN_OPERATIONS: usize = 65_536;
 
+/// The most markup a run with appends authors. The leaf audits all of it
+/// together and refuses 16 MiB of text, 250,000 attributes or 1,000,000
+/// events, so a longer batch is published in several runs.
+const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
+
+/// An append authoring more than this commits alone: it can exceed an audit
+/// limit by itself, and the refusal must name its own item.
+const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
+
 /// A run of planned sets sharing one leaf edit.
 pub(crate) struct Run {
     base: Odt,
@@ -37,6 +46,8 @@ pub(crate) struct Run {
     formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
+    /// Upper bound of the markup the appends and their formatting author.
+    authored: usize,
     /// Source ranges of nodes the run edits, by start offset: `(end, node)`.
     touched: BTreeMap<usize, (usize, NodeId)>,
     /// Source ranges whose content the run replaces, by start offset.
@@ -55,6 +66,7 @@ impl Run {
             formatting: None,
             operations: 0,
             staged_bytes: 0,
+            authored: 0,
             touched: BTreeMap::new(),
             replaced: BTreeMap::new(),
         })
@@ -82,6 +94,16 @@ impl Run {
         {
             return Ok(None);
         }
+        // A signed or encrypted package refuses the edit. The ordinary add
+        // reports that at once, a run only when it is published.
+        if self.operations == 0
+            && !matches!(
+                self.base.package()?.envelope_kind(),
+                Ok(EnvelopeKind::Plain)
+            )
+        {
+            return Ok(None);
+        }
         let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
             return Ok(None);
         };
@@ -96,6 +118,22 @@ impl Run {
         let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
             return Ok(None);
         };
+        let authored = match &new {
+            LeafNew::Span { text, properties } => {
+                authored_size(self.base.body()?, text, properties, &Default::default())
+            },
+            LeafNew::Paragraph { text, .. } => authored_size(
+                self.base.body()?,
+                text,
+                &Default::default(),
+                &Default::default(),
+            ),
+            _ => return Ok(None),
+        };
+        let total = self.authored.saturating_add(authored);
+        if authored > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
+            return Ok(None);
+        }
         match &new {
             LeafNew::Span { .. }
                 if target.kind() == LeafKind::Paragraph
@@ -117,6 +155,7 @@ impl Run {
             _ => return Ok(None),
         }
         self.formatting = None;
+        self.authored = total;
         self.operations += 1;
         self.first_index.get_or_insert(index);
         let count = self.appended.entry(id).or_insert_with(|| {
@@ -143,6 +182,7 @@ impl Run {
                 || self.appended.contains_key(id)
                 || staged.replaces_content()
                 || !staged.attributes.is_empty()
+                || self.authored.saturating_add(self.formatting_size(plan)) > MAX_RUN_AUTHORED
                 || self
                     .base
                     .body()
@@ -165,6 +205,18 @@ impl Run {
         inside_replaced || replaces_touched
     }
 
+    fn formatting_size(&self, plan: &Planned) -> usize {
+        let staged = &plan.staged;
+        self.base.body().map_or(usize::MAX, |body| {
+            authored_size(
+                body,
+                "",
+                &staged.text_properties,
+                &staged.paragraph_properties,
+            )
+        })
+    }
+
     /// Stage `plan`, recording `index` as the run's first item.
     ///
     /// # Errors
@@ -185,6 +237,7 @@ impl Run {
         )?;
         plan.stage(&mut self.edit)?;
         if self.has_appends() {
+            self.authored = self.authored.saturating_add(self.formatting_size(&plan));
             self.formatting = Some(plan.id);
         } else {
             self.touched
