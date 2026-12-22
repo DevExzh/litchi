@@ -1773,8 +1773,11 @@ pub mod break_ {
 }
 
 pub mod cell {
+    pub use super::Align;
     pub use super::BorderStyle;
+    pub use super::Direction;
     pub use super::FillPattern;
+    pub use super::Highlight;
     pub use super::Horizontal;
     pub use super::MergeState;
     pub use super::ReadingOrder;

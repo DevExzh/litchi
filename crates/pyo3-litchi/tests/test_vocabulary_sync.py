@@ -77,6 +77,14 @@ class EnumSyncTests(unittest.TestCase):
 
 
 class GeneratedVocabularyTests(unittest.TestCase):
+    def test_word_cell_borders_keep_spreadsheet_style_literals(self) -> None:
+        from litchi_py import vocabulary
+
+        style = typing.get_type_hints(vocabulary.CellProps)["border.all"]
+        self.assertIs(typing.get_origin(style), typing.Literal)
+        self.assertIn("thin", typing.get_args(style))
+        self.assertIs(typing.get_type_hints(vocabulary.DocxCellProps)["border.all"], str)
+
     def test_run_highlight_keeps_the_published_literal_type(self) -> None:
         from litchi_py import vocabulary
         published = typing.get_type_hints(vocabulary.RunProps)["highlight"]

@@ -773,6 +773,34 @@ impl Cell {
         crate::properties::parse_cell(self.xml_bytes(), self.xml_data.namespace_bindings())
     }
 
+    /// Visit the paragraph and run properties used for whole-cell formatting.
+    /// A runless cell uses its first paragraph mark. Unsupported wrappers
+    /// suppress both visits so a partial selection cannot look uniform.
+    ///
+    /// # Errors
+    /// Returns XML, property and resource errors encountered while reading.
+    pub fn visit_text_properties(
+        &self,
+        paragraph: &mut dyn FnMut(&crate::properties::Paragraph),
+        run: &mut dyn FnMut(&crate::properties::Run),
+    ) -> crate::document::Result<()> {
+        use crate::properties::{CellText, SpliceError};
+        crate::properties::cell_text(
+            self.xml_bytes(),
+            self.xml_data.namespace_bindings(),
+            CellText::Read { paragraph, run },
+        )
+        .map(|_| ())
+        .map_err(|e| match e {
+            SpliceError::Document(error) => error.into(),
+            SpliceError::Transaction(error) => error,
+            SpliceError::Refused(_) => crate::properties::cell_refusal(
+                "check the cell's text properties before reading them",
+            )
+            .into(),
+        })
+    }
+
     /// Get the grid span (horizontal merge/colspan) of this cell.
     ///
     /// Returns the number of columns this cell spans. A value of 1 (default) means no merge.
