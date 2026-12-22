@@ -417,7 +417,13 @@ impl Edit {
         };
         let target =
             Snapshot::from_package_with_xml_limits(target_package, self.before.xml_limits)?;
-        if target.sheets() != self.draft {
+        if target.sheets().len() != self.draft.len()
+            || !target
+                .sheets()
+                .iter()
+                .zip(&self.draft)
+                .all(|(actual, staged)| super::codec::matches_staged_sheet(actual, staged))
+        {
             return Err(Error::InvalidFormat(
                 "ODS worksheet typed readback does not match the staged edit".to_string(),
             ));
