@@ -787,7 +787,7 @@ fn table_additions_preserve_indices_unknown_groups_and_legacy_bytes() {
 #[test]
 fn append_to_sparse_tables_and_reuse_across_operations() {
     use litchi_ops::{Key, NewNode};
-    let source = br"{\rtf1{\fonttbl{\f9 Arial;}}{\colortbl\red12;}\f9\cf0 One{\i Two}}";
+    let source = br"{\rtf1{\fonttbl{\f9 Arial;}}{\colortbl\red12;}\f9\cf0 One{\i Two}\par}";
     let values = props! {Key::wire("font")=>"Aptos",Key::wire("color")=>"auto",Key::wire("highlight")=>"#000000"};
     let file = open_bytes(source)
         .unwrap()
@@ -806,7 +806,7 @@ fn append_to_sparse_tables_and_reuse_across_operations() {
     assert!(raw.contains(r"{\f9 Arial;}{\f10\fnil\uc1 Aptos;}"));
     assert!(raw.contains(r"{\colortbl\red12;;\red0\green0\blue0;}"));
     assert_eq!(raw.matches("Aptos;").count(), 1);
-    assert_eq!(added.file.query("r[font=Aptos]").unwrap().count(), 3);
+    assert_eq!(added.file.query(query("r[font=Aptos]")).unwrap().count(), 3);
 }
 
 #[test]

@@ -24,7 +24,7 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && parent.is_absolute()
         && matches!(parent.path().steps(), [s] if coalesce::body_step(s))
         && node.kind() == Some(ElementKind::Paragraph)
-        && node.placement().is_none()
+        && matches!(node.placement(), None | Some(super::Placement::End))
         && node.props().get(Key::wire("align")).is_some()
         && node.props().get(Key::wire("text")).is_none()
 }
@@ -66,10 +66,10 @@ impl Appends {
             self.bytes = self.bytes.saturating_add(size_of::<ParagraphLayoutPatch>());
             super::paragraph_path(position)
         } else if node.kind() == Some(ElementKind::Run)
-            && node.placement().is_none()
+            && matches!(node.placement(), None | Some(super::Placement::End))
             && !parent.raw
             && let Some(coalesce::Target::Paragraph(p)) = coalesce::direct_target(parent.path())
-            && p.get() + 1 == self.paragraphs.len()
+            && p.get().checked_add(1) == Some(self.paragraphs.len())
             && [
                 "size",
                 "bold",
