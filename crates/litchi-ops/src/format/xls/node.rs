@@ -771,10 +771,10 @@ fn formula_value(rendered: &str) -> Value<'_> {
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
         .unwrap_or(formula);
-    if formula.matches('(').nth(1).is_some()
+    if (formula.starts_with('(') || formula.matches('(').nth(1).is_some())
         && let Ok(parsed) = text::parse(formula)
     {
-        let cleaned = text::clean_rendered(parsed);
+        let cleaned = text::clean_rendered_xls(parsed);
         let candidate = text::print(&cleaned);
         if candidate != body && text::parse(&candidate).is_ok_and(|expr| expr == cleaned) {
             return Value::Text(Cow::Owned(candidate));

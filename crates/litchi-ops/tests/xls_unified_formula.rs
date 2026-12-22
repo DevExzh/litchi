@@ -286,9 +286,37 @@ fn formula_writes_are_refused_on_signed_workbooks() {
 }
 
 #[test]
+fn formula_readback_keeps_explicit_biff_parentheses() {
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    builder.write_formula(sheet, 0, 0, "+12345").unwrap();
+    builder.write_formula(sheet, 1, 0, "+12345+1").unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    // Replace the unary plus after PtgInt with the one-byte PtgParen.
+    for index in 3..bytes.len() {
+        if bytes[index - 3..=index] == [0x1e, 0x39, 0x30, 0x12] {
+            bytes[index] = 0x15;
+        }
+    }
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            property(&file, "/Data/A1", "formula").as_deref(),
+            Some("(12345)")
+        );
+        assert_eq!(
+            property(&file, "/Data/A2", "formula").as_deref(),
+            Some("(12345)+1")
+        );
+    }
+}
+
+#[test]
 fn formula_readback_preserves_grouping_and_quoted_text() {
     let owner = open_owner(&fixture(), true);
     for expression in [
+        "1+(A1:B1)%",
+        "1+(A1 B1)%",
         "IF(A1>0,(A1+1)*2,-(B1-1))",
         "IF(A1>0,(A1+1)%,A1-(B1-C1))",
         "SUM(A1:B2 B1:C3)",
