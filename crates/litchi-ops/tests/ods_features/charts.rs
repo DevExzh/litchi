@@ -459,3 +459,212 @@ fn different_run_styles_need_replacement_text_for_a_uniform_change() {
     assert_eq!(prop(&after, ROOT, "title.font").as_deref(), Some("Calibri"));
     assert_eq!(prop(&after, ROOT, "title.bold").as_deref(), Some("true"));
 }
+
+#[test]
+fn broad_queries_skip_chart_parts_but_explicit_axes_report_errors() {
+    let file = with_part("<bad", false);
+    for selector in [
+        "*",
+        "/Sheet1/*",
+        "sheet *",
+        "sheet > *",
+        "[name=Sheet1]",
+        ":contains(Sales)",
+    ] {
+        for item in file.query(selector).must() {
+            item.must();
+        }
+    }
+    for selector in ["chart", "axis", "sheet chart", "chart > axis"] {
+        let err = file.query(selector).and_then(|m| m.first()).unwrap_err();
+        assert_eq!(err.code(), Code::CorruptFile, "{selector}");
+    }
+}
+
+#[test]
+fn chart_dump_warning_does_not_need_a_readable_chart() {
+    for xml in [XML, "<bad"] {
+        let dump = with_part(xml, false).dump().must();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("charts on /sheet[1]"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn visibility_applies_to_both_axes_even_when_one_already_matches() {
+    let x = "/Sheet1/chart[1]/axis[1]";
+    for hidden in [x, Y] {
+        let file = chart_book()
+            .set(hidden, props! {Key::wire("visible") => false})
+            .must();
+        assert_eq!(prop(&file, ROOT, "axisVisible"), None);
+        for flag in [true, false] {
+            let updated = file
+                .set(ROOT, props! {Key::wire("axisVisible")=>flag})
+                .must();
+            for path in [x, Y] {
+                assert_eq!(prop(&updated, path, "visible"), Some(flag.to_string()));
+            }
+            let same = updated
+                .set(ROOT, props! {Key::wire("axisVisible")=>flag})
+                .must();
+            assert!(same.to_bytes().must() == updated.to_bytes().must());
+        }
+    }
+}
+
+fn title_size(file: &File) -> String {
+    file.get(ROOT)
+        .must()
+        .view()
+        .format()
+        .must()
+        .find(|p| p.key() == "title.size")
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn first_plain_run_controls_formatting_before_and_after_replacement() {
+    let xml = XML.replacen("<text:p>", "<text:p>plain ", 1);
+    let file = with_part(&xml, false);
+    assert_eq!(title_size(&file), "13pt");
+    assert_eq!(prop(&file, ROOT, "title.font"), None);
+    let renamed = file.set(ROOT, props! {Key::wire("title")=>"New"}).must();
+    assert_eq!(title_size(&renamed), "13pt");
+    for size in ["14pt", "30pt"] {
+        let updated = file
+            .set(
+                ROOT,
+                props! {Key::wire("title.size")=>size, Key::wire("title")=>"New"},
+            )
+            .must();
+        assert_eq!(title_size(&updated), size);
+        assert_eq!(prop(&updated, ROOT, "title").as_deref(), Some("New"));
+    }
+    let trailing = with_part(
+        &XML.replacen("</text:span>", "</text:span> plain", 1),
+        false,
+    );
+    assert_eq!(title_size(&trailing), "14pt");
+}
+
+#[test]
+fn mixed_runs_refuse_formatting_even_for_the_first_runs_value() {
+    let xml = XML.replacen(
+        "</text:span>",
+        r#"</text:span><text:span text:style-name="T2">more</text:span>"#,
+        1,
+    );
+    let file = with_part(&xml, false);
+    for size in ["14pt", "9pt", "20pt"] {
+        let err = file
+            .set(ROOT, props! {Key::wire("title.size")=>size})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(err.property_wire(), Some("title.size"));
+    }
+}
+
+#[test]
+fn removing_and_restoring_formatted_titles_does_not_accumulate_styles() {
+    let mut f = with_part(XML, false);
+    let initial = part(&f, PART).matches("<style:style ").count();
+    for _ in 0..5 {
+        f = f.set(ROOT, props! {Key::wire("title")=>""}).must();
+        let xml = part(&f, PART);
+        assert_eq!(xml.matches("<style:style ").count(), initial);
+        assert!(xml.contains(r#"style:name="T1""#));
+        f = f
+            .set(
+                ROOT,
+                props! {Key::wire("title")=>"Back", Key::wire("title.bold")=>true},
+            )
+            .must();
+        assert_eq!(prop(&f, ROOT, "title.bold").as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn fractional_intervals_round_trip_the_decimal_value() {
+    let f = chart_book()
+        .set(
+            ROOT,
+            props! {Key::wire("majorUnit")=>0.3,Key::wire("minorUnit")=>0.1},
+        )
+        .must();
+    assert_eq!(prop(&f, Y, "minorUnit").as_deref(), Some("0.1"));
+    let same = f.set(Y, props! {Key::wire("minorUnit")=>0.1}).must();
+    assert!(same.to_bytes().must() == f.to_bytes().must());
+}
+
+fn scripted_title(text: &str) -> File {
+    let xml=XML.replacen("Sales",text,1).replace(r#"fo:font-size="14pt""#,r#"fo:font-size="14pt" style:font-size-asian="8pt" style:font-size-complex="10pt" style:font-weight-asian="bold" style:font-family-asian="IPAGothic" style:font-family-complex="Tahoma""#);
+    with_part(&xml, false)
+}
+
+#[test]
+fn visible_script_selects_the_title_properties() {
+    for (text, size, name, bold) in [
+        ("Sales", "14pt", "Calibri", "false"),
+        ("日本語タイトル", "8pt", "IPAGothic", "true"),
+        ("売上", "8pt", "IPAGothic", "true"),
+        ("한국어", "8pt", "IPAGothic", "true"),
+        ("العربية", "10pt", "Tahoma", "false"),
+        ("עברית", "10pt", "Tahoma", "false"),
+    ] {
+        let file = scripted_title(text);
+        assert_eq!(title_size(&file), size, "{text}");
+        assert_eq!(prop(&file, ROOT, "title.font").as_deref(), Some(name));
+        assert_eq!(prop(&file, ROOT, "title.bold").as_deref(), Some(bold));
+    }
+}
+
+#[test]
+fn title_writes_cover_all_scripts_in_a_single_style() {
+    let file = scripted_title("Sales");
+    let edited = file
+        .set(
+            ROOT,
+            props! {
+                Key::wire("title") => "日本語タイトル",
+                Key::wire("title.size") => "30pt",
+                Key::wire("title.bold") => true,
+                Key::wire("title.font") => "IPAMincho"
+            },
+        )
+        .must();
+    let xml = part(&edited, PART);
+    let style = xml
+        .rsplit("<style:style ")
+        .next()
+        .unwrap()
+        .split("</style:style>")
+        .next()
+        .unwrap();
+    for (key, value) in [
+        ("size", "30pt"),
+        ("family", "IPAMincho"),
+        ("weight", "bold"),
+    ] {
+        for (prefix, suffix) in [("fo", ""), ("style", "-asian"), ("style", "-complex")] {
+            assert!(
+                style.contains(&format!(r#"{prefix}:font-{key}{suffix}="{value}""#)),
+                "{style}"
+            );
+        }
+    }
+    assert_eq!(title_size(&edited), "30pt");
+    let same_size = file
+        .set(
+            ROOT,
+            props! {Key::wire("title.size")=>"14pt",Key::wire("title")=>"日本語"},
+        )
+        .must();
+    assert_eq!(title_size(&same_size), "14pt");
+}
