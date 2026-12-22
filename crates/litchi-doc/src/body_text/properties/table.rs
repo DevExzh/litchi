@@ -128,7 +128,7 @@ fn cell_flag(body: &mut Vec<u8>, cell: u8, code: u16, value: u8) -> Result<()> {
 
 // Recompute the centers in one pass. Only requested cells get a new
 // preferred width. Cells to their right move but retain their widths.
-fn widths(body: &mut [u8], first: usize, widths: &[i16]) -> Result<()> {
+fn grid_layout(body: &mut [u8], first: usize, widths: &[i16], origin: Option<i16>) -> Result<()> {
     let records = records_of(body)?;
     if records
         .iter()
@@ -145,7 +145,9 @@ fn widths(body: &mut [u8], first: usize, widths: &[i16]) -> Result<()> {
     let tc = 3 + usize::from(data[0]) * 2;
     let (grid, cells) = data.split_at_mut(tc);
     let mut old = i16::from_le_bytes([grid[1], grid[2]]);
-    let mut pos = i32::from(old);
+    let start = origin.unwrap_or(old);
+    grid[1..3].copy_from_slice(&start.to_le_bytes());
+    let mut pos = i32::from(start);
     for (i, edge) in grid[3..].as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let end = i16::from_le_bytes(*edge);
         if let Some(&width) = i.checked_sub(first).and_then(|j| widths.get(j)) {
@@ -186,17 +188,14 @@ fn shade(
         (op::SPRM_T_DEF_TABLE_SHD, false),
         (op::SPRM_T_DEF_TABLE_SHD_RAW, true),
     ] {
-        let records = records_of(body)?;
-        let mut array = {
-            let mut arrays = records.iter().filter(|s| s.opcode == code);
-            let array = arrays
-                .next()
-                .map_or_else(Vec::new, |s| s.operand_bytes().to_vec());
-            if arrays.next().is_some() {
-                return Err(COMPLEX);
-            }
-            array
-        };
+        // LibreOffice can repeat an array. Each occurrence replaces only
+        // the prefix it covers. Retain the preceding suffix byte for byte.
+        let mut array = Vec::new();
+        for record in records_of(body)?.iter().filter(|s| s.opcode == code) {
+            let bytes = record.operand_bytes();
+            array.resize(array.len().max(bytes.len()), 0);
+            array[..bytes.len()].copy_from_slice(bytes);
+        }
         for cell in cells.iter().take(index).skip(array.len() / 10) {
             append_shading(
                 &mut array,
@@ -309,8 +308,8 @@ fn format_row(
                 };
                 cell_flag(&mut body, cell, op::SPRM_T_TEXT_FLOW, flow)?;
             },
-            (Some(i), &V::Width(w)) => widths(&mut body, usize::from(i), &[w])?,
-            (None, V::Columns(ws)) if ws.len() == expected => widths(&mut body, 0, ws)?,
+            (Some(i), &V::Width(w)) => grid_layout(&mut body, usize::from(i), &[w], None)?,
+            (None, V::Columns(ws)) if ws.len() == expected => grid_layout(&mut body, 0, ws, None)?,
             (_, &V::Padding(mask, _)) if (1..=15).contains(&mask) => {
                 let code = if column.is_some() {
                     op::SPRM_T_CELL_PADDING
@@ -350,7 +349,14 @@ fn format_row(
             (None, &V::Width(1..=31680)) => {
                 put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[3, lo, hi])?
             },
-            (None, &V::Indent(_)) => put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?,
+            (None, &V::Indent(indent)) => {
+                // Keep TDefTable's physical origin in sync with the preferred
+                // indent for readers that lay out from the cell centers.
+                grid_layout(&mut body, 0, &[], Some(indent))?;
+                let left = indent.checked_add(tap.gap_half).ok_or(INVALID)?;
+                put(&mut body, op::SPRM_T_DXA_LEFT, &[], &left.to_le_bytes())?;
+                put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?;
+            },
             (None, &V::CellSpacing(_)) => put(
                 &mut body,
                 op::SPRM_T_CELL_SPACING_DEFAULT,
@@ -450,6 +456,25 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_shading_arrays_preserve_the_last_value_for_each_cell() -> Result<()> {
+        let mut body = vec![0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0];
+        let first = [0, 0, 0, 255, 1, 2, 3, 0, 0, 0];
+        let second = [0, 0, 0, 255, 4, 5, 6, 0, 0, 0];
+        body.extend([0x70, 0xd6, 20]);
+        body.extend(first);
+        body.extend(second);
+        body.extend([0x70, 0xd6, 10]);
+        body.extend(first);
+        let edited = format_row(body, Some(0), &[TableValue::Fill([7, 8, 9])], 2)?;
+        let tap = TapParser::new(&bumpalo::Bump::new())
+            .parse_tap(&edited)
+            .map_err(Error::Invalid)?;
+        assert_eq!(tap.cell_properties[0].background_color, Some((7, 8, 9)));
+        assert_eq!(tap.cell_properties[1].background_color, Some((4, 5, 6)));
+        Ok(())
+    }
 
     #[test]
     fn range_override_keeps_unknown_records_and_the_neighbour() -> Result<()> {

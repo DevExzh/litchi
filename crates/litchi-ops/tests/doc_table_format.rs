@@ -92,11 +92,11 @@ fn row_marks_keep_adjacent_borders_and_undo_exactly() {
     }
     assert_eq!(
         rows[0].properties().unwrap().cell_boundaries,
-        [0, 3000, 7000]
+        [120, 3120, 7120]
     );
     assert_eq!(
         rows[1].properties().unwrap().cell_boundaries,
-        [0, 3000, 7200]
+        [120, 3120, 7320]
     );
     let cells = rows[0].cells().unwrap();
     let left = cells[0].properties().unwrap();
