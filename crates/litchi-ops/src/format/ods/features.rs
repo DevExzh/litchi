@@ -287,13 +287,11 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
         Kind::Chart => {
             let mut items = Vec::new();
             for (index, path) in super::charts::paths(file, sheet)?.into_iter().enumerate() {
-                if let Ok(data) = super::charts::load(file, path) {
-                    items.push(Feature {
-                        kind,
-                        index: index as u32,
-                        data,
-                    });
-                }
+                items.push(Feature {
+                    kind,
+                    index: index as u32,
+                    data: super::charts::load(file, path)?,
+                });
             }
             return Ok(items);
         },
