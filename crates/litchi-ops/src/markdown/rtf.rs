@@ -381,54 +381,74 @@ impl RtfContext {
             Break,
         }
         let text = cell.text();
-        let mut results = Vec::new();
-        if let Some(context) = context {
-            for entry in cell.picture_references() {
-                if let Ok(index) = context
+        // Each source already has cell-local positions in order. Merge
+        // them as we render, without allocating and sorting another event list.
+        let mut pictures = cell
+            .picture_references()
+            .iter()
+            .filter_map(|entry| {
+                let context = context?;
+                let index = context
                     .cell_images
                     .binary_search_by_key(&entry.index, |p| p.0)
+                    .ok()?;
+                let picture = &context.cell_images[index].1;
+                let merge = cell.merge();
+                if [merge.horizontal, merge.vertical]
+                    .contains(&Some(litchi_rtf::TableCellMergeRole::Continuation))
+                    || !text.is_char_boundary(entry.position)
                 {
-                    let picture = &context.cell_images[index].1;
-                    let merge = cell.merge();
-                    if [merge.horizontal, merge.vertical]
-                        .contains(&Some(litchi_rtf::TableCellMergeRole::Continuation))
-                        || !text.is_char_boundary(entry.position)
+                    let mut after = context.after_table.borrow_mut();
+                    picture.write(&mut after);
+                    after.push_str("\n\n");
+                    return None;
+                }
+                Some((entry.position, At::Image(picture)))
+            })
+            .peekable();
+        let mut events = cell
+            .story_events()
+            .iter()
+            .filter_map(|event| {
+                let context = context?;
+                match *event {
+                    litchi_rtf::CellStoryEvent::Field(field) => {
+                        let segments = context.cells.get(&field.field_index)?;
+                        context.placed_cells.borrow_mut().insert(field.field_index);
+                        Some((field.position, At::Field(segments)))
+                    },
+                    litchi_rtf::CellStoryEvent::NestedTable(index)
+                        if !context.cell_images.is_empty() =>
                     {
-                        let mut after = context.after_table.borrow_mut();
-                        picture.write(&mut after);
-                        after.push_str("\n\n");
-                    } else {
-                        results.push((entry.position, At::Image(picture)));
-                    }
+                        let nested = cell.nested_tables().get(index)?;
+                        Some((nested.text_offset, At::Nested(&nested.table)))
+                    },
+                    _ => None,
                 }
-            }
-            if !context.cell_images.is_empty() {
-                for nested in cell.nested_tables() {
-                    results.push((nested.text_offset, At::Nested(&nested.table)));
-                }
-            }
-            for event in cell.story_events() {
-                if let litchi_rtf::CellStoryEvent::Field(field) = event
-                    && let Some(segments) = context.cells.get(&field.field_index)
-                {
-                    context.placed_cells.borrow_mut().insert(field.field_index);
-                    results.push((field.position, At::Field(segments)));
-                }
-            }
-        }
-        // A line feed outside a cell paragraph's text range is its closing
-        // paragraph mark. A line feed inside the range is a manual break.
-        for paragraph in cell.paragraphs() {
-            let end = paragraph.text_range().end;
-            if paragraph.has_paragraph_break() && text.as_bytes().get(end) == Some(&b'\n') {
-                results.push((end, At::Break));
-            }
-        }
-        results.sort_by_key(|(position, _)| *position);
+            })
+            .peekable();
+        let mut breaks = cell
+            .paragraphs()
+            .iter()
+            .filter_map(|p| {
+                let at = p.text_range().end;
+                (p.has_paragraph_break() && text.as_bytes().get(at) == Some(&b'\n'))
+                    .then_some((at, At::Break))
+            })
+            .peekable();
         let mut parts = Vec::new();
         let mut current = String::new();
         let mut at = 0usize;
-        for (position, segments) in results {
+        loop {
+            let event = events.peek().map_or(usize::MAX, |e| e.0);
+            let end = breaks.peek().map_or(usize::MAX, |e| e.0);
+            let next = pictures
+                .next_if(|e| e.0 <= event.min(end))
+                .or_else(|| events.next_if(|e| e.0 <= end))
+                .or_else(|| breaks.next());
+            let Some((position, segments)) = next else {
+                break;
+            };
             let position = floor_boundary(text, position.clamp(at, text.len()));
             current.push_str(&text[at..position]);
             at = position;

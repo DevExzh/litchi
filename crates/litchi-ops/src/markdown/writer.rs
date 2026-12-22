@@ -454,6 +454,7 @@ fn extract_table_cell_data(
 /// Keep zero-width links only when the typed runs account for the
 /// entire displayed cell. An unsupported wrapper still gets its usual text.
 #[cfg(feature = "docx")]
+#[cold]
 fn runless_links(
     paragraphs: &[litchi_docx::Paragraph],
     rels: &litchi_opc::rel::Relationships,

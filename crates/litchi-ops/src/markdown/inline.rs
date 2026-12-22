@@ -65,9 +65,13 @@ impl<T> EmbeddedImage<T> {
 ))]
 impl EmbeddedImage {
     /// Append the image's Markdown to `output`.
-    #[inline(never)]
     pub(super) fn write(&self, output: &mut String) {
-        self.write_to(output, |output, uri| output.push_str(uri));
+        write_image(
+            output,
+            &self.alt,
+            self.title.as_deref(),
+            self.source.as_ref().map(|s| ImageTarget::Uri(s)),
+        );
     }
 }
 
@@ -82,24 +86,40 @@ impl<T> EmbeddedImage<T> {
     pub(super) fn is_empty(&self) -> bool {
         self.is_placeholder() && self.alt.trim().is_empty()
     }
+}
 
-    fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
-        output.push_str("![");
-        write_alt(output, &self.alt);
-        output.push(']');
-        let Some(data_uri) = &self.source else {
-            return;
-        };
-        output.push_str("(<");
-        write(output, data_uri);
-        output.push('>');
-        if let Some(title) = &self.title {
-            output.push_str(" \"");
-            output.push_str(&escape::link_title(title));
-            output.push('"');
-        }
-        output.push(')');
+enum ImageTarget<'a> {
+    Uri(&'a str),
+    #[cfg(feature = "docx")]
+    Inline(&'a str, &'a [u8]),
+}
+
+#[inline(never)]
+fn write_image(
+    output: &mut String,
+    alt: &str,
+    title: Option<&str>,
+    source: Option<ImageTarget<'_>>,
+) {
+    output.push_str("![");
+    write_alt(output, alt);
+    output.push(']');
+    let Some(source) = source else {
+        return;
+    };
+    output.push_str("(<");
+    match source {
+        ImageTarget::Uri(uri) => output.push_str(uri),
+        #[cfg(feature = "docx")]
+        ImageTarget::Inline(mime, bytes) => write_data_uri(output, mime, bytes),
     }
+    output.push('>');
+    if let Some(title) = title {
+        output.push_str(" \"");
+        output.push_str(&escape::link_title(title));
+        output.push('"');
+    }
+    output.push(')');
 }
 
 #[cfg(any(feature = "doc", feature = "rtf"))]
@@ -253,6 +273,7 @@ impl ImageBudget {
         feature = "xlsb",
         feature = "docx"
     ))]
+    #[inline(never)]
     pub(super) fn cached(
         &self,
         id: &[u8],
@@ -406,7 +427,6 @@ impl ImageBudget {
         self.labeled(self.picture_uri(hint, data), alt)
     }
 
-    #[inline(never)]
     pub(super) fn labeled(&self, source: Option<Rc<String>>, alt: &str) -> Option<EmbeddedImage> {
         let alt = if source.is_none() && alt.trim().is_empty() {
             if self.export.is_some_and(|e| e.omit_empty) {
@@ -425,6 +445,7 @@ impl ImageBudget {
 
     /// Resolve only known image types. Never interpolate an arbitrary
     /// package content type into a Markdown data URI.
+    #[inline(never)]
     pub(super) fn picture_uri(&self, hint: &str, data: &[u8]) -> Option<Rc<String>> {
         let ext = hint.rsplit('.').next().unwrap_or_default();
         let mime = match data {
@@ -577,10 +598,11 @@ impl<'p> PackageImage<'p> {
     }
 
     pub(super) fn write(&self, output: &mut String) {
-        self.write_to(output, |output, source| match source {
-            PackageSource::Inline(mime, bytes, _) => write_data_uri(output, mime, bytes),
-            PackageSource::Reference(uri) => output.push_str(uri),
+        let target = self.source.as_ref().map(|source| match source {
+            PackageSource::Inline(mime, bytes, _) => ImageTarget::Inline(mime, bytes),
+            PackageSource::Reference(uri) => ImageTarget::Uri(uri),
         });
+        write_image(output, &self.alt, self.title.as_deref(), target);
     }
 }
 

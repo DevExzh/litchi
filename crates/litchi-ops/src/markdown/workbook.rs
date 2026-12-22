@@ -153,7 +153,6 @@ pub(crate) enum Parts<'a> {
 
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
 impl Book<'_> {
-    #[inline(never)]
     pub(crate) fn opc_picture(
         &mut self,
         part: Option<(Parts<'_>, litchi_opc::PackURI)>,

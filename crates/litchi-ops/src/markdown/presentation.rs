@@ -187,32 +187,7 @@ fn convert_in_format(
                 && slide.may_have_pictures()
                 && let Ok(shapes) = slide.shapes()
             {
-                let mut pending: Vec<_> = shapes.iter().rev().collect();
-                while let Some(shape) = pending.pop() {
-                    if let Some(group) = shape.as_group() {
-                        pending.extend(group.children().iter().rev());
-                    } else if let Some(picture) = shape.as_picture() {
-                        let source = picture.blip_id().and_then(|id| {
-                            images.cached(&id.get().to_le_bytes(), &mut || {
-                                let file = deck.image(id).ok()??;
-                                let data = file
-                                    .file_data_within(images.remaining())
-                                    .ok()?
-                                    .or_else(|| {
-                                        images.exhausted();
-                                        None
-                                    })?;
-                                images.picture_uri(file.extension(), &data)
-                            })
-                        });
-                        if let Some(image) =
-                            images.labeled(source, shape.description().unwrap_or_default())
-                        {
-                            image.write(&mut content_md);
-                            content_md.push_str("\n\n");
-                        }
-                    }
-                }
+                write_ppt_pictures(&mut content_md, images, deck, shapes);
             }
             ppt.check_source()?;
         }
@@ -220,12 +195,7 @@ fn convert_in_format(
         if let Some((images, odp, scene, inline)) = &odp_pictures
             && let Some(page) = scene.pages().get(i)
         {
-            let mut pending: Vec<_> = page.objects().iter().rev().collect();
-            while let Some(shape) = pending.pop() {
-                pending.extend(shape.children().iter().rev());
-                if shape.content() != litchi_odp::scene::FrameContent::Image {
-                    continue;
-                }
+            visit_odp_pictures(page.objects(), &mut |shape| {
                 let href = shape.href().unwrap_or_default();
                 let range = shape.range();
                 let at = inline.partition_point(|(offset, _)| *offset < range.start);
@@ -251,12 +221,62 @@ fn convert_in_format(
                     image.write(&mut content_md);
                     content_md.push_str("\n\n");
                 }
-            }
+            });
             odp.check_source()?;
         }
     }
 
     Ok(content_md)
+}
+
+/// Walk the depth-bounded scene in drawing order. Keep payload reads
+/// outside the recursive frame so nested groups use little stack space.
+#[cfg(feature = "odp")]
+fn visit_odp_pictures(
+    objects: &[litchi_odp::scene::Object],
+    visit: &mut dyn FnMut(&litchi_odp::scene::Object),
+) {
+    for shape in objects {
+        if shape.content() == litchi_odp::scene::FrameContent::Image {
+            visit(shape);
+        }
+        if !shape.children().is_empty() {
+            visit_odp_pictures(shape.children(), visit);
+        }
+    }
+}
+
+/// Only slides with an OfficeArt picture property take this path.
+#[cfg(feature = "ppt")]
+fn write_ppt_pictures(
+    out: &mut String,
+    images: &super::inline::ImageBudget,
+    deck: &litchi_ppt::Presentation,
+    shapes: &[litchi_ppt::shapes::ShapeEnum<'static>],
+) {
+    for shape in shapes {
+        if let Some(group) = shape.as_group() {
+            write_ppt_pictures(out, images, deck, group.children());
+        } else if let Some(picture) = shape.as_picture() {
+            let source = picture.blip_id().and_then(|id| {
+                images.cached(&id.get().to_le_bytes(), &mut || {
+                    let file = deck.image(id).ok()??;
+                    let data = file
+                        .file_data_within(images.remaining())
+                        .ok()?
+                        .or_else(|| {
+                            images.exhausted();
+                            None
+                        })?;
+                    images.picture_uri(file.extension(), &data)
+                })
+            });
+            if let Some(image) = images.labeled(source, shape.description().unwrap_or_default()) {
+                image.write(out);
+                out.push_str("\n\n");
+            }
+        }
+    }
 }
 
 /// Interleave blocks in producer order. Only the text before the first
