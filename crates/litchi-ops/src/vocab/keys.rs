@@ -141,10 +141,10 @@ pub const AXIS_VISIBLE: PropKey<bool> = PropKey::new("axisVisible");
 /// `background` (string): slide in ppt, pptx.
 pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
-/// `bandedCols` (bool): table in docx, pptx, xls, xlsb, xlsx.
+/// `bandedCols` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
 
-/// `bandedRows` (bool): table in docx, pptx, xls, xlsb, xlsx.
+/// `bandedRows` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
 /// `base` (string): ruby in odm, odt, oth.
@@ -375,7 +375,7 @@ pub const COL_SPACES: PropKey<Text> = PropKey::new("colSpaces");
 /// `colSpan` (int, read only): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
-/// `colWidths` (string): table in docx, pptx.
+/// `colWidths` (string): table in docx, odp, pptx.
 pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
 /// `collapsed` (bool): column, row in xls, xlsb, xlsx.
@@ -657,7 +657,7 @@ pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 /// `filters` (string, read only): pivottable in xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
-/// `firstCol` (bool): table in docx, pptx, xls, xlsb, xlsx.
+/// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
 
 /// `firstLineChars` (int): paragraph, style in docx.
@@ -666,7 +666,7 @@ pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
 /// `firstLineIndent` (length): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 
-/// `firstRow` (bool): table in docx, pptx.
+/// `firstRow` (bool): table in docx, odp, pptx.
 pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
 
 /// `firstSheet` (int): workbook in xlsb, xlsx.
@@ -903,13 +903,13 @@ pub const LANG: PropKey<Text> = PropKey::new("lang");
 /// `language` (string): metadata in odm, odt, oth.
 pub const LANGUAGE: PropKey<Text> = PropKey::new("language");
 
-/// `lastCol` (bool): table in docx, pptx, xls, xlsb, xlsx.
+/// `lastCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
 
 /// `lastModifiedBy` (string): document, metadata, presentation, workbook in docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
-/// `lastRow` (bool): table in docx, pptx.
+/// `lastRow` (bool): table in docx, odp, pptx.
 pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
 /// `latex` (string): equation in doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
@@ -1215,7 +1215,7 @@ pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 /// `overlap` (int): chart in docx, pptx, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
-/// `padding` (length): tc in ppt, pptx.
+/// `padding` (length): tc in odp, ppt, pptx.
 pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
 /// `page` (int, read only): drawing in pages.
@@ -1446,7 +1446,7 @@ pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 /// `rowGrandTotals` (bool): pivottable in xlsx.
 pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
-/// `rowHeight` (length): table in pptx.
+/// `rowHeight` (length): table in odp, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
 /// `rowSpan` (int, read only): tc in odp.
@@ -2357,10 +2357,10 @@ pub mod border {
     /// `border.horizontal` (string): table in docx, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.tl2br` (string, read only): tc in pptx.
+    /// `border.tl2br` (string): tc in odp, pptx.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
-    /// `border.tr2bl` (string, read only): tc in pptx.
+    /// `border.tr2bl` (string): tc in odp, pptx.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `border.vertical` (string): table in docx, pptx.
@@ -10553,15 +10553,15 @@ pub mod table {
     pub const ALIGN: PropKey<tokens::table::Align> = PropKey::new("align");
 
     /// `alt` (string), scoped to the `table` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `bandedCols` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
 
     /// `bandedRows` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
     /// `caption` (string), scoped to the `table` element.
@@ -10577,7 +10577,7 @@ pub mod table {
     pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
     /// `colWidths` (string), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, odp, pptx.
     pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
     /// `cols` (int | string), scoped to the `table` element.
@@ -10609,11 +10609,11 @@ pub mod table {
     pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 
     /// `firstCol` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
 
     /// `firstRow` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, odp, pptx.
     pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
 
     /// `headerRow` (bool), scoped to the `table` element.
@@ -10629,11 +10629,11 @@ pub mod table {
     pub const INDENT: PropKey<Text> = PropKey::new("indent");
 
     /// `lastCol` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
 
     /// `lastRow` (bool), scoped to the `table` element.
-    /// Declared by docx, pptx.
+    /// Declared by docx, odp, pptx.
     pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
     /// `layout` (enum), scoped to the `table` element.
@@ -10665,7 +10665,7 @@ pub mod table {
     pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 
     /// `rowHeight` (length), scoped to the `table` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
     /// `rows` (int | string), scoped to the `table` element.
@@ -10734,7 +10734,7 @@ pub mod tc {
     use super::*;
 
     /// `align` (enum), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const ALIGN: PropKey<tokens::tc::Align> = PropKey::new("align");
 
     /// `baseline` (string), scoped to the `tc` element.
@@ -10766,7 +10766,7 @@ pub mod tc {
     pub const DIRECTION: PropKey<tokens::tc::Direction> = PropKey::new("direction");
 
     /// `fill` (color | string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `font` (string), scoped to the `tc` element.
@@ -10794,7 +10794,7 @@ pub mod tc {
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `padding` (length), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
     /// `rowSpan` (int, read only), scoped to the `tc` element.
@@ -10818,7 +10818,7 @@ pub mod tc {
     pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
 
     /// `strike` (enum), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const STRIKE: PropKey<tokens::tc::Strike> = PropKey::new("strike");
 
     /// `text` (string), scoped to the `tc` element.
@@ -10838,7 +10838,7 @@ pub mod tc {
     pub const UNDERLINE: PropKey<tokens::tc::Underline> = PropKey::new("underline");
 
     /// `valign` (enum), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const VALIGN: PropKey<tokens::tc::VAlign> = PropKey::new("valign");
 
     /// `value` (scalar), scoped to the `tc` element.
@@ -10850,51 +10850,51 @@ pub mod tc {
     pub const VMERGE: PropKey<bool> = PropKey::new("vmerge");
 
     /// `wrap` (bool), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const WRAP: PropKey<bool> = PropKey::new("wrap");
 
     /// `border.all` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const BORDER_ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const BORDER_BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.left` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const BORDER_LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const BORDER_RIGHT: PropKey<Text> = PropKey::new("border.right");
 
-    /// `border.tl2br` (string, read only), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// `border.tl2br` (string), scoped to the `tc` element.
+    /// Declared by odp, pptx.
     pub const BORDER_TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
     /// `border.top` (string), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
-    /// `border.tr2bl` (string, read only), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// `border.tr2bl` (string), scoped to the `tc` element.
+    /// Declared by odp, pptx.
     pub const BORDER_TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `padding.bottom` (length), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const BOTTOM: PropKey<Length> = PropKey::new("padding.bottom");
 
     /// `padding.left` (length), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LEFT: PropKey<Length> = PropKey::new("padding.left");
 
     /// `padding.right` (length), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const RIGHT: PropKey<Length> = PropKey::new("padding.right");
 
     /// `padding.top` (length), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const TOP: PropKey<Length> = PropKey::new("padding.top");
 }
 
