@@ -1597,7 +1597,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "style",
         "native-stylesheet-editor",
         STYLE_EDITOR,
-        "only character formatting on existing unlocked paragraph and character styles can be changed by name",
+        "only character formatting on existing unlocked paragraph and character styles can be changed by name. Existing text keeps its own formatting.",
     ),
     operation_gap(
         "add",
