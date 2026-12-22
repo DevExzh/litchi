@@ -1249,7 +1249,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             }
             let mut heights = row_heights(grid)?;
             for (column, cell) in removed.cells.iter().enumerate() {
-                if cell.v_merge && !cell.h_merge {
+                if cell.v_merge {
                     // A covered cell: its merge's first cell spans one row
                     // less.
                     let first = grid.rows[..row]
@@ -1267,7 +1267,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                             ),
                         ));
                     }
-                } else if cell.row_span > 1 && !cell.v_merge {
+                } else if cell.row_span > 1 && !cell.h_merge {
                     // A merge's first cell: the cells below become it.
                     let below = grid
                         .rows
@@ -1284,9 +1284,12 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                                 "remove_table_row",
                                 "a merged cell's covered cells are not below it",
                             ))?;
-                        let mut changes: Vec<(&[u8], Option<String>)> = vec![(b"vMerge", None)];
+                        // PowerPoint repeats rowSpan across the entire top edge.
+                        let mut changes: Vec<(&[u8], Option<String>)> = vec![
+                            (b"vMerge", None),
+                            (b"rowSpan", span_value(cell.row_span - 1)),
+                        ];
                         if offset == 0 {
-                            changes.push((b"rowSpan", span_value(cell.row_span - 1)));
                             changes.push((b"gridSpan", span_value(cell.grid_span)));
                         }
                         edits.push((
@@ -1771,6 +1774,26 @@ mod tests {
             change(one, 0..one.len(), Change::RemoveRow { row: 0 }),
             Err(Error::Refused(_))
         ));
+    }
+
+    #[test]
+    fn removing_a_row_shrinks_every_column_of_a_rectangular_merge() {
+        let head = r#"<a:tc gridSpan="2" rowSpan="3"/><a:tc hMerge="1" rowSpan="3"/>"#;
+        let rest = r#"<a:tc gridSpan="2" vMerge="1"/><a:tc hMerge="1" vMerge="1"/>"#;
+        let xml = merged();
+        let start = xml.find("<a:tr ").unwrap();
+        let end = xml.find("</a:tbl>").unwrap();
+        let row = |cells: &str| format!(r#"<a:tr h="50">{cells}<a:tc/></a:tr>"#);
+        let table = |cells: &str| format!("{}{cells}{}", &xml[..start], &xml[end..]);
+        let xml = table(&[row(head), row(rest), row(rest)].concat());
+        for row in 0..3 {
+            let shorter = apply(&xml, Change::RemoveRow { row }).unwrap();
+            assert_eq!(shorter.matches(r#"rowSpan="2""#).count(), 2, "{shorter}");
+            assert!(!shorter.contains(r#"rowSpan="3""#));
+            let flat = apply(&shorter, Change::RemoveRow { row: 1 }).unwrap();
+            assert!(!flat.contains("rowSpan") && !flat.contains("vMerge"));
+            assert!(flat.contains(r#"gridSpan="2""#) && flat.contains("hMerge"));
+        }
     }
 
     #[test]
