@@ -145,16 +145,14 @@ impl Update<'_> {
             },
             F::Shadow(shadow) => {
                 if let Some((rgb, blur, dist, dir, opacity)) = shadow {
-                    if opacity > 100_000 || dir >= 21_600_000 {
-                        return Err(invalid());
-                    }
-                    let alpha = a("alpha", &format!(r#" val="{opacity}""#), "");
-                    let clr = a("srgbClr", &format!(r#" val="{rgb}""#), &alpha);
-                    body = a(
-                        "outerShdw",
-                        &format!(r#" blurRad="{blur}" dist="{dist}" dir="{dir}" rotWithShape="0""#),
-                        &clr,
-                    );
+                    let color = crate::chart::edit::formatting::Color::Rgb(rgb);
+                    body = crate::fill::shadow_xml(
+                        drawing,
+                        (color, blur, dist, dir, opacity),
+                        false,
+                        false,
+                    )
+                    .map_err(|_| invalid())?;
                 } else {
                     clear = true;
                 }

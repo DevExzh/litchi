@@ -38,7 +38,7 @@ impl Name {
         self.0
     }
 
-    pub(super) fn from_wire(bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn from_wire(bytes: &[u8]) -> Result<Self> {
         if !bytes.len().is_multiple_of(2) {
             return Err(Error::Corrupted(
                 "SlideNameAtom payload length must be even".into(),

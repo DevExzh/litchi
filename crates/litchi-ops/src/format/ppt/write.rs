@@ -7,6 +7,10 @@
 //! this module does not maintain a second presentation model or rewrite raw
 //! streams itself.
 
+mod add_shape;
+mod presentation;
+use add_shape::add_shape;
+use presentation::{dimension_plan, master_id};
 pub(crate) mod coalesce;
 mod elements;
 mod equations;
@@ -119,6 +123,7 @@ impl ShapeValues {
 
 #[derive(Debug, Clone, Default)]
 struct SlideValues {
+    name: Option<String>,
     title: Option<String>,
     background: Option<[u8; 3]>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
@@ -173,6 +178,8 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
+    MasterBackground(u32, [u8; 3]),
+    Scheme([Option<[u8; 3]>; 8]),
     Dimensions(
         litchi_ppt::DocumentDimensions,
         Option<litchi_ppt::SlideSizeType>,
@@ -180,12 +187,15 @@ enum Plan {
     ),
     Shape(ShapePlan),
     Slide(SlidePlan),
+    SlideName(SlideTextPlan),
     Title(SlideTextPlan),
     Notes(SlideTextPlan),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TargetIdentity {
+    Master(u32),
+    Theme,
     Presentation,
     Slide(usize),
     Shape {
@@ -457,7 +467,7 @@ fn admit_plans(
                 None
             },
             Plan::Shape(shape) => shape.text.as_ref(),
-            Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
+            Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
             Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
@@ -625,126 +635,6 @@ pub(crate) fn remove_with_limits(
     finish_commit(file, native, limits)
 }
 
-fn add_shape(
-    file: &Ppt,
-    parent: &Node<'_>,
-    node: &crate::NewNode<'_>,
-    limits: &SemanticLimits,
-) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    use litchi_ppt::writer::ShapeKind;
-
-    let slide = parent
-        .slide()
-        .filter(|_| parent.element() == Kind::Slide)
-        .ok_or_else(|| {
-            Error::new(Code::UnsupportedType, "PPT shapes require a slide parent")
-                .with_format(FileFormat::Ppt)
-        })?;
-    admit_structural_targets(1, limits)?;
-    let authored = authored_charge(node.props(), 1, limits)?;
-    for (key, _) in node.props().iter() {
-        if !SHAPE_WRITE_TABLE
-            .lookup(key.as_str())
-            .is_some_and(|(index, _)| super::spec::SHAPE_CAPABILITY_PROPS[index].access.add)
-        {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "this property cannot be set on a new PPT shape",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire(key.as_str().to_owned()));
-        }
-    }
-    let (props, style) = elements::body_values(file, &[], node.props(), limits)?;
-    let values = admit_shape_props(&props, Kind::Shape, limits)?;
-    bound(
-        LimitKind::StagedBytes,
-        authored
-            .saturating_add(values.charge())
-            .saturating_add(size_of_val(&style)),
-        limits.max_staged_bytes(),
-    )?;
-    let [x, y, Some(w), Some(h)] = values.geometry else {
-        return Err(Error::new(
-            Code::MissingProperty,
-            "a new PPT shape requires width and height",
-        )
-        .with_format(FileFormat::Ppt));
-    };
-    let x = master_from_emu(x.unwrap_or(0), "x")?;
-    let y = master_from_emu(y.unwrap_or(0), "y")?;
-    let edge = |n| {
-        i16::try_from(n)
-            .map_err(|_| invalid_geometry("the PPT shape is outside the compact anchor range"))
-    };
-    let anchor = Anchor::small(
-        edge(x)?,
-        edge(y)?,
-        edge(x + master_from_emu(w, "width")?)?,
-        edge(y + master_from_emu(h, "height")?)?,
-    )
-    .map_err(native_anchor_error)?;
-    let kind = if node.kind_name().eq_ignore_ascii_case("textbox") {
-        ShapeKind::TextBox
-    } else {
-        ShapeKind::Rectangle
-    };
-    let order = match (node.placement(), values.order) {
-        (None | Some(Placement::End), order) => order,
-        (Some(Placement::Start), None) => Some(Position::new(0)),
-        (Some(Placement::Position(at)), None) => Some(*at),
-        _ => {
-            return Err(unsupported_target(
-                "use a single stacking position for a new PPT shape",
-            ));
-        },
-    };
-    let mut text = values.text.unwrap_or_default();
-    if text.contains('\n') {
-        text = text.replace("\r\n", "\r").replace('\n', "\r");
-    }
-    let mut at = 0;
-    let native = stage_structural(file, 1, limits, |edit| {
-        let units = text.encode_utf16().count() + 1;
-        let target = edit.append_shape(slide, kind, anchor, text)?;
-        if !values.drawing.is_empty() {
-            edit.set_drawing(target, None, &values.drawing)?;
-        }
-        if values.flips != [None; 2] {
-            edit.set_shape_flip(target, values.flips[0], values.flips[1])?;
-        }
-        if style != Default::default() {
-            edit.set_text_style(target, None, 0..units, &style)?;
-        }
-        if let Some(position) = order {
-            edit.set_shape_order(target, position)?;
-        }
-        at = order.unwrap_or(target.shape()).get();
-        Ok(())
-    })?;
-    let commit = finish_commit(file, native, limits)?;
-    // A native target counts all children. Paths count only direct shape siblings.
-    let page = commit
-        .after
-        .reader()?
-        .slide_at(slide.get())?
-        .ok_or_else(|| unsupported_target("missing PPT slide"))?;
-    let ordinal = page
-        .shapes()?
-        .iter()
-        .take(at)
-        .filter(|s| super::children::physical_kind(s) == Some(Kind::Shape))
-        .count();
-    Ok((
-        commit,
-        crate::path::Path::from_steps([
-            crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
-            crate::path::Step::new("shape")
-                .with(crate::path::Predicate::Index(Position::new(ordinal))),
-        ]),
-    ))
-}
-
 /// Add one element under a presentation, slide or drawing.
 pub(crate) fn add_with_limits(
     file: &Ppt,
@@ -755,6 +645,8 @@ pub(crate) fn add_with_limits(
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
     if node.kind_name().eq_ignore_ascii_case("shape")
+        || node.kind_name().eq_ignore_ascii_case("connector")
+        || node.kind_name().eq_ignore_ascii_case("connection")
         || node.kind_name().eq_ignore_ascii_case("textbox")
     {
         return add_shape(file, &parent, &node, limits);
@@ -846,12 +738,13 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+    let mut name = None;
     let mut duplicate = None;
     for (key, value) in node.props().iter() {
         if key.eq_ignore_ascii_case("duplicateFrom") {
             if node.props().len() != 1 {
                 return Err(invalid_geometry(
-                    "duplicateFrom cannot be combined with a layout",
+                    "use duplicateFrom alone, without a slide name or layout",
                 ));
             }
             let (_, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str())?;
@@ -871,10 +764,21 @@ pub(crate) fn add_with_limits(
             );
             continue;
         }
+        if key.eq_ignore_ascii_case("name") {
+            if name.is_some() {
+                return Err(invalid_geometry("duplicate slide name"));
+            }
+            name = Some(
+                value
+                    .as_text()
+                    .ok_or_else(|| invalid_geometry("expected a slide name"))?,
+            );
+            continue;
+        }
         if !key.as_str().eq_ignore_ascii_case("layout") {
             return Err(Error::new(
                 Code::UnsupportedProperty,
-                "a new PPT slide accepts layout or duplicateFrom",
+                "a new PPT slide accepts layout and name, or duplicateFrom",
             )
             .with_format(FileFormat::Ppt)
             .with_property_wire(key.as_str().to_owned()));
@@ -921,6 +825,8 @@ pub(crate) fn add_with_limits(
     let native = stage_structural(file, 1, limits, move |edit| {
         if let Some(source) = duplicate {
             edit.duplicate_slide(source, Position::new(position))
+        } else if let Some(name) = name {
+            edit.insert_named_slide(Position::new(position), name)
         } else {
             edit.insert_slide(Position::new(position))
         }
@@ -1067,7 +973,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         }
         let Some(format) = current
             .get_or_insert_with(|| {
-                node.project_values(true)
+                node.project_values(Some(props))
                     .ok()
                     .map(|v| v.collect::<Vec<_>>())
             })
@@ -1328,6 +1234,8 @@ fn append_node<'f>(
 ) -> Result<()> {
     let identity = match node.element() {
         Kind::Presentation => TargetIdentity::Presentation,
+        Kind::Theme => TargetIdentity::Theme,
+        Kind::SlideMaster => TargetIdentity::Master(master_id(&node)?),
         Kind::Slide => TargetIdentity::Slide(
             node.slide_position()
                 .ok_or_else(|| unsupported_target("slide target has no position"))?,
@@ -1523,198 +1431,18 @@ fn ruler_plans<'a>(
     Ok(other)
 }
 
-fn dimension_plan(
-    root: &Node<'_>,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<Vec<Plan>> {
-    use super::spec::{DimensionSetter, PRESENTATION_TABLE};
-    if props.is_empty() {
-        return Ok(Vec::new());
-    }
-    bound(
-        LimitKind::StagedBytes,
-        size_of::<litchi_ppt::DocumentDimensions>(),
-        limits.max_staged_bytes(),
-    )?;
-    let mut size = root
-        .file()
-        .slide_dimensions()?
-        .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
-    let original = size;
-    let mut preset = None;
-    let mut explicit = false;
-    let mut notes = None;
-    let mut prefs = litchi_ppt::slide_order::Preferences::default();
-    let mut album = litchi_ppt::PhotoAlbumChange::default();
-    let mut enabled = None;
-    let mut assigned = 0u64;
-    for (key, value) in props.iter() {
-        let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
-            e.with_format(FileFormat::Ppt)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        if assigned & (1 << index) != 0 {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "a PPT slide dimension was assigned more than once",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire(entry.spec.name));
-        }
-        assigned |= 1 << index;
-        entry
-            .prepare(Operation::Set, value, |setter, value| {
-                if matches!(setter, DimensionSetter::PhotoAlbum) {
-                    use super::spec::{ALBUM_FRAME, ALBUM_LAYOUT};
-                    let invalid = || Error::new(Code::InvalidValue, "invalid photo album setting");
-                    match (entry.spec.name, value) {
-                        ("photoAlbum.enabled", Some(Scalar::Bool(flag))) => enabled = Some(flag),
-                        ("photoAlbum.useGrayscale", Some(Scalar::Bool(flag))) => {
-                            album.use_grayscale = Some(flag)
-                        },
-                        ("photoAlbum.hasCaptions", Some(Scalar::Bool(flag))) => {
-                            album.has_captions = Some(flag)
-                        },
-                        ("photoAlbum.layout", Some(Scalar::Token(token))) => {
-                            let index = ALBUM_LAYOUT
-                                .values()
-                                .iter()
-                                .position(|&v| v == token)
-                                .ok_or_else(invalid)?;
-                            album.layout = Some(litchi_ppt::PhotoAlbumLayout::ALL[index]);
-                        },
-                        ("photoAlbum.frameShape", Some(Scalar::Token(token))) => {
-                            let index = ALBUM_FRAME
-                                .values()
-                                .iter()
-                                .position(|&v| v == token)
-                                .ok_or_else(invalid)?;
-                            album.frame_shape = Some(litchi_ppt::PhotoAlbumFrameShape::ALL[index]);
-                        },
-                        _ => return Err(invalid()),
-                    }
-                    return Ok(());
-                }
-                if matches!(setter, DimensionSetter::Preference) {
-                    return super::metadata::preference(
-                        root.file(),
-                        &mut prefs,
-                        entry.spec.name,
-                        value,
-                    );
-                }
-                if let (DimensionSetter::SlideSize, Some(Scalar::Token(token))) = (setter, &value) {
-                    preset = super::spec::SLIDE_SIZE
-                        .values()
-                        .iter()
-                        .position(|name| name == token);
-                    return Ok(());
-                }
-                let Some(Scalar::Length(length)) = value else {
-                    unreachable!("PPT dimension coercion requires a length")
-                };
-                let master = master_from_emu(length.emu(), entry.spec.name)?;
-                let native = i32::try_from(master)
-                    .map_err(|_| invalid_geometry("PPT dimension exceeds the native range"))?;
-                match setter {
-                    DimensionSetter::NotesWidth | DimensionSetter::NotesHeight => {
-                        if notes.is_none() {
-                            notes = root.file().reader()?.document_atom()?.map(|a| a.notes_size);
-                        }
-                        let page = notes
-                            .as_mut()
-                            .ok_or_else(|| unsupported_target("missing PPT notes dimensions"))?;
-                        if matches!(setter, DimensionSetter::NotesWidth) {
-                            page.width = native;
-                        } else {
-                            page.height = native;
-                        }
-                    },
-                    DimensionSetter::Width => {
-                        size.width = native;
-                        explicit = true;
-                    },
-                    DimensionSetter::Height => {
-                        size.height = native;
-                        explicit = true;
-                    },
-                    _ => return Err(unsupported_target("unexpected document setting")),
-                }
-                Ok(())
-            })
-            .map_err(|e| {
-                if e.code() == Code::InvalidValue
-                    && matches!(entry.spec.name, "notesWidth" | "notesHeight")
-                {
-                    return invalid_geometry(
-                        "PPT notes dimensions must be lengths from 1 to 56 inches",
-                    )
-                    .with_property_wire(entry.spec.name);
-                }
-                e.with_format(FileFormat::Ppt)
-                    .with_property_wire(entry.spec.name)
-            })?;
-    }
-    if prefs.print.is_some()
-        && props
-            .iter()
-            .filter(|(k, _)| {
-                k.as_str()
-                    .get(..6)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("print."))
-            })
-            .count()
-            != 5
-        && litchi_ppt::PrintOptions::parse(root.file().reader()?.live_document_ref()?)?.is_none()
-    {
-        return Err(unsupported_target(
-            "supply all five print properties to create missing print settings",
-        ));
-    }
-    let mut plans = Vec::new();
-    if enabled == Some(false) {
-        if album != Default::default() {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "cannot set fields while clearing the photo album",
-            )
-            .with_format(FileFormat::Ppt));
-        }
-        plans.push(Plan::PhotoAlbum(None));
-    } else if enabled.is_some() || album != Default::default() {
-        plans.push(Plan::PhotoAlbum(Some(album)));
-    }
-    if preset.is_some() && explicit {
-        return Err(invalid_geometry(
-            "set slideSize separately from slideWidth and slideHeight",
-        ));
-    }
-    let kind = preset.map(|index| {
-        let (kind, width, height) = super::metadata::PRESETS[index];
-        if kind != litchi_ppt::SlideSizeType::Custom {
-            size = litchi_ppt::DocumentDimensions { width, height };
-        }
-        kind
-    });
-    if size != original || kind.is_some() || notes.is_some() {
-        plans.push(Plan::Dimensions(size, kind, notes));
-    }
-    if prefs != Default::default() {
-        plans.push(Plan::Preferences(prefs));
-    }
-    Ok(plans)
-}
-
 fn build_plans(
     nodes: Vec<Node<'_>>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
     if let [root] = nodes.as_slice()
-        && root.element() == Kind::Presentation
+        && matches!(root.element(), Kind::Presentation | Kind::Theme)
     {
         return dimension_plan(root, props, limits);
+    }
+    if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
+        return presentation::master_plans(&nodes, props, limits);
     }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
@@ -1851,6 +1579,7 @@ fn build_plans(
             .notes
             .as_ref()
             .map_or(0, String::len)
+            .saturating_add(values.name.as_ref().map_or(0, String::len))
             .saturating_add(values.title.as_ref().map_or(0, String::len))
             .saturating_add(size_of::<SlideValues>() + 2 * size_of::<usize>());
         let staged = nodes
@@ -1869,6 +1598,12 @@ fn build_plans(
                 node.slide_position()
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
             );
+            if let Some(name) = &values.name {
+                plans.push(Plan::SlideName(SlideTextPlan {
+                    position,
+                    text: name.clone(),
+                }));
+            }
             if let Some(title) = &values.title {
                 plans.push(Plan::Title(SlideTextPlan {
                     position,
@@ -2306,6 +2041,13 @@ fn admit_slide_props(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::Name => {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(invalid_geometry("expected a slide name"));
+                    };
+                    values.name = Some(text.to_owned());
+                    Ok(())
+                },
                 SlideSetter::Title => {
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
@@ -2606,8 +2348,11 @@ fn stage_plans(
                     + usize::from(plan.visual.is_some())
             },
             Plan::Paragraphs { .. } => 1,
-            Plan::Title(_)
+            Plan::SlideName(_)
+            | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::MasterBackground(..)
+            | Plan::Scheme(_)
             | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
@@ -2722,6 +2467,10 @@ fn stage_plans(
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
+            Plan::MasterBackground(id, rgb) => edit
+                .set_master_background(id, rgb)
+                .map_err(native_edit_error)?,
+            Plan::Scheme(colors) => edit.set_scheme_colors(colors).map_err(native_edit_error)?,
             Plan::PhotoAlbum(Some(change)) => {
                 edit.set_photo_album(change).map_err(native_edit_error)?
             },
@@ -2766,6 +2515,9 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::SlideName(plan) => edit
+                .set_slide_name(plan.position, &plan.text)
+                .map_err(native_edit_error)?,
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
                 .map_err(native_edit_error)?,
