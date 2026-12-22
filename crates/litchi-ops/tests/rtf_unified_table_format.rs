@@ -27,16 +27,19 @@ fn prop(file: &File, path: &str, key: &str) -> String {
 #[test]
 fn cell_splices_both_definitions_without_moving_the_grid() {
     let source = open_bytes(input().into_bytes()).unwrap();
-    let commit = source
-        .edit(|edit| {
-            edit.set(CELL,props!{
-        Key::wire("fill")=>"#ff0000",Key::wire("width")=>"64pt",Key::wire("valign")=>"bottom",
-        Key::wire("padding.left")=>90,Key::wire("nowrap")=>true, Key::wire("fitText")=>true,
-        Key::wire("textDirection")=>"tbRl", Key::wire("border.all")=>"double;8;FF0000",
-        Key::wire("border.tl2br")=>"dotted",Key::wire("border.tr2bl")=>"single",
-    })
-        })
-        .unwrap();
+    let format = props! {
+        Key::wire("fill") => "#ff0000",
+        Key::wire("width") => "64pt",
+        Key::wire("valign") => "bottom",
+        Key::wire("padding.left") => 90,
+        Key::wire("nowrap") => true,
+        Key::wire("fitText") => true,
+        Key::wire("textDirection") => "tbRl",
+        Key::wire("border.all") => "double;8;FF0000",
+        Key::wire("border.tl2br") => "dotted",
+        Key::wire("border.tr2bl") => "single",
+    };
+    let commit = source.edit(|edit| edit.set(CELL, format)).unwrap();
     let out = String::from_utf8(commit.file().to_bytes().unwrap()).unwrap();
     for word in [
         r"\clcbpat1\clshdng0",
@@ -62,6 +65,8 @@ fn cell_splices_both_definitions_without_moving_the_grid() {
     assert!(new_grid.starts_with(r"\trrh100\trhdr\trql\clvertalt\cellx1440\custom42"));
     assert_eq!(out, input().replace(GRID, &format!("\\trowd{new_grid}")));
     let file = open_bytes(out.into_bytes()).unwrap();
+    assert_eq!(prop(&file, CELL, "fill"), "#FF0000");
+    assert_eq!(prop(&file, CELL, "fitText"), "true");
     assert_eq!(prop(&file, CELL, "width"), "64pt");
     assert_eq!(prop(&file, CELL, "valign"), "bottom");
     assert_eq!(prop(&file, CELL, "textDirection"), "tbRl");
@@ -82,13 +87,26 @@ fn cell_splices_both_definitions_without_moving_the_grid() {
 #[test]
 fn row_and_table_writes_have_distinct_scopes() {
     let source = open_bytes(input().into_bytes()).unwrap();
-    let changed=source.set(ROW,props!{Key::wire("header")=>false,Key::wire("height.exact")=>"18pt",Key::wire("cantSplit")=>true}).unwrap();
+    let row = props! {
+        Key::wire("header") => false,
+        Key::wire("height.exact") => "18pt",
+        Key::wire("cantSplit") => true,
+    };
+    let changed = source.set(ROW, row).unwrap();
     let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
     assert!(out.ends_with(END));
     assert_eq!(out.matches(r"\trrh-360").count(), 2);
     assert!(!out.contains(r"\trhdr"));
-    let changed=changed.set(TABLE,props!{Key::wire("align")=>"center",Key::wire("width")=>"180pt",Key::wire("indent")=>120,
-        Key::wire("cellSpacing")=>12,Key::wire("padding")=>36,Key::wire("colWidths")=>"60pt,120pt",Key::wire("border.all")=>"single"}).unwrap();
+    let table = props! {
+        Key::wire("align") => "center",
+        Key::wire("width") => "180pt",
+        Key::wire("indent") => 120,
+        Key::wire("cellSpacing") => 12,
+        Key::wire("padding") => 36,
+        Key::wire("colWidths") => "60pt,120pt",
+        Key::wire("border.all") => "single",
+    };
+    let changed = changed.set(TABLE, table).unwrap();
     let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
     for word in [
         r"\trqc",
@@ -117,7 +135,7 @@ fn ambiguous_rows_and_invalid_values_are_atomic() {
     ] {
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
         assert_eq!(
-            file.set(ROW, props! {Key::wire("height")=>"12pt"})
+            file.set(ROW, props! {Key::wire("height") => "12pt"})
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
@@ -131,11 +149,29 @@ fn ambiguous_rows_and_invalid_values_are_atomic() {
         ("width", "0pt"),
         ("border.all", "single;99"),
     ] {
-        assert!(file.set(CELL, props! {Key::wire(key)=>value}).is_err());
+        assert!(file.set(CELL, props! {Key::wire(key) => value}).is_err());
     }
     assert!(
-        file.set(TABLE, props! {Key::wire("colWidths")=>"1pt"})
+        file.set(TABLE, props! {Key::wire("colWidths") => "1pt"})
             .is_err()
     );
     assert_eq!(file.to_bytes().unwrap(), input().as_bytes());
+}
+
+#[test]
+fn cell_query_clears_flags_without_touching_grouped_controls() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let src = r"{\rtf1\ansi\trowd{\*\unknown\clNoWrap}\clNoWrap\cellx1200\clNoWrap\cellx2400\intbl A\cell B\cell\row}";
+    let query = Query::parse("tc")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse("/").unwrap())));
+    let file = open_bytes(src.as_bytes().to_vec()).unwrap();
+    let changed = file
+        .set(query, props! {Key::wire("nowrap") => false})
+        .unwrap();
+    assert_eq!(
+        changed.to_bytes().unwrap(),
+        src.replace(r"\clNoWrap\cellx", r"\cellx").as_bytes()
+    );
 }
