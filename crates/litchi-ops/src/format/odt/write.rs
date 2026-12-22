@@ -1377,8 +1377,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(staging_error)?;
     let commit = finish(file, edit, 1, limits)?;
     let path = child_path(&parent, kind, ordinal);
-    // Formatting given with a new paragraph or heading names a node the
-    // source tree does not have; it is set on the committed node.
+    // Some formatting needs the inserted node and its final position.
     if formatting.is_empty() {
         formatting = paragraph_formatting(kind, node.props());
     }
@@ -1391,6 +1390,11 @@ pub(crate) fn add_with_limits<'p, 'n>(
         formatting,
         limits,
     )?;
+    // Placement can already supply the requested header state. A redundant
+    // follow-up must not hide the insertion from batch diagnostics or save.
+    if followup.patch.is_noop() {
+        return Ok((commit, path));
+    }
     Ok((
         Commit {
             before: commit.before,

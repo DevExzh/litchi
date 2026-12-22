@@ -1670,3 +1670,82 @@ fn formatted_row_add_and_coalesced_cell_edits_round_trip() {
     assert_eq!(text(&file, CELL), "replaced");
     flat_xml(&file);
 }
+
+#[test]
+fn row_add_is_a_change_even_when_placement_already_supplies_the_header_state() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, Props};
+
+    let row = "<table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>";
+    let flat = flat_table("", "<table:table-column/>", &row.repeat(2));
+    for file in [open("corpus/writer-table.odt"), flat] {
+        let start = file.set(ROW, props! {Key::wire("header") => true}).unwrap();
+        let add = |header, height| {
+            let mut item = BatchItem::new("add");
+            item.parent = Some(TABLE.into());
+            item.kind = Some("row".into());
+            item.index = if header { Some(0) } else { None };
+            let mut props = Props::from_wire([("header", if header { "true" } else { "false" })]);
+            if height {
+                props.push(Key::wire("height"), "12pt");
+            }
+            item.props = Some(props);
+            item
+        };
+        for (header, height) in [(false, false), (true, false), (true, true), (false, true)] {
+            let added = start.apply(add(header, height)).unwrap();
+            assert!(added.value().changed && added.diagnostics().changed());
+            let saved = reopen(added.file());
+            assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("3"));
+            let path = if header { ROW } else { "/body/tbl[1]/tr[3]" };
+            assert_eq!(prop(&saved, path, "header"), Some(header.to_string()));
+            if height {
+                assert_eq!(prop(&saved, path, "height").as_deref(), Some("12pt"));
+            }
+        }
+        let batch = start
+            .batch([add(false, false), add(true, true)], BatchMode::Atomic)
+            .unwrap();
+        assert!(batch.diagnostics().changed());
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|r| matches!(r,ItemResult::Applied(a) if a.changed))
+        );
+        let saved = reopen(batch.file());
+        assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("4"));
+        assert_eq!(prop(&saved, ROW, "height").as_deref(), Some("12pt"));
+        assert_eq!(
+            prop(&saved, "/body/tbl[1]/tr[2]", "header").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(&saved, "/body/tbl[1]/tr[4]", "header").as_deref(),
+            Some("false")
+        );
+        let restored = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), start.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn table_add_survives_an_empty_interior_border_edit() {
+    use litchi_ops::{BatchItem, Props};
+    let mut add = BatchItem::new("add");
+    add.kind = Some("table".into());
+    add.parent = Some("/body".into());
+    add.props = Some(Props::from_wire([
+        ("rows", "1"),
+        ("cols", "1"),
+        ("border.horizontal", "none"),
+    ]));
+    let result = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .apply(add)
+        .unwrap();
+    assert!(result.value().changed && result.diagnostics().changed());
+    assert_eq!(
+        prop(&reopen(result.file()), TABLE, "rows").as_deref(),
+        Some("1")
+    );
+}
