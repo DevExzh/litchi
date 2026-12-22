@@ -1,7 +1,7 @@
-//! Inline picture insertion staged with a main-document edit.
+//! Picture insertion staged with a main-document edit.
 //!
 //! The image becomes a new media part related from the main part (a graph
-//! change), and the picture a new run holding an inline drawing that references
+//! change), and the picture a new run holding a drawing that references
 //! it, so one commit publishes both.
 
 use litchi_core::Position;
@@ -10,6 +10,7 @@ use super::super::transaction::{PictureMarkup, PictureRewrite};
 use super::super::{ElementPath, Error, Refusal, Result};
 use super::Edit;
 use crate::Package;
+use crate::drawing::FloatingPosition;
 use crate::format::ImageFormat;
 
 const IMAGE_RELATIONSHIP: &str =
@@ -46,6 +47,8 @@ pub struct NewPicture {
     height: Option<i64>,
     name: Option<String>,
     description: String,
+    crop: [Option<i32>; 4],
+    floating: Option<Box<FloatingPosition>>,
 }
 
 impl NewPicture {
@@ -58,6 +61,8 @@ impl NewPicture {
             height: None,
             name: None,
             description: String::new(),
+            crop: [None; 4],
+            floating: None,
         }
     }
 
@@ -83,6 +88,22 @@ impl NewPicture {
         self
     }
 
+    /// Crop the left, top, right and bottom edges in thousandths of one percent (0 to 100,000).
+    /// An omitted side defaults to zero.
+    #[must_use]
+    pub const fn with_crop(mut self, sides: [Option<i32>; 4]) -> Self {
+        self.crop = sides;
+        self
+    }
+
+    /// Create a floating picture. Defaults to zero offsets from the column
+    /// and paragraph, with no wrapping, in front of the text.
+    #[must_use]
+    pub fn with_floating_position(mut self, position: FloatingPosition) -> Self {
+        self.floating = Some(Box::new(position));
+        self
+    }
+
     /// The image bytes.
     #[must_use]
     pub fn data(&self) -> &[u8] {
@@ -99,7 +120,7 @@ impl NewPicture {
 impl Edit<Package> {
     /// Insert `picture` as a new run of the paragraph at `paragraph`,
     /// before its direct run `at` (after its last child for `None`), and
-    /// return its position among the paragraph's inline pictures (the order
+    /// return its position among the paragraph's pictures (the order
     /// of [`crate::Paragraph::images`]).
     ///
     /// The image is staged as a new part under `media/` with an `image`
@@ -130,8 +151,9 @@ impl Edit<Package> {
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::InvalidPropertyValue`] for an unrecognized image
-    /// or an extent outside 1 EMU to 22 inches, the refusals of
+    /// Returns [`Refusal::InvalidPropertyValue`] for an unrecognized image,
+    /// an invalid crop, an unsupported placement or an extent outside 1 EMU
+    /// to 22 inches. Also returns the refusals of
     /// [`Self::insert_run_at`], or a resource-limit error.
     pub fn insert_picture_at(
         &mut self,
@@ -143,6 +165,7 @@ impl Edit<Package> {
             position: 0,
             reason: Refusal::InvalidPropertyValue,
         };
+        validate_layout(&picture.crop, picture.floating.as_deref())?;
         let format = ImageFormat::detect_from_bytes(&picture.data).ok_or_else(invalid)?;
         let (width, height) = extent(picture, format);
         if !(1..=MAX_EXTENT).contains(&width) || !(1..=MAX_EXTENT).contains(&height) {
@@ -180,6 +203,8 @@ impl Edit<Package> {
                 id,
                 name: &name,
                 description: &picture.description,
+                crop: picture.crop,
+                floating: picture.floating.as_deref(),
             },
         )
     }
@@ -204,6 +229,8 @@ pub struct PictureChange {
     name: Option<String>,
     description: Option<String>,
     image: Option<Vec<u8>>,
+    crop: [Option<i32>; 4],
+    floating: Option<Box<FloatingPosition>>,
 }
 
 impl PictureChange {
@@ -243,6 +270,22 @@ impl PictureChange {
         self
     }
 
+    /// Crop the left, top, right and bottom edges in thousandths of one percent (0 to 100,000).
+    /// An omitted side retains its source value.
+    #[must_use]
+    pub const fn with_crop(mut self, sides: [Option<i32>; 4]) -> Self {
+        self.crop = sides;
+        self
+    }
+
+    /// Change only the supplied fields of a floating picture. An offset
+    /// replaces an alignment on the same axis and vice versa.
+    #[must_use]
+    pub fn with_floating_position(mut self, position: FloatingPosition) -> Self {
+        self.floating = (position != FloatingPosition::default()).then(|| Box::new(position));
+        self
+    }
+
     /// Whether the change sets nothing.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
@@ -250,11 +293,13 @@ impl PictureChange {
             && self.name.is_none()
             && self.description.is_none()
             && self.image.is_none()
+            && matches!(self.crop, [None, None, None, None])
+            && self.floating.is_none()
     }
 }
 
 impl Edit<Package> {
-    /// Change the picture at `picture` among the paragraph's inline
+    /// Change the picture at `picture` among the paragraph's
     /// pictures (the order of [`crate::Paragraph::images`]) and return
     /// whether anything changed.
     ///
@@ -289,9 +334,10 @@ impl Edit<Package> {
     /// # Errors
     ///
     /// Returns [`Refusal::InvalidPropertyValue`] for an extent outside 1 EMU
-    /// to 22 inches, a name or description holding a control character, or
-    /// an unrecognized image; [`Refusal::RunNotFound`] for a missing
-    /// picture; or a resource-limit error.
+    /// to 22 inches, a name or description holding a control character,
+    /// an unrecognized image, an invalid crop or an unsupported placement.
+    /// A missing picture returns [`Refusal::RunNotFound`]. Resource limits
+    /// also apply to the edit.
     pub fn set_picture_at(
         &mut self,
         paragraph: &ElementPath,
@@ -302,6 +348,7 @@ impl Edit<Package> {
             position: 0,
             reason: Refusal::InvalidPropertyValue,
         };
+        validate_layout(&change.crop, change.floating.as_deref())?;
         if let Some((width, height)) = change.extent
             && (!(1..=MAX_EXTENT).contains(&width) || !(1..=MAX_EXTENT).contains(&height))
         {
@@ -319,7 +366,12 @@ impl Edit<Package> {
         };
         // The drawing first, so a missing picture stages no part.
         let mut changed = false;
-        if change.extent.is_some() || change.name.is_some() || change.description.is_some() {
+        if change.extent.is_some()
+            || change.name.is_some()
+            || change.description.is_some()
+            || change.crop.iter().any(Option::is_some)
+            || change.floating.is_some()
+        {
             changed = self.inner_mut()?.rewrite_picture_at(
                 paragraph,
                 picture,
@@ -328,6 +380,8 @@ impl Edit<Package> {
                     name: change.name.as_deref(),
                     description: change.description.as_deref(),
                     embed: None,
+                    crop: change.crop,
+                    floating: change.floating.as_deref(),
                 }),
             )?;
         }
@@ -364,7 +418,7 @@ impl Edit<Package> {
         Ok(changed)
     }
 
-    /// Remove the picture at `picture` among the paragraph's inline
+    /// Remove the picture at `picture` among the paragraph's
     /// pictures: its drawing, and its run when the run holds nothing else.
     /// The image relationship goes too once the main document no longer
     /// names it, with the image part unless another relationship still
@@ -379,6 +433,50 @@ impl Edit<Package> {
             .rewrite_picture_at(paragraph, picture, None)?;
         self.drop_released_relationships(&before)
     }
+}
+
+// Only validated Word tokens are interpolated into placement markup.
+fn validate_layout(crop: &[Option<i32>; 4], position: Option<&FloatingPosition>) -> Result<()> {
+    let invalid = || Error::Refused {
+        position: 0,
+        reason: Refusal::InvalidPropertyValue,
+    };
+    if crop.iter().flatten().any(|n| !(0..=100_000).contains(n)) {
+        return Err(invalid());
+    }
+    if let Some(pos) = position {
+        for (axis, origins, alignments) in [
+            (
+                &pos.horizontal,
+                ["column", "character", "leftMargin", "rightMargin"],
+                ["left", "right"],
+            ),
+            (
+                &pos.vertical,
+                ["paragraph", "line", "topMargin", "bottomMargin"],
+                ["top", "bottom"],
+            ),
+        ] {
+            if axis.offset.is_some_and(|n| i32::try_from(n).is_err())
+                || axis.relative.as_deref().is_some_and(|v| {
+                    !matches!(v, "page" | "margin" | "insideMargin" | "outsideMargin")
+                        && !origins.contains(&v)
+                })
+                || axis.alignment.as_deref().is_some_and(|v| {
+                    !matches!(v, "center" | "inside" | "outside") && !alignments.contains(&v)
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        if pos
+            .wrap
+            .is_some_and(|w| !matches!(w, "none" | "square" | "topAndBottom" | "tight" | "through"))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 /// The picture's extent in EMUs: the given dimensions, completed from the

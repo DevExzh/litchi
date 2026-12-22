@@ -10,11 +10,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
+- DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
+- DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
@@ -1194,6 +1197,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
+- Updated `serde_json` and the Calamine benchmark reader to fix vulnerabilities in JSON and spreadsheet parsing, and reduced unused dependency features.
 - Passwords never pass through `OpenOptions`: an encrypted file stays
   `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.

@@ -7,7 +7,7 @@
 //! - `set` on `/body/p[N]`: text, paragraph layout, styles, and run formatting (`bold`, `italic`,
 //!   `underline`, `size`, `color`, `font`) over the whole paragraph;
 //! - `set` on `/body/p[N]/r[M]`: text, character style and run formatting;
-//! - `add` of a paragraph under `/body`, `remove` of paragraphs or runs,
+//! - `add` and `remove` of ordinary body paragraphs and their runs,
 //!   `move_to` and `swap` of paragraphs.
 //!
 //! A formatting key whose value every selected run already reads as is not
@@ -1541,7 +1541,7 @@ impl Doc {
         self.swap_with_limits(left, right, &SemanticLimits::default())
     }
 
-    /// Insert one ordinary paragraph under `/body`.
+    /// Insert a paragraph, run or supported inline element.
     pub(crate) fn add_with_limits<'p, 'n>(
         &self,
         parent: PathArg<'p>,
@@ -1559,10 +1559,13 @@ impl Doc {
                 return Ok(added);
             }
             let kind = node.kind_name();
+            if kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run") {
+                return self.add_run(&parent, &node, limits);
+            }
             if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
                 return Err(Error::new(
                     Code::UnsupportedElement,
-                    "DOC adds ordinary paragraphs only",
+                    "unsupported DOC element for addition",
                 )
                 .with_format(FileFormat::Doc));
             }
@@ -1597,6 +1600,106 @@ impl Doc {
         })();
         self.check_source()?;
         result
+    }
+
+    fn add_run(
+        &self,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(WriteCommit, Path<'static>)> {
+        let view = parent.paragraph_position().ok_or_else(|| {
+            Error::new(
+                Code::UnsupportedType,
+                "add a DOC run to an ordinary body paragraph",
+            )
+            .with_format(FileFormat::Doc)
+        })?;
+        let paragraph = self.edit_position(view)?;
+        limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        limit(
+            LimitKind::Operations,
+            node.props().len(),
+            limits.max_operations(),
+        )?;
+        let mut staged = 0usize;
+        for (key, value) in node.props().iter() {
+            if !super::spec::RUN_PROPS
+                .iter()
+                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "unsupported DOC run addition property",
+                )
+                .with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Doc));
+            }
+            staged = staged.saturating_add(value.as_text().map_or(0, str::len));
+        }
+        limit(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        let mut assignment = Assignment::parse(node.props(), false)?;
+        // A character style precedes direct overrides in the CHPX.
+        if let Some(name) = assignment.run_style.take() {
+            let istd = resolve_style(self, &name, litchi_doc::parts::styles::StyleKind::Character)?;
+            assignment.formats.insert(0, Format::Style(istd));
+        }
+        let text = assignment
+            .text
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid("an added DOC run needs non-empty text", "text"))?;
+        let native = parent.native_paragraph()?.ok_or_else(effect_target_error)?;
+        let content = native.content_cp_range().ok_or_else(effect_target_error)?;
+        let start = run_offset(self, view, native, content, node.placement())?;
+        let end = u32::try_from(text.encode_utf16().count())
+            .ok()
+            .and_then(|count| start.checked_add(count))
+            .ok_or_else(effect_target_error)?;
+        let mut edit = self.native_edit(limits)?;
+        edit.insert_run(paragraph, start, text)?;
+        let span = TextTarget::BodySpan {
+            paragraph,
+            start,
+            end,
+        };
+        for format in &assignment.formats {
+            format.stage(&mut edit, span, false)?;
+        }
+        let candidate = self.publish(edit, assignment.len(), limits)?;
+
+        // Equal neighbours coalesce. Return the saved run enclosing the
+        // inserted range, even when its ordinal differs from the requested one.
+        let reader = candidate.after.reader()?;
+        let saved = reader
+            .body_paragraph(view)?
+            .ok_or_else(effect_target_error)?;
+        let added = litchi_doc::CpRange::new(
+            content
+                .start()
+                .checked_add(start)
+                .ok_or_else(effect_target_error)?,
+            content
+                .start()
+                .checked_add(end)
+                .ok_or_else(effect_target_error)?,
+        )
+        .ok_or_else(effect_target_error)?;
+        let (index, run) = saved
+            .iter_runs()
+            .enumerate()
+            .find(|(_, run)| run.cp_range().is_some_and(|range| range.encloses(added)))
+            .ok_or_else(effect_target_error)?;
+        if reader.text_in_range(added) != text {
+            return Err(effect_target_error());
+        }
+        for format in &assignment.formats {
+            if !format.matches_saved(reader, run)? {
+                return Err(effect_target_error());
+            }
+        }
+        let path = super::marks_write::paragraph_child_path(view.get(), "r", index);
+        Ok((candidate, path))
     }
 
     /// Insertion and both formatting groups belong to one reversible edit.
@@ -1786,6 +1889,59 @@ fn paragraph_position(node: &Node<'_>) -> Result<usize> {
             "DOC structural edits target ordinary main-story paragraphs",
         )
         .with_format(FileFormat::Doc)
+    })
+}
+
+fn run_offset(
+    doc: &Doc,
+    view: Position,
+    native: &litchi_doc::Paragraph,
+    content: litchi_doc::CpRange,
+    placement: Option<&Placement<'_>>,
+) -> Result<u32> {
+    let nav = Nav::new(doc);
+    let misplaced = || {
+        Error::new(
+            Code::UnsupportedType,
+            "place the run within its own body paragraph",
+        )
+        .with_format(FileFormat::Doc)
+    };
+    let at_index = |index: Position| -> Result<u32> {
+        if index.get() == native.iter_runs().len() {
+            return Ok(content.len());
+        }
+        native
+            .iter_runs()
+            .nth(index.get())
+            .and_then(litchi_doc::Run::cp_range)
+            .and_then(|r| r.start().checked_sub(content.start()))
+            .ok_or_else(|| {
+                Error::new(Code::OutOfRange, "DOC run position outside the paragraph")
+                    .with_format(FileFormat::Doc)
+            })
+    };
+    Ok(match placement {
+        None | Some(Placement::End) => content.len(),
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(index)) => at_index(*index)?,
+        Some(Placement::Into(path, index)) => {
+            if crate::path::resolve::get(&nav, path)?.paragraph_position() != Some(view) {
+                return Err(misplaced());
+            }
+            index.map_or(Ok(content.len()), at_index)?
+        },
+        Some(Placement::Before(path) | Placement::After(path)) => {
+            let (_, from, to) = crate::path::resolve::get(&nav, path)?
+                .body_run()
+                .filter(|(position, _, _)| *position == view)
+                .ok_or_else(misplaced)?;
+            if matches!(placement, Some(Placement::Before(_))) {
+                from
+            } else {
+                to
+            }
+        },
     })
 }
 

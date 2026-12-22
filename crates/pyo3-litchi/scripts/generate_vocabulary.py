@@ -102,6 +102,7 @@ class Registry:
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
     pptx_run: Dict[str, PropertyType] = field(default_factory=dict[str, PropertyType])
+    odf_text: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
 
 
 def collect(schemas: Iterable[Schema]) -> Registry:
@@ -132,6 +133,12 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                             registry.pptx_run.setdefault(name, PropertyType()).add(spec)
                             # RunProps.highlight is the published named-color literal type.
                             if name == "highlight":
+                                continue
+                        if schema["format"] in ("odt", "odm", "oth") and kind in ("paragraph", "run"):
+                            odf = registry.odf_text.setdefault(kind, {})
+                            odf.setdefault(name, PropertyType()).add(spec)
+                            # Keep the published literals for named highlights and underline styles.
+                            if name in ("highlight", "underline"):
                                 continue
                         props.setdefault(name, PropertyType()).add(spec)
     return registry
@@ -214,6 +221,7 @@ def render_vocabulary(registry: Registry) -> str:
     lines += [f'    "{props_name(kind)}",' for kind in sorted(registry.kinds, key=member_name)]
     if registry.pptx_run:
         lines.append('    "PptxRunProps",')
+    lines += [f'    "Odf{props_name(kind)}",' for kind in sorted(registry.odf_text)]
     lines += ["]", ""]
     definitions = [
         (props_name(kind), registry.addable.get(kind, {}), f"ElementKind.{member_name(kind)}")
@@ -221,6 +229,8 @@ def render_vocabulary(registry: Registry) -> str:
     ]
     if registry.pptx_run:
         definitions.append(("PptxRunProps", registry.pptx_run, "ElementKind.Run in PPTX"))
+    for kind, props in sorted(registry.odf_text.items()):
+        definitions.append((f"Odf{props_name(kind)}", props, f"ElementKind.{member_name(kind)} in ODT, ODM and OTH"))
     for name, props, description in definitions:
         if props:
             lines.append(f"{name} = TypedDict(")
@@ -243,9 +253,12 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
     lines: List[str] = []
     kinds = sorted(registry.add_kinds, key=member_name)
     for index, kind in enumerate(kinds):
-        props = f"_v.{props_name(kind)}"
+        variants = [f"_v.{props_name(kind)}"]
         if kind == "run" and registry.pptx_run:
-            props = f"Union[{props}, _v.PptxRunProps]"
+            variants.append("_v.PptxRunProps")
+        if kind in registry.odf_text:
+            variants.append(f"_v.Odf{props_name(kind)}")
+        props = variants[0] if len(variants) == 1 else f"Union[{', '.join(variants)}]"
         lines += [
             "    @overload",
             "    def add(",

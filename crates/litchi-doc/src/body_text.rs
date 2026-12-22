@@ -299,8 +299,8 @@ pub enum TextTarget {
     TableCell(Position),
     /// Cached result of one simple, non-nested main-story field.
     FieldResult(Position),
-    /// A non-empty UTF-16 range of one ordinary main-story paragraph's text,
-    /// counted from the paragraph's first character: one character run.
+    /// A UTF-16 range counted from the first character of an ordinary
+    /// main-story paragraph. Only an insertion records an empty range.
     BodySpan {
         paragraph: Position,
         start: u32,
@@ -2474,6 +2474,35 @@ impl Edit {
         self.replace_span(target, span, replacement)
     }
 
+    pub(crate) fn insert_run(
+        &mut self,
+        paragraph: Position,
+        offset: u32,
+        text: &str,
+    ) -> Result<()> {
+        if text.is_empty() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let target = TextTarget::BodySpan {
+            paragraph,
+            start: offset,
+            end: offset,
+        };
+        let span = resolve_body_span(&self.editor, target, paragraph, offset, offset)?;
+        if self
+            .main_fields()?
+            .iter()
+            .any(|&(begin, _, end)| begin < span.start_cp && span.start_cp <= end)
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        self.replace_span(target, span, text)?;
+        // A durable text replacement needs a nonempty range. Keep this
+        // insertion and its inverse on the exact in-memory snapshots.
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
     pub(crate) fn replace_indexed_paragraph(
         &mut self,
         index: &mut Option<ParagraphPositions>,
@@ -2557,7 +2586,8 @@ impl Edit {
                 TextTarget::StoryParagraph {
                     story: Story::Main,
                     ..
-                } | TextTarget::FieldResult(_)
+                } | TextTarget::BodySpan { .. }
+                    | TextTarget::FieldResult(_)
                     | TextTarget::Field {
                         part: FieldPart::Result,
                         ..
@@ -6176,6 +6206,9 @@ fn resolve_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceS
         end,
     } = target
     {
+        if start >= end {
+            return Err(Error::Refused(Refusal::TargetNotFound));
+        }
         return resolve_body_span(editor, target, paragraph, start, end);
     }
     if let TextTarget::Field { start, part } = target {
@@ -6204,8 +6237,7 @@ fn resolve_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceS
         .ok_or(Error::Refused(Refusal::TargetNotFound))
 }
 
-/// Resolve a UTF-16 range of one ordinary main-story paragraph. The range
-/// must be non-empty and lie on character boundaries of the paragraph text.
+/// Resolve a UTF-16 range or insertion point on character boundaries.
 fn resolve_body_span(
     editor: &RevisionEditor,
     target: TextTarget,
@@ -6217,9 +6249,6 @@ fn resolve_body_span(
     let source = paragraphs
         .get(paragraph.get())
         .ok_or(Error::Refused(Refusal::TargetNotFound))?;
-    if start >= end {
-        return Err(Error::Refused(Refusal::TargetNotFound));
-    }
     let mut units = 0u32;
     let mut start_byte = None;
     let mut end_byte = None;
@@ -6236,6 +6265,9 @@ fn resolve_body_span(
     }
     if units == end {
         end_byte = Some(source.text.len());
+    }
+    if start == end {
+        start_byte = end_byte;
     }
     let (Some(start_byte), Some(end_byte)) = (start_byte, end_byte) else {
         return Err(Error::Refused(Refusal::TargetNotFound));

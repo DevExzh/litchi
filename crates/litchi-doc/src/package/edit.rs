@@ -683,6 +683,21 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Insert plain text at a UTF-16 offset in an ordinary main-story paragraph.
+    /// The text inherits the insertion point's formatting. Apply direct
+    /// formatting to its new span in the same edit. The patch is reversible
+    /// in memory only.
+    ///
+    /// # Errors
+    ///
+    /// Refuses empty or structural text, offsets inside a field or surrogate
+    /// pair, unavailable paragraphs and unsupported length changes.
+    pub fn insert_run(&mut self, paragraph: Position, offset: u32, text: &str) -> Result<()> {
+        self.inner_mut()?
+            .insert_run(paragraph, offset, text)
+            .map_err(Error::from)
+    }
+
     /// Set direct bold on one ordinary paragraph.
     pub fn set_paragraph_bold(&mut self, position: Position, enabled: bool) -> Result<()> {
         self.inner_mut()?
@@ -1422,6 +1437,35 @@ mod tests {
         assert_eq!(fonts.name(2), Some("新細明體"));
         let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
         assert_eq!(restored.package().to_bytes().unwrap(), original);
+    }
+
+    #[test]
+    fn insert_run_checks_character_boundaries_and_keeps_the_original_snapshot() {
+        let source = package_with_paragraphs(2);
+        let mut edit = source.edit().unwrap();
+        let p = Position::new(0);
+        edit.insert_run(p, 2, "🌲").unwrap();
+        for (offset, text) in [(3, "split"), (9, "past"), (0, ""), (1, "bad\rmark")] {
+            assert!(edit.insert_run(p, offset, text).is_err());
+        }
+        assert_eq!(edit.changes().unwrap().len(), 1);
+        edit.insert_run(p, 8, "!").unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(
+            commit
+                .package()
+                .document()
+                .text()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            ["be🌲fore!", "before"]
+        );
+        let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            restored.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 
     #[test]

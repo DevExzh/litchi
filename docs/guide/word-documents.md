@@ -140,6 +140,13 @@ OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
 When adding a DOC paragraph, supply non-empty `text` for character formatting.
 Layout settings alone also work on an empty paragraph.
 
+To add a run to a DOC body paragraph, use `add` at `/body/p[N]` with a
+`run` node and non-empty `text`. The default placement appends the text.
+Use `rStyle` to select an existing character style and supply direct
+formatting such as `bold`, `size` or `highlight` on the same node.
+Adjacent runs with identical formatting can merge. The returned path
+identifies the saved run containing the inserted text.
+
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
 `bottom` and `border.left` to `single;8;336699` for a one-point blue

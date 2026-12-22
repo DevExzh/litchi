@@ -425,30 +425,38 @@ pub(super) static VERT_ALIGN: Tokens = Tokens::new(
 /// Run properties, in [`super::node::NodeProps`] index order. Values are the
 /// reader's resolved run properties (direct formatting over the style chain).
 pub(crate) static RUN_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&UNDERLINE), READ_SET),
-    prop("strike", ValueType::Bool, READ_SET),
-    prop("caps", ValueType::Bool, READ_SET),
-    prop("smallcaps", ValueType::Bool, READ_SET),
-    prop("superscript", ValueType::Bool, READ_SET),
-    prop("subscript", ValueType::Bool, READ_SET),
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), READ_SET_ADD),
+    prop("strike", ValueType::Bool, READ_SET_ADD),
+    prop("caps", ValueType::Bool, READ_SET_ADD),
+    prop("smallcaps", ValueType::Bool, READ_SET_ADD),
+    prop("superscript", ValueType::Bool, READ_SET_ADD),
+    prop("subscript", ValueType::Bool, READ_SET_ADD),
     // The run's character style (`sprmCIstd`).
-    prop("rStyle", ValueType::Text, READ_SET),
-    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET),
-    prop("vanish", ValueType::Bool, READ_SET),
+    prop("rStyle", ValueType::Text, READ_SET_ADD),
+    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET_ADD),
+    prop("vanish", ValueType::Bool, READ_SET_ADD),
     read("hidden", ValueType::Bool),
-    prop("dstrike", ValueType::Bool, READ_SET),
-    prop("outline", ValueType::Bool, READ_SET),
-    prop("shadow", ValueType::Bool, READ_SET),
-    prop("emboss", ValueType::Bool, READ_SET),
-    prop("imprint", ValueType::Bool, READ_SET),
-    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ONLY),
+    prop("dstrike", ValueType::Bool, READ_SET_ADD),
+    prop("outline", ValueType::Bool, READ_SET_ADD),
+    prop("shadow", ValueType::Bool, READ_SET_ADD),
+    prop("emboss", ValueType::Bool, READ_SET_ADD),
+    prop("imprint", ValueType::Bool, READ_SET_ADD),
+    prop(
+        "charSpacing",
+        ValueType::Length(SIGNED_POINTS),
+        READ_SET_ADD,
+    ),
+    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ADD_ONLY),
 ];
 
 static TABLE_ALIGNMENT: Tokens = Tokens::new("alignment", &["left", "center", "right"], &[]);
@@ -1463,7 +1471,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 /// Elements the unified DOC writer creates.
-pub(crate) const ADDABLE: &[&str] = &["p", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const ADDABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
 

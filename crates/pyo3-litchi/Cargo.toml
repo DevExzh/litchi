@@ -28,7 +28,6 @@ litchi = { path = "../litchi", default-features = false, features = [
     "rtf",
     "equation",
     "markdown",
-    "images",
     "eval",
     "conversion",
 ] }
