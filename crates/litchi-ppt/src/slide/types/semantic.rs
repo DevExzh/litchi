@@ -589,10 +589,19 @@ impl Slide<'_> {
     /// Whether the slide's solver controls at least one connector endpoint.
     /// Only the connector itself is constrained, not the shapes it joins.
     pub(crate) fn is_attached_connector(&self, id: u32) -> Result<bool> {
+        Ok(self.connector_rule(id)?.is_some())
+    }
+
+    /// The first solver rule with at least one attached endpoint for this shape ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid drawing or solver records.
+    pub fn connector_rule(&self, id: u32) -> Result<Option<litchi_odraw::rule::Connector>> {
         use litchi_odraw::{Children, Container, RecordKind, rule};
 
         let Some(data) = self.drawing_payload() else {
-            return Ok(false);
+            return Ok(None);
         };
         let limits = crate::odraw::limits_for_source(self.source_limits);
         for root in Children::new(data, limits) {
@@ -615,12 +624,12 @@ impl Slide<'_> {
                             .iter()
                             .any(|&endpoint| !matches!(endpoint, 0 | u32::MAX))
                     {
-                        return Ok(true);
+                        return Ok(Some(c));
                     }
                 }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Get raw slide record for advanced use cases.

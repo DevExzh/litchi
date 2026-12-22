@@ -161,6 +161,31 @@ impl ShapeStyle {
         }
     }
 
+    pub(super) fn connections(&mut self, slide: &Slide<'_>, id: u32) {
+        let Ok(Some(rule)) = slide.connector_rule(id) else {
+            return;
+        };
+        for (shape, site, target, index) in [
+            (
+                "startShape",
+                "startIdx",
+                rule.start_shape_id(),
+                rule.start_connection_site(),
+            ),
+            (
+                "endShape",
+                "endIdx",
+                rule.end_shape_id(),
+                rule.end_connection_site(),
+            ),
+        ] {
+            if !matches!(target, 0 | u32::MAX) {
+                self.direct.push((shape, Value::Int(i64::from(target))));
+                self.direct.push((site, Value::Int(i64::from(index))));
+            }
+        }
+    }
+
     pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
             "fill" => self.fill.clone().map(|v| Value::Text(Cow::Owned(v))),
@@ -170,7 +195,7 @@ impl ShapeStyle {
                 .map(|v| Value::Length(Length::from_emu(i64::from(v)))),
             "flipH" => self.flip_h.then_some(Value::Bool(true)),
             "flipV" => self.flip_v.then_some(Value::Bool(true)),
-            "geometry" => self.geometry.map(|v| Value::Text(geometry::name(v))),
+            "geometry" | "shape" => self.geometry.map(|v| Value::Text(geometry::name(v))),
             "crop" => Some(Value::Text(Cow::Owned(
                 self.crop?
                     .map(|v| crate::format::presentation_values::decimal(v, 3))

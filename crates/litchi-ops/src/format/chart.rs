@@ -24,7 +24,7 @@
 )]
 
 pub(crate) mod axis;
-mod formatting;
+pub(super) mod formatting;
 mod plot;
 mod series;
 use litchi_drawingml::chart::authoring::{

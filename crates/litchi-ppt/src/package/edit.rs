@@ -9,6 +9,8 @@
 //! their working document; publishing the candidate only after the complete
 //! call succeeds keeps the canonical transaction failure-atomic.
 
+mod slides;
+
 use super::{Error as PackageError, OpenOptions, Package};
 pub use crate::document_structure::CustomTableStylesPlacement;
 pub use crate::external_media::Playback;
@@ -192,7 +194,7 @@ impl fmt::Display for Error {
             Self::Package(_) => formatter.write_str("PPT package operation failed"),
             Self::Native(slide_order::Error::Refused(
                 slide_order::Refusal::UnsupportedElement {
-                    element: "drawing",
+                    element: "drawing" | "theme",
                     reason,
                 },
             )) => formatter.write_str(reason),
@@ -775,8 +777,9 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses lines, picture frames, NUL or LF in text, empty or non-compact bounds,
-    /// signed changes, ambiguous drawing or shape IDs, and exhausted ID space.
+    /// Refuses plain lines, text on connectors, picture frames, NUL or LF
+    /// in text, empty or non-compact bounds, signed changes, ambiguous
+    /// drawing or shape IDs, and exhausted ID space.
     /// When the drawing's last cluster is full, the edit reserves a new one.
     pub fn append_shape(
         &mut self,

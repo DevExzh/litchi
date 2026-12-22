@@ -29,6 +29,8 @@ enum Rule {
     Alone(&'static str),
     /// Different input representations for one source.
     Exclusive(&'static [&'static str]),
+    /// Only a nonempty paint replaces another fill choice.
+    Paint(&'static str, &'static str),
     /// Shorthand writing a set of individual properties.
     Covers(&'static str, &'static [&'static str], Code),
     /// Script-specific fonts may repeat the general assignment.
@@ -82,6 +84,16 @@ const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
+            Rule::Covers("opacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineOpacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("gradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineGradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("pattern", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("shadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("innerShadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("glow", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("softEdge", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("reflection", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("autoFit", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("cmpd", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("columns", TEXT_OR_CLICK, Code::UnsupportedProperty),
@@ -219,6 +231,15 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
+            Rule::Paint("gradient", "fill"),
+            Rule::Paint("gradient", "pattern"),
+            Rule::Paint("pattern", "fill"),
+            Rule::Paint("lineGradient", "line"),
+            Rule::Retain("fill", "opacity"),
+            Rule::Retain("gradient", "opacity"),
+            Rule::Retain("pattern", "opacity"),
+            Rule::Retain("line", "lineOpacity"),
+            Rule::Retain("lineGradient", "lineOpacity"),
             Rule::Retain("geometry", "adj"),
             Rule::Compound("line", &["lineWidth", "lineDash"]),
             Rule::Requires(&["fontScale", "lnSpcReduction"], "autoFit", "normal"),
@@ -454,6 +475,18 @@ impl Request {
             {
                 return Err(conflict(key, code));
             },
+            Rule::Paint(key, other) => {
+                if let (Some(a), Some(b)) = (get(key), get(other)) {
+                    let clears = |field: &Field<'_>| {
+                        field.with_text(|v| {
+                            Ok(v.is_none_or(|s| s.trim().eq_ignore_ascii_case("none")))
+                        })
+                    };
+                    if !clears(a)? && (other != "pattern" || !clears(b)?) {
+                        return Err(conflict(key, Code::UnsupportedProperty));
+                    }
+                }
+            },
             Rule::Same(key, parts) => {
                 if let Some(all) = get(key) {
                     for part in parts.iter().filter_map(|k| get(k)) {
@@ -575,7 +608,14 @@ impl Request {
                     format = true;
                     if matches!(
                         key,
-                        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                        "font"
+                            | "font.latin"
+                            | "font.ea"
+                            | "font.cs"
+                            | "lang"
+                            | "adj"
+                            | "gradient"
+                            | "lineGradient"
                     ) {
                         self.add(Owner::Body, bytes);
                     }
@@ -640,7 +680,14 @@ impl Request {
                         format = true;
                         if matches!(
                             k,
-                            "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                            "font"
+                                | "font.latin"
+                                | "font.ea"
+                                | "font.cs"
+                                | "lang"
+                                | "adj"
+                                | "gradient"
+                                | "lineGradient"
                         ) {
                             self.add(Owner::Body, bytes);
                         }
