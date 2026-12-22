@@ -55,6 +55,9 @@ RATE_LIMIT_MARKERS = (
 # fails CI instead of being silently accepted as an old exception.
 KNOWN_CI_MANIFEST_BLOCKERS = frozenset(
     {
+        "litchi-cli: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
         "litchi-equation: `mathema` comes from git; crates.io resolves it by "
         "version (^0.1.0), so that version must exist on crates.io",
         "litchi-fonts: `allsorts` is replaced by `[patch.crates-io]` "
