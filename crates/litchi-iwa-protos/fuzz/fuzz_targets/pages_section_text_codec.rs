@@ -3,6 +3,7 @@
 use std::fmt::{Debug, Display};
 use std::hint::black_box;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 use litchi_iwa_protos::Message as _;
@@ -27,8 +28,18 @@ fuzz_target!(|data: &[u8]| {
         exercise_raw(&source);
     }
 
-    let source = generated_storage(data);
-    exercise_valid_storage(&source, data);
+    let (source, boundary) = generated_storage(data);
+    exercise_valid_storage(&source, boundary, data);
+
+    // Command byte 2 clears the whole storage across the section boundary,
+    // so the inverse restores the text but not the original fragment split.
+    static FIXED: OnceLock<()> = OnceLock::new();
+    FIXED.get_or_init(|| {
+        for command in [&[2u8][..], &[2, 1]] {
+            let (source, boundary) = generated_storage(command);
+            exercise_valid_storage(&source, boundary, command);
+        }
+    });
 });
 
 fn normalize_input(data: &[u8]) -> Option<Vec<u8>> {
@@ -104,7 +115,7 @@ fn exercise_raw(source: &[u8]) {
     assert_eq!(source, before.as_slice(), "planning modified its source");
 }
 
-fn exercise_valid_storage(source: &[u8], data: &[u8]) {
+fn exercise_valid_storage(source: &[u8], boundary: usize, data: &[u8]) {
     let validation = match validate_storage(source, limits()) {
         Ok(validation) => validation,
         Err(error) => {
@@ -148,13 +159,14 @@ fn exercise_valid_storage(source: &[u8], data: &[u8]) {
         // Equal selected text follows the source-preserving no-op behavior.
         _ => (range, selected.to_owned()),
     };
-    exercise_rewrite(source, &text, range.clone(), &replacement, data);
+    exercise_rewrite(source, &text, boundary, range.clone(), &replacement, data);
     exercise_limit_rejection(source, range, &replacement);
 }
 
 fn exercise_rewrite(
     source: &[u8],
     text: &str,
+    boundary: usize,
     range: Range<usize>,
     replacement: &str,
     data: &[u8],
@@ -209,6 +221,11 @@ fn exercise_rewrite(
     // Replay the exact inverse using the semantic text selected before the
     // forward edit. This exercises source-preserving unknown fields and every
     // positional table that the strict text wire planner updates.
+    // An edit that reaches the section boundary can merge the two text
+    // fragments and the two section-table entries, which the inverse cannot
+    // split again. Only an edit inside one section restores the exact bytes;
+    // any inverse must still restore the text.
+    let exact_inverse = range.end < boundary || range.start > boundary;
     let replacement_units = replacement.encode_utf16().count();
     let inverse_range = range.start..range.start.saturating_add(replacement_units);
     let inverse_text = utf16_slice(text, range).unwrap_or_default();
@@ -235,11 +252,21 @@ fn exercise_rewrite(
         max_work: requirements.work(),
     }) {
         Ok(restored) => {
-            assert_eq!(
-                restored.bytes(),
-                source,
-                "text rewrite inverse was not exact"
-            );
+            if exact_inverse {
+                assert_eq!(
+                    restored.bytes(),
+                    source,
+                    "text rewrite inverse was not exact"
+                );
+            } else {
+                let restored_text = decode_storage(restored.bytes(), limits())
+                    .unwrap_or_else(|error| panic!("text rewrite inverse is unreadable: {error}"));
+                assert_eq!(
+                    restored_text.storage().text(),
+                    text,
+                    "text rewrite inverse did not restore the text"
+                );
+            }
             black_box(restored.execution_report());
         },
         Err(error) => observe_error(error),
@@ -282,7 +309,7 @@ fn exercise_limit_rejection(source: &[u8], range: Range<usize>, replacement: &st
     observe(prepared.execute(constrained));
 }
 
-fn generated_storage(data: &[u8]) -> Vec<u8> {
+fn generated_storage(data: &[u8]) -> (Vec<u8>, usize) {
     let suffix = data
         .iter()
         .copied()
@@ -321,7 +348,9 @@ fn generated_storage(data: &[u8]) -> Vec<u8> {
     append_key(&mut source, 100, 3);
     append_varint_field(&mut source, 99, 7);
     append_key(&mut source, 100, 4);
-    source
+    let boundary = usize::try_from(boundary)
+        .unwrap_or_else(|error| unreachable!("bounded generated text length: {error}"));
+    (source, boundary)
 }
 
 fn command_range(text: &str, data: &[u8]) -> Range<usize> {
