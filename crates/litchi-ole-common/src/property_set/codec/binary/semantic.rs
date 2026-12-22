@@ -11,7 +11,7 @@ use super::wire::{
     ByteSink, Repairs, ValueReader, append_ansi, append_bytes, append_u16, append_u32, append_u64,
     encoded_ansi_len, pad4, read_codepage_string, read_u16, read_unicode_string, reserve_bytes,
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use litchi_cfb::OleError;
 use litchi_cfb::consts::{
     VT_BLOB, VT_BLOB_OBJECT, VT_BOOL, VT_BSTR, VT_CF, VT_CLSID, VT_CY, VT_DATE, VT_DECIMAL,
@@ -688,14 +688,14 @@ fn minimum_value_size(variant_type: u16) -> Option<usize> {
     }
 }
 
-pub(crate) fn filetime_to_date(filetime: u64) -> Option<DateTime<Utc>> {
+pub(crate) fn filetime_to_date(filetime: u64) -> Option<Timestamp> {
     const EPOCH_DIFF: i64 = 116_444_736_000_000_000;
     let doc_epoch = i64::try_from(filetime).ok()?;
     let nanos = doc_epoch.checked_sub(EPOCH_DIFF)?.checked_mul(100)?;
-    Some(DateTime::from_timestamp_nanos(nanos))
+    Timestamp::from_nanosecond(nanos.into()).ok()
 }
 
-pub(crate) fn filetime_to_duration(filetime: u64) -> Option<Duration> {
+pub(crate) fn filetime_to_duration(filetime: u64) -> Option<SignedDuration> {
     let nanos = filetime.checked_mul(100)?;
-    Some(Duration::nanoseconds(i64::try_from(nanos).ok()?))
+    Some(SignedDuration::from_nanos(i64::try_from(nanos).ok()?))
 }

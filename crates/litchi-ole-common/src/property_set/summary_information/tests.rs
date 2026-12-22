@@ -1,7 +1,7 @@
 use super::*;
 use super::{ClipboardTag, ImageFormat};
 use crate::property_set::{CodePage, SUMMARY_INFORMATION_FMTID, Section, Stream, Value};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 fn populated(page: CodePage) -> Snapshot {
     let mut snapshot = Snapshot::new(page).unwrap();
@@ -16,7 +16,7 @@ fn populated(page: CodePage) -> Snapshot {
         edit.set_template("Normal.dotm").unwrap();
         edit.set_last_author("Editor").unwrap();
         edit.set_revision_number("7").unwrap();
-        edit.set_edit_time(FileTime::from_duration(Duration::seconds(12)).unwrap())
+        edit.set_edit_time(FileTime::from_duration(SignedDuration::from_secs(12)).unwrap())
             .unwrap();
         edit.set_last_printed(FileTime::from_raw(11)).unwrap();
         edit.set_create_time(FileTime::from_raw(12)).unwrap();
@@ -53,7 +53,7 @@ fn typed_pid_values_round_trip_without_reimplementing_wire_grammar() {
     assert_eq!(typed.revision_number(), Some("7"));
     assert_eq!(
         typed.edit_time().unwrap().duration(),
-        Some(Duration::seconds(12))
+        Some(SignedDuration::from_secs(12))
     );
     assert_eq!(typed.last_printed().unwrap().raw(), 11);
     assert_eq!(typed.create_time().unwrap().raw(), 12);
@@ -199,11 +199,11 @@ fn codepage_and_typed_values_are_checked_before_publication() {
 
 #[test]
 fn filetime_conversions_and_reversible_patches_are_source_checked() {
-    let epoch = DateTime::<Utc>::from_timestamp(0, 0).unwrap();
+    let epoch = Timestamp::UNIX_EPOCH;
     let filetime = FileTime::from_date_time(epoch).unwrap();
     assert_eq!(filetime.raw(), 116_444_736_000_000_000);
     assert_eq!(filetime.date_time(), Some(epoch));
-    assert!(FileTime::from_duration(Duration::nanoseconds(1)).is_err());
+    assert!(FileTime::from_duration(SignedDuration::from_nanos(1)).is_err());
 
     let snapshot = Snapshot::new(CodePage::WINDOWS_1252).unwrap();
     let source = snapshot.section().clone();

@@ -318,10 +318,13 @@ fn utc_time(
 ) -> Result<Option<FileTime>, MetadataError> {
     match time {
         None => Ok(None),
-        Some(Timestamp::Unzoned(_)) => Err(MetadataError::Unsupported { field }),
-        Some(Timestamp::Utc(utc)) => FileTime::from_date_time(utc)
-            .map(Some)
-            .map_err(|source| invalid(field, source)),
+        Some(time) if !time.is_utc() => Err(MetadataError::Unsupported { field }),
+        Some(time) => FileTime::from_date_time(
+            time.to_instant()
+                .ok_or(MetadataError::Unsupported { field })?,
+        )
+        .map(Some)
+        .map_err(|source| invalid(field, source)),
     }
 }
 
