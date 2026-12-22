@@ -337,6 +337,16 @@ fn format_row(
     let arena = bumpalo::Bump::new();
     let parser = TapParser::new(&arena);
     let records = records_of(&body)?;
+    // The external PrcData can build its cells with sprmTInsert and
+    // sprmTDxaCol while the inline compatibility copy uses sprmTDefTable.
+    if records.iter().any(|s| {
+        matches!(
+            s.opcode,
+            op::SPRM_P_TABLE_PROPS | crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY
+        )
+    }) {
+        return Err(Error::Refused(Refusal::ExternalTableProperties));
+    }
     let count = {
         let mut defs = records.iter().filter(|s| s.opcode == op::SPRM_T_DEF_TABLE);
         let def = defs.next().ok_or(COMPLEX)?;
@@ -345,7 +355,6 @@ fn format_row(
                 matches!(
                     s.opcode,
                     op::SPRM_P_HUGE_PAPX
-                        | op::SPRM_P_TABLE_PROPS
                         | op::SPRM_P_F_INNER_TTP
                         | op::SPRM_P_F_INNER_TABLE_CELL
                         | op::SPRM_P_WALL
@@ -519,11 +528,15 @@ fn format_row(
             (None, &V::Indent(indent)) => {
                 // Some producers align the edge with the indent, others
                 // offset it by the half-gap. Preserve the existing offset.
-                let old = tap
-                    .preferred_indent
-                    .filter(|w| w.width_type == WidthType::Twips)
-                    .map_or(0, |w| w.value);
-                let origin = i32::from(tap.cell_boundaries[0]) + i32::from(indent) - i32::from(old);
+                let edge = tap.cell_boundaries[0];
+                let offset = match tap.preferred_indent {
+                    Some(w) if w.width_type == WidthType::Twips => {
+                        i32::from(edge) - i32::from(w.value)
+                    },
+                    _ if edge == -tap.gap_half => i32::from(edge),
+                    _ => 0,
+                };
+                let origin = i32::from(indent) + offset;
                 let origin = i16::try_from(origin)
                     .ok()
                     .filter(|n| (-31680..=31680).contains(n))
@@ -575,14 +588,19 @@ impl Edit {
         if values.is_empty() || rows.is_empty() {
             return Err(INVALID);
         }
-        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        // Some inline tables have no stylesheet. Only load it if a row
+        // uses one or the assignment requests a new style.
+        let mut sheet = None;
         for v in values {
-            if let TableValue::Style(id) = v
-                && sheet
+            if let TableValue::Style(id) = v {
+                let styles = self.editor.stylesheet().map_err(Error::Invalid)?;
+                if styles
                     .get(*id)
                     .is_none_or(|s| s.kind != crate::parts::styles::StyleKind::Table)
-            {
-                return Err(INVALID);
+                {
+                    return Err(INVALID);
+                }
+                sheet = Some(styles);
             }
         }
         // Table width is reported from the first row. The other rows can
@@ -590,12 +608,14 @@ impl Edit {
         let mut filtered;
         let values = if rows.len() > 1
             && !self.auxiliary_changed
+            && values.iter().any(|v| matches!(v, TableValue::Width(_)))
             && !values.iter().any(|v| matches!(v, TableValue::Columns(_)))
             && let Some(first) = rows[0].properties()
         {
             filtered = values.to_vec();
-            filtered
-                .retain(|v| !matches!(v,TableValue::Width(w) if *w>0 && width_is(first,None,*w)));
+            filtered.retain(
+                |v| !matches!(v, TableValue::Width(w) if *w > 0 && width_is(first, None, *w)),
+            );
             &filtered
         } else {
             values
@@ -640,7 +660,15 @@ impl Edit {
             let resolved = column
                 .filter(|_| !self.auxiliary_changed)
                 .and_then(|i| cells.get(usize::from(i))?.properties());
-            let formatted = format_row(body, column, values, cells.len(), Some(&sheet), resolved)?;
+            if sheet.is_none()
+                && records_of(&body)?
+                    .iter()
+                    .any(|s| s.opcode == op::SPRM_T_ISTD)
+            {
+                sheet = Some(self.editor.stylesheet().map_err(Error::Invalid)?);
+            }
+            let formatted =
+                format_row(body, column, values, cells.len(), sheet.as_ref(), resolved)?;
             if formatted.is_empty() {
                 continue;
             }

@@ -202,8 +202,16 @@ border. Border widths are in eighths of a point. Use `height` on the row
 for a minimum height or `height.exact` for a fixed height. Bare distances
 are twips. On the table, `colWidths` takes comma-separated widths, one
 per cell in each row. A table `style` must already exist in the document.
-Edits require top-level rows with inline formatting. Nested or vertically
-merged rows and rows that need external formatting storage can be refused.
+Read `height.rule` to distinguish `exact` from `atLeast`. Setting the
+reported height again keeps that rule. Table alignment, indent and cell
+spacing appear only when the rows agree.
+
+These edits require top-level tables with inline row formatting, as written
+by Word 97, LibreOffice and litchi. Word 2000 and later normally store a
+second copy of the table properties in the DOC Data stream. Litchi refuses
+tables with that copy (`sprmPTableProps`). To edit one, save a copy as Word
+97 DOC in LibreOffice first. Nested tables, vertically merged rows and
+rows too large for inline formatting can also be refused.
 
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run

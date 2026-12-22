@@ -665,6 +665,8 @@ pub enum Refusal {
     ComplexField,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
+    /// The row has a second table property list in the Data stream.
+    ExternalTableProperties,
     /// A semantic target is absent from the selected collection.
     TargetNotFound,
     /// Cross-document transfer is limited to inert text with no resource edges.
@@ -795,6 +797,7 @@ impl Refusal {
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
+            | Self::ExternalTableProperties
             | Self::ComplexTableCell
             | Self::TransferDependency { .. }
             | Self::DestructiveRevisionDisposition { .. }
@@ -864,6 +867,9 @@ impl std::fmt::Display for Refusal {
             ),
             Self::ComplexField => formatter.write_str(
                 "field result is nested, unbalanced, or otherwise outside the simple field model",
+            ),
+            Self::ExternalTableProperties => formatter.write_str(
+                "cannot edit this DOC table because the Data stream contains a second copy of its properties (sprmPTableProps)",
             ),
             Self::ComplexTableCell => formatter.write_str(
                 "table cell has multiple paragraphs or structural content outside the simple cell model",

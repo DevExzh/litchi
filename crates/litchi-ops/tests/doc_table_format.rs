@@ -335,3 +335,48 @@ fn mixed_row_values_are_not_reported_as_table_properties() {
     assert_eq!(read(&same, t, "align").as_deref(), Some("center"));
     assert_eq!(read(&same, t, "indent"), None);
 }
+
+#[test]
+fn table_refusals_explain_the_storage_and_limits() {
+    let modern =
+        open_bytes(include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec())
+            .unwrap();
+    let err = modern
+        .set(CELL, Props::from_wire([("fill", "112233")]))
+        .unwrap_err();
+    assert!(err.message().contains("Data stream"), "{err}");
+    assert!(err.suggestion().is_some_and(|s| s.contains("LibreOffice")));
+    let file = open_bytes(document(2)).unwrap();
+    for (key, value, limit) in [
+        ("width", "0", "31680"),
+        ("indent", "-31600", "31560"),
+        ("indent", "30000", "31680"),
+        ("cellSpacing", "15841", "15840"),
+        ("colWidths", "300", "2 cells"),
+    ] {
+        let err = file
+            .set("/body/tbl[1]", Props::from_wire([(key, value)]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(err.message().contains(limit), "{err}");
+    }
+    let err = file
+        .set(CELL, Props::from_wire([("text", "word")]))
+        .unwrap_err();
+    assert!(err.suggestion().is_some_and(|s| s.contains("/body/p[N]")));
+}
+
+#[test]
+fn padding_noop_does_not_reorder_existing_properties() {
+    let file = open_bytes(document(2)).unwrap();
+    let a = file
+        .set(CELL, Props::from_wire([("padding.top", "80")]))
+        .unwrap();
+    let b = a
+        .set(CELL, Props::from_wire([("padding.left", "100")]))
+        .unwrap();
+    let c = b
+        .set(CELL, Props::from_wire([("padding.top", "80")]))
+        .unwrap();
+    assert_eq!(b.to_bytes().unwrap(), c.to_bytes().unwrap());
+}

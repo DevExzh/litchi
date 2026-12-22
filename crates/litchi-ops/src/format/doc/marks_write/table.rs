@@ -8,8 +8,8 @@ use litchi_doc::parts::tap::{
 
 use super::super::{edit, spec};
 use super::{
-    Doc, Item, Kind, LimitKind, Node, PropValue, Props, Result, SemanticLimits, boolean, int,
-    invalid, limit, text, token, twips, unsupported,
+    Code, Doc, Error, FileFormat, Item, Kind, LimitKind, Node, PropValue, Props, Result,
+    SemanticLimits, boolean, int, invalid, limit, text, token, twips, unsupported,
 };
 
 fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
@@ -26,10 +26,23 @@ fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
     } else {
         int(value, key)?
     };
+    let (min, max) = match key {
+        "width" | "colWidths" | "height.exact" => (1, 31680),
+        "indent" => (-31560, 31680),
+        "cellSpacing" => (0, 15840),
+        _ => (0, 31680),
+    };
     i16::try_from(n)
         .ok()
-        .filter(|n| (-31680..=31680).contains(n))
-        .ok_or_else(|| invalid("DOC table distance exceeds 22 inches", key))
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| {
+            Error::new(
+                Code::InvalidValue,
+                format!("DOC {key} must be between {min} and {max} twips"),
+            )
+            .with_property_wire(key.to_owned())
+            .with_format(FileFormat::Doc)
+        })
 }
 
 fn border(s: &str, key: &str) -> Result<BorderStyle> {
@@ -92,6 +105,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             .ok_or_else(|| {
                 unsupported("unsupported DOC table property")
                     .with_property_wire(name.as_str().to_owned())
+                    .with_suggestion("for text edits, select a body paragraph at /body/p[N] or a run at /body/p[N]/r[M]")
             })?;
         let key = p.name;
         let number = || distance(v, key);
@@ -117,10 +131,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             (Kind::Row, 0) => V::Header(flag()?),
             (Kind::Row, 1 | 2) => {
                 let h = number()?;
-                if h < 0
-                    || (index == 2 && h == 0)
-                    || values.iter().any(|v| matches!(v, V::Height(_)))
-                {
+                if values.iter().any(|v| matches!(v, V::Height(_))) {
                     return Err(bad());
                 }
                 V::Height(if index == 2 { -h } else { h })
@@ -166,23 +177,59 @@ pub(super) fn stage(
     limits: &SemanticLimits,
 ) -> Result<()> {
     let values = parse(node.doc, node.kind, props)?;
-    match node.item() {
+    let result = match node.item() {
         Item::Table(table) => {
             limit(
                 LimitKind::ExpandedTargets,
                 table.row_count()?,
                 limits.max_expanded_targets(),
             )?;
-            edit.set_table_values(table, &values)?;
+            if let Some(V::Columns(widths)) = values.iter().find(|v| matches!(v, V::Columns(_))) {
+                for row in table.iter_rows() {
+                    let n = row.cell_count()?;
+                    if n != widths.len() {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            format!("DOC colWidths requires one width per cell in every row (this row has {n} cells)"),
+                        )
+                        .with_property_wire("colWidths")
+                        .with_format(FileFormat::Doc));
+                    }
+                }
+            }
+            edit.set_table_values(table, &values)
         },
-        Item::Row(row) => edit.set_row_values(row, None, &values)?,
+        Item::Row(row) => edit.set_row_values(row, None, &values),
         Item::Cell(..) => {
             let (row, column) = node
                 .cell_row()?
                 .ok_or_else(|| unsupported("DOC cell has no owning row"))?;
-            edit.set_row_values(&row, Some(column), &values)?;
+            edit.set_row_values(&row, Some(column), &values)
         },
         _ => return Err(unsupported("expected a DOC table, row or cell")),
-    }
-    Ok(())
+    };
+    result.map_err(|error| {
+        use litchi_doc::body_text::{Error as BodyError, Refusal};
+        use litchi_doc::package::edit::Error::Body;
+        let dimension = values.iter().find_map(|v| match v {
+            V::Indent(_) => Some("indent"),
+            V::Width(_) => Some("width"),
+            V::Columns(_) => Some("colWidths"),
+            _ => None,
+        });
+        match (error, dimension) {
+            (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => {
+                Error::new(Code::UnsupportedCapability, reason.to_string())
+                    .with_format(FileFormat::Doc)
+                    .with_suggestion(
+                        "save a copy as Word 97 DOC with LibreOffice and edit the copy",
+                    )
+            },
+            (Body(BodyError::Refused(Refusal::InvalidProperty)), Some(key)) => invalid(
+                "DOC table edges must stay between -31680 and 31680 twips, including the indent",
+                key,
+            ),
+            (error, _) => error.into(),
+        }
+    })
 }
