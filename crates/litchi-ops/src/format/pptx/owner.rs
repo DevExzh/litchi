@@ -295,8 +295,6 @@ impl Pptx {
                     PptxOwner::Source(presentation) => {
                         let index = match &self.0.revision {
                             Some(revision) => revision
-                                .presentation()
-                                .ok()?
                                 .source_position(Position::new(position))
                                 .ok()?
                                 .get(),

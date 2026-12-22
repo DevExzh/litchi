@@ -11,7 +11,7 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
 use super::docx::{ParagraphProjection, RunPiece, RunProjection};
-#[cfg(feature = "doc")]
+#[cfg(any(feature = "doc", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
@@ -2520,7 +2520,7 @@ impl MarkdownWriter {
     }
 
     #[cfg(feature = "odt")]
-    pub(super) fn write_odt_picture(&mut self, image: &super::inline::EmbeddedImage) {
+    pub(super) fn write_odt_picture(&mut self, image: &EmbeddedImage) {
         self.finish_code_block();
         image.write(&mut self.buffer);
         self.end_block();
