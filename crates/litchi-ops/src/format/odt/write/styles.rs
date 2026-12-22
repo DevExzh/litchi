@@ -185,7 +185,15 @@ fn update(
         bytes = bytes.saturating_add(value.as_text().map_or(0, str::len));
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         if let Some(current) = held.and_then(|s| style_value(s, index))
-            && value.with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))?
+            && value.with_coerced(property.ty, |v| {
+                use crate::value::{LengthStyle, Scalar};
+                Ok(match (v, current.as_scalar()) {
+                    (Some(Scalar::Length(new)), Scalar::Length(old)) if new.emu() % 127 == 0 => {
+                        new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
+                    },
+                    (v, old) => v == Some(old),
+                })
+            })?
         {
             continue;
         }
@@ -229,14 +237,8 @@ fn update(
                 let height = if let Ok(factor) =
                     raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>()
                 {
-                    let percent = factor * 100.0;
-                    let rounded = percent.round();
-                    let percent = if (percent - rounded).abs() <= f64::EPSILON * percent.abs() {
-                        rounded
-                    } else {
-                        percent
-                    };
-                    format!("{percent}%")
+                    // Avoid exposing the rounding error of binary multiplication in XML.
+                    format!("{:.12}%", factor * 100.0)
                 } else {
                     value
                 };
@@ -256,7 +258,8 @@ fn update(
                 formatting.push(crate::Key::wire("subscript"), position == "subscript");
             },
             31 => match coerce(value, property.ty, key)? {
-                Some(Coerced::Int(level @ 0..=9)) => change.outline = Some(level as u8 + 1),
+                Some(Coerced::Int(9)) => change.outline = Some(0),
+                Some(Coerced::Int(level @ 0..=8)) => change.outline = Some(level as u8 + 1),
                 _ => {
                     return Err(
                         refusal(Code::OutOfRange, "outlineLvl must be between 0 and 9")

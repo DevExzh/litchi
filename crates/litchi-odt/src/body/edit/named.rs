@@ -18,7 +18,7 @@ pub struct NamedStyleUpdate {
     pub parent: Option<String>,
     /// Following paragraph style identifier.
     pub next: Option<String>,
-    /// Default outline level, numbered from one.
+    /// Default outline level from one to ten, or zero for body text.
     pub outline: Option<u8>,
     /// Horizontal writing direction.
     pub right_to_left: Option<bool>,
@@ -111,10 +111,10 @@ impl BodyEdits {
             },
             (NamedStyleEdit::Set(u), Some(_)) => u,
             (NamedStyleEdit::Remove, Some(style)) => {
-                for source in [body.content, body.styles] {
-                    if referenced(source, family, name)? {
-                        return Err(invalid("the ODT style is still referenced"));
-                    }
+                if referenced(body.content, family, name, None)?
+                    || referenced(body.styles, family, name, Some(style.data().start as usize))?
+                {
+                    return Err(invalid("the ODT style is still referenced"));
                 }
                 self.named_splices.push(Splice {
                     range: style.data().start as usize..style.data().end as usize,
@@ -137,11 +137,9 @@ impl BodyEdits {
         {
             return Err(invalid("a character style cannot set paragraph properties"));
         }
-        if update.paragraph.tab_stops.is_some()
-            || update.outline.is_some_and(|v| !(1..=10).contains(&v))
-        {
+        if update.paragraph.tab_stops.is_some() || update.outline.is_some_and(|v| v > 10) {
             return Err(invalid(
-                "expected an outline level from 1 to 10 and no tab stop edits",
+                "invalid outline level or unsupported tab stop edit",
             ));
         }
         update.text.validate()?;
@@ -180,7 +178,12 @@ impl BodyEdits {
             root.push((Ns::Style, "next-style-name", Some(next.clone())));
         }
         if let Some(level) = update.outline {
-            root.push((Ns::Style, "default-outline-level", Some(level.to_string())));
+            let value = if level == 0 {
+                String::new()
+            } else {
+                level.to_string()
+            };
+            root.push((Ns::Style, "default-outline-level", Some(value)));
         }
         let mut text = update.text.attributes();
         let mut paragraph = update.paragraph.attributes();
@@ -342,7 +345,7 @@ impl BodyEdits {
 // References also occur outside the visible body, including master pages,
 // list levels, conditional styles and tracked changes.
 #[cold]
-fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
+fn referenced(source: &str, family: &str, name: &str, declaration: Option<usize>) -> Result<bool> {
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
     loop {
@@ -358,18 +361,53 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
                 let end = offsets.position(reader.buffer_position())?;
                 for (key, raw) in xml::attributes(&source[start..end]) {
                     let key = xml::tag_name_local(key.as_bytes());
-                    if key == b"family" {
-                        owner = Some(xml::unescape(raw));
-                    } else if key.ends_with(b"style-name") || key == b"class-names" {
-                        if xml::unescape(raw).split_whitespace().any(|v| v == name) {
-                            match (key, kind.as_ref()) {
-                                (b"style-name" | b"class-names", b"p" | b"h")
-                                    if family != "paragraph" => {},
-                                (b"style-name" | b"class-names", b"span" | b"a")
-                                    if family != "text" => {},
-                                _ => found = true,
-                            }
-                        }
+                    // ODF 1.3 styleNameRef and styleNameRefs for paragraph and text styles.
+                    let matches_family = match key {
+                        b"family" => {
+                            owner = Some(xml::unescape(raw));
+                            continue;
+                        },
+                        b"parent-style-name" | b"apply-style-name" => true,
+                        b"next-style-name" => {
+                            declaration != Some(start) && kind.as_ref() == b"style"
+                        },
+                        b"leader-text-style"
+                        | b"text-line-through-text-style"
+                        | b"citation-style-name"
+                        | b"citation-body-style-name"
+                        | b"visited-style-name"
+                        | b"main-entry-style-name" => family == "text",
+                        b"register-truth-ref-style-name"
+                        | b"paragraph-style-name"
+                        | b"cond-style-name"
+                        | b"default-style-name" => family == "paragraph",
+                        b"text-style-name" => true,
+                        b"style-name" | b"class-names" => match kind.as_ref() {
+                            b"p" | b"h" | b"index-source-style" | b"index-title-template" => {
+                                family == "paragraph"
+                            },
+                            b"span"
+                            | b"a"
+                            | b"drop-cap"
+                            | b"linenumbering-configuration"
+                            | b"list-level-style-bullet"
+                            | b"list-level-style-number" => family == "text",
+                            b"table"
+                            | b"table-row"
+                            | b"table-column"
+                            | b"table-cell"
+                            | b"list"
+                            | b"numbered-paragraph"
+                            | b"section" => false,
+                            _ => true,
+                        },
+                        _ => false,
+                    };
+                    if matches_family {
+                        let v = xml::unescape(raw);
+                        found |= v == name
+                            || (key == b"class-names"
+                                && v.split_whitespace().any(|part| part == name));
                     }
                 }
                 if found && owner.as_deref().is_none_or(|v| v == family) {

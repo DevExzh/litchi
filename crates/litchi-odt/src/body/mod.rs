@@ -869,12 +869,16 @@ impl<'a> Style<'a> {
         self.attribute(Ns::Style, "next-style-name")
     }
 
-    /// The default outline level, numbered from one.
+    /// The default outline level, numbered from one. Zero means an
+    /// explicitly empty level (body text).
     #[must_use]
     pub fn default_outline_level(self) -> Option<u8> {
-        self.attribute(Ns::Style, "default-outline-level")?
-            .parse()
-            .ok()
+        let raw = self.attribute(Ns::Style, "default-outline-level")?;
+        if raw.is_empty() {
+            Some(0)
+        } else {
+            raw.parse().ok()
+        }
     }
 
     /// The declared parent in the same family.
