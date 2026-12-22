@@ -158,11 +158,16 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-Pages searches the body, inline text boxes, tables, headers and footers.
-Keynote searches slide titles, bodies, speaker notes and tables. Numbers
-searches text cells. These formats preserve styles and require a replacement.
-If a match touches protected text such as a smart field, the edit fails and
-the original stays unchanged.
+Pages searches the body, inline shapes and text boxes, tables, headers and
+footers. Keynote searches titles, bodies, speaker notes and slide tables.
+It also searches shapes and text boxes, including those inside groups.
+Numbers searches text cells, shapes and text boxes on the selected sheets.
+All three skip formula cells and require a replacement. A match spanning
+styles takes the style of its first run.
+
+A match that crosses the edge of a comment or bookmark, touches a smart
+field or falls in a read-only drawing such as a floating Pages text box
+stops the entire edit. The original document stays unchanged.
 
 ## Transactions and patches
 
