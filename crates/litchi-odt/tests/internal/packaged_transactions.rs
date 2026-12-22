@@ -4,7 +4,7 @@ use super::support;
 use crate::form::TextControl;
 use crate::{
     Package, ScriptResourceKind, ScriptResourceSpec,
-    core::{OwnedPackage as CoreOwnedPackage, PackageWriter, Profile},
+    core::{OwnedPackage as CoreOwnedPackage, PackageWriter},
     elements::field::DynamicTextField,
     mutable::MutableDocument,
     note::{Note, NoteClass},
@@ -876,7 +876,7 @@ fn rdf_transaction_preserves_a_real_producer_package_and_is_reversible() {
 }
 
 #[test]
-fn changed_transactions_refuse_signed_and_encrypted_envelopes() {
+fn changed_transactions_refuse_signed_envelopes() {
     let mut signed_writer =
         PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     signed_writer
@@ -911,14 +911,18 @@ fn changed_transactions_refuse_signed_and_encrypted_envelopes() {
         .append_line_break(ParagraphSelector::at(0))
         .unwrap();
     assert!(signed_edit.commit().is_err());
+}
 
+#[cfg(feature = "encryption")]
+#[test]
+fn encrypted_envelopes_reject_changes() {
     let mut encrypted_writer =
         PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     encrypted_writer
         .set_mimetype("application/vnd.oasis.opendocument.text")
         .unwrap();
     encrypted_writer
-        .set_encryption("secret", Profile::compatible())
+        .set_encryption("secret", litchi_odf_common::core::Profile::compatible())
         .unwrap();
     encrypted_writer
         .add_file(

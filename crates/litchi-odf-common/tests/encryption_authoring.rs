@@ -1,3 +1,5 @@
+#![cfg(feature = "encryption")]
+
 use litchi_odf_common::XmlStreamLimits;
 use litchi_odf_common::core::{
     Cipher, Kdf, Manifest, OwnedPackage, PackageWriter, Profile, StartKey,

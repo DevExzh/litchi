@@ -8,32 +8,54 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["encryption", "sign"]
+encryption = [
+    "dep:aes",
+    "dep:aes-gcm",
+    "dep:argon2",
+    "dep:blowfish",
+    "dep:cbc",
+    "dep:flate2",
+    "dep:pbkdf2",
+    "dep:rand",
+    "dep:sha1",
+    "dep:subtle",
+]
+sign = [
+    "dep:bergshamra-c14n",
+    "dep:p256",
+    "dep:rsa",
+    "dep:signature",
+    "dep:x509-cert",
+]
+
 [dependencies]
-aes = { workspace = true }
-aes-gcm = { workspace = true }
-argon2 = { workspace = true }
+aes = { workspace = true, optional = true, features = ["zeroize"] }
+aes-gcm = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
 base64 = { workspace = true }
-bergshamra-c14n = { workspace = true }
-blowfish = { workspace = true }
-cbc = { workspace = true }
+bergshamra-c14n = { workspace = true, optional = true }
+blowfish = { workspace = true, optional = true }
+cbc = { workspace = true, optional = true, features = ["zeroize"] }
 chrono = { workspace = true }
-flate2 = { workspace = true }
+flate2 = { workspace = true, optional = true }
 litchi-core = { workspace = true }
 memchr = { workspace = true }
-p256 = { workspace = true }
-pbkdf2 = { workspace = true }
+p256 = { workspace = true, optional = true }
+pbkdf2 = { workspace = true, optional = true }
 phf = { workspace = true }
 quick-xml = { workspace = true }
-rand = { workspace = true }
-rsa = { workspace = true }
+rand = { workspace = true, optional = true }
+rsa = { workspace = true, optional = true }
 serde_json = { workspace = true }
-sha1 = { workspace = true }
+sha1 = { workspace = true, optional = true }
 sha2 = { workspace = true }
-signature = { workspace = true }
+signature = { workspace = true, optional = true }
 soapberry-zip = { workspace = true }
-subtle = { workspace = true }
+subtle = { workspace = true, optional = true }
 thiserror = { workspace = true }
-x509-cert = { workspace = true }
+x509-cert = { workspace = true, optional = true }
 xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
