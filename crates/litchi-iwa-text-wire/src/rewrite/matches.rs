@@ -416,3 +416,22 @@ pub(super) fn validate_normalized_source(
     }
     Ok(())
 }
+
+impl StorageRewrite {
+    /// Return the rewritten payload and obsolete character-style references.
+    /// A plain splice must preserve all references. A literal replacement
+    /// may consume entire character runs, but every other field must retain
+    /// its ordered references. Only identifiers absent from the entire
+    /// result can be pruned from the archive header.
+    #[must_use]
+    pub fn into_text_edit(self) -> Option<(Vec<u8>, Vec<u64>)> {
+        if !self.styles_only
+            && (!self.removed_object_references_by_field.is_empty()
+                || self.object_reference_occurrences_before
+                    != self.object_reference_occurrences_after)
+        {
+            return None;
+        }
+        Some((self.bytes, self.removed_object_references))
+    }
+}

@@ -356,6 +356,41 @@ mod pages_objects {
             assert!(file.replace("/", "aa ", "").is_ok());
         }
     }
+    #[test]
+    fn deleting_the_whole_bold_run_and_crossing_it_use_first_style() {
+        let package = body();
+        for (start, end, to) in [(3, 8, ""), (4, 7, "new"), (5, 8, "new"), (3, 6, "new")] {
+            let mut style = litchi_pages::section::text_style::CharacterProperties::new();
+            style.bold = Some(true);
+            let mut edit = package.edit_section_text_style(0).unwrap();
+            edit.set(
+                litchi_pages::TextSpan::from_utf16_indexes(start, end).unwrap(),
+                style,
+            )
+            .unwrap();
+            let file = opened(edit.commit().unwrap().package());
+            let after = file.replace("/", "draft", to).unwrap();
+            let reopened = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                reopened.section_text(0).unwrap(),
+                format!("aa {to} bb tail")
+            );
+            let runs = reopened.section_text_runs(0).unwrap();
+            let bold = |at| {
+                runs.iter()
+                    .find(|run| {
+                        run.span().start().utf16_index() <= at
+                            && run.span().end().utf16_index() > at
+                    })
+                    .unwrap()
+                    .style()
+                    .bold
+                    == Some(true)
+            };
+            assert_eq!(bold(3), start == 3 && !to.is_empty());
+            assert!(!bold(3 + to.len() as u32));
+        }
+    }
 }
 
 #[cfg(feature = "pages")]

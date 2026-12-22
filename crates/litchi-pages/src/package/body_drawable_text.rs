@@ -19,7 +19,7 @@ use thiserror::Error as ThisError;
 
 use super::Package;
 use super::body_drawable_graph::{
-    self as graph, Budget, GraphError, GraphLimit, MessageRewrite, ObjectIndex, kind_name,
+    self as graph, Budget, GraphError, GraphLimit, ObjectIndex, kind_name,
 };
 use crate::selector::DrawableSelector;
 
@@ -787,23 +787,30 @@ fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Com
             max_work: requirements.work(),
         })
         .map_err(|_| Error::InvalidSource)?;
-    if !rewritten.removed_object_references().is_empty()
-        || !rewritten.removed_object_references_by_field().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Refusal::DependentContent.into());
-    }
-    let candidate = graph::publish(
-        source,
-        vec![MessageRewrite {
-            component: Arc::clone(&current.storage_component),
-            object: current.storage,
-            message_index: current.storage_message,
-            message_type: current.storage_type,
-            data: rewritten.into_bytes(),
-        }],
-    )?;
+    let (data, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::DependentContent)?;
+    let mut archive = graph::editable_archive(source, &current.storage_component)?;
+    let limits = source
+        .state
+        .source
+        .limits()
+        .effective_archive_limits()
+        .map_err(graph::map_archive_error)?;
+    archive
+        .object_mut(current.storage.get())
+        .ok_or(Error::InvalidSource)?
+        .replace_message_pruning_object_references_preserving_header(
+            current.storage_message,
+            litchi_iwa_core::RawMessage {
+                type_: current.storage_type,
+                data,
+            },
+            &removed,
+            limits,
+        )
+        .map_err(graph::map_core_error)?;
+    let candidate = graph::publish_archives(source, vec![(current.storage_component, archive)])?;
     let (reopened_target, reopened) = resolve(&candidate, current.selector)?;
     if reopened_target.drawable != current.drawable || reopened.as_ref() != after {
         return Err(Error::Verification);

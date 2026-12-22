@@ -991,26 +991,20 @@ fn rewrite_notes(
         match_ranges,
     )
     .map_err(map_text_rewrite_error)?;
-    if !rewrite.removed_object_references().is_empty()
-        || !rewrite.removed_object_references_by_field().is_empty()
-        || rewrite.object_reference_occurrences_before()
-            != rewrite.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(Refusal::DependentContent));
-    }
     if !rewrite.changed() {
         return Err(Error::Verification);
     }
-    let rewritten = rewrite.into_bytes();
+    let (rewritten, removed) = rewrite.into_text_edit().ok_or(Refusal::DependentContent)?;
     archive
         .object_mut(expected_storage_identifier)
         .ok_or(Error::InvalidSource)?
-        .replace_message_preserving_header(
+        .replace_message_pruning_object_references_preserving_header(
             message_index,
             RawMessage {
                 type_: STORAGE_MESSAGE_TYPE,
                 data: rewritten,
             },
+            &removed,
             archive_limits,
         )
         .map_err(map_core_error)?;

@@ -409,6 +409,8 @@ impl<'a> Edit<'a> {
                     position: self.position,
                     span: operation.span,
                     inverse_span,
+                    removed: Arc::default(),
+                    reversed: false,
                     before,
                     after,
                 },
@@ -419,7 +421,7 @@ impl<'a> Edit<'a> {
         if !self.source.state.source.source_is_exact() {
             return Err(Error::Refused(Refusal::UnsupportedSource));
         }
-        let (package, touched_components) = rewrite_package_text(
+        let (package, touched_components, removed) = rewrite_package_text(
             self.source,
             self.position,
             operation.span,
@@ -439,6 +441,8 @@ impl<'a> Edit<'a> {
                 position: self.position,
                 span: operation.span,
                 inverse_span,
+                removed: removed.into(),
+                reversed: false,
                 before,
                 after,
             },
@@ -461,6 +465,8 @@ pub struct Patch {
     position: Position,
     span: TextSpan,
     inverse_span: TextSpan,
+    removed: Arc<[u64]>,
+    reversed: bool,
     before: Arc<str>,
     after: Arc<str>,
 }
@@ -531,6 +537,8 @@ impl Patch {
             position: self.position,
             span: self.inverse_span,
             inverse_span: self.span,
+            removed: Arc::clone(&self.removed),
+            reversed: !self.reversed,
             before: Arc::clone(&self.after),
             after: Arc::clone(&self.before),
         }
@@ -789,12 +797,13 @@ impl Package {
         validate_mutation_component(self, target.component_index)?;
         // Inverse patches restore the exact source, including any previews
         // and layout link. Check the same pruning operation in either direction.
-        let touched_components = if page_layout::preview_count(&candidate) > 0
+        let touched_components = if patch.reversed
+            || page_layout::preview_count(&candidate) > 0
             || layout_location(&candidate)?.is_some()
         {
-            verify_native_locality(&candidate, self, target, &mut budget)?
+            verify_native_locality(&candidate, self, target, &mut budget, &patch.removed)?
         } else {
-            verify_native_locality(self, &candidate, target, &mut budget)?
+            verify_native_locality(self, &candidate, target, &mut budget, &patch.removed)?
         };
         Ok(Commit {
             package: candidate,
@@ -1164,7 +1173,7 @@ fn rewrite_package_text(
     replacement: &str,
     expected: &str,
     matches: &[Range<usize>],
-) -> Result<(Package, usize), Error> {
+) -> Result<(Package, usize, Vec<u64>), Error> {
     let source_body = native_body(source)?;
     let absolute_span = absolute_body_span(source, &source_body, position, span)?;
     let absolute_start = absolute_span.start;
@@ -1243,20 +1252,21 @@ fn rewrite_package_text(
     {
         return Err(Error::Verification);
     }
-    if !rewritten.removed_object_references_by_field().is_empty()
-        || !rewritten.removed_object_references().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(Refusal::DependentContent));
-    }
     if !rewritten.changed() {
         return Err(Error::Verification);
     }
-    let rewritten_payload = rewritten.into_bytes();
-    let (candidate, stats) =
-        transaction::rewrite_package(source, target, rewritten_payload, true, &mut budget)
-            .map_err(map_transaction_error)?;
+    let (rewritten_payload, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::DependentContent)?;
+    let (candidate, stats) = transaction::rewrite_pruning_styles(
+        source,
+        target,
+        rewritten_payload,
+        true,
+        &mut budget,
+        &removed,
+    )
+    .map_err(map_transaction_error)?;
     if stats.deleted_previews != stats.source_preview_count
         || stats.target_layout_state.is_some()
         || stats.target_preview_count != 0
@@ -1271,12 +1281,13 @@ fn rewrite_package_text(
         absolute_start..absolute_end,
         usize::try_from(utf16_len(replacement)?).map_err(|_error| Error::InvalidSource)?,
     )?;
-    let touched_components = verify_native_locality(source, &candidate, target, &mut budget)?;
+    let touched_components =
+        verify_native_locality(source, &candidate, target, &mut budget, &removed)?;
     if touched_components != stats.touched_components {
         return Err(Error::Verification);
     }
     budget.settle_transaction_reservation();
-    Ok((candidate, touched_components))
+    Ok((candidate, touched_components, removed))
 }
 
 fn absolute_body_span(
@@ -1380,6 +1391,7 @@ fn verify_native_locality(
     candidate: &Package,
     target: transaction::Target,
     budget: &mut transaction::TransactionBudget,
+    removed: &[u64],
 ) -> Result<usize, Error> {
     let source_catalog = &source.state.source;
     let candidate_catalog = &candidate.state.source;
@@ -1504,9 +1516,10 @@ fn verify_native_locality(
                     .objects
                     .first_mut()
                     .ok_or(Error::Verification)?
-                    .replace_message_preserving_header(
+                    .replace_message_pruning_object_references_preserving_header(
                         target.message_index,
                         after_message,
+                        removed,
                         archive_limits,
                     )
                     .map_err(map_core_error)?;

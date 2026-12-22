@@ -2323,14 +2323,10 @@ fn rewrite_storage_component(
     {
         return Err(Error::Verification);
     }
-    if !rewritten.removed_object_references().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(Refusal::UnsupportedDependency));
-    }
     let message_type = message.type_;
-    let rewritten = rewritten.into_bytes();
+    let (rewritten, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::UnsupportedDependency)?;
     let compressed_source_len = source
         .state
         .source
@@ -2347,12 +2343,13 @@ fn rewrite_storage_component(
     archive
         .object_mut(storage_id)
         .ok_or(Error::InvalidSource)?
-        .replace_message_preserving_header(
+        .replace_message_pruning_object_references_preserving_header(
             message_index,
             RawMessage {
                 type_: message_type,
                 data: rewritten,
             },
+            &removed,
             source
                 .state
                 .source

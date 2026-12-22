@@ -1446,25 +1446,20 @@ fn rewrite_owned_storage_matches(
                 matches,
             )
             .map_err(map_text_rewrite_error)?;
-            if !rewrite.removed_object_references().is_empty()
-                || !rewrite.removed_object_references_by_field().is_empty()
-                || rewrite.object_reference_occurrences_before()
-                    != rewrite.object_reference_occurrences_after()
-            {
-                return Err(Error::Refused(Refusal::DependentContent));
-            }
             if !rewrite.changed() || std::mem::replace(&mut storage_changed, true) {
                 return Err(Error::Verification);
             }
+            let (data, removed) = rewrite.into_text_edit().ok_or(Refusal::DependentContent)?;
             archive
                 .object_mut(storage_identifier)
                 .ok_or(Error::InvalidSource)?
-                .replace_message_preserving_header(
+                .replace_message_pruning_object_references_preserving_header(
                     message_index,
                     RawMessage {
                         type_: STORAGE_MESSAGE_TYPE,
-                        data: rewrite.into_bytes(),
+                        data,
                     },
+                    &removed,
                     archive_limits,
                 )
                 .map_err(map_core_error)?;

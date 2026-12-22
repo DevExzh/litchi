@@ -307,6 +307,7 @@ impl ValidatedStorage {
 /// A successfully rewritten storage payload and its exact reference delta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageRewrite {
+    styles_only: bool,
     bytes: Vec<u8>,
     before_utf16_len: usize,
     after_utf16_len: usize,
@@ -2381,7 +2382,14 @@ fn execute_prepared_storage_rewrite(
         &unique_references_after,
         requirements.work,
     )?;
+    let not_style = |reference: &&RemovedObjectReference| reference.storage_field_number != 8;
+    let styles_only = !offsets.remaining.is_empty()
+        && references_before
+            .iter()
+            .filter(not_style)
+            .eq(references_after.iter().filter(not_style));
     Ok(StorageRewrite {
+        styles_only,
         bytes,
         before_utf16_len: text.before_utf16_len,
         after_utf16_len: text.after_utf16_len,
