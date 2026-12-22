@@ -1472,7 +1472,7 @@ impl<'a> Planner<'a> {
                 &format.properties.changes(style, fo),
                 style,
             )?;
-            let name = derived.intern(style, format.family, definition)?;
+            let name = derived.intern(style, format.family, definition, &targets)?;
             match format.pointer {
                 Pointer::StartTag => {
                     self.tag(
@@ -1579,7 +1579,7 @@ impl<'a> Planner<'a> {
                     },
                     style,
                 )?;
-                let name = derived.intern(style, family, definition)?;
+                let name = derived.intern(style, family, definition, &targets)?;
                 previous = Some((signature, name.clone()));
                 graphic = Some(name);
             }
@@ -1616,7 +1616,7 @@ impl<'a> Planner<'a> {
                         &format.changes(style, fo),
                         style,
                     )?;
-                    paragraph = Some(derived.intern(style, "paragraph", definition)?);
+                    paragraph = Some(derived.intern(style, "paragraph", definition, &targets)?);
                 }
                 self.insert_text_box(
                     *page,
@@ -2197,7 +2197,13 @@ struct DerivedStyles<'a> {
 impl DerivedStyles<'_> {
     // Only the generated name may differ. Compare the entire style, including
     // its parent, extension markup and any children such as tab stops.
-    fn intern(&mut self, prefix: &str, family: &str, definition: String) -> Result<String> {
+    fn intern(
+        &mut self,
+        prefix: &str,
+        family: &str,
+        definition: String,
+        targets: &BTreeMap<&str, GraphicEdit<'_>>,
+    ) -> Result<String> {
         if let Some((_, _, name)) = self
             .pending
             .iter()
@@ -2218,6 +2224,14 @@ impl DerivedStyles<'_> {
                 .and_then(|tail| tail.strip_suffix(after))
                 == Some(style.name())
             {
+                // The source bytes do not include planned in-place edits.
+                // Check all targets, even those later in the same batch.
+                if targets
+                    .get(style.name())
+                    .is_some_and(|edit| edit.family == family && edit.targets == edit.references)
+                {
+                    continue;
+                }
                 return Ok(style.name().to_owned());
             }
         }
