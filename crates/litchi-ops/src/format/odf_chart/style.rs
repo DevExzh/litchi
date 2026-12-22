@@ -7,6 +7,57 @@ use litchi_odf_common::{chart::Element, namespace as ns};
 
 use Key::{Bold, Color, Font, Size};
 
+// ODF stores three independent font choices in Western, Asian and
+// complex-script order. The chart property applies to all three.
+static FONTS: [[&str; 3]; 3] = [
+    [
+        "fo:font-family",
+        "style:font-family-asian",
+        "style:font-family-complex",
+    ],
+    [
+        "fo:font-size",
+        "style:font-size-asian",
+        "style:font-size-complex",
+    ],
+    [
+        "fo:font-weight",
+        "style:font-weight-asian",
+        "style:font-weight-complex",
+    ],
+];
+static FACE_NAMES: [&str; 3] = [
+    "style:font-name",
+    "style:font-name-asian",
+    "style:font-name-complex",
+];
+
+pub(super) fn script_attributes(key: Key) -> Option<&'static [&'static str; 3]> {
+    Some(
+        &FONTS[match key {
+            Font => 0,
+            Size => 1,
+            Bold => 2,
+            _ => return None,
+        }],
+    )
+}
+
+fn script(text: &str) -> usize {
+    match text.chars().find(|c| c.is_alphabetic()).map(u32::from) {
+        Some(
+            0x1100..=0x11ff
+            | 0x2e80..=0xa4cf
+            | 0xac00..=0xd7ff
+            | 0xf900..=0xfaff
+            | 0xff66..=0xffdc
+            | 0x20000..=0x323af,
+        ) => 1,
+        Some(0x0590..=0x109f | 0x1780..=0x17ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff) => 2,
+        _ => 0,
+    }
+}
+
 fn span(title: &Element) -> Option<&Element> {
     let paragraph = title.children().first()?;
     let run = paragraph.children().first()?;
@@ -47,19 +98,37 @@ fn group(key: Key) -> &'static str {
 }
 
 #[inline(never)]
-pub(super) fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
-    for owner in span(el).into_iter().chain(std::iter::once(el)) {
+pub(super) fn style_value(
+    doc: &Document<'_>,
+    el: &Element,
+    key: Key,
+    initial_span: bool,
+) -> Option<String> {
+    let run = if initial_span && el.kind() == litchi_odf_common::chart::Kind::Title {
+        span(el)
+    } else {
+        None
+    };
+    let attrs = script_attributes(key);
+    let index = if attrs.is_some() {
+        run.or_else(|| el.children().first())
+            .map_or(0, |r| script(r.text()))
+    } else {
+        0
+    };
+    for owner in run.into_iter().chain(std::iter::once(el)) {
         let Some((_, id)) = style(doc, owner) else {
             continue;
         };
         let Some(props) = doc.child(id, group(key)) else {
             continue;
         };
-        if let Some(value) = doc.attribute(props, key.attribute()) {
+        let attr = attrs.map_or_else(|| key.attribute(), |a| a[index]);
+        if let Some(value) = doc.attribute(props, attr) {
             return Some(value);
         }
         if key == Font
-            && let Some(name) = doc.attribute(props, "style:font-name")
+            && let Some(name) = doc.attribute(props, FACE_NAMES[index])
         {
             return Some(name);
         }
@@ -76,8 +145,18 @@ pub(super) fn set_title(
 ) -> Result<()> {
     let path = || [parent, "/chart:title"].concat();
     if text.is_empty() {
-        if existing.is_some() {
-            change(xml, &path(), Action::Remove, "")?
+        if let Some(title) = existing {
+            change(xml, &path(), Action::Remove, "")?;
+            remove_unused(xml, title, "chart:style-name")?;
+            if let Some(paragraph) = title.children().first() {
+                let mut previous = None;
+                for run in paragraph.children() {
+                    if run.local_name() == "span" && style_ref(run) != previous {
+                        remove_unused(xml, run, "text:style-name")?;
+                        previous = style_ref(run);
+                    }
+                }
+            }
         }
         return Ok(());
     }
@@ -114,6 +193,25 @@ pub(super) fn set_title(
             &["<text:p>", &text, "</text:p>"].concat(),
         )
     }
+}
+
+// Only consider styles referenced by the removed title. Another
+// element or an automatic child style can still depend on one of them.
+fn remove_unused(xml: &mut Vec<u8>, owner: &Element, attr: &str) -> Result<()> {
+    let Some(name) = style_ref(owner) else {
+        return Ok(());
+    };
+    let doc = Document::parse(xml)?;
+    if let Some((index, _)) = style(&doc, owner)
+        && !doc.shared_style(attr, name, 0)
+    {
+        change(xml, &style_path(index + 1), Action::Remove, "")?;
+    }
+    Ok(())
+}
+
+fn style_path(ordinal: usize) -> String {
+    format!("{STYLES}/style:style[{ordinal}]")
 }
 
 // Prefer the current style's ordinal. Producer names are data, never XPath.
@@ -182,7 +280,7 @@ pub(super) fn writable_style(
         set_attribute(xml, owner, attr, &name, targets)?;
         ordinal
     };
-    let mut path = format!("{STYLES}/style:style[{ordinal}]");
+    let mut path = style_path(ordinal);
     if !has_group {
         let position = if group(key) == "style:chart-properties" {
             Action::Prepend
@@ -196,12 +294,31 @@ pub(super) fn writable_style(
     Ok(path)
 }
 
-// A text span overrides its chart title. Runs using one text style can
-// be retargeted together. Replacing the text collapses runs to the first.
+pub(super) fn check_runs(title: Option<&Element>) -> Result<()> {
+    let Some(p) = title.and_then(|t| t.children().first()) else {
+        return Ok(());
+    };
+    let name = title.and_then(span).and_then(style_ref);
+    if p.children().iter().any(|e| {
+        e.local_name() != "span"
+            || e.namespace_uri() != Some(ns::TEXTNS)
+            || style_ref(e) != name
+            || !p.text().trim().is_empty()
+            || !e.children().is_empty()
+    }) {
+        return Err(unsupported(
+            "replace the title text before formatting runs with different styles",
+        ));
+    }
+    Ok(())
+}
+
+// A replacement collapses multiple runs into the first run.
 pub(super) fn writable_title_style(
     xml: &mut Vec<u8>,
     title: Option<&Element>,
     replacement: Option<&str>,
+    initial_span: bool,
     key: Key,
 ) -> Result<String> {
     if replacement.map_or(title.is_none(), str::is_empty) {
@@ -211,40 +328,19 @@ pub(super) fn writable_title_style(
         if t.children().len() > 1 {
             return Err(unsupported("a chart title must have a single paragraph"));
         }
-        if let Some(p) = t.children().first() {
-            let first = span(t);
-            let name = first.and_then(style_ref);
+        if initial_span && let Some(first) = span(t).filter(|e| style_ref(e).is_some()) {
             let count = if replacement.is_some() {
                 1
             } else {
-                p.children().len()
+                t.children()[0].children().len()
             };
-            if !p.text().trim().is_empty() && !p.children().is_empty() {
-                return Err(unsupported(
-                    "the title mixes styled runs with unstyled text",
-                ));
-            }
-            if replacement.is_none()
-                && p.children().iter().any(|e| {
-                    e.local_name() != "span"
-                        || e.namespace_uri() != Some(ns::TEXTNS)
-                        || style_ref(e) != name
-                        || !e.children().is_empty()
-                })
-            {
-                return Err(unsupported(
-                    "replace the title text before formatting runs with different styles",
-                ));
-            }
-            if name.is_some() {
-                return writable_style(
-                    xml,
-                    chart_path!("/chart:title/text:p/text:span"),
-                    first,
-                    key,
-                    count,
-                );
-            }
+            return writable_style(
+                xml,
+                chart_path!("/chart:title/text:p/text:span"),
+                Some(first),
+                key,
+                count,
+            );
         }
     }
     writable_style(xml, TITLE, title, key, 1)

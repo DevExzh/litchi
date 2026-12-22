@@ -20,9 +20,7 @@ impl<'x> Document<'x> {
         &self.xml[e.start..e.end]
     }
 
-    /// Replace just the text, keeping the producer's paragraph and first
-    /// span tags. A replacement collapses subsequent runs into that span.
-    pub(crate) fn title_text(&self, axis: Option<usize>, text: &str) -> Option<Vec<u8>> {
+    fn title_run(&self, axis: Option<usize>) -> Option<(&super::Element, &super::Element)> {
         let mut parent = 0;
         for name in ["office:body", "office:chart", "chart:chart"] {
             parent = self.child(parent, name)?;
@@ -34,7 +32,6 @@ impl<'x> Document<'x> {
         let title = self.child(parent, "chart:title")?;
         let paragraph = self.child(title, "text:p")?;
         let p = &self.elements[paragraph];
-        let mut out = Vec::with_capacity(self.xml.len() + text.len());
         let run = self
             .child(paragraph, "text:span")
             .map(|i| &self.elements[i])
@@ -44,6 +41,19 @@ impl<'x> Document<'x> {
                     .all(u8::is_ascii_whitespace)
             })
             .unwrap_or(p);
+        Some((p, run))
+    }
+
+    pub(crate) fn starts_with_span(&self) -> bool {
+        self.title_run(None)
+            .is_some_and(|(p, run)| p.start != run.start)
+    }
+
+    /// Replace just the text, keeping the producer's paragraph and first
+    /// span tags. A replacement collapses subsequent runs into that span.
+    pub(crate) fn title_text(&self, axis: Option<usize>, text: &str) -> Option<Vec<u8>> {
+        let (p, run) = self.title_run(axis)?;
+        let mut out = Vec::with_capacity(self.xml.len() + text.len());
         if run.empty {
             out.extend_from_slice(&self.xml[..run.end - 2]);
             out.push(b'>');

@@ -116,9 +116,6 @@ fn invalid() -> Error {
 impl Key {
     fn attribute(self) -> &'static str {
         match self {
-            Font => "fo:font-family",
-            Size => "fo:font-size",
-            Bold => "fo:font-weight",
             Color => "fo:color",
             Min => "chart:minimum",
             Max => "chart:maximum",
@@ -211,6 +208,24 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
     })
 }
 
+// Undo a one-ulp division error when the interval is a short decimal.
+// Leave non-terminating fractions and very small intervals at full precision.
+fn decimal_step(step: f64) -> f64 {
+    let mut scale = 1.;
+    for _ in 0..=15 {
+        let scaled = step * scale;
+        let nearest = scaled.round();
+        if scaled.abs() >= 1e15 {
+            break;
+        }
+        if (scaled - nearest).abs() <= scaled.abs() * f64::EPSILON {
+            return nearest / scale;
+        }
+        scale *= 10.;
+    }
+    step
+}
+
 fn keys(axis: Option<usize>) -> (&'static [PropSpec], &'static [Key]) {
     if axis.is_some() {
         (AXIS, AXIS_KEYS)
@@ -222,6 +237,7 @@ fn keys(axis: Option<usize>) -> (&'static [PropSpec], &'static [Key]) {
 pub(crate) struct Model {
     root: Element,
     axes: Vec<&'static str>,
+    initial_span: bool,
 }
 
 impl Model {
@@ -244,7 +260,22 @@ impl Model {
                 );
             }
         }
-        Ok(Self { root, axes })
+        let initial_span = if let Some(p) = root
+            .children_of_kind(Kind::Title)
+            .next()
+            .and_then(|t| t.children().first())
+        {
+            !p.children().is_empty()
+                && (p.text().trim().is_empty()
+                    || Document::parse(xml.as_bytes())?.starts_with_span())
+        } else {
+            false
+        };
+        Ok(Self {
+            root,
+            axes,
+            initial_span,
+        })
     }
 
     pub(crate) fn axes(&self) -> &[&'static str] {
@@ -300,7 +331,7 @@ impl Model {
             el.children_of_kind(Kind::Grid)
                 .any(|g| g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == name)
         };
-        let attr = |key| style_value(doc, el, key);
+        let attr = |key| style_value(doc, el, key, self.initial_span);
         let flag = |key| attr(key).is_some_and(|s| s == "true" || s == "1");
         Some(match k {
             Role => self.axes[axis?].into(),
@@ -317,7 +348,19 @@ impl Model {
             Orientation => if flag(k) { "maxMin" } else { "minMax" }.into(),
             Log if flag(k) => Value::number(10.)?,
             Log | Legend => return None,
-            Visible => Value::Bool(!matches!(attr(k).as_deref(), Some("false" | "0"))),
+            Visible => {
+                let visible = |e| {
+                    !matches!(
+                        style_value(doc, e, Visible, false).as_deref(),
+                        Some("false" | "0")
+                    )
+                };
+                let value = visible(el);
+                if axis.is_none() && visible(self.element(None, CatTitle)?) != value {
+                    return None;
+                }
+                Value::Bool(value)
+            },
             Bold => Value::Bool(matches!(
                 attr(k).as_deref(),
                 Some("bold" | "700" | "800" | "900")
@@ -329,7 +372,8 @@ impl Model {
             },
             Gap | Overlap => Value::Int(attr(k)?.parse().ok()?),
             Minor => {
-                Value::number(attr(Major)?.parse::<f64>().ok()? / attr(k)?.parse::<f64>().ok()?)?
+                let step = attr(Major)?.parse::<f64>().ok()? / attr(k)?.parse::<f64>().ok()?;
+                Value::number(decimal_step(step))?
             },
             _ => Value::number(attr(k)?.parse().ok()?)?,
         })
@@ -407,6 +451,7 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
 }
 
 fn admit(
+    title: Option<&Element>,
     axis: Option<usize>,
     props: &Props<'_>,
     values: &[Option<Value<'_>>],
@@ -447,11 +492,25 @@ fn admit(
     }
     // Compare the whole request against the immutable read projection.
     // Duplicate detection has already run, including for aliases.
+    let mut replacing = false;
     for (i, slot) in changes.iter_mut().enumerate() {
+        if slot.is_none() {
+            continue;
+        }
+        if matches!(fields[i], Font | Size | Bold | Color) {
+            // A new title can change scripts. An explicitly requested font
+            // must then apply to the new text even if the old font matched.
+            if replacing {
+                continue;
+            }
+            style::check_runs(title).map_err(|e| e.with_property_wire(table[i].name))?;
+        }
         if let (Some(next), Some(old)) = (slot.as_ref(), values[i].as_ref())
             && encode(fields[i], Some(old.as_scalar())).as_ref().ok() == Some(next)
         {
             *slot = None;
+        } else if fields[i] == Title {
+            replacing = true;
         }
     }
     let [min, max, major, minor, log] = [Min, Max, Major, Minor, Log].map(|key| {
@@ -530,7 +589,7 @@ impl Model {
         values: &[Option<Value<'_>>],
     ) -> Result<Option<String>> {
         let (table, fields) = keys(axis);
-        let changes = admit(axis, props, values)?;
+        let changes = admit(self.element(None, Title), axis, props, values)?;
         let Some(first) = changes.iter().position(Option::is_some) else {
             return Ok(None);
         };
@@ -638,14 +697,26 @@ impl Model {
                     Some(style) => style,
                     None => {
                         let resolved = if title {
-                            writable_title_style(&mut draft.xml, elem, draft.title, k)
+                            writable_title_style(
+                                &mut draft.xml,
+                                elem,
+                                draft.title,
+                                self.initial_span,
+                                k,
+                            )
                         } else {
                             writable_style(&mut draft.xml, &path()?, elem, k, 1)
                         };
                         slot.insert(resolved?)
                     },
                 };
-                set_attribute(&mut draft.xml, style, k.attribute(), v, 1)?;
+                if let Some(attributes) = style::script_attributes(k) {
+                    for attr in attributes {
+                        set_attribute(&mut draft.xml, style, attr, v, 1)?;
+                    }
+                } else {
+                    set_attribute(&mut draft.xml, style, k.attribute(), v, 1)?;
+                }
                 if k == Visible && axis.is_none() {
                     let i = self
                         .target(None, CatTitle)
