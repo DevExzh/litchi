@@ -252,3 +252,17 @@ fn prefixed_column_replays_in_one_formatting_command() {
         Some("true")
     );
 }
+
+#[test]
+fn repeating_a_prefix_on_a_new_blank_preserves_legacy_index_layouts() {
+    let book = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/spreadsheet/1900DateWindowing.xls"
+    ))
+    .unwrap();
+    let props = props! {Key::wire("quotePrefix")=>true};
+    let path = "/sheet[1]/C1";
+    let first = book.set(path, props.clone()).unwrap();
+    let second = first.set(path, props).unwrap();
+    assert_eq!(first.to_bytes().unwrap(), second.to_bytes().unwrap());
+}

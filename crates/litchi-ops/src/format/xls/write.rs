@@ -455,17 +455,14 @@ fn set_cells_with_limits(
     }
     if let CellAssignment::Format(change) = &plan.assignment {
         file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
-        if change.number_format.is_some()
-            || change.font != Default::default()
-            || (change.format.quote_prefix.is_some() && targets.iter().all(|t| t.present))
-        {
+        if change.number_format.is_some() || change.font != Default::default() {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
             return file.set_appearance(&cells, change, limits);
         }
-        // A long fill of stored cells can use the same XF remap as a combined
-        // font and fill. Keep the scalar path for layouts it cannot represent.
+        // Large sets of stored cells can use the same XF remap as a font
+        // change. Keep the scalar path for layouts it cannot represent.
         if targets.len() > 4096
-            && change.format.fill_foreground.is_some()
+            && (change.format.fill_foreground.is_some() || change.format.quote_prefix.is_some())
             && targets.iter().all(|cell| cell.present)
         {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
