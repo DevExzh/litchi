@@ -473,6 +473,85 @@ fn width_attributes(width: Width) -> Result<(String, &'static str)> {
 }
 
 impl Edit {
+    // Only the last cell can change span without shifting another cell.
+    // Count skipped columns as well as those already occupied by cells.
+    pub(super) fn cell_span_width(
+        &self,
+        path: &ElementPath,
+        target: &mut crate::properties::Cell,
+    ) -> Result<Option<String>> {
+        use crate::properties::cell_refusal;
+        use ElementStep::{Cell, Row, Table};
+        let [Table(t), Row(r), Cell(c)] = path.steps() else {
+            return Err(not_found());
+        };
+        let (located, scope) = self.element_with_scope(&ElementPath::new([Table(*t)]), b"tbl")?;
+        let xml = self.element_bytes(located)?;
+        let len = u32::try_from(xml.len()).map_err(|_| invalid("table length overflow"))?;
+        let table = crate::Table::from_arc_range_with_context(xml, 0, len, scope.into());
+        let grid = table
+            .properties()?
+            .grid
+            .ok_or_else(|| cell_refusal("define the table grid before changing the cell span"))?;
+        let row = table.row(r.get())?.ok_or_else(not_found)?;
+        let cells = row.cells()?;
+        if c.get() + 1 != cells.len() {
+            return Err(cell_refusal(
+                "change the span of the last cell only to avoid shifting other cells",
+            )
+            .into());
+        }
+        let props = row.properties()?;
+        if props.invalid_properties().next().is_some() {
+            return Err(
+                cell_refusal("correct the row properties before changing the cell span").into(),
+            );
+        }
+        let mut start = u64::from(props.grid_before.unwrap_or(0));
+        for (i, cell) in cells.iter().enumerate() {
+            let props = cell.properties()?;
+            if props.vertical_merge.is_some() || props.horizontal_merge.is_some() {
+                return Err(
+                    cell_refusal("unmerge the cells in this row before changing the span").into(),
+                );
+            }
+            if props.invalid_properties().next().is_some() {
+                return Err(cell_refusal(
+                    "correct the cell properties in this row before changing the span",
+                )
+                .into());
+            }
+            if i != c.get() {
+                start += u64::from(props.grid_span.unwrap_or(1));
+            }
+        }
+        let span = target.grid_span.unwrap_or(1);
+        let end = start + u64::from(span);
+        if span == 0 || end + u64::from(props.grid_after.unwrap_or(0)) > grid.len() as u64 {
+            return Err(cell_refusal(
+                "reduce the cell span to fit the free grid columns at the end of the row",
+            )
+            .into());
+        }
+        if matches!(target.width, Some(Width::Twips(_))) {
+            let width = grid[start as usize..end as usize]
+                .iter()
+                .try_fold(0i64, |sum, width| sum.checked_add((*width)?.0))
+                .ok_or_else(|| {
+                    cell_refusal("set a readable width on every column covered by the cell span")
+                })?;
+            let width = Twips(width);
+            if target.width != Some(Width::Twips(width)) {
+                target.width = Some(Width::Twips(width));
+                return Ok(Some(match self.projected.conformance {
+                    Conformance::Strict => width.table_width_value(true),
+                    Conformance::Transitional => width_attributes(Width::Twips(width))?.0,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     /// The located table at `table`, its bytes and its layout.
     fn table_layout(&self, table: &ElementPath) -> Result<(Arc<Vec<u8>>, TableLayout)> {
         if !matches!(table.steps().last(), Some(ElementStep::Table(_))) {
