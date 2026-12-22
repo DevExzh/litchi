@@ -109,6 +109,7 @@ impl ShapeValues {
                 use litchi_ppt::slide_order::DrawingChange::*;
                 n.saturating_add(size_of_val(d)).saturating_add(match d {
                     Name(s) | Description(s) => s.len(),
+                    ColumnWidths(widths) => size_of_val(widths.as_slice()),
                     _ => 0,
                 })
             }))
@@ -445,6 +446,8 @@ fn admit_plans(
         for value in drawing {
             if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
                 payload = payload.saturating_add(s.len());
+            } else if let DrawingChange::ColumnWidths(widths) = value {
+                actions = actions.saturating_add(size_of_val(widths.as_slice()));
             }
         }
         let text = match plan {
@@ -2028,6 +2031,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     ));
                     Ok(())
                 },
+                ShapeSetter::Border(edge) => {
+                    values.drawing.push(
+                        super::styles::border(edge, value)
+                            .map_err(|e| e.with_property_wire(entry.spec.name))?,
+                    );
+                    Ok(())
+                },
                 ShapeSetter::Drawing => {
                     if let Some(Scalar::Text(s)) = value {
                         bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
@@ -2077,6 +2087,16 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                 },
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
+    }
+    for change in &values.drawing {
+        use litchi_ppt::slide_order::DrawingChange;
+        if matches!(change, DrawingChange::ColumnWidths(_)) && values.geometry[2].is_some()
+            || matches!(change, DrawingChange::RowHeight(_)) && values.geometry[3].is_some()
+        {
+            return Err(invalid_geometry(
+                "set either the overall extent or individual band sizes",
+            ));
+        }
     }
     if values.drawing.is_empty()
         && values.order.is_none()
