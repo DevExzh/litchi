@@ -39,6 +39,9 @@ use property_compare::same_property_element;
 #[path = "drawing_format.rs"]
 mod drawing_format;
 pub use drawing_format::DrawingFormat;
+#[path = "shape_style.rs"]
+mod shape_style;
+pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
 pub use body_format::TextFrameFormat;
@@ -228,6 +231,7 @@ pub struct TextProperties<'a> {
     paragraph: ParagraphFormat,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
+    style: Option<&'a ShapeStyle>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -241,6 +245,13 @@ pub struct TextProperties<'a> {
 }
 
 impl<'a> TextProperties<'a> {
+    /// Set direct fills, opacity and individual effects on an automatic shape.
+    #[must_use]
+    pub const fn with_shape_style(mut self, style: &'a ShapeStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
+
     /// Replace the target's text. A run keeps its run properties; a
     /// paragraph, shape or cell keeps its first paragraph's properties and
     /// first run's properties. A line feed starts a line break inside a
@@ -429,7 +440,8 @@ impl<'a> TextProperties<'a> {
             || self.strike.is_some()
     }
     fn has_shape_properties(&self) -> bool {
-        self.shape_fill.is_some()
+        self.style.is_some()
+            || self.shape_fill.is_some()
             || self.geometry.is_some()
             || self.adjustments.is_some()
             || self.drawing != DrawingFormat::default()
@@ -460,7 +472,7 @@ impl<'a> TextProperties<'a> {
             },
             _ => false,
         };
-        if supported {
+        if supported && (self.style.is_none() || matches!(shape, Shape::Auto(_))) {
             Ok(())
         } else {
             Err(Error::refused(
@@ -1069,6 +1081,7 @@ fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
         && (properties.character != CharacterFormat::default()
             || properties.paragraph != ParagraphFormat::default()
             || properties.frame != TextFrameFormat::default()
+            || properties.style.is_some()
             || properties.drawing != DrawingFormat::default()
             || !properties.borders.is_empty())
     {
@@ -1100,6 +1113,16 @@ fn run_body(target: TextTarget) -> Option<(usize, Option<(usize, usize)>)> {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
+    if let Some(style) = properties.style
+        && ((properties.shape_fill.is_some()
+            && (style.gradient.is_some() || style.pattern.is_some()))
+            || (style.gradient.is_some() && style.pattern.is_some())
+            || (properties.drawing.line_fill.is_some() && style.line_gradient.is_some()))
+    {
+        return Err(invalid_property_value(
+            "choose one fill per shape or outline",
+        ));
+    }
     if properties.keep_markup
         && !matches!(
             edit.target,
@@ -3306,11 +3329,15 @@ fn rewrite_sppr(
                 .transpose()?,
         });
     }
-    if changes.is_empty() {
+    if changes.is_empty() && properties.style.is_none() {
         return Ok(());
     }
     let element = &shape[sppr.span.clone()];
-    let rewritten = rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
+    let mut rewritten =
+        rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
+    if let Some(style) = properties.style {
+        rewritten = style.apply(&rewritten, inherited, properties.strict)?;
+    }
     if rewritten != element {
         splices.replace(sppr.span.clone(), rewritten);
     }
@@ -3356,6 +3383,7 @@ fn rewrite_shape(
     if properties.geometry.is_some()
         || properties.adjustments.is_some()
         || properties.shape_fill.is_some()
+        || properties.style.is_some()
         || drawing.has_shape_properties()
     {
         rewrite_sppr(shape, &kids, properties, &mut splices, &scope)?;

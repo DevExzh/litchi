@@ -919,7 +919,8 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
         b"gsLst" => name == b"gs",
         b"path" => name == b"fillToRect",
         b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
-        b"solidFill" | b"highlight" | b"gs" | b"fgClr" | b"bgClr" => color(name),
+        b"glow" | b"innerShdw" | b"outerShdw" | b"solidFill" | b"highlight" | b"gs" | b"fgClr"
+        | b"bgClr" => color(name),
         b"lnSpc" | b"spcBef" | b"spcAft" => matches!(name, b"spcPct" | b"spcPts"),
         b"prstGeom" => name == b"avLst",
         b"avLst" => name == b"gd",
@@ -957,6 +958,23 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"path" => key == b"path",
         b"fillToRect" | b"tileRect" => matches!(key, b"l" | b"t" | b"r" | b"b"),
         b"pattFill" => key == b"prst",
+        b"glow" | b"softEdge" => key == b"rad",
+        b"innerShdw" => matches!(key, b"blurRad" | b"dist" | b"dir"),
+        b"outerShdw" | b"reflection" => {
+            matches!(
+                key,
+                b"blurRad"
+                    | b"dist"
+                    | b"dir"
+                    | b"sx"
+                    | b"sy"
+                    | b"kx"
+                    | b"ky"
+                    | b"algn"
+                    | b"rotWithShape"
+            ) || (name == b"reflection"
+                && matches!(key, b"stA" | b"stPos" | b"endA" | b"endPos" | b"fadeDir"))
+        },
         b"normAutofit" => matches!(key, b"fontScale" | b"lnSpcReduction"),
         b"xfrm" => matches!(key, b"rot" | b"flipH" | b"flipV"),
         b"prstGeom" => key == b"prst",
@@ -986,8 +1004,20 @@ pub(super) fn change(
     new: Option<&[u8]>,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<()> {
+    // Check effect and opacity slots only when editing them. Other edits
+    // need not interpret these subtrees.
+    fn edited_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]> {
+        match (parent, name) {
+            (b"spPr", b"effectLst")
+            | (b"effectLst", b"glow" | b"innerShdw" | b"outerShdw" | b"reflection" | b"softEdge") => {
+                Some(name)
+            },
+            (p, b"alpha") if color(p) => Some(name),
+            _ => slot(parent, name, Drawing),
+        }
+    }
     let previous = old
-        .map(|n| slot(parent, n.local(xml), Drawing).ok_or_else(ambiguous))
+        .map(|n| edited_slot(parent, n.local(xml)).ok_or_else(ambiguous))
         .transpose()?;
     if let Some(new) = new {
         // A generated value without a declaration resolves its name in the
@@ -1026,7 +1056,7 @@ pub(super) fn change(
                 (value.local(new), visible)
             },
         };
-        let next = slot(parent, local, Drawing).ok_or_else(ambiguous)?;
+        let next = edited_slot(parent, local).ok_or_else(ambiguous)?;
         if previous.is_some_and(|p| p != next) {
             return Err(ambiguous());
         }
