@@ -109,7 +109,10 @@ impl Index {
                 .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph)),
             Footprint::Attribute(..) => false,
             // A second edit of the same object reads its new graphic style.
-            Footprint::Graphic(_) | Footprint::Table(_) => self.positions.contains_key(footprint),
+            Footprint::Graphic(_) => self.positions.contains_key(footprint),
+            Footprint::Table(target) => {
+                self.positions.contains_key(footprint) || self.stories.contains_key(target)
+            },
             Footprint::PageName(page) => self.pages.contains(page),
             Footprint::Format(story) => self.stories.get(story).is_some_and(|writes| {
                 writes.whole || !writes.paragraphs.is_empty() || !writes.runs.is_empty()
@@ -136,11 +139,11 @@ impl Index {
                     .entry(*paragraph)
                     .or_default() += 1;
             },
-            Footprint::Attribute(..) | Footprint::Graphic(_) | Footprint::Table(_) => {},
+            Footprint::Attribute(..) | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
-            Footprint::Format(story) => {
+            Footprint::Table(story) | Footprint::Format(story) => {
                 self.formats.insert(story.clone());
             },
         }
@@ -191,7 +194,8 @@ impl Odp {
         }) {
             return Ok(None);
         }
-        plan_set(&nodes, props, limits).map(Some)
+        let plan = plan_set(&nodes, props, limits)?;
+        Ok(plan.cell_text.is_empty().then_some(plan))
     }
 }
 

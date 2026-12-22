@@ -1134,3 +1134,33 @@ fn impress_cell_overrides_stay_in_sync_on_the_copy() {
         Some("#123456")
     );
 }
+
+#[test]
+fn cell_replacement_formats_new_paragraphs_and_undoes_together() {
+    use litchi_ops::Key;
+    let file = litchi_ops::open_bytes(FLAT_TABLE.as_bytes().to_vec()).unwrap();
+    let empty = "/slide[1]/table[1]/tr[1]/tc[2]";
+    let commit = file
+        .edit(|tx| {
+            for cell in [CELL, empty] {
+                tx.set(
+                    cell,
+                    props! {
+                        Key::wire("text") => "New\ntext", Key::wire("align") => "center",
+                        Key::wire("bold") => true, Key::wire("fill") => "CC0044"
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let saved = reopen(commit.file());
+    for cell in [CELL, empty] {
+        assert_eq!(text(&saved, cell), "New\ntext");
+        assert_eq!(prop(&saved, cell, "align").as_deref(), Some("center"));
+        assert_eq!(prop(&saved, cell, "bold").as_deref(), Some("true"));
+        assert_eq!(prop(&saved, cell, "fill").as_deref(), Some("#CC0044"));
+    }
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+}

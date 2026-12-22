@@ -268,7 +268,11 @@ impl Odp {
     /// Adopt the package one checked edit published, keeping the origin. A
     /// flat presentation republishes the edit of its projection into its
     /// flat bytes, element by element.
-    pub(crate) fn with_package(&self, package: litchi_odp::Package) -> Result<Self> {
+    pub(crate) fn with_package(
+        &self,
+        package: litchi_odp::Package,
+        reuse_projection: bool,
+    ) -> Result<Self> {
         if let OdpOwner::Flat(flat) = &self.0.owner {
             let flat_limits = litchi_odf_common::flat::Limits::from_options(flat.options());
             let parts = litchi_odf_common::flat::Parts::split(flat.as_bytes(), &flat_limits)
@@ -284,9 +288,12 @@ impl Odp {
                 self.0.origin.clone(),
                 self.0.odf_options,
             );
-            // The edited package holds exactly the parts the republished
-            // flat document splits into: it is the next projection.
-            let _ = next.0.materialized.set(package);
+            // A derived table style changed content.xml only. The flat
+            // projection also puts automatic styles in styles.xml, so the
+            // next write must split the published bytes again.
+            if reuse_projection {
+                let _ = next.0.materialized.set(package);
+            }
             return Ok(next);
         }
         Self::from_package(package, self.0.origin.clone(), self.0.odf_options)
