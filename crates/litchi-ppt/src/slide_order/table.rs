@@ -478,7 +478,7 @@ impl Transaction {
             || !refs.other_shape_reference_ids.is_empty()
             || !refs.unsupported_dependencies.is_empty()
             || refs.shape_ids.len() != count
-            || refs.shape_ids.len() >= 1024
+            || (grows && refs.shape_ids.len() >= 1024)
         {
             return Err(unsupported());
         }
@@ -927,7 +927,7 @@ fn rewrite(
     if ids
         .len()
         .checked_add_signed(delta as isize)
-        .is_none_or(|n| n >= 1024)
+        .is_none_or(|n| delta > 0 && n >= 1024)
     {
         return Err(unsupported());
     }

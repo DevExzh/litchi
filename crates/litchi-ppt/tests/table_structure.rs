@@ -97,3 +97,37 @@ fn merge_requires_empty_covered_cells_and_repeats_exactly() {
     );
     assert!(edit.commit().unwrap().patch().is_noop());
 }
+
+#[test]
+fn a_new_shape_cluster_does_not_block_row_removal() {
+    use litchi_ppt::{Anchor, writer::ShapeKind};
+    let deck = source();
+    let reader = deck.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let cluster = slide.shapes().unwrap()[1].id() as usize / 1024;
+    let mut bytes = deck.to_bytes().unwrap();
+    let fdgg = bytes.windows(4).position(|w| w == [0, 0, 6, 0xf0]).unwrap();
+    let used = fdgg + 24 + 8 * (cluster - 1) + 4;
+    bytes[used..used + 4].copy_from_slice(&1024u32.to_le_bytes());
+    let full = Package::from_bytes(&bytes).unwrap();
+    let append = |pkg: &Package| {
+        let mut edit = pkg.edit().unwrap();
+        edit.append_shape(
+            Position::new(0),
+            ShapeKind::TextBox,
+            Anchor::small(10, 20, 500, 400).unwrap(),
+            "Added".into(),
+        )
+        .unwrap();
+        edit.commit().unwrap().into_package()
+    };
+    let extended = append(&full);
+    let smaller = apply(&extended, RemoveRow(Position::new(1)));
+    let reopened = append(&smaller);
+    let reader = reopened.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let shapes = slide.shapes().unwrap();
+    assert_eq!(shapes[1].as_table().unwrap().cell(1, 0), Some("Row 2"));
+    assert_ne!(shapes[2].id() as usize / 1024, cluster);
+    assert_eq!(shapes[2].id() + 1, shapes[3].id());
+}

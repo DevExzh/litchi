@@ -463,7 +463,7 @@ fn corrupted(message: &str) -> Error {
 pub(super) enum Resize<'a> {
     /// The caller checks the live drawing inventory before and after insertion.
     AppendShape,
-    /// A structural table edit still needs a single contiguous cluster.
+    /// Adding cells needs one contiguous range. Removal retains the reserved IDs.
     Table(&'a std::collections::BTreeSet<u32>, i32),
 }
 
@@ -500,8 +500,17 @@ pub(super) fn resize_drawing(
         .ok_or_else(refusal)?;
     let delta = match change {
         Resize::Table(ids, delta) => {
-            if candidates.next().is_some() || ids.iter().any(|&id| id < base || id - base >= used) {
+            if delta > 0 && candidates.next().is_some() {
                 return Err(refusal());
+            }
+            // Deleting a band needs no new IDs. Validate each live ID
+            // against its own cluster, retaining all allocation counters.
+            for &id in ids {
+                let slot = (id / CLUSTER_SIZE).checked_sub(1).ok_or_else(refusal)? as usize;
+                let &(owner, reserved) = group.clusters.get(slot).ok_or_else(refusal)?;
+                if owner != drawing_id || reserved > CLUSTER_SIZE || id % CLUSTER_SIZE >= reserved {
+                    return Err(refusal());
+                }
             }
             delta
         },
