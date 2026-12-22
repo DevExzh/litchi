@@ -19579,6 +19579,17 @@ fn rewrite_movie_title_operation(
                 boundaries.audit_iwa_table_merge_formula_codec_source_topology(root),
                 [],
             )
+            valid_facade = facade.read_text(encoding="utf-8")
+            for declaration, permitted in (
+                ("#[doc(hidden)]\npub mod buffa_number_attachment_generated {}", True),
+                ("pub mod buffa_number_attachment_generated {}", False),
+                ("#[doc(hidden)]\npub mod buffa_formula_generated {}", False),
+            ):
+                with self.subTest(declaration=declaration):
+                    facade.write_text(valid_facade + declaration, encoding="utf-8")
+                    violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)
+                    self.assertEqual(not violations, permitted, violations)
+            facade.write_text(valid_facade, encoding="utf-8")
             valid_build = build.read_text(encoding="utf-8")
             build.write_text(
                 boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER + "\n",

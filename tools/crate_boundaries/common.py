@@ -7621,7 +7621,11 @@ def audit_iwa_table_merge_formula_codec_source_topology(
             f"table-merge formula codec module must be doc(hidden): "
             f"{IWA_PROTOS_FACADE_SOURCE}"
         )
-    if re.search(r"(?m)^\s*pub\s+mod\s+(?:buffa_)?[A-Za-z0-9_]*generated\b", facade_source):
+    # Only the hidden view consumed by litchi-iwa-codecs crosses the crate boundary.
+    private_views = facade_source.replace(
+        "#[doc(hidden)]\npub mod buffa_number_attachment_generated {", "", 1
+    )
+    if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):
         violations.append(
             f"table-merge formula codec must keep generated Buffa modules private: "
             f"{IWA_PROTOS_FACADE_SOURCE}"
