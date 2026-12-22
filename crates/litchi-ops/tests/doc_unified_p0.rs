@@ -395,7 +395,7 @@ fn refusals_are_typed() {
             .unwrap_err(),
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("kern") => 20 },
+            props! { litchi_ops::Key::wire("textOutline") => "single" },
         )
         .unwrap_err(),
         file.add(
