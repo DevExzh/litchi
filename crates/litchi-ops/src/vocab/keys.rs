@@ -291,7 +291,7 @@ pub const CACHE_RECORD_COUNT: PropKey<i64> = PropKey::new("cacheRecordCount");
 /// `cacheSaved` (bool, read only): pivottable in xls.
 pub const CACHE_SAVED: PropKey<bool> = PropKey::new("cacheSaved");
 
-/// `cantSplit` (bool): row in docx, odm, odt, oth, rtf.
+/// `cantSplit` (bool): row in doc, docx, odm, odt, oth, rtf.
 pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 
 /// `caps` (bool): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
@@ -324,7 +324,7 @@ pub const CATEGORY_COUNT: PropKey<i64> = PropKey::new("categoryCount");
 /// `cellCount` (int, read only): row in pages.
 pub const CELL_COUNT: PropKey<i64> = PropKey::new("cellCount");
 
-/// `cellSpacing` (int): row, table in docx, rtf.
+/// `cellSpacing` (int): row, table in doc, docx, rtf.
 pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
 /// `cells` (int, read only): row in odm, odt, oth.
@@ -381,7 +381,7 @@ pub const COL_SPACES: PropKey<Text> = PropKey::new("colSpaces");
 /// `colSpan` (int, read only): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
-/// `colWidths` (string): table in docx, odm, odp, odt, oth, ppt, pptx, rtf.
+/// `colWidths` (string): table in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
 /// `collapsed` (bool): column, row in xls, xlsb, xlsx.
@@ -699,7 +699,7 @@ pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 /// `firstSlideNum` (int): presentation in ppt, pptx.
 pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
 
-/// `fitText` (bool): cell in docx, rtf.
+/// `fitText` (bool): cell in doc, docx, rtf.
 pub const FIT_TEXT: PropKey<bool> = PropKey::new("fitText");
 
 /// `fitToPage` (string, read only): sheet in xlsx.
@@ -1212,7 +1212,7 @@ pub const NOTES_HEIGHT: PropKey<Length> = PropKey::new("notesHeight");
 /// `notesWidth` (length): presentation in ppt.
 pub const NOTES_WIDTH: PropKey<Length> = PropKey::new("notesWidth");
 
-/// `nowrap` (bool): cell in docx, rtf.
+/// `nowrap` (bool): cell in doc, docx, rtf.
 pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 
 /// `numCount` (int, read only): numbering in doc, docx, odm, odt, oth.
@@ -1275,7 +1275,7 @@ pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 /// `overlap` (int): chart in docx, pptx, xls, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
-/// `padding` (int | length): cell, table, tc in odm, odp, odt, oth, ppt, pptx, rtf.
+/// `padding` (int | length): cell, table, tc in doc, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
 /// `page` (int, read only): drawing in pages.
@@ -1836,7 +1836,7 @@ pub const TAG: PropKey<Text> = PropKey::new("tag");
 /// `tblLook` (string, read only): table in docx.
 pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
-/// `tcFitText` (bool): cell in docx, rtf.
+/// `tcFitText` (bool): cell in doc, docx, rtf.
 pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 
 /// `template` (string, read only): footer, header in pages.
@@ -2429,16 +2429,16 @@ pub mod border {
     /// `border.diagonalUp` (bool): cell, range in ods, xls, xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
-    /// `border.horizontal` (string): table in docx, odm, odt, oth, ppt, pptx, rtf.
+    /// `border.horizontal` (string): table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.tl2br` (string): cell, tc in docx, odm, odp, odt, oth, pptx, rtf.
+    /// `border.tl2br` (string): cell, tc in doc, docx, odm, odp, odt, oth, pptx, rtf.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
-    /// `border.tr2bl` (string): cell, tc in docx, odm, odp, odt, oth, pptx, rtf.
+    /// `border.tr2bl` (string): cell, tc in doc, docx, odm, odp, odt, oth, pptx, rtf.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
-    /// `border.vertical` (string): table in docx, odm, odt, oth, ppt, pptx, rtf.
+    /// `border.vertical` (string): table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 
     /// The `border.all.*` properties.
@@ -2601,7 +2601,7 @@ pub mod cell {
     pub const FILL_PATTERN: PropKey<tokens::cell::FillPattern> = PropKey::new("fillPattern");
 
     /// `fitText` (bool), scoped to the `cell` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const FIT_TEXT: PropKey<bool> = PropKey::new("fitText");
 
     /// `font` (string), scoped to the `cell` element.
@@ -2637,7 +2637,7 @@ pub mod cell {
     pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
     /// `nowrap` (bool), scoped to the `cell` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 
     /// `numberFormat` (string), scoped to the `cell` element.
@@ -2693,7 +2693,7 @@ pub mod cell {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `tcFitText` (bool), scoped to the `cell` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 
     /// `text` (string), scoped to the `cell` element.
@@ -2701,7 +2701,7 @@ pub mod cell {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `textDirection` (enum), scoped to the `cell` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const TEXT_DIRECTION: PropKey<tokens::cell::TextDirection> = PropKey::new("textDirection");
 
     /// `tooltip` (string), scoped to the `cell` element.
@@ -2717,7 +2717,7 @@ pub mod cell {
     pub const UNDERLINE: PropKey<tokens::cell::Underline> = PropKey::new("underline");
 
     /// `valign` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const VALIGN: PropKey<tokens::cell::VAlign> = PropKey::new("valign");
 
     /// `value` (scalar), scoped to the `cell` element.
@@ -2773,7 +2773,7 @@ pub mod cell {
     pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
 
     /// `border.all` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const ALL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `cell` element.
@@ -2781,7 +2781,7 @@ pub mod cell {
     pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
 
     /// `border.bottom` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const BOTTOM: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `cell` element.
@@ -2797,23 +2797,23 @@ pub mod cell {
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.left` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const LEFT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.left");
 
     /// `border.right` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const RIGHT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.right");
 
     /// `border.tl2br` (string), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
     /// `border.top` (enum | string), scoped to the `cell` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const TOP: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.top");
 
     /// `border.tr2bl` (string), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `font.bold` (bool), scoped to the `cell` element.
@@ -2861,19 +2861,19 @@ pub mod cell {
     pub const SIZE: PropKey<Length> = PropKey::new("font.size");
 
     /// `padding.bottom` (int | length), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING_BOTTOM: PropKey<Length> = PropKey::new("padding.bottom");
 
     /// `padding.left` (int | length), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING_LEFT: PropKey<Length> = PropKey::new("padding.left");
 
     /// `padding.right` (int | length), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING_RIGHT: PropKey<Length> = PropKey::new("padding.right");
 
     /// `padding.top` (int | length), scoped to the `cell` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING_TOP: PropKey<Length> = PropKey::new("padding.top");
 
     /// `protection.hidden` (bool), scoped to the `cell` element.
@@ -5381,7 +5381,7 @@ pub mod height {
     /// `height.atLeast` (string): row in docx.
     pub const AT_LEAST: PropKey<Text> = PropKey::new("height.atLeast");
 
-    /// `height.exact` (length | string): row in docx, odm, odt, oth, rtf.
+    /// `height.exact` (length | string): row in doc, docx, odm, odt, oth, rtf.
     pub const EXACT: PropKey<Text> = PropKey::new("height.exact");
 }
 
@@ -8450,7 +8450,7 @@ pub mod row {
     pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
     /// `cantSplit` (bool), scoped to the `row` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 
     /// `cellCount` (int, read only), scoped to the `row` element.
@@ -8490,7 +8490,7 @@ pub mod row {
     pub const HEADER: PropKey<bool> = PropKey::new("header");
 
     /// `height` (length | string), scoped to the `row` element.
-    /// Declared by docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `hidden` (bool), scoped to the `row` element.
@@ -8526,11 +8526,11 @@ pub mod row {
     pub const AT_LEAST: PropKey<Text> = PropKey::new("height.atLeast");
 
     /// `height.exact` (length | string), scoped to the `row` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const EXACT: PropKey<Text> = PropKey::new("height.exact");
 
     /// `height.rule` (enum, read only), scoped to the `row` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const RULE: PropKey<tokens::row::LineRule> = PropKey::new("height.rule");
 }
 
@@ -10834,7 +10834,7 @@ pub mod table {
     use super::*;
 
     /// `align` (enum | string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const ALIGN: PropKey<tokens::table::Align> = PropKey::new("align");
 
     /// `alt` (string), scoped to the `table` element.
@@ -10858,7 +10858,7 @@ pub mod table {
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
     /// `cellSpacing` (int), scoped to the `table` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
     /// `colBandSize` (int), scoped to the `table` element.
@@ -10866,7 +10866,7 @@ pub mod table {
     pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
     /// `colWidths` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odp, odt, oth, ppt, pptx, rtf.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
     /// `cols` (int | string), scoped to the `table` element.
@@ -10918,7 +10918,7 @@ pub mod table {
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `indent` (int | length | string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const INDENT: PropKey<Text> = PropKey::new("indent");
 
     /// `lastCol` (bool), scoped to the `table` element.
@@ -10942,7 +10942,7 @@ pub mod table {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `padding` (int | length), scoped to the `table` element.
-    /// Declared by odm, odt, oth, rtf.
+    /// Declared by doc, odm, odt, oth, rtf.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
     /// `ref` (string), scoped to the `table` element.
@@ -10970,7 +10970,7 @@ pub mod table {
     pub const ROWS: PropKey<i64> = PropKey::new("rows");
 
     /// `style` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odp, odt, oth, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, odt, oth, pptx, xls, xlsb, xlsx.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `tblLook` (string, read only), scoped to the `table` element.
@@ -10998,31 +10998,31 @@ pub mod table {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.horizontal` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, pptx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.left` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.vertical` (string), scoped to the `table` element.
-    /// Declared by docx, odm, odt, oth, ppt, pptx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 }
 
@@ -11983,6 +11983,21 @@ pub mod workbook {
 pub mod doc {
     pub mod cell {
         use super::super::*;
+        /// `border.all` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALL: PropKey<Text> = PropKey::new("border.all");
+        /// `border.bottom` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
+        /// `border.left` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LEFT: PropKey<Text> = PropKey::new("border.left");
+        /// `border.right` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
+        /// `border.top` in `doc`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TOP: PropKey<Text> = PropKey::new("border.top");
         /// `width` in `doc`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Text> = PropKey::new("width");
