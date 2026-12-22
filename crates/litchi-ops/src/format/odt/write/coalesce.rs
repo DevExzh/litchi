@@ -1,6 +1,6 @@
-//! Coalesced ODT property sets: consecutive direct-path sets of one
-//! transaction share one leaf body edit, so a batch of N sets publishes one
-//! package instead of N.
+//! Compatible ODT sets and end insertions share a single native body edit.
+//! Appended children keep their source siblings' ordinals. Reads, edits of
+//! new children and structural changes publish the run before resolution.
 //!
 //! Every set is planned against the run's base handle. A set keeps the
 //! positional paths of every other node valid unless it replaces content
@@ -15,7 +15,10 @@ use std::collections::BTreeMap;
 use litchi_odt::body::NodeId;
 use litchi_odt::transaction::Edit;
 
-use super::{Commit, Planned, bound, finish};
+use super::{
+    Commit, Kind, LeafKind, LeafNew, LeafPlacement, Location, NewNode, Path, PathArg, Planned,
+    bound, finish,
+};
 use crate::Result;
 use crate::format::odt::Odt;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -29,6 +32,9 @@ pub(crate) struct Run {
     edit: Edit,
     limits: SemanticLimits,
     first_index: Option<usize>,
+    /// Number of children after sequential appends, by parent.
+    appended: BTreeMap<NodeId, usize>,
+    formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
     /// Source ranges of nodes the run edits, by start offset: `(end, node)`.
@@ -45,6 +51,8 @@ impl Run {
             edit: base.package()?.edit(),
             limits: *limits,
             first_index: None,
+            appended: BTreeMap::new(),
+            formatting: None,
             operations: 0,
             staged_bytes: 0,
             touched: BTreeMap::new(),
@@ -52,9 +60,74 @@ impl Run {
         })
     }
 
-    /// The transaction item index of the run's first set.
+    /// The transaction item index of the run's first command.
     pub(crate) const fn first_index(&self) -> Option<usize> {
         self.first_index
+    }
+
+    pub(crate) fn has_appends(&self) -> bool {
+        !self.appended.is_empty()
+    }
+
+    /// Only end insertions preserve the source ordinals. A later operation
+    /// addressing newly inserted content must resolve after publication.
+    pub(crate) fn append(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.operations >= MAX_RUN_OPERATIONS
+        {
+            return Ok(None);
+        }
+        let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
+            return Ok(None);
+        };
+        let Ok(parent) = super::body_node(&self.base, parent) else {
+            return Ok(None);
+        };
+        let target = super::leaf(&parent)?;
+        let id = target.id();
+        if self.formatting.is_some_and(|pending| pending != id) {
+            return Ok(None);
+        }
+        let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
+            return Ok(None);
+        };
+        match &new {
+            LeafNew::Span { .. }
+                if target.kind() == LeafKind::Paragraph
+                    && !self.appended.contains_key(&NodeId::BODY) =>
+            {
+                self.edit
+                    .append_body_run(id, &new)
+                    .map_err(super::staging_error)?;
+            },
+            LeafNew::Paragraph { style: None, .. }
+                if id == NodeId::BODY
+                    && self.appended.keys().all(|id| *id == NodeId::BODY)
+                    && super::paragraph_formatting(kind, node.props()).is_empty() =>
+            {
+                self.edit
+                    .insert(Location::new(id, LeafPlacement::End), &new)
+                    .map_err(super::staging_error)?;
+            },
+            _ => return Ok(None),
+        }
+        self.formatting = None;
+        self.operations += 1;
+        self.first_index.get_or_insert(index);
+        let count = self.appended.entry(id).or_insert_with(|| {
+            target
+                .children()
+                .filter(|child| Kind::of(child.kind()) == Some(kind))
+                .count()
+        });
+        let path = super::child_path(&parent, kind, *count);
+        *count += 1;
+        Ok(Some(path))
     }
 
     /// Whether `plan` must start a new run: it lies inside content an
@@ -65,6 +138,20 @@ impl Run {
             return true;
         }
         let Planned { id, range, staged } = plan;
+        if self.has_appends() {
+            return self.appended.contains_key(&NodeId::BODY)
+                || self.appended.contains_key(id)
+                || staged.replaces_content()
+                || !staged.attributes.is_empty()
+                || self
+                    .base
+                    .body()
+                    .ok()
+                    .and_then(|body| body.node(*id))
+                    .is_none_or(|node| {
+                        node.kind() != LeafKind::Paragraph || node.style_name().is_some()
+                    });
+        }
         let inside_replaced = self
             .replaced
             .range(..=range.start)
@@ -97,11 +184,15 @@ impl Run {
             self.limits.max_staged_bytes(),
         )?;
         plan.stage(&mut self.edit)?;
-        self.touched
-            .insert(plan.range.start, (plan.range.end, plan.id));
-        if plan.staged.replaces_content() {
-            self.replaced
+        if self.has_appends() {
+            self.formatting = Some(plan.id);
+        } else {
+            self.touched
                 .insert(plan.range.start, (plan.range.end, plan.id));
+            if plan.staged.replaces_content() {
+                self.replaced
+                    .insert(plan.range.start, (plan.range.end, plan.id));
+            }
         }
         self.operations = operations;
         self.staged_bytes = staged_bytes;

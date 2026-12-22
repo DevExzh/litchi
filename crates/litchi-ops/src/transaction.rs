@@ -1410,6 +1410,31 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "odt")]
+        if let File::Odt(handle) = &self.current
+            && !handle.is_flat()
+        {
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            let path = if let RunState::Odt(run) = &mut self.pending
+                && run.has_appends()
+            {
+                run.append(&parent, &node, _item)?
+            } else {
+                self.flush_pending()?;
+                let File::Odt(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
+                let path = run.append(&parent, &node, _item)?;
+                if path.is_some() {
+                    self.begin(RunState::Odt(run));
+                }
+                path
+            };
+            self.operations += usize::from(path.is_some());
+            return Ok(path);
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             use crate::format::doc::write::Appends;
@@ -1472,8 +1497,20 @@ impl Edit {
         Ok(None)
     }
 
+    #[cfg(feature = "odt")]
+    pub(crate) fn appending_odt(&self) -> bool {
+        matches!(&self.pending, RunState::Odt(run) if run.has_appends())
+    }
+
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "odt")]
+        if let File::Odt(handle) = &self.current
+            && !handle.is_flat()
+            && self.limits == SemanticLimits::default()
+        {
+            return true;
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             return true;
@@ -2594,14 +2631,20 @@ impl Edit {
             // A run plans every set against its base handle (the current
             // candidate until the run is flushed). A set the run cannot plan
             // runs on its own after the run is published.
-            let plan = match crate::format::odt::write::plan(&handle, _target, _props) {
-                Ok(Some(plan)) => plan,
-                Ok(None) => return Ok(None),
-                Err(_) => {
-                    // Resolve and report against the published candidate.
-                    self.flush_pending()?;
-                    return Ok(None);
-                },
+            let mut planned = crate::format::odt::write::plan(&handle, _target, _props);
+            if let RunState::Odt(run) = &self.pending
+                && match &planned {
+                    Ok(Some(plan)) => run.requires_barrier(plan),
+                    _ => run.has_appends(),
+                }
+            {
+                self.flush_pending()?;
+                let handle = self.current.odt_family().ok_or_else(pending)?;
+                planned = crate::format::odt::write::plan(handle, _target, _props);
+            }
+            let Ok(Some(plan)) = planned else {
+                self.flush_pending()?;
+                return Ok(None);
             };
             if self.operations >= self.limits.max_operations() {
                 return Err(Error::Limit {
@@ -2611,19 +2654,6 @@ impl Edit {
                 }
                 .into());
             }
-            let plan = if matches!(&self.pending, RunState::Odt(run) if run.requires_barrier(&plan))
-            {
-                self.flush_pending()?;
-                let Some(handle) = self.current.odt_family().cloned() else {
-                    return Err(pending());
-                };
-                match crate::format::odt::write::plan(&handle, _target, _props) {
-                    Ok(Some(plan)) => plan,
-                    Ok(None) | Err(_) => return Ok(None),
-                }
-            } else {
-                plan
-            };
             let staged = match &mut self.pending {
                 RunState::Odt(run) => run.stage(plan, _index),
                 _ => {
@@ -4276,6 +4306,8 @@ impl Steps {
                 let (before, after) = leaf.images();
                 Ok(before != after)
             },
+            #[allow(unreachable_patterns)]
+            _ => Err(Error::PatchConflict.into()),
         }
     }
 }

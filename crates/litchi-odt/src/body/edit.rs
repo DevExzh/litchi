@@ -362,7 +362,13 @@ fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
 }
 
 impl BodyEdits {
-    fn check_claim(&self, body: Body<'_>, id: NodeId, range: &Range<usize>) -> Result<()> {
+    fn check_claim(
+        &self,
+        body: Body<'_>,
+        id: NodeId,
+        range: &Range<usize>,
+        claim: Claim,
+    ) -> Result<()> {
         if self
             .nodes
             .get(&id.0)
@@ -387,15 +393,19 @@ impl BodyEdits {
                 "ODT body edits overlap: an insertion lies inside a node this transaction replaces",
             ));
         }
-        for parent in self.expansions.keys() {
-            if *parent != id.0
-                && body
-                    .node(NodeId(*parent))
-                    .is_some_and(|parent| overlaps(&parent.range(), range))
-            {
-                return Err(invalid(
-                    "ODT body edits overlap: an insertion grows an element this transaction replaces",
-                ));
+        // A start tag cannot enclose another element. Scanning every
+        // expanded paragraph for each formatting edit would be quadratic.
+        if claim == Claim::Whole {
+            for parent in self.expansions.keys() {
+                if *parent != id.0
+                    && body
+                        .node(NodeId(*parent))
+                        .is_some_and(|parent| overlaps(&parent.range(), range))
+                {
+                    return Err(invalid(
+                        "ODT body edits overlap: an insertion grows an element this transaction replaces",
+                    ));
+                }
             }
         }
         for marker in &self.marker_removals {
@@ -415,7 +425,7 @@ impl BodyEdits {
         range: Range<usize>,
         claim: Claim,
     ) -> Result<()> {
-        self.check_claim(body, id, &range)?;
+        self.check_claim(body, id, &range, claim)?;
         self.claims.push(id.0, range, claim);
         Ok(())
     }
@@ -669,6 +679,37 @@ impl BodyEdits {
         Ok(())
     }
 
+    /// Preserve the style allocation order of separately committed paragraph
+    /// formatting and run appends. Each command starts a new deduplication
+    /// group and chooses the first unused name in its own style family.
+    pub(crate) fn append_body_run(
+        &mut self,
+        body: Body<'_>,
+        parent: NodeId,
+        run: &NewNode,
+    ) -> Result<()> {
+        if let Some(edit) = self.nodes.get_mut(&parent.0)
+            && (edit.text_properties.is_some() || edit.paragraph_properties.is_some())
+        {
+            let name = self.styles.derive(
+                body,
+                StyleFamily::Paragraph,
+                None,
+                edit.text_properties.as_ref(),
+                edit.paragraph_properties.as_ref(),
+            )?;
+            edit.text_properties = None;
+            edit.paragraph_properties = None;
+            edit.attributes.push((Ns::Text, "style-name", Some(name)));
+        }
+        self.styles.keys.clear();
+        std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        let result = self.insert(body, Location::new(parent, Placement::End), run);
+        std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        self.styles.keys.clear();
+        result
+    }
+
     /// Move one node to `location`, keeping its bytes.
     pub(crate) fn relocate(
         &mut self,
@@ -701,7 +742,7 @@ impl BodyEdits {
                 "an ODT body node edited in this transaction cannot also be moved",
             ));
         }
-        self.check_claim(body, id, &range)?;
+        self.check_claim(body, id, &range, Claim::Whole)?;
         self.claims.push(id.0, range.clone(), Claim::Whole);
         let start = range.start;
         if let Err(error) = self.place(body, parent, location.placement, Fragment::Copy(range)) {
@@ -745,8 +786,8 @@ impl BodyEdits {
                 ));
             }
         }
-        self.check_claim(body, left, &ra)?;
-        self.check_claim(body, right, &rb)?;
+        self.check_claim(body, left, &ra, Claim::Whole)?;
+        self.check_claim(body, right, &rb, Claim::Whole)?;
         self.claims.push(left.0, ra.clone(), Claim::Whole);
         self.claims.push(right.0, rb.clone(), Claim::Whole);
         self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
@@ -1595,6 +1636,7 @@ struct StyleAllocator {
     definitions: Vec<String>,
     names: HashSet<String>,
     counter: usize,
+    run_counter: usize,
 }
 
 impl StyleAllocator {
