@@ -11,7 +11,7 @@ mod label;
 pub(crate) mod links;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;

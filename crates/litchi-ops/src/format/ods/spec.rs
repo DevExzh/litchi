@@ -687,11 +687,6 @@ static OLE_GAP: GapSpec = gap(
     FOLLOW_UP,
     "ODS embedded objects are read by the leaf but not projected into unified nodes yet",
 );
-static RUN_GAP: GapSpec = gap(
-    "run",
-    FOLLOW_UP,
-    "ODS rich cell text is flattened into the cell's displayed text",
-);
 
 const fn with_props(
     element: &'static ElementSpec<Kind>,
@@ -765,7 +760,7 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
         &workbook::SPEC.elements[24],
         super::features::COL_BREAK_PROPS,
     ),
-    with_gap(&workbook::SPEC.elements[25], &RUN_GAP),
+    with_props(&workbook::SPEC.elements[25], super::runs::RUN_PROPS),
     ElementSpec {
         ..workbook::SPEC.elements[26]
     },
@@ -818,6 +813,7 @@ check_format_spec!(SPEC);
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
     "workbook",
+    "run",
     "cell",
     "range",
     "row",
@@ -836,6 +832,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified ODS writer adds.
 pub(crate) const ADDABLE: &[&str] = &[
+    "run",
     "cell",
     "sheet",
     "row",

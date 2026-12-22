@@ -188,7 +188,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "workbook" => XLSX_WORKBOOK_ALIASES,
             "sparkline" => XLSX_SPARKLINE_ALIASES,
             "cell" | "range" => XLSX_CELL_ALIASES,
-            "run" => XLSX_RUN_ALIASES,
+            "run" => SHEET_RUN_ALIASES,
             "row" => XLSX_ROW_ALIASES,
             "col" => XLSX_COLUMN_ALIASES,
             _ => &[],
@@ -228,6 +228,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Ods {
         return match canonical {
             "cell" | "range" => ODS_CELL_ALIASES,
+            "run" => SHEET_RUN_ALIASES,
             _ => &[],
         };
     }
@@ -258,8 +259,9 @@ static XLSX_SPARKLINE_ALIASES: &[PropAlias] = &crate::format::xlsx::SPARKLINE_TA
 const XLSX_CELL_ALIASES: &[PropAlias] = &crate::format::xlsx::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.prop_aliases();
-#[cfg(feature = "xlsx")]
-const XLSX_RUN_ALIASES: &[PropAlias] = &crate::format::xlsx::RUN_WRITE_TABLE.prop_aliases();
+#[cfg(any(feature = "xlsx", feature = "ods"))]
+static SHEET_RUN_ALIASES: &[PropAlias] =
+    &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 const XLSX_COLUMN_ALIASES: &[PropAlias] = &crate::format::xlsx::COLUMN_WRITE_TABLE.prop_aliases();
 

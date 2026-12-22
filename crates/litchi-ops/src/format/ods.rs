@@ -39,6 +39,7 @@ mod markdown;
 pub(crate) mod metadata;
 mod nav;
 mod node;
+mod runs;
 mod settings;
 mod spec;
 pub(crate) mod views;

@@ -47,6 +47,11 @@ pub(super) enum Item<'f> {
     Workbook,
     Sheet(&'f Sheet),
     Cell(CellItem<'f>),
+    Run {
+        at: (u32, u32),
+        index: usize,
+        run: &'f super::runs::Run,
+    },
     Range(RangeItem),
     Row(LineItem),
     Column(LineItem),
@@ -259,6 +264,7 @@ impl<'f> Node<'f> {
             Item::NamedRange(index) => PathStep::at("namedrange", Position::new(*index)),
             Item::Comment(comment) => PathStep::at("comment", Position::new(comment.ordinal)),
             Item::Merge(merge) => PathStep::at("mergeCell", Position::new(merge.ordinal)),
+            Item::Run { index, .. } => PathStep::at("run", Position::new(*index)),
             Item::Feature(feature) => feature.step(),
         })
     }
@@ -269,6 +275,7 @@ impl<'f> Node<'f> {
             Item::Workbook => Kind::Workbook,
             Item::Sheet(_) => Kind::Sheet,
             Item::Cell(_) => Kind::Cell,
+            Item::Run { .. } => Kind::Run,
             Item::Range(_) => Kind::Range,
             Item::Row(_) => Kind::Row,
             Item::Column(_) => Kind::Column,
@@ -474,6 +481,7 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Merge(merge) => (MERGE_PROPS, Props::Merge(*merge_label(merge))),
+            Item::Run { run, .. } => (super::runs::RUN_PROPS, Props::Run(run)),
             Item::Feature(feature) => (
                 feature.table(),
                 Props::Feature(std::sync::Arc::clone(feature)),
@@ -630,6 +638,7 @@ pub(crate) enum Props<'a> {
         sheet: &'a str,
     },
     Merge(Label),
+    Run(&'a super::runs::Run),
     /// A worksheet feature; its values are owned.
     Feature(std::sync::Arc<super::features::Feature>),
 }
@@ -644,6 +653,7 @@ impl fmt::Debug for Props<'_> {
             Self::Name(_) => "Name",
             Self::Comment { .. } => "Comment",
             Self::Merge(_) => "Merge",
+            Self::Run(_) => "Run",
             Self::Feature(_) => "Feature",
         };
         formatter.debug_tuple("Props").field(&name).finish()
@@ -711,6 +721,7 @@ impl<'a> Props<'a> {
             Self::Merge(label) => {
                 (index == 0).then(|| Value::Text(Cow::Owned(label.as_str().to_owned())))
             },
+            Self::Run(run) => super::runs::value(run, index),
             Self::Feature(feature) => feature.value(index).map(Value::into_owned),
         }
     }
@@ -832,6 +843,12 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Run { at, .. }, Some(step)) => NodePath::inline(&[
+                PathStep::at("sheet", Position::new(self.sheet as usize)),
+                PathStep::cell(at.1, at.0),
+                step,
+            ])
+            .unwrap_or(NodePath::ROOT),
             (_, Some(step)) => NodePath::short(
                 PathStep::at("sheet", Position::new(self.sheet as usize)),
                 Some(step),
@@ -843,6 +860,7 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             Ok(match &self.item {
                 Item::Cell(_) => self.cell_text(),
+                Item::Run { run, .. } => Some(Cow::Borrowed(&run.text)),
                 Item::Row(row) => Some(Cow::Owned(joined_text(
                     self,
                     (row.index, 0, row.index, u32::MAX),
@@ -878,6 +896,7 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::NamedRange(_) => self
                     .named_range_text()?
                     .map(|text| Preview::Text(Cow::Borrowed(text))),
+                Item::Run { run, .. } => Some(Preview::Text(Cow::Borrowed(&run.text))),
                 Item::Feature(feature) => feature.preview(),
             })
         })
@@ -897,6 +916,7 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => self.file.worksheet_count()?,
+                Item::Cell(cell) => self.file.runs(self.sheet, cell.at)?.len(),
                 Item::Sheet(_) | Item::Row(_) | Item::Range(_) => Children::count(self, options)?,
                 _ => 0,
             };

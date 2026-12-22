@@ -1391,6 +1391,7 @@ struct SheetLayout {
     protected: Option<bool>,
     print_ranges: Option<String>,
     column_layout: bool,
+    rich_text: bool,
 }
 
 impl LayoutIndex {
@@ -1409,6 +1410,11 @@ impl LayoutIndex {
                 .hidden
                 .binary_search_by_key(&sheet, |&(s, _)| s)
                 .is_ok()
+    }
+
+    /// Whether a sheet contains character spans in cell paragraphs.
+    pub fn has_rich_text(&self, sheet: usize) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.rich_text)
     }
 
     /// Whether a physical row run is collapsed or filtered.
@@ -1450,6 +1456,7 @@ impl LayoutIndex {
             protected,
             print_ranges: get(b"print-ranges"),
             column_layout: false,
+            rich_text: false,
         });
     }
 }
@@ -1591,6 +1598,17 @@ impl WorksheetHandler {
         resolver: &NamespaceResolver,
         decoder: Decoder,
     ) -> Result<()> {
+        if namespace == NamespaceKind::Text
+            && let Event::Start(tag) | Event::Empty(tag) = event
+            && tag.local_name().as_ref() == b"span"
+            && self
+                .current_cell
+                .as_ref()
+                .is_some_and(|c| c.paragraph_open && c.annotation_depth == 0 && c.note_depth == 0)
+            && let Some(sheet) = self.columns.layout.sheets.last_mut()
+        {
+            sheet.rich_text = true;
+        }
         match event {
             Event::Start(element) => {
                 if self.stack.len() >= MAX_XML_DEPTH {

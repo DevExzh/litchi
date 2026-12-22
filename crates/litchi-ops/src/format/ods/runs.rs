@@ -1,0 +1,249 @@
+//! Rich cell children. Only cells containing spans have run nodes.
+
+use litchi_core::{
+    Position,
+    selector::{Path, Predicate, Step},
+};
+pub(super) use litchi_ods::advanced::sheet_features::runs::Run;
+use litchi_ods::advanced::sheet_features::runs::{Change, Index, Property as P};
+
+use super::{
+    Ods, OdsOwner, core_error, feature_write, features, node, odf_error,
+    write::{self, Commit, formatting},
+};
+pub(super) use crate::format::workbook::runs::RUN_PROPS;
+use crate::format::workbook::{
+    Label,
+    runs::{RUN_WRITE_TABLE, RunSetter as K},
+};
+use crate::{
+    Code, Error, NewNode, Placement, Props, Result,
+    node::Value,
+    registry::{Access, Operation},
+    transaction::SemanticLimits,
+    value::{Base, Length, Scalar},
+};
+
+impl Ods {
+    pub(super) fn has_runs(&self, sheet: u32) -> bool {
+        self.layout_index()
+            .is_some_and(|idx| idx.has_rich_text(sheet as usize))
+    }
+
+    pub(super) fn runs(&self, sheet: u32, at: (u32, u32)) -> Result<&[Run]> {
+        if !self.has_runs(sheet) {
+            return Ok(&[]);
+        }
+        let index = self
+            .cache()
+            .runs
+            .get_or_init(|| {
+                let common = match self.owner() {
+                    OdsOwner::Eager { workbook, .. } => workbook.styles_xml(),
+                    #[cfg(any(unix, windows))]
+                    OdsOwner::Source { spreadsheet, .. } => {
+                        spreadsheet.styles_xml().map_err(odf_error)?
+                    },
+                    OdsOwner::Flat(_) => None,
+                };
+                Index::read(self.format_xml()?, common)
+                    .map(Box::new)
+                    .map_err(core_error)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok(index.at(sheet as usize, at.0, at.1))
+    }
+}
+
+pub(super) fn value(run: &Run, index: usize) -> Option<Value<'_>> {
+    let Access::SetAndAdd(key) = RUN_WRITE_TABLE.access(index)? else {
+        return None;
+    };
+    let get = |k| run.property(k);
+    Some(match key {
+        K::Text => return None,
+        K::Bold => Value::Bool(match get(P::Weight)? {
+            "bold" => true,
+            "normal" => false,
+            n => n.parse::<u16>().ok()? >= 600,
+        }),
+        K::Italic => Value::Bool(matches!(get(P::Slant)?, "italic" | "oblique")),
+        K::Strike => Value::Bool(get(P::Strike)? != "none"),
+        K::Underline => Value::Token(
+            if get(P::Underline)? == "none" || get(P::UnderlineType) == Some("none") {
+                "none"
+            } else if get(P::UnderlineType) == Some("double") {
+                "double"
+            } else {
+                "single"
+            },
+        ),
+        K::Superscript | K::Subscript => {
+            let position = formatting::position(get(P::Position)?)?;
+            return (position == if key == K::Subscript { -1 } else { 1 })
+                .then_some(Value::Bool(true));
+        },
+        K::Size => Value::Length(Length::from_emu(
+            (formatting::points(get(P::Size)?)? * 12700.).round() as i64,
+        )),
+        K::Color => features::color(get(P::Color)?)?,
+        K::Font => Value::Text(get(P::Family).or_else(|| get(P::FontName))?.into()),
+    })
+}
+
+fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
+    let mut seen = [false; 10];
+    let mut change = Change::default();
+    change.insert = current.is_none();
+    let operation = if change.insert {
+        Operation::Add
+    } else {
+        Operation::Set
+    };
+    for (name, input) in props.iter() {
+        let (i, entry) = RUN_WRITE_TABLE
+            .resolve(name.as_str())
+            .map_err(|e| e.with_property_wire(name.as_str().to_owned()))?;
+        if std::mem::replace(&mut seen[i], true)
+            || (seen[K::Superscript as usize] && seen[K::Subscript as usize])
+        {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "duplicate or conflicting ODS run properties",
+            )
+            .with_property_wire(entry.spec.name));
+        }
+        entry.prepare(operation,input,|key,scalar|{
+            let old=current.and_then(|run| if key==K::Text {Some(Value::Text(run.text.as_ref().into()))}else{value(run,i)});
+            if old.as_ref().map(Value::as_scalar)==scalar && scalar.is_some(){return Ok(())}
+            let flag=|yes:&str,no:&str| match scalar {
+                Some(Scalar::Bool(b))=>Some(if b {yes.to_owned()}else{no.to_owned()}),
+                _=>None,
+            };
+            let attrs=&mut change.properties;
+            let pair=match key {
+                K::Text=>{
+                    if let Some(Scalar::Text(s))=scalar {change.text=Some(s.to_owned())}
+                    return Ok(())
+                },
+                K::Bold=>(P::Weight,flag("bold","normal")),
+                K::Italic=>(P::Slant,flag("italic","normal")),
+                K::Strike=>(P::Strike,flag("solid","none")),
+                K::Superscript|K::Subscript=>(P::Position,flag(if key==K::Subscript {"sub 58%"}else{"super 58%"},"0% 100%")),
+                K::Underline=>{
+                    let token=match scalar {
+                        Some(Scalar::Token(s @ ("single"|"double"|"none")))=>Some(s),
+                        None=>None,
+                        _=>return Err(Error::new(Code::UnsupportedCapability,"ODF does not support accounting underlines")),
+                    };
+                    attrs.push((P::UnderlineType,token.map(str::to_owned)));
+                    (P::Underline,token.map(|s|if s=="none" {"none"}else{"solid"}.to_owned()))
+                },
+                K::Size=>(P::Size,match scalar {
+                    Some(Scalar::Length(l)) if l>Length::ZERO=>Some(format!("{}pt",l.points())),
+                    None=>None,
+                    _=>return Err(Error::new(Code::InvalidValue,"run size must be positive")),
+                }),
+                K::Color=>(P::Color,match scalar {
+                    Some(Scalar::Color(c)) if matches!(c.base(),Base::Rgb(v) if v.alpha()==255)=>Some(feature_write::rgb("color",&c)?),
+                    None=>None,
+                    _=>return Err(Error::new(Code::InvalidValue,"run color needs an opaque RGB color")),
+                }),
+                K::Font=>{
+                    attrs.push((P::FontName,None));
+                    (P::Family,match scalar {Some(Scalar::Text(s))=>Some(s.to_owned()),_=>None})
+                }
+            };
+            attrs.push(pair);
+            Ok(())
+        })?;
+    }
+    Ok(change)
+}
+
+fn apply(
+    file: &Ods,
+    sheet: u32,
+    at: (u32, u32),
+    change: &Change,
+    limits: &SemanticLimits,
+) -> Result<(Commit, usize)> {
+    let data = file
+        .worksheets()?
+        .get(sheet as usize)
+        .ok_or_else(node::missing_sheet)?;
+    let mut edit = file.leaf_edit()?;
+    let i = edit
+        .edit_cell_run(&data.name, at, change)
+        .map_err(|e| write::odf_leaf(e, Code::InvalidValue))?;
+    let commit = write::finish(file, edit, 1, limits)?;
+    if commit.after.runs(sheet, at)?.get(i).is_none_or(|run| {
+        change
+            .text
+            .as_deref()
+            .is_some_and(|t| t != run.text.as_ref())
+    }) {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "the edited ODS run did not round-trip",
+        ));
+    }
+    Ok((commit, i))
+}
+
+pub(super) fn set(
+    file: &Ods,
+    sheet: u32,
+    at: (u32, u32),
+    index: usize,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let current = file
+        .runs(sheet, at)?
+        .get(index)
+        .ok_or_else(|| Error::new(Code::PathNotFound, "missing ODS run"))?;
+    let mut change = admit(props, Some(current))?;
+    if change.text.is_none() && change.properties.is_empty() {
+        return write::finish(file, file.leaf_edit()?, 0, limits);
+    }
+    change.index = Some(index);
+    apply(file, sheet, at, &change, limits).map(|(commit, _)| commit)
+}
+
+pub(super) fn add(
+    file: &Ods,
+    sheet: u32,
+    at: (u32, u32),
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(Commit, Path<'static>)> {
+    let mut change = admit(node.props(), None)?;
+    change.index = match node.placement() {
+        None | Some(Placement::End) => None,
+        Some(Placement::Start) => Some(0),
+        Some(Placement::Position(p)) => Some(p.get()),
+        _ => {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "insert a run at an index, start or end",
+            ));
+        },
+    };
+    let (commit, i) = apply(file, sheet, at, &change, limits)?;
+    Ok((
+        commit,
+        Path::from_steps([
+            Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
+            Step::new(Label::cell(at.1, at.0).as_str().to_owned()),
+            Step::new("run").with(Predicate::Index(Position::new(i))),
+        ]),
+    ))
+}
+
+impl node::Node<'_> {
+    pub(crate) fn dump_omits_runs(&self) -> bool {
+        self.file().has_runs(self.sheet_position())
+    }
+}

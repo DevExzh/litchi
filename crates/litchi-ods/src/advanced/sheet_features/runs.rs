@@ -1,0 +1,204 @@
+//! Cell text runs, indexed by physical row and cell repetitions.
+
+mod styles;
+mod write;
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use super::{
+    OFFICE, Span, TABLE, TEXT, attribute, cell_runs, children, invalid, invalid_error, is_element,
+    row_runs, scan, spreadsheet,
+};
+use litchi_core::Result;
+pub use styles::Property;
+use styles::Styles;
+pub(crate) use write::edit;
+
+/// A direct character span or an intervening plain text run.
+#[derive(Clone, Debug)]
+pub struct Run {
+    /// The run's displayed text.
+    pub text: Arc<str>,
+    style: Option<Arc<styles::Style>>,
+    range: Range<usize>,
+    span: Option<usize>,
+}
+
+impl Run {
+    /// A text property in its native ODF spelling.
+    pub fn property(&self, key: Property) -> Option<&str> {
+        self.style.as_ref()?.get(key)
+    }
+}
+
+#[derive(Debug)]
+struct Cell {
+    rows: Range<u32>,
+    columns: Range<u32>,
+    runs: Vec<Run>,
+}
+
+/// Rich cells in document order. Repeated cells share a single run list.
+#[derive(Debug, Default)]
+pub struct Index(Vec<Vec<Cell>>);
+
+impl Index {
+    /// Index cell spans and text styles from packaged or flat XML.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or invalid repetition counts.
+    pub fn read(xml: &str, common: Option<&str>) -> Result<Self> {
+        let spans = scan(xml)?;
+        let styles = Styles::read(xml, &spans, common)?;
+        let mut sheets = Vec::new();
+        for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
+            let mut cells = Vec::new();
+            for row in row_runs(xml, &spans, table)? {
+                for cell in cell_runs(xml, &spans, row.span)? {
+                    if !descendants(&spans, cell.span).any(|(_, s)| is_element(s, TEXT, "span")) {
+                        continue;
+                    }
+                    let runs = parse(xml, &spans, cell.span, &styles)?;
+                    if runs.iter().any(|r| r.span.is_some()) {
+                        cells.push(Cell {
+                            rows: row.first..row.first.saturating_add(row.repeat),
+                            columns: cell.first..cell.first.saturating_add(cell.repeat),
+                            runs,
+                        });
+                    }
+                }
+            }
+            sheets.push(cells);
+        }
+        Ok(Self(sheets))
+    }
+
+    /// Runs at one zero-based sheet, row and column.
+    pub fn at(&self, sheet: usize, row: u32, column: u32) -> &[Run] {
+        let Some(cells) = self.0.get(sheet) else {
+            return &[];
+        };
+        let i = cells.partition_point(|cell| {
+            cell.rows.end <= row || (cell.rows.contains(&row) && cell.columns.end <= column)
+        });
+        cells
+            .get(i)
+            .filter(|cell| cell.rows.contains(&row) && cell.columns.contains(&column))
+            .map_or(&[], |cell| &cell.runs)
+    }
+}
+
+fn descendants(spans: &[Span], parent: usize) -> impl Iterator<Item = (usize, &Span)> {
+    spans
+        .iter()
+        .enumerate()
+        .skip(parent + 1)
+        .take_while(move |(_, s)| s.start < spans[parent].end)
+}
+
+fn paragraphs(spans: &[Span], cell: usize) -> impl Iterator<Item = usize> {
+    descendants(spans, cell)
+        .filter_map(move |(i, s)| (s.parent == Some(cell) && is_element(s, TEXT, "p")).then_some(i))
+}
+
+fn parse(xml: &str, spans: &[Span], cell: usize, styles: &Styles) -> Result<Vec<Run>> {
+    let mut runs = Vec::new();
+    for p in paragraphs(spans, cell) {
+        let paragraph = &spans[p];
+        let mut start = paragraph.tag_end;
+        let plain = |range: Range<usize>, runs: &mut Vec<Run>| -> Result<()> {
+            if !range.is_empty() {
+                let text = characters(&xml[range.clone()])?;
+                if !text.is_empty() {
+                    runs.push(Run {
+                        text,
+                        style: None,
+                        range,
+                        span: None,
+                    });
+                }
+            }
+            Ok(())
+        };
+        for (i, s) in descendants(spans, p)
+            .filter(|(_, s)| s.parent == Some(p) && is_element(s, TEXT, "span"))
+        {
+            plain(start..s.start, &mut runs)?;
+            let name = attribute(xml, s, b"text:style-name")?;
+            runs.push(Run {
+                text: characters(&xml[s.tag_end..s.close_start])?,
+                style: name.and_then(|n| styles.get(&n)),
+                range: s.start..s.end,
+                span: Some(i),
+            });
+            start = s.end;
+        }
+        plain(start..paragraph.close_start, &mut runs)?;
+    }
+    Ok(runs)
+}
+
+fn characters(raw: &str) -> Result<Arc<str>> {
+    if !raw.contains('<') {
+        return quick_xml::escape::unescape(raw)
+            .map(|s| Arc::from(s.as_ref()))
+            .map_err(|_| invalid_error("invalid ODS character reference"));
+    }
+    let mut reader = quick_xml::Reader::from_str(raw);
+    let mut text = String::new();
+    loop {
+        use quick_xml::events::Event;
+        match reader
+            .read_event()
+            .map_err(|_| invalid_error("invalid ODS run text"))?
+        {
+            Event::Eof => break,
+            Event::Text(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| invalid_error("invalid ODS run text"))?,
+            ),
+            Event::CData(t) => text.push_str(
+                &t.decode()
+                    .map_err(|_| invalid_error("invalid ODS run data"))?,
+            ),
+            Event::GeneralRef(r) => text.push(
+                crate::xml_reference::decode(r.as_ref())
+                    .map_err(|_| invalid_error("invalid ODS run character"))?,
+            ),
+            Event::Empty(tag) | Event::Start(tag) => match tag.name().as_ref() {
+                b"text:line-break" => text.push('\n'),
+                b"text:tab" => text.push('\t'),
+                b"text:s" => {
+                    let n = tag
+                        .try_get_attribute("text:c")
+                        .ok()
+                        .flatten()
+                        .and_then(|a| std::str::from_utf8(&a.value).ok()?.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    if text.len().saturating_add(n) > crate::worksheet::validation::MAX_TEXT_BYTES {
+                        return invalid("ODS run text exceeds the cell limit");
+                    }
+                    text.extend(std::iter::repeat_n(' ', n));
+                },
+                _ => {},
+            },
+            _ => {},
+        }
+    }
+    Ok(text.into())
+}
+
+/// Changes to one run. An insertion without a position appends a run.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct Change {
+    /// Insert before the given position instead of updating that run.
+    pub insert: bool,
+    /// Zero-based position in the cell.
+    pub index: Option<usize>,
+    /// Replacement text, required on insertion.
+    pub text: Option<String>,
+    /// Native ODF properties to set or clear.
+    pub properties: Vec<(Property, Option<String>)>,
+}

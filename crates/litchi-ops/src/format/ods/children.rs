@@ -23,6 +23,11 @@ pub(crate) struct Children<'f> {
 
 enum State<'f> {
     Done,
+    Runs {
+        sheet: u32,
+        at: (u32, u32),
+        items: std::iter::Enumerate<std::slice::Iter<'f, super::runs::Run>>,
+    },
     Sheets {
         next: usize,
         sheets: &'f [Sheet],
@@ -256,10 +261,24 @@ impl<'f> Children<'f> {
                     })),
                 }
             },
+            Item::Cell(cell) if kinds.contains(Kind::Run) => Self::runs(parent, cell.at)?,
             Item::Range(range) if kinds.contains(Kind::Cell) => {
                 Self::cells_in(parent, range.rect, file)?
             },
             _ => Self::done(file),
+        })
+    }
+
+    fn runs(parent: &Node<'f>, at: (u32, u32)) -> Result<Self> {
+        let file = parent.file();
+        let sheet = parent.sheet_position();
+        Ok(Self {
+            file,
+            state: State::Runs {
+                sheet,
+                at,
+                items: file.runs(sheet, at)?.iter().enumerate(),
+            },
         })
     }
 
@@ -312,6 +331,7 @@ impl<'f> Children<'f> {
                     cells: CellIter::Slice(parent.index()?.row_cells(row.index).iter()),
                 },
             },
+            Item::Cell(cell) => Self::runs(parent, cell.at)?,
             Item::Range(range) => Self::cells_in(parent, range.rect, file)?,
             _ => Self::done(file),
         })
@@ -337,6 +357,17 @@ impl<'f> Children<'f> {
         let file = self.file;
         match &mut self.state {
             State::Done => Ok(None),
+            State::Runs { sheet, at, items } => Ok(items.next().map(|(index, run)| {
+                Node::in_sheet_item(
+                    file,
+                    *sheet,
+                    Item::Run {
+                        at: *at,
+                        index,
+                        run,
+                    },
+                )
+            })),
             State::Sheets {
                 next,
                 sheets,

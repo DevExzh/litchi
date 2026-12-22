@@ -271,6 +271,27 @@ impl<'f> Navigate<'f> for Nav<'f> {
         match (parent.item(), step.kind) {
             (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
             (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
+            (Item::Cell(cell), Kind::Run) => {
+                let sheet = parent.sheet_position();
+                let runs = self.file.runs(sheet, cell.at)?;
+                let index = match step.select {
+                    Select::None => 0,
+                    Select::Ordinal(n) => n.get(),
+                    Select::Last => runs.len().saturating_sub(1),
+                    _ => return Ok(Lookup::NotApplicable),
+                };
+                Ok(runs.get(index).map_or(Lookup::Missing, |run| {
+                    Lookup::Found(Node::in_sheet_item(
+                        self.file,
+                        sheet,
+                        Item::Run {
+                            at: cell.at,
+                            index,
+                            run,
+                        },
+                    ))
+                }))
+            },
             (Item::Sheet(_), kind) => self.in_sheet(parent, kind, step.select),
             _ => Ok(Lookup::NotApplicable),
         }
@@ -331,6 +352,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
         Ok(match node.item() {
             Item::Cell(_) => node.cell_text(),
+            Item::Run { run, .. } => Some(Cow::Borrowed(&run.text)),
             Item::Row(row) => Some(Cow::Owned(super::node::joined_text(
                 node,
                 (row.index, 0, row.index, u32::MAX),

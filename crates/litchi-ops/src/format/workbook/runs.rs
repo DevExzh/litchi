@@ -59,7 +59,7 @@ const fn both(name: &'static str, ty: ValueType, setter: RunSetter) -> Entry<Run
 
 /// The run registry: read keys in OfficeCLI's `RunToNode` order, `text`
 /// write-only.
-pub(crate) const RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
+pub(crate) static RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
     [
         Entry {
             spec: {
@@ -143,4 +143,4 @@ pub(crate) const RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
 );
 
 /// The run element's properties (read and capability table).
-pub(crate) const RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
