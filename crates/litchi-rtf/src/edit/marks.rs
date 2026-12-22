@@ -1364,8 +1364,8 @@ impl Package {
     /// Direct formatting on the document body remains unchanged.
     ///
     /// # Errors
-    /// Refuses locked styles, ambiguous source groups, compressed input and
-    /// edits whose style declarations or surrounding content fail readback.
+    /// Refuses changes to a symbol font, locked styles, ambiguous source groups,
+    /// compressed input and edits that fail readback.
     pub fn set_style_format(
         &self,
         position: litchi_core::Position,
@@ -1558,9 +1558,21 @@ fn check_style_name_encoding(
     use crate::codec::parser::{SourceTextEncoding, control_symbol_text};
     use crate::lexer::ControlWord as C;
 
-    let incompatible = || {
-        Error::unsupported_source("choose a font whose character set preserves the RTF style name")
+    let refuse = |reason| {
+        Error::Refused(super::Refusal::new(
+            super::RefusalKind::UnsupportedContent,
+            "set style font",
+            reason,
+        ))
     };
+    // LibreOffice drops the entire style for a symbol charset, even
+    // when its name contains only ASCII or Unicode controls.
+    if font.charset == Some(crate::FontCharset::Symbol) {
+        return Err(refuse(
+            "a symbol font can cause LibreOffice to drop the RTF style",
+        ));
+    }
+    let incompatible = || refuse("the selected font could change the decoded RTF style name");
     let mut encoding = SourceTextEncoding::default();
     let mut skip = 1usize;
     let root = source.groups.first().ok_or_else(incompatible)?;

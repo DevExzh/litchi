@@ -547,9 +547,10 @@ pub(crate) fn set_with_limits<'p, 'v>(
             .package
             .set_style_format(Position::new(index), patch)
             .map_err(|error| match &error {
-                litchi_rtf::edit::Error::Refused(reason) => {
-                    let hint = reason.reason();
-                    Error::from(error).with_suggestion(hint)
+                litchi_rtf::edit::Error::Refused(reason) if reason.operation() == "set style font" => {
+                    Error::from(error)
+                        .with_property_wire("font")
+                        .with_suggestion("choose a non-symbol font whose character set preserves the RTF style name")
                 },
                 _ => Error::from(error),
             })?;

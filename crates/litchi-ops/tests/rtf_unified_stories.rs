@@ -908,6 +908,7 @@ fn style_font_must_preserve_the_encoded_name() {
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(error.message().contains("style name"), "{error}");
         assert!(error.to_string().contains("style name"), "{error}");
+        assert!(!error.message().contains(error.suggestion().unwrap()));
     }
     assert_eq!(source.to_bytes().unwrap(), bytes.as_slice());
     let changed = source
@@ -961,4 +962,35 @@ fn raw_style_name_bytes_are_checked_and_transport_errors_are_specific() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert!(error.message().contains("UTF-8"), "{error}");
+}
+
+#[test]
+fn symbol_charset_is_refused_only_when_changing_a_style_font() {
+    use litchi_ops::{Key, NewNode};
+    let input = br"{\rtf1\ansi\uc1{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset2 Symbol;}}{\stylesheet{\s3 Plain;}{\s4 \u27700?\u233?;}{\s5\f1 Existing;}}\f0 Text\par}";
+    let file = open_bytes(input).unwrap();
+    let font = props! {Key::wire("font") => "Symbol"};
+    for path in ["/styles/Plain", "/styles/水é"] {
+        let error = file.set(path, font.clone()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("symbol"), "{error}");
+        assert_eq!(error.property_wire(), Some("font"));
+        assert!(!error.message().contains(error.suggestion().unwrap()));
+    }
+    let unchanged = file.set("/styles/Existing", font.clone()).unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), input);
+    let run = "/body/p[1]/r[1]";
+    let edited = file.set(run, font).unwrap();
+    let added = edited
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "Added")
+                .prop(Key::wire("font"), "Symbol"),
+        )
+        .unwrap();
+    let reopened = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+    for path in [run, "/body/p[2]/r[1]"] {
+        assert_eq!(property(&reopened, path, "font").as_deref(), Some("Symbol"));
+    }
 }
