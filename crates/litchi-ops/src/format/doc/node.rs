@@ -766,18 +766,16 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    1 => Some(Value::Token(spec::alignment_name(properties.justification))),
+                    1 => Some(Value::Token(spec::alignment_name(
+                        properties.alignment_in_text_direction(),
+                    ))),
                     2 => properties
                         .space_before
                         .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                     3 => properties
                         .space_after
                         .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
-                    4 => properties
-                        .indent_left
-                        .map(|twips| Value::Length(Length::from_twips(twips))),
-                    5 => properties
-                        .indent_right
+                    4 | 5 => properties.indents_in_text_direction()[index - 4]
                         .map(|twips| Value::Length(Length::from_twips(twips))),
                     6 => properties
                         .indent_first_line

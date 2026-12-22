@@ -1669,3 +1669,121 @@ fn formatted_add_names_empty_text_and_inherited_layout_conflicts() {
         Some("true")
     );
 }
+
+fn physical_layout(alignment: bool, rtl: bool) -> File {
+    use litchi_doc::parts::pap::PhysicalJustification;
+    let file = layout_doc(
+        1,
+        ParagraphFormatting {
+            physical_justification: alignment.then_some(PhysicalJustification::Right),
+            left_indent: (!alignment).then_some(288),
+            bidi: Some(rtl),
+            ..Default::default()
+        },
+    );
+    if alignment {
+        return file;
+    }
+    // Keep just sprmPDxaLeft80 by replacing its logical companion with
+    // a same-width spacing operand in the generated PAPX.
+    let mut bytes = file.to_bytes().unwrap();
+    let pos = bytes
+        .windows(4)
+        .position(|b| b == [0x5e, 0x84, 0x20, 1])
+        .unwrap();
+    bytes[pos..pos + 2].copy_from_slice(&[0x14, 0xa4]);
+    open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn rtl_layout_writes_logical_operands_in_either_order() {
+    let path = "/body/p[2]";
+    for (alignment, key, value, operand) in [
+        (true, "align", "right", &[0x61, 0x24, 2][..]),
+        (false, "indent", "14.4pt", &[0x5e, 0x84, 0x20, 1][..]),
+    ] {
+        let file = physical_layout(alignment, false);
+        let rtl = Key::wire("rtl");
+        for props in [
+            Props::new()
+                .with(rtl.clone(), true)
+                .with(Key::wire(key), value),
+            Props::new()
+                .with(Key::wire(key), value)
+                .with(rtl.clone(), true),
+            Props::new().with(rtl, true),
+        ] {
+            let edited = reopen(&file.set(path, props.clone()).unwrap());
+            let bytes = edited.to_bytes().unwrap();
+            assert!(bytes.windows(operand.len()).any(|b| b == operand), "{key}");
+            assert_eq!(prop(&edited, path, key).as_deref(), Some(value));
+            assert_eq!(edited.set(path, props).unwrap().to_bytes().unwrap(), bytes);
+            assert_eq!(prop(&replay(&edited), path, key).as_deref(), Some(value));
+        }
+    }
+}
+
+#[test]
+fn rtl_layout_reads_physical_sides_and_accepts_logical_edits() {
+    let path = "/body/p[2]";
+    for (alignment, key, value) in [(true, "align", "left"), (false, "rightIndent", "14.4pt")] {
+        let file = physical_layout(alignment, true);
+        assert_eq!(prop(&file, path, key).as_deref(), Some(value));
+        assert_eq!(prop(&replay(&file), path, key).as_deref(), Some(value));
+        let edited = file
+            .set(
+                path,
+                props! {Key::wire("align")=>"right",Key::wire("indent")=>"12pt"},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited), path, "align").as_deref(),
+            Some("right")
+        );
+        assert_eq!(prop(&edited, path, "indent").as_deref(), Some("12pt"));
+    }
+}
+
+#[test]
+fn rtl_layout_promotes_inherited_physical_settings() {
+    let mut builder = Builder::new();
+    let index = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Physical")
+                .with_base_style(0)
+                .with_property_sets(vec![
+                    vec![
+                        0x03, 0x24, 2, 0x0f, 0x84, 0x20, 1, 0x0e, 0x84, 80, 0, 0x11, 0x84, 40, 0,
+                    ],
+                    vec![],
+                ]),
+        )
+        .unwrap();
+    builder
+        .add_paragraph_with_format(
+            "Styled",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(index),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let file = built(builder);
+    let path = "/body/p[1]";
+    assert_eq!(prop(&file, path, "indent").as_deref(), Some("14.4pt"));
+    let request = props! {Key::wire("rtl")=>true,Key::wire("align")=>"right",Key::wire("indent")=>"14.4pt",Key::wire("rightIndent")=>"4pt",Key::wire("firstLineIndent")=>"2pt"};
+    let edited = file.set(path, request.clone()).unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    for op in [0x2461u16, 0x845e, 0x845d, 0x8460] {
+        assert!(bytes.windows(2).any(|b| b == op.to_le_bytes()), "{op:x}");
+    }
+    assert_eq!(
+        reopen(&edited)
+            .set(path, request)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}

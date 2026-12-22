@@ -151,8 +151,8 @@ impl ParagraphValue {
                 .iter()
                 .any(|v| matches!(v, Self::Flag(key, _) if *key == flag))
         };
-        let horizontal = (!p.bi_directional || specified(ParagraphFlag::RightToLeft))
-            && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
+        let logical = p.bi_directional || specified(ParagraphFlag::RightToLeft);
+        let horizontal = !p.mirror_indents || specified(ParagraphFlag::MirrorIndents);
         let indent = horizontal
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
@@ -179,15 +179,18 @@ impl ParagraphValue {
             {
                 Ok(p.outline_level == Some(v))
             },
-            Self::Alignment(v) if horizontal => Ok(p.justification == v),
+            Self::Alignment(v) if horizontal => {
+                Ok((!logical || p.logical_justification) && p.justification == v)
+            },
             Self::LeftIndent(v) if indent && p.indent_left_chars.is_none() => {
-                Ok(p.indent_left == Some(i32::from(v)))
+                Ok((!logical || p.logical_left_indent) && p.indent_left == Some(i32::from(v)))
             },
             Self::RightIndent(v) if indent && p.indent_right_chars.is_none() => {
-                Ok(p.indent_right == Some(i32::from(v)))
+                Ok((!logical || p.logical_right_indent) && p.indent_right == Some(i32::from(v)))
             },
             Self::FirstLineIndent(v) if indent && p.indent_first_line_chars.is_none() => {
-                Ok(p.indent_first_line == Some(i32::from(v)))
+                Ok((!logical || p.logical_first_line_indent)
+                    && p.indent_first_line == Some(i32::from(v)))
             },
             Self::SpaceBefore(v)
                 if (!p.space_before_auto || specified(ParagraphFlag::SpaceBeforeAuto))
@@ -218,7 +221,6 @@ impl ParagraphValue {
                     Self::SpaceAfter(_) if p.space_after_lines.is_some() => "spaceAfterLines",
                     Self::SpaceBefore(_) => "spaceBeforeAuto",
                     Self::SpaceAfter(_) => "spaceAfterAuto",
-                    _ if p.bi_directional => "the paragraph direction",
                     _ if !horizontal => "mirrorIndents",
                     _ if !indent => "list numbering",
                     Self::LeftIndent(_) => "leftChars",
@@ -312,6 +314,64 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
+        // Preserve the logical layout across a direction change. Otherwise
+        // an old physical modifier would stay on the same page edge, while
+        // a dump would replay its value on the opposite edge.
+        let switching = values.contains(&ParagraphValue::Flag(
+            ParagraphFlag::RightToLeft,
+            !properties.bi_directional,
+        ));
+        let editing_rtl_indents = properties.bi_directional
+            && (remove.contains(&SPRM_P_DXA_LEFT) || remove.contains(&SPRM_P_DXA_RIGHT));
+        let mut expanded;
+        let values = if switching || editing_rtl_indents {
+            expanded = values.to_vec();
+            if switching
+                && properties.physical_justification.is_some()
+                && !remove.contains(&SPRM_P_JC)
+            {
+                expanded.push(ParagraphValue::Alignment(
+                    properties.alignment_in_text_direction(),
+                ));
+            }
+            let [start, end] = properties.indents_in_text_direction();
+            let mut preserve =
+                |opcode, value: Option<i32>, setting: fn(i16) -> ParagraphValue| -> Result<()> {
+                    if !remove.contains(&opcode)
+                        && let Some(value) = value
+                    {
+                        expanded
+                            .push(setting(i16::try_from(value).map_err(|_| {
+                                Error::Refused(Refusal::ParagraphLayoutDependency)
+                            })?));
+                    }
+                    Ok(())
+                };
+            if !properties.logical_left_indent && properties.indent_left.is_some()
+                || !properties.logical_right_indent && properties.indent_right.is_some()
+            {
+                preserve(
+                    SPRM_P_DXA_LEFT,
+                    start.or(properties.indent_left.map(|_| 0)),
+                    ParagraphValue::LeftIndent,
+                )?;
+                preserve(
+                    SPRM_P_DXA_RIGHT,
+                    end.or(properties.indent_right.map(|_| 0)),
+                    ParagraphValue::RightIndent,
+                )?;
+            }
+            if switching && !properties.logical_first_line_indent {
+                preserve(
+                    SPRM_P_DXA_LEFT1,
+                    properties.indent_first_line,
+                    ParagraphValue::FirstLineIndent,
+                )?;
+            }
+            expanded.as_slice()
+        } else {
+            values
+        };
         let flags = if values
             .iter()
             .any(|v| matches!(v, ParagraphValue::Flag(_, false)))
