@@ -48,6 +48,7 @@ pub(crate) enum NamespaceKind {
 }
 
 struct Attributes {
+    hidden: bool,
     name: Option<String>,
     style_name: Option<String>,
     template_name: Option<String>,
@@ -67,6 +68,7 @@ struct Attributes {
 impl Default for Attributes {
     fn default() -> Self {
         Self {
+            hidden: false,
             name: None,
             style_name: None,
             template_name: None,
@@ -137,6 +139,9 @@ impl Attributes {
             };
             if namespace == TABLE_NAMESPACE.as_bytes() {
                 match local {
+                    b"visibility" => {
+                        result.hidden = matches!(value.as_ref(), "collapse" | "filter")
+                    },
                     b"name" => set_unique(&mut result.name, value.into_owned(), "table:name")?,
                     b"style-name" => set_unique(
                         &mut result.style_name,
@@ -1341,7 +1346,68 @@ fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
 /// runs leave ordinary reads intact but cannot supply a formatting base.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ColumnDefaults {
+    pub(crate) layout: LayoutIndex,
     runs: Vec<(usize, usize, usize, Option<String>)>,
+}
+
+// Sheet, logical start and end (exclusive), direct style and hidden flag.
+type ColumnLayout = (usize, usize, usize, Option<String>, bool);
+
+/// Sheet attributes, hidden physical rows and styled or hidden column runs
+/// captured during the worksheet pass. Repetitions remain compact.
+#[derive(Clone, Debug, Default)]
+pub struct LayoutIndex {
+    sheets: Vec<(Option<bool>, Option<String>)>,
+    hidden: Vec<(usize, usize)>,
+    columns: Vec<ColumnLayout>,
+}
+
+impl LayoutIndex {
+    /// Explicit sheet protection and print ranges, in ODF address notation.
+    pub fn sheet(&self, sheet: usize) -> (Option<bool>, Option<&str>) {
+        self.sheets
+            .get(sheet)
+            .map(|(p, r)| (*p, r.as_deref()))
+            .unwrap_or_default()
+    }
+
+    /// Whether a physical row run is collapsed or filtered.
+    pub fn row_hidden(&self, sheet: usize, physical: usize) -> bool {
+        self.hidden.binary_search(&(sheet, physical)).is_ok()
+    }
+
+    /// Direct column style and hidden state for a logical column.
+    pub fn column(&self, sheet: usize, column: usize) -> (Option<&str>, bool) {
+        let i = self
+            .columns
+            .partition_point(|&(s, _, end, ..)| (s, end) <= (sheet, column));
+        match self.columns.get(i) {
+            Some((s, start, _, name, hidden)) if *s == sheet && *start <= column => {
+                (name.as_deref(), *hidden)
+            },
+            _ => (None, false),
+        }
+    }
+
+    fn push_sheet(&mut self, tag: &BytesStart<'_>, resolver: &NamespaceResolver, decoder: Decoder) {
+        let get = |name| {
+            crate::model::protection::optional_attribute_resolved(
+                resolver,
+                decoder,
+                tag,
+                TABLE_NAMESPACE.as_bytes(),
+                name,
+            )
+            .ok()
+            .flatten()
+        };
+        let protected = match get(b"protected").as_deref() {
+            Some("true" | "1") => Some(true),
+            Some("false" | "0") => Some(false),
+            _ => None,
+        };
+        self.sheets.push((protected, get(b"print-ranges")));
+    }
 }
 
 impl ColumnDefaults {
@@ -1420,6 +1486,8 @@ impl WorksheetHandler {
                 let start = self.column;
                 let mut repeat = Some(1_usize);
                 let mut style = None;
+                let mut layout = None;
+                let mut hidden = false;
                 // Attribute syntax was already checked by the structural pass.
                 for attr in tag.attributes().with_checks(false).flatten() {
                     let (ns, key) = resolver.resolve_attribute(attr.key);
@@ -1434,12 +1502,25 @@ impl WorksheetHandler {
                         b"number-columns-repeated" => {
                             repeat = value().and_then(|v| v.trim().parse().ok())
                         },
+                        b"style-name" => layout = value().map(Cow::into_owned),
+                        b"visibility" => {
+                            hidden = matches!(value().as_deref(), Some("collapse" | "filter"))
+                        },
                         b"default-cell-style-name" => style = value().map(Cow::into_owned),
                         _ => {},
                     }
                 }
                 let end = repeat.filter(|n| *n > 0).and_then(|n| start.checked_add(n));
                 self.column = end.unwrap_or(usize::MAX);
+                if layout.is_some() || hidden {
+                    self.columns.layout.columns.push((
+                        self.sheets.len(),
+                        start,
+                        self.column,
+                        layout,
+                        hidden,
+                    ));
+                }
                 if end.is_none() || style.is_some() {
                     self.columns
                         .runs
@@ -1530,6 +1611,7 @@ impl WorksheetHandler {
                         }
                         let attributes =
                             Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
+                        self.columns.layout.push_sheet(element, resolver, decoder);
                         self.column_depth = self.stack.len() + 1;
                         self.column = 0;
                         self.current_sheet = Some(Sheet {
@@ -1550,6 +1632,14 @@ impl WorksheetHandler {
                         }
                         let attributes =
                             Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
+                        if attributes.hidden
+                            && let Some(sheet) = &self.current_sheet
+                        {
+                            self.columns
+                                .layout
+                                .hidden
+                                .push((self.sheets.len(), sheet.rows.len()));
+                        }
                         self.current_row = Some(Row {
                             cells: Vec::new(),
                             style_name: attributes.style_name,
@@ -1636,6 +1726,7 @@ impl WorksheetHandler {
                         }
                         let attributes =
                             Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
+                        self.columns.layout.push_sheet(element, resolver, decoder);
                         let sheet = Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1660,6 +1751,12 @@ impl WorksheetHandler {
                                 "empty table row is outside a worksheet".to_string(),
                             )
                         })?;
+                        if attributes.hidden {
+                            self.columns
+                                .layout
+                                .hidden
+                                .push((self.sheets.len(), sheet.rows.len()));
+                        }
                         let row = Row {
                             cells: Vec::new(),
                             style_name: attributes.style_name,

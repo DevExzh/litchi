@@ -652,6 +652,16 @@ impl SourceBackedSpreadsheet {
         Ok(owner.columns.get(sheet, column)?)
     }
 
+    /// Sheet, row and column attributes indexed with the worksheet runs.
+    ///
+    /// # Errors
+    /// Returns an error if the backing source is stale or unavailable.
+    pub fn layout_index(&self) -> FamilyResult<&crate::worksheet::LayoutIndex> {
+        let owner = self.effective()?;
+        owner.check_source_core()?;
+        Ok(&owner.columns.layout)
+    }
+
     /// Borrow the optional validated `styles.xml` snapshot.
     pub fn styles_xml(&self) -> FamilyResult<Option<&str>> {
         self.check_source_core()?;
