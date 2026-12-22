@@ -478,6 +478,10 @@ fn check_group_count(count: usize) -> SheetResult<()> {
 // The reader can project a wrapped child into a different parent. An edit
 // must know its physical position before deciding a property is absent.
 fn indirect_markup(stack: &[Context], namespace: ResolveResult<'_>, tag: QName<'_>) -> bool {
+    // Ranges hold only text, so a child element hides part of the value.
+    if matches!(stack.last(), Some(Context::Formula | Context::Location)) {
+        return true;
+    }
     let ResolveResult::Bound(Namespace(uri)) = namespace else {
         return false;
     };

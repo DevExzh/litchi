@@ -2180,6 +2180,28 @@ fn sparkline_process_content_preserves_reads_and_refuses_member_edits() {
 }
 
 #[test]
+fn sparkline_range_split_by_a_wrapper_refuses_edits() {
+    use litchi_ops::Key;
+    let attrs = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:z="urn:wrapper" mc:Ignorable="z" mc:ProcessContent="z:wrap""#;
+    let file = sparkline_sheet_with_root(
+        attrs,
+        r#"<x14:sparklineGroup><x14:sparklines><x14:sparkline>
+        <xm:f>Sheet1!A2<z:wrap>:C2</z:wrap></xm:f><xm:sqref>D2</xm:sqref>
+        </x14:sparkline></x14:sparklines></x14:sparklineGroup>"#,
+    );
+    let path = "/Sheet1/sparkline[1]";
+    assert_eq!(
+        prop(&file, path, "dataRange").as_deref(),
+        Some("Sheet1!A2:C2")
+    );
+    let err = file
+        .set(path, props! { Key::wire("dataRange") => "Sheet1!A2" })
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+}
+
+#[test]
 fn sparkline_many_groups_read_and_append() {
     use litchi_ops::Key;
     let mut groups = String::new();
