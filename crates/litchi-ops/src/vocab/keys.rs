@@ -720,7 +720,7 @@ pub const FONT: PropKey<Text> = PropKey::new("font");
 /// `fontScale` (string): placeholder, shape in pptx.
 pub const FONT_SCALE: PropKey<Text> = PropKey::new("fontScale");
 
-/// `footer` (string): sheet in xlsb, xlsx.
+/// `footer` (string): sheet in xls, xlsb, xlsx.
 pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 
 /// `footerRef` (string, read only): section in docx.
@@ -807,7 +807,7 @@ pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 /// `hasFormFieldData` (bool, read only): formfield in doc, docx.
 pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
-/// `header` (bool | string): row, sheet in doc, docx, rtf, xlsb, xlsx.
+/// `header` (bool | string): row, sheet in doc, docx, rtf, xls, xlsb, xlsx.
 pub const HEADER: PropKey<bool> = PropKey::new("header");
 
 /// `headerFill` (color): table in pptx.
@@ -1284,6 +1284,9 @@ pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout")
 /// `parentMasterId` (int, read only): slideMaster in ppt.
 pub const PARENT_MASTER_ID: PropKey<i64> = PropKey::new("parentMasterId");
 
+/// `password` (string): sheet in xls.
+pub const PASSWORD: PropKey<Text> = PropKey::new("password");
+
 /// `passwordHash` (string, read only): sheet in xlsx.
 pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
@@ -1326,16 +1329,16 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int, read only): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `printArea` (string): sheet in ods, xlsb, xlsx.
+/// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
 /// `printFormsData` (bool): document in docx.
 pub const PRINT_FORMS_DATA: PropKey<bool> = PropKey::new("printFormsData");
 
-/// `printTitleCols` (string): sheet in xlsx.
+/// `printTitleCols` (string): sheet in xls, xlsx.
 pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
-/// `printTitleRows` (string): sheet in xlsx.
+/// `printTitleRows` (string): sheet in xls, xlsx.
 pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
 /// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1773,7 +1776,7 @@ pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbe
 /// `suppressOverlap` (bool): paragraph in doc, docx.
 pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
-/// `tabColor` (color): sheet in ods, xlsb, xlsx.
+/// `tabColor` (color): sheet in ods, xls, xlsb, xlsx.
 pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
@@ -9856,7 +9859,7 @@ pub mod sheet {
     pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
     /// `footer` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 
     /// `freeze` (string), scoped to the `sheet` element.
@@ -9868,7 +9871,7 @@ pub mod sheet {
     pub const GRIDLINES: PropKey<bool> = PropKey::new("gridlines");
 
     /// `header` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const HEADER: PropKey<Text> = PropKey::new("header");
 
     /// `headings` (bool), scoped to the `sheet` element.
@@ -9895,20 +9898,24 @@ pub mod sheet {
     /// Declared by xlsx.
     pub const PAPER_SIZE: PropKey<i64> = PropKey::new("paperSize");
 
+    /// `password` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const PASSWORD: PropKey<Text> = PropKey::new("password");
+
     /// `passwordHash` (string, read only), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
     /// `printArea` (string), scoped to the `sheet` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
     /// `printTitleCols` (string), scoped to the `sheet` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
     /// `printTitleRows` (string), scoped to the `sheet` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
     /// `protect` (bool), scoped to the `sheet` element.
@@ -9920,7 +9927,7 @@ pub mod sheet {
     pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 
     /// `tabColor` (color), scoped to the `sheet` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
     /// `tableCount` (int, read only), scoped to the `sheet` element.

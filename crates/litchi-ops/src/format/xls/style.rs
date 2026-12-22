@@ -88,7 +88,7 @@ impl CellStyle<'_> {
     }
 }
 
-fn color(color: XlsColor) -> Value<'static> {
+pub(super) fn color(color: XlsColor) -> Value<'static> {
     Value::Color(Color::rgb(color.red(), color.green(), color.blue()))
 }
 

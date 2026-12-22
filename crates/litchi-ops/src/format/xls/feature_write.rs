@@ -323,7 +323,7 @@ fn parse_cell(text: &str) -> Option<Cell> {
 }
 
 /// Parse an A1 cell or range (dollar signs ignored).
-fn parse_area(text: &str) -> Option<sf::Area> {
+pub(super) fn parse_area(text: &str) -> Option<sf::Area> {
     let text = text.trim();
     match text.split_once(':') {
         Some((first, last)) => {
