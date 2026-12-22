@@ -79,6 +79,12 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     };
     let mut values = Vec::new();
     for (name, v) in props.iter() {
+        if matches!(v, PropValue::Null) {
+            return Err(
+                unsupported("DOC table formatting cannot be cleared with null")
+                    .with_property_wire(name.as_str().to_owned()),
+            );
+        }
         let (index, p) = specs
             .iter()
             .enumerate()

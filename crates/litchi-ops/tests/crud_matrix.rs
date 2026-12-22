@@ -184,6 +184,8 @@ const SPECS: &[Spec] = &[
         fixtures: &[
             "ole/doc/documentProperties.doc",
             "ole/doc/hyperlink.doc",
+            // Inline row marks with unmerged cells for formatting.
+            "ole/doc/HeaderFooterProblematic.doc",
             "ole/doc/table-merged-cells.doc",
             "poi/test-data/hpsf/TestNon4ByteBoundary.doc",
             "libreoffice-core/sw/qa/extras/ww8import/data/changes-in-footnote.doc",
