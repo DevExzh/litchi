@@ -4323,6 +4323,20 @@ fn cell_shortcuts_keep_named_range_markers() {
 }
 
 #[test]
+fn cell_text_replaces_a_carriage_return_between_proofing_marks_in_place() {
+    use litchi_ops::Key;
+    let body = r#"<w:p><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:cr/></w:r><w:proofErr w:type="spellEnd"/></w:p>"#;
+    let file = cell_with_content(body);
+    let edited = file
+        .set(CELL_PATH, props! {Key::wire("text") => "later"})
+        .unwrap();
+    assert_eq!(
+        main_document_xml(&edited),
+        main_document_xml(&file).replace("<w:cr/>", "<w:t>later</w:t>")
+    );
+}
+
+#[test]
 fn cell_text_uses_the_formatted_empty_run() {
     use litchi_ops::Key;
     for run in ["<w:r/>", "<w:r><w:rPr><w:i/></w:rPr></w:r>"] {

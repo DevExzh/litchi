@@ -1550,7 +1550,7 @@ impl Edit {
             Some(index) => {
                 let (start, end, _) = &layout.children[index];
                 let paragraph = &before[*start..*end];
-                match scan_text_owner(paragraph, b"p") {
+                match super::super::scan_text_owner_with_policy(paragraph, b"p", &[b"proofErr"]) {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
                     Err(Refusal::ComplexRun)
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
