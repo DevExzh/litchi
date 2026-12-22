@@ -144,3 +144,20 @@ fn parses_real_libreoffice_stylesheet_types_and_implicit_normal() {
         assert_eq!(reparsed.stylesheet(), sheet);
     }
 }
+
+#[test]
+fn durable_style_edit_reports_the_source_bound_stylesheet() {
+    use litchi_core::patch::{BlobLimits, PatchError, PatchLimits};
+    use litchi_rtf::edit::RunFormatPatch;
+    let source = litchi_rtf::Package::parse(r"{\rtf1{\stylesheet{\s0 Normal;}}Body}").unwrap();
+    let commit = source
+        .set_style_format(
+            litchi_core::Position::new(0),
+            RunFormatPatch::new().with_italic(true),
+        )
+        .unwrap();
+    let limits = PatchLimits::new(BlobLimits::new(0, 0, 0), 1024, 1, 1, 1024, 1024);
+    assert!(matches!(commit.patch().to_durable(limits),
+        Err(PatchError::InvalidText { field }) if field.contains("stylesheet")
+    ));
+}

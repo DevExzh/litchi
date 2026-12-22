@@ -203,7 +203,7 @@ const MAX_ROW: u32 = 1_048_575;
 const MAX_COLUMN: u32 = 16_383;
 
 /// Parse an A1 cell (dollar signs ignored) as zero-based `(row, column)`.
-fn parse_cell(text: &str) -> Option<(u32, u32)> {
+pub(super) fn parse_cell(text: &str) -> Option<(u32, u32)> {
     let cell = litchi_core::selector::CellRef::parse(&text.trim().replace('$', ""))?;
     (cell.row() <= MAX_ROW && cell.column() <= MAX_COLUMN).then(|| (cell.row(), cell.column()))
 }
@@ -226,7 +226,7 @@ fn parse_rect(text: &str) -> Option<Rect> {
 }
 
 /// Space-separated A1 ranges.
-fn parse_ranges(key: &'static str, value: &str) -> Result<Vec<Rect>> {
+pub(super) fn parse_ranges(key: &'static str, value: &str) -> Result<Vec<Rect>> {
     let ranges = value
         .split_whitespace()
         .map(|range| parse_rect(range).ok_or_else(|| invalid(key, "the range is not an A1 range")))
