@@ -12,7 +12,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - DOCX users can add and format DrawingML shapes and text boxes, including fills, outlines, placement and text layout. Edits to drawings with alternate representations are refused.
 - `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
+- ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
@@ -775,6 +777,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
 - WMF text rendering accounts for internal leading in positive font heights.
 - Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
+- Edits preserve automatic chart titles, ODS row visibility and merged PPTX table spans. PPTX connectors reject missing target IDs, RTF styles reject symbol fonts, spreadsheet cell errors explain how to proceed, and new XLSB workbooks use bottom alignment.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.

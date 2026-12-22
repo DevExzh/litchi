@@ -1780,6 +1780,41 @@ impl Edit {
         self.stage_spliced_family("cell.style", &format!("{sheet}!R{row}C{column}"), bytes)
     }
 
+    /// Change the style of a rectangular run without rewriting cell bodies.
+    /// Returns false if the XML needs the general worksheet editor.
+    ///
+    /// # Errors
+    /// Returns an error for invalid coordinates, unknown styles or a failed splice.
+    pub fn try_style_cells(
+        &mut self,
+        sheet: &str,
+        rect: crate::advanced::sheet_features::Rect,
+        style: &str,
+    ) -> FamilyResult<bool> {
+        let (r, c, y, x) = rect;
+        if r > y || c > x || y >= 1_048_576 || x >= 16384 {
+            return Err(CoreError::InvalidFormat("invalid ODS cell range".into()).into());
+        }
+        crate::advanced::CellFormats::read(
+            self.package.content_xml(),
+            self.package.styles_xml(),
+            self.before.xml_limits,
+        )?
+        .checked_lineage(style)?;
+        let Some(bytes) = crate::advanced::sheet_features::style_cells(
+            &self.candidate,
+            sheet,
+            rect,
+            style,
+            self.before.limits.package_bytes,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.stage_spliced_family("cell.style", sheet, bytes)?;
+        Ok(true)
+    }
+
     /// Append one compact row without rewriting existing Calc XML.
     ///
     /// # Errors
@@ -2066,13 +2101,28 @@ impl Edit {
         cell: &CellProperties,
         text: &TextProperties,
     ) -> FamilyResult<String> {
+        self.ensure_cell_format_with(base, cell, text, &[], None)
+    }
+
+    /// Derive an automatic style with additional native ODF attribute values.
+    ///
+    /// # Errors
+    /// Refuses invalid attributes, an unmodeled base or an unsafe style splice.
+    pub fn ensure_cell_format_with(
+        &mut self,
+        base: Option<&str>,
+        cell: &CellProperties,
+        text: &TextProperties,
+        attrs: &[(crate::advanced::CellAttribute, String)],
+        number_format: Option<&str>,
+    ) -> FamilyResult<String> {
         let xml = self.package.content_xml();
         let formats = crate::advanced::CellFormats::read(
             xml,
             self.package.styles_xml(),
             self.before.xml_limits,
         )?;
-        let (name, markup) = formats.derive(xml, base, cell, text)?;
+        let (name, markup) = formats.derive(xml, base, cell, text, attrs, number_format)?;
         if let Some(markup) = markup {
             let bytes = crate::advanced::insert_automatic_styles(
                 &self.candidate,
