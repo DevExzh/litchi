@@ -823,14 +823,14 @@
         },
         "superscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fillPattern": {
@@ -856,14 +856,14 @@
             "gray125",
             "gray0625"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fillBg": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonal": {
@@ -883,32 +883,32 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonal.color": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonalUp": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonalDown": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "protection.locked": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "protection.hidden": {
@@ -1356,6 +1356,97 @@
             "ltr",
             "rtl"
           ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.locked": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fillPattern": {
+          "type": "enum",
+          "values": [
+            "none",
+            "solid",
+            "mediumGray",
+            "darkGray",
+            "lightGray",
+            "darkHorizontal",
+            "darkVertical",
+            "darkDown",
+            "darkUp",
+            "darkGrid",
+            "darkTrellis",
+            "lightHorizontal",
+            "lightVertical",
+            "lightDown",
+            "lightUp",
+            "lightGrid",
+            "lightTrellis",
+            "gray125",
+            "gray0625"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fillBg": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalDown": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": false

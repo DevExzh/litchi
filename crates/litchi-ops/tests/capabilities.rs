@@ -2284,21 +2284,28 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     let cell = caps.element(litchi_ops::ElementKind::Cell).unwrap();
     // The native number-format id stays a raw key, as in XLSX.
     assert!(cell.property(litchi_ops::Key::wire("numFmtId")).is_none());
-    // Font, fill, border and protection records project as read-only keys.
-    for read_only in [
-        "protection.locked",
-        "font.scheme",
-        "fillPattern",
-        "border.diagonal",
-        "richtext",
-    ] {
+    for read_only in ["font.scheme", "richtext"] {
         let property = cell
             .property(litchi_ops::Key::wire(read_only))
             .expect(read_only);
         assert!(property.get() && !property.set(), "{read_only}");
     }
     // Formatting reads and writes.
-    for supported in ["font.bold", "fill", "border.left", "numberformat"] {
+    for supported in [
+        "font.bold",
+        "fill",
+        "border.left",
+        "numberformat",
+        "superscript",
+        "subscript",
+        "protection.locked",
+        "fillPattern",
+        "fillBg",
+        "border.diagonal",
+        "border.diagonal.color",
+        "border.diagonalUp",
+        "border.diagonalDown",
+    ] {
         let property = cell
             .property(litchi_ops::Key::wire(supported))
             .expect("advertised");
@@ -2338,6 +2345,15 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             "alignment.textRotation",
             "alignment.indent",
             "alignment.shrinkToFit",
+            "superscript",
+            "subscript",
+            "protection.locked",
+            "fillPattern",
+            "fillBg",
+            "border.diagonal",
+            "border.diagonal.color",
+            "border.diagonalUp",
+            "border.diagonalDown",
             "alignment.readingOrder",
         ];
         // The worksheet features use the XLSX feature tables.

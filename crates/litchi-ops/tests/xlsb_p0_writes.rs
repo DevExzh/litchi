@@ -133,6 +133,91 @@ fn cell_formats_set_and_read_back_on_both_owners() {
 }
 
 #[test]
+fn partial_styles_are_private_replayable_and_reversible() {
+    use litchi_ops::{BatchMode, Key};
+    let bytes = fixture();
+    let style = || {
+        props! {
+            Key::wire("fillPattern") => "dark-horizontal",
+            Key::wire("fill") => "112233",
+            Key::wire("fillBg") => "AABBCC",
+            Key::wire("locked") => true,
+            Key::wire("border.diagonal.style") => "thin",
+            Key::wire("border.diagonal.color") => "445566",
+            Key::wire("border.diagonalUp") => true,
+            Key::wire("border.diagonalDown") => true,
+            Key::wire("font.superscript") => true,
+        }
+    };
+    for file in owners(&bytes) {
+        let edit = file
+            .edit(|tx| {
+                tx.set("/Data/A1:A2", style())?;
+                tx.set(
+                    "/Data/A1",
+                    props! {
+                        Key::wire("subscript") => true,
+                        Key::wire("fillBg") => "ABCDEF",
+                        Key::wire("border.diagonal.color") => "123456",
+                        Key::wire("border.diagonalDown") => false,
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let edited = edit.file();
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let book = reopen(edited);
+        let same = book.set("/Data/A2", style()).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), book.to_bytes().unwrap());
+        let dump = book.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Xlsb)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for output in [&book, replay.file()] {
+            for (key, a, b) in [
+                ("protection.locked", Some("true"), Some("true")),
+                (
+                    "fillPattern",
+                    Some("darkHorizontal"),
+                    Some("darkHorizontal"),
+                ),
+                ("fill", Some("#112233"), Some("#112233")),
+                ("fillBg", Some("#ABCDEF"), Some("#AABBCC")),
+                ("border.diagonal", Some("thin"), Some("thin")),
+                ("border.diagonal.color", Some("#123456"), Some("#445566")),
+                ("border.diagonalDown", None, Some("true")),
+                ("border.diagonalUp", Some("true"), Some("true")),
+                ("superscript", None, Some("true")),
+                ("subscript", Some("true"), None),
+            ] {
+                assert_eq!(property(output, "/sheet[1]/A1", key).as_deref(), a, "{key}");
+                assert_eq!(property(output, "/sheet[1]/A2", key).as_deref(), b, "{key}");
+            }
+        }
+        assert_eq!(property(&book, "/Data/B1", "fillPattern"), None);
+        for invalid in [
+            props! {Key::wire("border.diagonalUp") => true},
+            props! {Key::wire("border.diagonal.color") => "AA0000"},
+            props! {Key::wire("fillBg") => "0000AA"},
+            props! {Key::wire("superscript") => true, Key::wire("subscript") => true},
+        ] {
+            assert!(book.set("/Data/A1:B1", invalid).is_err());
+            assert_eq!(book.to_bytes().unwrap(), edited.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
 fn equal_formats_are_exact_no_ops() {
     let bytes = fixture();
     for file in owners(&bytes) {

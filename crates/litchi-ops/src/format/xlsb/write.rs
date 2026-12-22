@@ -28,6 +28,7 @@ use super::node::{Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xlsb, XlsbEditor, XlsbOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::spec::{FILL_PATTERN, normalize_fill_pattern_value};
 use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
@@ -1445,6 +1446,10 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let entry = *entry;
+        let normalized = (entry.spec.name == "fillPattern")
+            .then(|| normalize_fill_pattern_value(value))
+            .flatten();
+        let value = normalized.as_ref().unwrap_or(value);
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 if seen.contains(&setter) {
@@ -1510,6 +1515,53 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
                     },
                     CellSetter::FontColor => format.font_color = Some(cell_color(value, property)?),
                     CellSetter::Fill => format.fill = Some(cell_color(value, property)?),
+                    CellSetter::Superscript | CellSetter::Subscript => {
+                        if format.script.is_some() {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "superscript and subscript cannot be supplied together",
+                            ));
+                        }
+                        let script = if setter == CellSetter::Superscript {
+                            1
+                        } else {
+                            2
+                        };
+                        format.script = Some(if matches!(value, Some(Scalar::Bool(true))) {
+                            script
+                        } else {
+                            0
+                        });
+                    },
+                    CellSetter::Locked => {
+                        format.locked = Some(matches!(value, Some(Scalar::Bool(true))))
+                    },
+                    CellSetter::FillPattern => {
+                        format.fill_pattern = Some(match value {
+                            Some(Scalar::Token(token)) => Some(
+                                FILL_PATTERN
+                                    .index(token)
+                                    .and_then(|i| u32::try_from(i).ok())
+                                    .ok_or_else(|| {
+                                        invalid_cell_value(property, "unknown fill pattern")
+                                    })?,
+                            ),
+                            _ => None,
+                        });
+                    },
+                    CellSetter::FillBg => format.fill_bg = Some(cell_color(value, property)?),
+                    CellSetter::Diagonal => {
+                        format.diagonal = Some(border_line(value).unwrap_or_default())
+                    },
+                    CellSetter::DiagonalColor => {
+                        format.diagonal_color = Some(cell_color(value, property)?)
+                    },
+                    CellSetter::DiagonalUp => {
+                        format.diagonal_up = Some(matches!(value, Some(Scalar::Bool(true))))
+                    },
+                    CellSetter::DiagonalDown => {
+                        format.diagonal_down = Some(matches!(value, Some(Scalar::Bool(true))))
+                    },
                     CellSetter::BorderAll => all_line = Some(border_line(value)),
                     CellSetter::BorderAllColor => {
                         all_color = cell_color(value, property)?;

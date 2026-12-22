@@ -432,6 +432,27 @@ impl Out {
             {
                 continue;
             }
+            #[cfg(feature = "xlsb")]
+            if key == "protection.locked"
+                && let Node::Xlsb(cell) = node
+                && cell.dump_default_xf()?
+            {
+                continue;
+            }
+            // A partial source style may have no writable line or pattern.
+            if self.format == FileFormat::Xlsb
+                && element == ElementKind::Cell
+                && match key {
+                    "border.diagonalUp" | "border.diagonalDown" => {
+                        props.get(crate::Key::wire("border.diagonal")).is_none()
+                    },
+                    "fillBg" => props.get(crate::Key::wire("fillPattern")).is_none(),
+                    _ => false,
+                }
+            {
+                dropped.push(key);
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }

@@ -1254,6 +1254,16 @@ fn binary_styles_project_font_effects_pattern_diagonals_and_xf_flags() {
         let book =
             litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
                 .unwrap();
+        let unchanged = book
+            .set(
+                "/sheet[1]/A1",
+                props! {
+                    Key::wire("fillBg") => "223344", Key::wire("border.diagonal.color") => "223344",
+                    Key::wire("superscript") => true, Key::wire("locked") => true,
+                },
+            )
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), bytes);
         for (k, v) in [
             ("superscript", "true"),
             ("font.outline", "true"),
@@ -1263,6 +1273,7 @@ fn binary_styles_project_font_effects_pattern_diagonals_and_xf_flags() {
             ("font.family", "2"),
             ("font.charset", "128"),
             ("font.scheme", "major"),
+            ("fill", "#445566"),
             ("fillPattern", "darkGray"),
             ("fillBg", "#223344"),
             ("border.diagonal", "thin"),
