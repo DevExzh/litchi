@@ -789,6 +789,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX add commands accept multiline shape text and preserve the full table width. RTF edits accept style names with spaces, XLS reads preserve formula grouping, and encrypted ODF files report missing passwords correctly.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
 - WMF text rendering accounts for internal leading in positive font heights.
