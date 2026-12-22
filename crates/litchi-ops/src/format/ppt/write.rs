@@ -744,7 +744,7 @@ pub(crate) fn add_with_limits(
         if key.eq_ignore_ascii_case("duplicateFrom") {
             if node.props().len() != 1 {
                 return Err(invalid_geometry(
-                    "duplicateFrom cannot be combined with a layout",
+                    "use duplicateFrom alone, without a slide name or layout",
                 ));
             }
             let (_, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str())?;
@@ -973,7 +973,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         }
         let Some(format) = current
             .get_or_insert_with(|| {
-                node.project_values(true)
+                node.project_values(Some(props))
                     .ok()
                     .map(|v| v.collect::<Vec<_>>())
             })

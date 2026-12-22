@@ -481,6 +481,7 @@ pub(crate) use write::WriteCommit;
 pub struct Ppt(Arc<Opened<PptState>>);
 
 struct PptState {
+    theme: std::sync::OnceLock<Result<Option<Arc<litchi_ppt::theme::Theme>>>>,
     styles: node::visual::SlideStyles,
     /// The reader every read goes through, built at open exactly as the
     /// facade builds it.
@@ -617,6 +618,7 @@ impl Ppt {
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         Ok(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1044,6 +1046,7 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1062,6 +1065,7 @@ impl Ppt {
         source_limits: SourceLimits,
     ) -> Result<Self> {
         Ok(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::PowerPoint95(presentation),
             metadata: Ok(None),
@@ -1166,6 +1170,7 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(LegacyOpen::Opened(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1724,6 +1729,7 @@ mod tests {
         let package = Package::from_read_at(source.clone()).unwrap();
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(package.presentation().unwrap()),
             metadata: Ok(None),

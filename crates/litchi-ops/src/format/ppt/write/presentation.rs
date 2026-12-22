@@ -71,7 +71,12 @@ pub(super) fn dimension_plan(
                     }
                     let slot = litchi_ppt::theme::SLIDE_SCHEME_SLOTS[index] as usize;
                     let value = [rgb.red(), rgb.green(), rgb.blue()];
-                    if colors[slot].replace(value).is_some_and(|old| old != value) {
+                    // Only legacy decks share slots. On embedded themes the roles
+                    // can differ, so compare all requested values before the native
+                    // editor refuses any actual change to the theme.
+                    if colors[slot].replace(value).is_some_and(|old| old != value)
+                        && !has_round_trip_theme(root.file().reader()?)?
+                    {
                         return Err(invalid_geometry(
                             "these theme roles share a PPT scheme color",
                         ));
@@ -247,4 +252,30 @@ pub(super) fn master_plans(
         .iter()
         .map(|node| Ok(Plan::MasterBackground(master_id(node)?, rgb)))
         .collect()
+}
+
+fn has_round_trip_theme(reader: &litchi_ppt::Presentation) -> Result<bool> {
+    let embedded = |record: &litchi_ppt::Record| {
+        use litchi_ppt::RecordType::{RoundTripColorMapping12Atom, RoundTripTheme12Atom};
+        record.children.iter().any(|child| {
+            matches!(
+                child.record_type,
+                RoundTripTheme12Atom | RoundTripColorMapping12Atom
+            )
+        })
+    };
+    let masters = reader.masters()?;
+    if masters.main().iter().any(|m| embedded(m.record()))
+        || masters.title().iter().any(|m| embedded(m.record()))
+    {
+        return Ok(true);
+    }
+    for index in 0..reader.slide_count() {
+        if let Some(slide) = reader.slide_at(index)?
+            && embedded(slide.record())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

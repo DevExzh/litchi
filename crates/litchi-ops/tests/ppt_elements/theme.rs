@@ -83,3 +83,50 @@ fn legacy_scheme_roles_share_slots_and_history() {
         );
     });
 }
+
+#[test]
+fn embedded_colors_only_accept_the_actual_active_value() {
+    use litchi_ops::props::wire_entries;
+    let bytes = fixture("poi/test-data/slideshow/45543.ppt");
+    each_owner(&bytes, |file| {
+        for (path, key) in [("/theme", "lt1"), ("/", "theme.color.lt1")] {
+            assert_eq!(prop(&file, path, key).as_deref(), Some("#FFFF00"));
+            let current = format!("{key}=FFFF00");
+            assert!(
+                file.set(path, wire_entries(&[current.as_str()][..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+            let alternate = format!("{key}=FFFFFF");
+            let error = file
+                .set(path, wire_entries(&[alternate.as_str()][..]))
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+        }
+    });
+}
+
+#[test]
+fn embedded_accents_are_independent_but_read_only() {
+    use litchi_ops::props::wire_entries;
+    let deck = eager(&fixture("poi/test-data/slideshow/headers_footers_2007.ppt"));
+    let first = format!("accent1={}", prop(&deck, "/theme", "accent1").unwrap());
+    let fifth = format!("accent5={}", prop(&deck, "/theme", "accent5").unwrap());
+    let same = deck
+        .set(
+            "/theme",
+            wire_entries(&[first.as_str(), fifth.as_str()][..]),
+        )
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == deck.to_bytes().unwrap());
+    let error = deck
+        .set(
+            "/theme",
+            wire_entries(&["accent1=114477", "accent5=336699"][..]),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(error.message().contains("embedded theme"), "{error}");
+}

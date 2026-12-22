@@ -46,3 +46,14 @@ fn slide_names_survive_insertion_and_rename_without_changing_titles() {
         );
     });
 }
+
+#[test]
+fn duplicate_from_requires_a_separate_rename() {
+    use litchi_ops::Key;
+    let file = super::eager(&fixture(NO_COMMENTS));
+    let node = NewNode::wire("slide")
+        .prop(Key::wire("name"), "Copy")
+        .prop(Key::wire("duplicateFrom"), 1);
+    let error = file.add("/", node).expect_err("conflicting options");
+    assert!(error.to_string().contains("slide name"), "{error}");
+}

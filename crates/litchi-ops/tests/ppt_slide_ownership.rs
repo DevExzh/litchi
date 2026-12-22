@@ -878,3 +878,12 @@ fn scheme_change_includes_overrides_and_preserves_dormant_slide_bytes() {
         assert_eq!(slide(&after, n), slide(&reader, n));
     }
 }
+
+#[test]
+fn a_broken_master_reference_does_not_create_a_theme_error() {
+    // The main master's SlideAtom must not reference another master.
+    let bytes = patched(BASIC, &[(1024, 0, 123)]);
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    assert_eq!(file.get("/theme").unwrap_err().code(), Code::PathNotFound);
+    assert_eq!(file.query("theme").unwrap().count(), 0);
+}

@@ -517,13 +517,19 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn format_member(&self) -> Result<Format<'_>> {
-        self.project_values(false)
+        self.project_values(None)
     }
 
     /// Include implicit Boolean and baseline defaults when testing assignments.
-    pub(super) fn project_values(&self, include_defaults: bool) -> Result<Format<'_>> {
-        let props = Props::new(self, include_defaults)?;
-        let table = self.property_kind().spec().props;
+    pub(super) fn project_values(
+        &self,
+        assignments: Option<&crate::Props<'_>>,
+    ) -> Result<Format<'_>> {
+        let props = Props::new(self, assignments.is_some())?;
+        let table = match (self.property_kind(), assignments) {
+            (Kind::Presentation, Some(keys)) => super::metadata::comparison_keys(keys),
+            (kind, _) => kind.spec().props,
+        };
         Ok(Format::new(table, Source::Ppt(props)))
     }
 }
@@ -591,6 +597,7 @@ pub(crate) struct Props<'a> {
 
 enum PropKind<'a> {
     Root {
+        file: &'a Ppt,
         properties: Vec<(&'static str, Value<'static>)>,
         slide_count: usize,
         size: Option<litchi_ppt::DocumentDimensions>,
@@ -631,6 +638,7 @@ impl<'a> Props<'a> {
     fn new(node: &'a Node<'_>, include_defaults: bool) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
+                file: node.file,
                 properties: super::metadata::root_values(node.file)?,
                 slide_count: node.file.slide_count()?,
                 size: node.file.slide_dimensions()?,
@@ -762,10 +770,14 @@ impl<'a> Props<'a> {
                     .map(|notes| Value::Text(Cow::Owned(notes))),
                 _ => None,
             },
+            PropKind::Root { file, .. } if index >= super::spec::ROOT_THEME_START => {
+                file.theme_property(index - super::spec::ROOT_THEME_START)
+            },
             PropKind::Root {
                 slide_count,
                 size,
                 properties,
+                ..
             } => match Kind::Presentation.spec().props.get(index)?.name {
                 "slideWidth" => size.map(|s| length(s.width)),
                 "slideHeight" => size.map(|s| length(s.height)),

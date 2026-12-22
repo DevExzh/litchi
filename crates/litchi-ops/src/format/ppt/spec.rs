@@ -463,7 +463,9 @@ pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 53
     );
 static PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
 /// Colors in DrawingML order followed by the four script-specific typefaces.
-pub(super) static ROOT_THEME: &[PropSpec] = PRESENTATION_PROPS.split_at(37).1;
+pub(super) const ROOT_THEME_START: usize =
+    PRESENTATION_PROPS.len() - litchi_ppt::theme::COLOR_SLOTS.len() - 4;
+pub(super) static ROOT_THEME: &[PropSpec] = PRESENTATION_PROPS.split_at(ROOT_THEME_START).1;
 
 static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
