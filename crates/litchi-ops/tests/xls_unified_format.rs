@@ -1813,7 +1813,6 @@ fn invalid_borders_and_rotations_leave_the_source_intact() {
     for props in [
         props! {Key::wire("border.color") => "#FF0000"},
         props! {Key::wire("border.diagonal.color") => "#0000FF"},
-        props! {Key::wire("border") => "thin", Key::wire("border.color") => "#123456"},
         props! {Key::wire("alignment.textRotation") => 181},
         props! {Key::wire("alignment.textRotation") => 254},
         props! {Key::wire("alignment.readingOrder") => "unknown"},
@@ -1823,5 +1822,10 @@ fn invalid_borders_and_rotations_leave_the_source_intact() {
             Code::InvalidValue
         );
     }
+    let bad_color = props! {Key::wire("border") => "thin", Key::wire("border.color") => "#123456"};
+    assert_eq!(
+        owner.set("/Data/A1", bad_color).unwrap_err().code(),
+        Code::InvalidValue
+    );
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
