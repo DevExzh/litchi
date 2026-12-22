@@ -9,7 +9,7 @@ use crate::transaction::{
     Commit, Diagnostics, Edit, EditOptions, Error as TransactionError, LimitKind, Patch,
 };
 use crate::{Code, Error, File, NewNode, Placement, Props, Result};
-use litchi_core::Position;
+use litchi_core::{FileFormat, Position};
 use std::fmt;
 
 /// The result of one successful command.
@@ -368,7 +368,7 @@ impl File {
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
                 }
-                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
+                if coalesce && matches!(verb, Verb::Add(_)) && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {
@@ -471,7 +471,7 @@ impl File {
                     Verb::Set
                     | Verb::Remove
                     | Verb::Meta
-                    | Verb::Add
+                    | Verb::Add(_)
                     | Verb::Move
                     | Verb::Swap
                     | Verb::Import
@@ -542,7 +542,7 @@ impl File {
 enum Verb {
     Meta,
     Set,
-    Add,
+    Add(Option<FileFormat>),
     Remove,
     Move,
     Swap,
@@ -555,9 +555,8 @@ enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
-            Self::Import if file.format() != Some(litchi_core::FileFormat::Numbers) => {
-                Self::ReadOnly
-            },
+            Self::Add(_) => Self::Add(file.format()),
+            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
             verb => verb,
         }
     }
@@ -565,7 +564,7 @@ impl Verb {
     fn of(item: &BatchItem<'_>) -> Self {
         match item.command.command() {
             Some(BatchCommand::Set) => Self::Set,
-            Some(BatchCommand::Add) => Self::Add,
+            Some(BatchCommand::Add) => Self::Add(None),
             Some(BatchCommand::Remove) => Self::Remove,
             Some(BatchCommand::Move) => Self::Move,
             Some(BatchCommand::Swap) => Self::Swap,
@@ -710,7 +709,7 @@ fn apply_item(
 ) -> Result<Applied> {
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        && matches!(verb, Verb::Set | Verb::Add);
+        && matches!(verb, Verb::Set | Verb::Add(_));
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
     if warn {
@@ -840,7 +839,7 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
                 props: std::borrow::Cow::Borrowed(props),
             })
         },
-        Verb::Add => {
+        Verb::Add(format) => {
             fields(
                 item,
                 &[
@@ -861,7 +860,7 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
             let parent = required(parent, "add requires parent or path")?;
             let kind = required(item.kind.as_deref(), "add requires type")?;
             let props = match item.props.as_ref() {
-                Some(props) => Some(add_text_props(kind, props)?),
+                Some(props) => Some(add_text_props(format, kind, props)?),
                 None => None,
             };
             let at = placement(item, false)?;
@@ -1048,7 +1047,16 @@ fn fatal(error: &Error) -> bool {
 // The current native run setter maps LF to a soft break, while OfficeCLI v2
 // has operation-specific control semantics. Run addition and paragraph setters
 // use inline normalization; command run setters use the literal first text node.
-fn add_text_props<'a>(kind: &str, props: &'a Props<'a>) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+fn add_text_props<'a>(
+    format: Option<FileFormat>,
+    kind: &str,
+    props: &'a Props<'a>,
+) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    if format == Some(FileFormat::Pptx)
+        && (kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox"))
+    {
+        return Ok(inline_text_props(props));
+    }
     // A SmartArt's `text` is an outline: its line breaks separate nodes.
     if kind.eq_ignore_ascii_case("smartart") {
         return Ok(std::borrow::Cow::Borrowed(props));

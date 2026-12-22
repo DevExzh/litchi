@@ -64,6 +64,28 @@ fn added_table_columns_fill_the_frame() {
 }
 
 #[test]
+fn command_add_preserves_line_breaks_in_shape_text() {
+    use litchi_ops::{BatchItem, BatchMode, Key};
+
+    for kind in ["shape", "textbox"] {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some(kind.into());
+        add.props = Some(
+            litchi_ops::Props::from_props(props! {
+                Key::wire("text") => "first\nsecond & third",
+                Key::wire("width") => "2in",
+                Key::wire("height") => "1in",
+            })
+            .unwrap(),
+        );
+        let result = slide().batch([add], BatchMode::Atomic).unwrap();
+        let file = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(text(&file, "/slide[1]/shape[1]"), "first\nsecond & third");
+    }
+}
+
+#[test]
 fn create_populate_edit_save_and_reopen_without_native_escape_hatches() {
     let source = litchi_ops::create(FileFormat::Pptx).unwrap();
     let before = source.to_bytes().unwrap();

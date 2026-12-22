@@ -72,6 +72,16 @@ impl Pptx {
                             None => "",
                             _ => unreachable!("text coercion"),
                         };
+                        // Let the same body writer as set create the paragraphs.
+                        if value.contains('\n') {
+                            format.stage(
+                                super::spec::TextSetter::Text,
+                                Some(Scalar::Text(value)),
+                                limits,
+                            )?;
+                            text = Some(String::new());
+                            return Ok(());
+                        }
                         validate_text(value)?;
                         let mut owned = String::new();
                         owned
