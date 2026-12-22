@@ -216,7 +216,7 @@ enum Tag {
 
 type Visitor<'a> = dyn FnMut(Tag, Option<&quick_xml::events::BytesStart<'_>>, std::ops::Range<usize>) -> Result<()>
     + 'a;
-/// Visit opening tags, and the ends of field and item elements for splices.
+/// Visit opening tags and the ends of fields, items and extensions for splices.
 /// A self-closing element ends immediately after its tag with an empty span.
 fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
     use Tag::*;
@@ -276,13 +276,13 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 visitor(tag, Some(&e), start..end)?;
                 if push {
                     stack.push(tag);
-                } else if matches!(tag, Field | Item | Items | Extensions) {
+                } else if matches!(tag, Field | Item | Items | Extensions | Extension) {
                     visitor(tag, None, end..end)?;
                 }
             },
             Event::End(_) => match stack.pop() {
                 Some(Root | Cache) => return Ok(start),
-                Some(tag @ (Field | Item | Items | Extensions)) => {
+                Some(tag @ (Field | Item | Items | Extensions | Extension)) => {
                     visitor(tag, None, start..reader.buffer_position() as usize)?
                 },
                 _ => {},

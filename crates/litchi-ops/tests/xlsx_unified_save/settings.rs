@@ -1427,3 +1427,46 @@ fn theme_names_fonts_and_system_colours_round_trip() {
         );
     }
 }
+
+#[test]
+fn repeating_existing_pivot_labels_keeps_the_version_and_cache() {
+    let pivot = "xl/pivotTables/pivotTable1.xml";
+    let path = "/Sheet2/pivottable[1]";
+    let original = include_bytes!("../../../../test-data/ooxml/xlsx/Pivot2_Row.xlsx");
+    let labels = r#"<extLst><ext uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}"><x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/></ext></extLst>"#;
+    // This report's inner row field comes first in pivotFields.
+    for field in [0, 1] {
+        let input = modify(original, |parts| {
+            let xml = parts.get_mut(pivot).unwrap();
+            *xml = xml.replace(r#"updatedVersion="8""#, r#"updatedVersion="4""#);
+            let (at, _) = xml.match_indices("</pivotField>").nth(field).unwrap();
+            xml.insert_str(at, labels);
+        });
+        for eager in [true, false] {
+            let file = open_bytes_owner(input.clone(), eager);
+            expect_properties(
+                &file,
+                path,
+                &[("repeatLabels", "true"), ("refreshOnLoad", "false")],
+            );
+            let same = file
+                .set(path, props! { Key::wire("repeatLabels") => true })
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), input);
+            let off = file
+                .set(path, props! { Key::wire("repeatLabels") => false })
+                .unwrap();
+            expect_properties(
+                &off,
+                path,
+                &[("repeatLabels", "false"), ("refreshOnLoad", "true")],
+            );
+            let on = off
+                .set(path, props! { Key::wire("repeatLabels") => true })
+                .unwrap();
+            let xml = String::from_utf8(member(&on.to_bytes().unwrap(), pivot)).unwrap();
+            assert!(xml.contains(r#"updatedVersion="4""#));
+            assert_eq!(xml.matches(r#"fillDownLabels="1""#).count(), 1);
+        }
+    }
+}

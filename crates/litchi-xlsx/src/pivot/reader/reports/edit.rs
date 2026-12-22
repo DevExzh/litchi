@@ -312,14 +312,42 @@ impl Items {
 
 // [MS-XLSX] defines the pivotField extension.
 const FIELD_URI: &str = "{2946ED86-A175-432a-8AC1-64E0C546D7DE}";
+const LABELS: &str = r#"<x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/>"#;
 
 fn label_extension(p: &str) -> String {
-    format!(
-        r#"<{p}ext uri="{FIELD_URI}"><x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/></{p}ext>"#
-    )
+    format!(r#"<{p}ext uri="{FIELD_URI}">{LABELS}</{p}ext>"#)
+}
+
+// Report::repeat_labels is true if *any* axis field repeats. Check before
+// editing the root so an equal write preserves even an older updatedVersion.
+fn label_change(xml: &[u8], requested: Option<bool>) -> Result<Option<bool>> {
+    let Some(value) = requested else {
+        return Ok(None);
+    };
+    let mut repeats = false;
+    let mut axis = false;
+    visit(xml, &mut |tag, e, _| {
+        let Some(e) = e else { return Ok(()) };
+        match tag {
+            Tag::Field => {
+                axis = matches!(
+                    unqualified_attribute_value(e, b"axis", e.decoder())?.as_deref(),
+                    Some("axisRow" | "axisCol")
+                );
+            },
+            Tag::Labels if axis => {
+                repeats |= optional_bool(e, b"fillDownLabels", e.decoder(), "fillDownLabels")?
+                    == Some(true);
+            },
+            _ => {},
+        }
+        Ok(())
+    })?;
+    Ok((repeats != value).then_some(value))
 }
 
 fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Vec<u8>, bool)> {
+    let repeat_labels = label_change(xml, change.repeat_labels)?;
     let mut compact = change.layout.map(|l| l == Layout::Compact);
     let mut outline = change
         .layout
@@ -340,14 +368,15 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
     let edit_fields = change.blank_rows.is_some()
         || change.layout.is_some()
         || subtotals
-        || change.repeat_labels.is_some();
+        || repeat_labels.is_some();
     let mut repeat = None;
     let mut extensions: Option<(Range<usize>, &str)> = None;
-    let mut field_extension = false;
+    let mut field_extension: Option<(Range<usize>, &str)> = None;
     let mut seen_extension = false;
     let mut labels = false;
     let mut field_name = "";
     let mut row_found = false;
+    let mut outer_found = false;
     let mut axis = false;
     let mut subtotal = None;
     let mut items = Items::default();
@@ -388,13 +417,21 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
                 }
             }
             let add_labels = repeat == Some(true) && !labels;
+            if tag == Tag::Extension
+                && let Some((open, name)) = field_extension.take()
+                && add_labels
+            {
+                if !xml[open.end..span.start].trim_ascii().is_empty() {
+                    return Err(invalid("unexpected content in extended pivot field"));
+                }
+                out.insert(open, span.start, name, LABELS)?;
+                labels = true;
+                grid_changed = true;
+            }
             if tag == Tag::Extensions && add_labels {
                 let (open, name) = extensions
                     .clone()
                     .ok_or_else(|| invalid("missing pivot extensions"))?;
-                if seen_extension {
-                    return Err(invalid("missing extended pivot field"));
-                }
                 out.insert(open, span.start, name, &label_extension(prefix(name)))?;
                 labels = true;
                 grid_changed = true;
@@ -457,12 +494,14 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
                         ("outlineData", root_outline, false),
                     ],
                 )?;
-                if change.repeat_labels == Some(true)
+                // Excel 2010 (xlPivotTableVersion14 = 4) introduced the
+                // x14:pivotField fillDownLabels attribute [MS-XLSX] 2.6.31.
+                if repeat_labels == Some(true)
                     && optional_u32(e, b"updatedVersion", e.decoder(), "updatedVersion")?
                         .unwrap_or(0)
-                        < 6
+                        < 4
                 {
-                    changes.push(("updatedVersion", Some("6".into())));
+                    changes.push(("updatedVersion", Some("4".into())));
                 }
                 grid_changed = !changes.is_empty();
                 text(&mut changes, Some(e), "name", change.name.as_deref())?;
@@ -480,16 +519,17 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
                 };
                 let first = outer[usize::from(!row)] == index;
                 axis = true;
+                outer_found |= first;
                 subtotal = change
                     .default_subtotal
                     .or(change.subtotals.filter(|_| first));
-                repeat = change.repeat_labels.filter(|&on| !on || first);
+                repeat = repeat_labels.filter(|&on| !on || first);
                 if subtotal.is_some() || repeat.is_some() {
                     items = Items::default();
                     field_open = span.clone();
                     field_name = name()?;
                     extensions = None;
-                    field_extension = false;
+                    field_extension = None;
                     seen_extension = false;
                     labels = false;
                 }
@@ -518,18 +558,19 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
                 return Ok(());
             },
             Tag::Extension if repeat.is_some() => {
-                field_extension = unqualified_attribute_value(e, b"uri", e.decoder())?
-                    .is_some_and(|uri| uri.eq_ignore_ascii_case(FIELD_URI));
-                if field_extension {
+                if unqualified_attribute_value(e, b"uri", e.decoder())?
+                    .is_some_and(|uri| uri.eq_ignore_ascii_case(FIELD_URI))
+                {
                     super::super::validation::mark_once(
                         &mut seen_extension,
                         "extended pivot field",
                     )?;
+                    field_extension = Some((span.clone(), name()?));
                 }
                 return Ok(());
             },
             Tag::Labels if repeat.is_some() => {
-                if !field_extension || labels {
+                if field_extension.is_none() || labels {
                     return Err(invalid("ambiguous extended pivot field"));
                 }
                 labels = true;
@@ -578,7 +619,7 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
     if !row_found && change.blank_rows == Some(true) {
         return Err(invalid("blank rows require a row field"));
     }
-    if !axis && (subtotals || change.repeat_labels == Some(true)) {
+    if (!axis && subtotals) || (!outer_found && repeat_labels == Some(true)) {
         return Err(invalid("pivot has no matching axis field"));
     }
     if !styled {
@@ -663,7 +704,7 @@ mod tests {
         let (output, refresh) = rewrite(xml, &change, [Some(0), Some(1)]).unwrap();
         assert!(refresh);
         let text = std::str::from_utf8(&output).unwrap();
-        assert!(text.contains(r#"updatedVersion="6""#));
+        assert!(text.contains(r#"updatedVersion="4""#));
         assert!(text.contains(r#"<s:ext uri="other"><keep/></s:ext><s:ext "#));
         assert_eq!(text.matches("</s:items><s:extLst>").count(), 2);
         assert_eq!(text.matches(FIELD_URI).count(), 2);
@@ -671,6 +712,29 @@ mod tests {
             rewrite(&output, &change, [Some(0), Some(1)]).unwrap(),
             (output, false)
         );
+    }
+
+    #[test]
+    fn empty_field_extension_accepts_labels_without_a_second_extension() {
+        for ending in ["/>", "> </s:ext>"] {
+            let xml = format!(
+                r#"<s:pivotTableDefinition xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main" updatedVersion="2"><s:pivotFields><s:pivotField axis="axisRow"><s:extLst><s:ext uri="{FIELD_URI}"{ending}</s:extLst></s:pivotField></s:pivotFields></s:pivotTableDefinition>"#
+            );
+            let change = Settings {
+                repeat_labels: Some(true),
+                ..Settings::default()
+            };
+            let (output, refresh) = rewrite(xml.as_bytes(), &change, [Some(0), None]).unwrap();
+            assert!(refresh);
+            let text = std::str::from_utf8(&output).unwrap();
+            assert!(text.contains(LABELS));
+            assert_eq!(text.matches(FIELD_URI).count(), 1);
+            assert!(text.contains(r#"updatedVersion="4""#));
+            let older = text.replace(r#"updatedVersion="4""#, r#"updatedVersion="2""#);
+            let (unchanged, refresh) = rewrite(older.as_bytes(), &change, [Some(0), None]).unwrap();
+            assert!(!refresh);
+            assert_eq!(unchanged, older.as_bytes());
+        }
     }
 
     #[test]
