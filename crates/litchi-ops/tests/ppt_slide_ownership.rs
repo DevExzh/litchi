@@ -845,3 +845,45 @@ fn replacing_existing_notes_preserves_sibling_order() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn scheme_change_includes_overrides_and_preserves_dormant_slide_bytes() {
+    let bytes = patched(
+        MASTERS,
+        &[
+            (9057, 0x300c0007, 0x300c0005),
+            (9481, 0x00ffffff, 0xa50000ff),
+        ],
+    );
+    let source = Package::from_bytes(&bytes).unwrap();
+    let reader = source.presentation().unwrap();
+    assert_eq!(reader.uniform_theme().unwrap().unwrap().color("lt1"), None);
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let changed = file
+        .set("/theme", wire_entries(&["lt1=112233"][..]))
+        .unwrap();
+    let target = Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+    let after = target.presentation().unwrap();
+    assert_eq!(
+        after.uniform_theme().unwrap().unwrap().color("lt1"),
+        Some([17, 34, 51])
+    );
+    let slide = |reader: &litchi_ppt::Presentation, n| {
+        reader.slide_at(n).unwrap().unwrap().record().data.to_vec()
+    };
+    let mut expected = slide(&reader, 0);
+    expected[9481 - 9029..9484 - 9029].copy_from_slice(&[17, 34, 51]);
+    assert_eq!(slide(&after, 0), expected);
+    for n in 1..reader.slide_count() {
+        assert_eq!(slide(&after, n), slide(&reader, n));
+    }
+}
+
+#[test]
+fn a_broken_master_reference_does_not_create_a_theme_error() {
+    // The main master's SlideAtom must not reference another master.
+    let bytes = patched(BASIC, &[(1024, 0, 123)]);
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    assert_eq!(file.get("/theme").unwrap_err().code(), Code::PathNotFound);
+    assert_eq!(file.query("theme").unwrap().count(), 0);
+}
