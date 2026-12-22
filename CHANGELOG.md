@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- RTF users can edit character formatting in existing styles and select document fonts, text colors and highlights for runs and newly added paragraphs.
+- RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
