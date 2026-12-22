@@ -43,7 +43,7 @@ pub(crate) mod workbook;
 pub mod worksheet;
 
 pub use drawing_transfer::DrawingTransferRefusal;
-pub(crate) use format::restyle;
+pub(crate) use format::column_number_format;
 pub use format::{BorderLine, Format};
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Patch, Scalar};
 pub use worksheet::{

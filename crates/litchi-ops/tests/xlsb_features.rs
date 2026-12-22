@@ -1956,3 +1956,23 @@ fn workbook_date_and_calculation_edits_keep_other_settings() {
         );
     }
 }
+
+#[test]
+fn first_custom_column_format_in_an_excel_workbook() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-metadata.xlsb"
+    ))
+    .unwrap();
+    let column = "/sheet[1]/col[C]";
+    let edited = file
+        .set(
+            column,
+            props! { litchi_ops::keys::column::NUMBERFORMAT => "0.0000%" },
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&edited, false), column, "numberformat").as_deref(),
+        Some("0.0000%")
+    );
+}

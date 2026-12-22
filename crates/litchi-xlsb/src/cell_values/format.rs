@@ -358,9 +358,41 @@ fn builtin_number_format(code: &str) -> Option<u16> {
         .min()
 }
 
+/// Excel omits the number format collection until the first custom code.
+pub(crate) fn column_number_format(
+    styles: &mut Vec<u8>,
+    old: u32,
+    code: &str,
+    limits: crate::raw::Limits,
+) -> Result<u32> {
+    let format = Format {
+        number_format: Some(code.to_owned()),
+        ..Format::default()
+    };
+    format.validate()?;
+    if builtin_number_format(code).is_none() {
+        let mut records = crate::raw::Records::new(styles, limits);
+        let mut insert = None;
+        while let Some(record) = records.next() {
+            match record?.kind() {
+                kind::BEGIN_STYLE_SHEET => insert = Some(records.offset()),
+                kind::BEGIN_FMTS => return restyle(styles, old, &format, limits),
+                _ => {},
+            }
+        }
+        let at = insert.ok_or(Error::InvalidFormat("missing style sheet header"))?;
+        let mut empty = Vec::new();
+        let mut writer = Encoder::new(&mut empty, limits);
+        writer.write_record(kind::BEGIN_FMTS, &0_u32.to_le_bytes())?;
+        writer.write_record(kind::END_FMTS, &[])?;
+        styles.splice(at..at, empty);
+    }
+    restyle(styles, old, &format, limits)
+}
+
 /// Apply `format` to the cell XF `old` of the styles stream `styles`,
 /// interning every changed record. Returns the resulting XF index.
-pub(crate) fn restyle(
+pub(super) fn restyle(
     styles: &mut Vec<u8>,
     old: u32,
     format: &Format,
