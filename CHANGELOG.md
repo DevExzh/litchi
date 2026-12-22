@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
@@ -420,6 +421,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
 - Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
@@ -1193,6 +1195,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
+- Updated `serde_json` and the Calamine benchmark reader to fix vulnerabilities in JSON and spreadsheet parsing, and reduced unused dependency features.
 - Passwords never pass through `OpenOptions`: an encrypted file stays
   `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.

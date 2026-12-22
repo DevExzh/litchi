@@ -2055,7 +2055,7 @@ mod tests {
     }
 
     #[test]
-    fn source_limits_and_passwords_fail_closed() {
+    fn source_limits_fail_closed() {
         let bytes = package();
         let limits = litchi_odf_common::SourceLimits::builder()
             .max_input_bytes(1)
@@ -2069,7 +2069,11 @@ mod tests {
             ),
             Err(litchi_odf_common::Error::Limit { .. })
         ));
+    }
 
+    #[cfg(feature = "encryption")]
+    #[test]
+    fn source_passwords_fail_closed() {
         let mut writer = litchi_odf_common::core::PackageWriter::new(
             litchi_odf_common::core::StreamingArchiveLimits::default(),
         );
@@ -2107,6 +2111,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "encryption")]
     #[test]
     fn owned_and_source_reject_manifest_aliases_before_password_use() {
         let mut writer = litchi_odf_common::core::PackageWriter::new(
@@ -2171,6 +2176,7 @@ mod tests {
         assert!(crate::Package::from_bytes_with_password(&canonical, "manifest-password").is_ok());
     }
 
+    #[cfg(feature = "encryption")]
     fn rewrite_manifest_content_path(bytes: &[u8], path: &str) -> Vec<u8> {
         let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("encrypted ZIP");
         let mut output = Cursor::new(Vec::new());

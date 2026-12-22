@@ -291,7 +291,7 @@ pub const CACHE_SAVED: PropKey<bool> = PropKey::new("cacheSaved");
 /// `cantSplit` (bool): row in docx, rtf.
 pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 
-/// `caps` (bool): paragraph, run, style in doc, docx, odm, odt, oth, rtf.
+/// `caps` (bool): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
 /// `caption` (string): slicer, table in docx, xlsb, xlsx.
@@ -870,7 +870,7 @@ pub const ITEMS: PropKey<List> = PropKey::new("items");
 /// `keepAspect` (bool): group in ppt.
 pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
 
-/// `keepLines` (bool): paragraph, style in doc, docx, rtf.
+/// `keepLines` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -1647,7 +1647,7 @@ pub const SLOT: PropKey<i64> = PropKey::new("slot");
 /// `smallCaps` (bool): style in doc, docx, rtf.
 pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
 
-/// `smallcaps` (bool): paragraph, run in doc, docx, odm, odt, oth, rtf.
+/// `smallcaps` (bool): heading, paragraph, run in doc, docx, odm, odt, oth, rtf.
 pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
 /// `smooth` (bool): chart, series in docx, pptx, xlsb, xlsx.
@@ -1740,13 +1740,13 @@ pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 /// `subject` (string): document, drawing, metadata, presentation, workbook in docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
-/// `subscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `subscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
 /// `subtitle` (string): chart in odc.
 pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
 
-/// `superscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `superscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
 /// `suppressAutoHyphens` (bool): paragraph, style in doc, docx.
@@ -1902,7 +1902,7 @@ pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 /// `wBefore` (string, read only): row in docx.
 pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
-/// `widowControl` (bool): paragraph, style in doc, docx, rtf.
+/// `widowControl` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
 /// `wordWrap` (bool): paragraph, style in doc, docx.
@@ -5043,6 +5043,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
+    /// `caps` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const CAPS: PropKey<bool> = PropKey::new("caps");
+
     /// `color` (color), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
@@ -5066,6 +5070,10 @@ pub mod heading {
     /// `italic` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `keepLines` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
     /// `keepNext` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
@@ -5095,6 +5103,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
+    /// `smallcaps` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
+
     /// `spaceAfter` (length), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
@@ -5111,6 +5123,14 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
+    /// `subscript` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
     /// `text` (string), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
@@ -5118,6 +5138,10 @@ pub mod heading {
     /// `underline` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+
+    /// `widowControl` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 }
 
 /// The `headingFont.*` properties.
@@ -6373,7 +6397,7 @@ pub mod paragraph {
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `caps` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `paragraph` element.
@@ -6441,7 +6465,7 @@ pub mod paragraph {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `keepLines` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
     /// `keepNext` (bool), scoped to the `paragraph` element.
@@ -6561,7 +6585,7 @@ pub mod paragraph {
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `smallcaps` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
     /// `snapToGrid` (bool), scoped to the `paragraph` element.
@@ -6613,11 +6637,11 @@ pub mod paragraph {
     pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
     /// `subscript` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `suppressAutoHyphens` (bool), scoped to the `paragraph` element.
@@ -6669,7 +6693,7 @@ pub mod paragraph {
     pub const VERT_ALIGN: PropKey<tokens::paragraph::VertAlign> = PropKey::new("vertAlign");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
     /// `wordWrap` (bool), scoped to the `paragraph` element.
@@ -8414,7 +8438,7 @@ pub mod run {
     /// Declared by doc, docx, odm, odt, oth, pptx, rtf, xlsb, xlsx.
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
-    /// `style` (string, read only), scoped to the `run` element.
+    /// `style` (string), scoped to the `run` element.
     /// Declared by odm, odp, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
