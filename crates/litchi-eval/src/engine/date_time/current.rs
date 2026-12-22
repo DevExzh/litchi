@@ -2,9 +2,9 @@ use crate::engine::EvalCtx;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::Utc;
+use jiff::{Timestamp, tz::Offset};
 
-use super::helpers::{date_to_excel_serial, datetime_to_excel_serial};
+use super::helpers::datetime_to_excel_serial;
 
 pub(crate) fn eval_today(
     ctx: EvalCtx<'_>,
@@ -15,8 +15,8 @@ pub(crate) fn eval_today(
         return Ok(CellValue::Error("TODAY expects 0 arguments".to_string()));
     }
 
-    let now = Utc::now().date_naive();
-    let serial = date_to_excel_serial(now, ctx.is_1904_date_system());
+    let now = Offset::UTC.to_datetime(Timestamp::now()).date();
+    let serial = datetime_to_excel_serial(now.at(0, 0, 0, 0), ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn eval_now(ctx: EvalCtx<'_>, _current_sheet: &str, args: &[Expr]) ->
         return Ok(CellValue::Error("NOW expects 0 arguments".to_string()));
     }
 
-    let now = Utc::now().naive_utc();
+    let now = Offset::UTC.to_datetime(Timestamp::now());
     let serial = datetime_to_excel_serial(now, ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))
 }
