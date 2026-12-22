@@ -1341,6 +1341,9 @@ fn validate_rewritable_row(
             },
             Event::CData(_) if row_depth > 0 && allows_direct_hyperlinks(mode) && in_paragraph => {
             },
+            // The worksheet codec decodes these into the paragraph text.
+            Event::GeneralRef(reference)
+                if in_paragraph && crate::xml_reference::decode(reference.as_ref()).is_ok() => {},
             Event::CData(_) | Event::GeneralRef(_) if row_depth > 0 => {
                 return Err(invalid(
                     "flat ODS edit would discard unsupported cell text markup",
