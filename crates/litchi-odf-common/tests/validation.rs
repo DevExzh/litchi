@@ -528,8 +528,9 @@ fn central_file_comments_are_charged_to_the_raw_metadata_ceiling() {
     ));
 }
 
+#[cfg(feature = "encryption")]
 #[test]
-fn reports_encryption_signature_external_and_macro_presence_only() {
+fn reports_encrypted_payload_presence() {
     use litchi_odf_common::core::{PackageWriter, Profile};
 
     let mut encrypted_writer =
@@ -565,7 +566,10 @@ fn reports_encryption_signature_external_and_macro_presence_only() {
         ),
         CheckStatus::StoppedBy { .. }
     ));
+}
 
+#[test]
+fn reports_encryption_signature_external_and_macro_presence_only() {
     let unsupported_encryption_manifest = format!(
         "<manifest:manifest xmlns:manifest=\"{MANIFEST_NS}\"><manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"application/vnd.oasis.opendocument.text\"/><manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"><manifest:encryption-data><manifest:algorithm manifest:algorithm-name=\"urn:example:unsupported\"/></manifest:encryption-data></manifest:file-entry></manifest:manifest>"
     );
