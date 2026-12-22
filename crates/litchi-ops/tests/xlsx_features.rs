@@ -2077,3 +2077,56 @@ fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
         .replace(r#"<g:colorAxis theme="2"/>"#,r#"<g:colorSeries rgb="FF123ABC"/><g:colorAxis theme="2"/><g:colorFirst rgb="FFFF0000"/>"#);
     assert_eq!(sparkline_xml(&file), expected);
 }
+
+#[test]
+fn conditional_sparkline_colors_refuse_set_and_clear() {
+    use litchi_ops::{Key, PropValue};
+    let file = sparkline_sheet(
+        r#"<x14:sparklineGroup>
+      <alt:AlternateContent xmlns:alt="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <alt:Choice Requires="x14"><x14:colorSeries rgb="FF000001"/></alt:Choice>
+        <alt:Fallback><x14:colorSeries rgb="FF000002"/></alt:Fallback>
+      </alt:AlternateContent>
+      <x14:sparklines><x14:sparkline><xm:f>Sheet1!A1:C1</xm:f><xm:sqref>D1</xm:sqref></x14:sparkline></x14:sparklines>
+    </x14:sparklineGroup>"#,
+    );
+    let path = "/Sheet1/sparkline[1]";
+    assert_eq!(prop(&file, path, "color").as_deref(), Some("#000001"));
+    let before = file.to_bytes().unwrap();
+    for value in [PropValue::from("#112233"), PropValue::Null] {
+        let err = file
+            .set(path, props! { Key::wire("color") => value })
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn sparkline_many_groups_read_and_append() {
+    use litchi_ops::Key;
+    let mut groups = String::new();
+    for row in 1..=256 {
+        groups.push_str(&format!("<x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Sheet1!A{row}:C{row}</xm:f><xm:sqref>D{row}</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>"));
+    }
+    let file = sparkline_sheet(&groups);
+    assert_eq!(file.query("sparkline").unwrap().count(), 256);
+    let added = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("sparkline")
+                .prop(Key::wire("location"), "D257")
+                .prop(Key::wire("dataRange"), "A257:C257"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), "/sheet[1]/sparkline[257]");
+    assert_eq!(
+        prop(
+            &reopen(&added.file, false),
+            "/Sheet1/sparkline[last()]",
+            "location"
+        )
+        .as_deref(),
+        Some("D257")
+    );
+}

@@ -1,8 +1,8 @@
 //! Physical spans from the same namespace-aware walk that resolves the members.
 
 use super::{
-    Color, ColorSlot, Context, EmptyCells, MAX_SPARKLINE_GROUPS, Parser, SPARKLINE_EXT_URI,
-    SparklineType, empty_cells_as_str, sparkline_type_as_str, write_color, write_item,
+    Color, ColorSlot, Context, EmptyCells, Parser, SPARKLINE_EXT_URI, SparklineType,
+    check_group_count, empty_cells_as_str, sparkline_type_as_str, write_color, write_item,
 };
 use crate::error::{invalid, malformed};
 use crate::part_edit::{Staged, exclusively_owned};
@@ -259,9 +259,7 @@ impl Package {
                     }
                 }
             } else {
-                if groups.len() >= MAX_SPARKLINE_GROUPS {
-                    return Err(invalid("too many sparkline groups"));
-                }
+                check_group_count(groups.len() + 1)?;
                 let data = data.ok_or_else(|| invalid("a sparkline requires dataRange"))?;
                 let location = location
                     .ok_or_else(|| invalid("a sparkline requires location"))?

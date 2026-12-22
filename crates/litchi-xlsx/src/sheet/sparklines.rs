@@ -211,16 +211,12 @@ pub fn write_groups_ext(xml: &mut String, groups: &[Group]) -> SheetResult<()> {
         return Ok(());
     }
 
+    check_group_count(groups.len())?;
     xml.push_str(r#"<ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#);
     xml.push_str(
         r#"<x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main" xmlns:xr2="http://schemas.microsoft.com/office/spreadsheetml/2015/revision2">"#,
     );
 
-    if groups.len() >= 231 {
-        return Err(invalid(
-            "sparklineGroups must contain fewer than 231 sparklineGroup elements",
-        ));
-    }
     for group in groups {
         if group.sparklines.is_empty() {
             return Err(invalid(
@@ -461,7 +457,29 @@ fn valid_xml_name_part(part: &str) -> bool {
 const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
 const SPARKLINE_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const EXCEL_MAIN_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
-const MAX_SPARKLINE_GROUPS: usize = 230;
+// Bound the retained group models well below the 2^31 format ceiling
+// in [MS-XLSX] 2.6.6.
+const MAX_SPARKLINE_GROUPS: usize = 65_536;
+
+fn check_group_count(count: usize) -> SheetResult<()> {
+    if count > MAX_SPARKLINE_GROUPS {
+        return Err(crate::Error::ResourceLimit(litchi_core::ResourceLimit {
+            resource: litchi_core::Resource::Objects,
+            scope: "worksheet sparkline groups".into(),
+            observed: count as u64,
+            limit: MAX_SPARKLINE_GROUPS as u64,
+        }));
+    }
+    Ok(())
+}
+
+fn conditional_markup() -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "edit_sparkline",
+        "cannot edit conditional sparkline markup",
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
@@ -540,6 +558,18 @@ impl Parser {
             }
             let resolver = reader.resolver().clone();
             let (namespace, event) = resolver.resolve_event(event);
+            if spans.is_some()
+                && let Event::Start(tag) | Event::Empty(tag) = &event
+                && is_name(
+                    &namespace,
+                    tag.name(),
+                    b"AlternateContent",
+                    b"http://schemas.openxmlformats.org/markup-compatibility/2006",
+                )
+                && stack.contains(&Context::SparklineExtension)
+            {
+                return Err(conditional_markup());
+            }
             match event {
                 Event::Start(element) if stack.is_empty() => {
                     if closed_root
@@ -577,7 +607,7 @@ impl Parser {
                             ResolveResult::Bound(Namespace(SPARKLINE_NAMESPACE))
                         )
                     {
-                        return Err(invalid("cannot edit conditional sparkline markup"));
+                        return Err(conditional_markup());
                     }
                     stack.push(context);
                 },
@@ -767,11 +797,7 @@ impl Parser {
         if self.group.is_some() {
             return Err(invalid("nested sparkline group"));
         }
-        if self.groups.len() >= MAX_SPARKLINE_GROUPS {
-            return Err(invalid(
-                "sparklineGroups must contain fewer than 231 sparklineGroup elements",
-            ));
-        }
+        check_group_count(self.groups.len() + 1)?;
         let sparkline_type = parse_enum_attribute(
             element,
             b"type",
@@ -1282,12 +1308,11 @@ mod tests {
             );
         }
 
-        let group = format!("<sl:sparklineGroup>{valid_sparkline}</sl:sparklineGroup>");
-        let too_many = worksheet(&format!(
-            "<sl:sparklineGroups>{}</sl:sparklineGroups>",
-            group.repeat(MAX_SPARKLINE_GROUPS + 1)
+        assert!(check_group_count(MAX_SPARKLINE_GROUPS).is_ok());
+        assert!(matches!(
+            check_group_count(MAX_SPARKLINE_GROUPS + 1),
+            Err(crate::Error::ResourceLimit(_))
         ));
-        assert!(parse_groups(&too_many).is_err());
 
         let duplicate_extension = format!(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
