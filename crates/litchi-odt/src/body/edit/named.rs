@@ -238,6 +238,7 @@ impl BodyEdits {
                             Some("line-height-at-least")
                         },
                         "color" => Some("use-window-font-color"),
+                        "font-size" => Some("font-size-rel"),
                         "writing-mode" => Some("writing-mode-automatic"),
                         _ => None,
                     };

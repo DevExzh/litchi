@@ -246,3 +246,32 @@ fn style_adds_share_one_publication() {
         );
     }
 }
+
+#[test]
+fn absolute_size_replaces_a_relative_declaration() {
+    let f = document(
+        r#"<style:style style:name="P" style:family="paragraph"><style:text-properties style:font-size-rel="2pt"/></style:style>"#,
+        BODY,
+    ).set("/styles/P", props! {Key::wire("size")=>"15pt"}).unwrap();
+    assert_eq!(prop(&f, P, "size").as_deref(), Some("15pt"));
+    assert!(
+        !String::from_utf8(f.to_bytes().unwrap())
+            .unwrap()
+            .contains("font-size-rel")
+    );
+}
+
+#[test]
+fn a_batch_reports_the_same_duplicate_as_separate_additions() {
+    let f = document(BASE, BODY);
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/styles".into());
+    add.kind = Some("style".into());
+    add.props = Some(Props::from_wire([("name", "Extra")]));
+    let mut duplicate = add.clone();
+    duplicate.props = Some(Props::from_wire([("id", "Another"), ("name", "Extra")]));
+    let error = f.batch(&[add, duplicate], BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(error.code(), Code::DuplicateName);
+    assert!(f.get("/styles/Extra").is_err());
+}
