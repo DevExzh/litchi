@@ -304,9 +304,35 @@ pub(crate) struct Alias {
 
 pub(crate) struct Table<S: 'static, const N: usize, const A: usize> {
     entries: [Entry<S>; N],
+    pub(crate) index: PropertyIndex<N, A>,
+}
+
+/// A compile-time permutation shared by full and compact property tables.
+pub(crate) struct PropertyIndex<const N: usize, const A: usize> {
     aliases: [Alias; A],
     order: [usize; N],
     alias_order: [usize; A],
+}
+
+impl<const N: usize, const A: usize> PropertyIndex<N, A> {
+    fn lookup(&self, key: &str, name: impl Fn(usize) -> &'static str) -> Option<usize> {
+        if let Ok(position) = self
+            .order
+            .binary_search_by(|&i| compare(name(i), key).cmp(&0))
+        {
+            return Some(self.order[position]);
+        }
+        let position = self
+            .alias_order
+            .binary_search_by(|&i| compare(self.aliases[i].name, key).cmp(&0))
+            .ok()?;
+        Some(self.aliases[self.alias_order[position]].entry)
+    }
+
+    pub(crate) fn resolve(&self, key: &str, name: impl Fn(usize) -> &'static str) -> Result<usize> {
+        self.lookup(key, &name)
+            .ok_or_else(|| unknown_property(key, N, &self.aliases, &name))
+    }
 }
 
 impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
@@ -340,9 +366,11 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         let alias_order = sorted(alias_names);
         Self {
             entries,
-            aliases,
-            order,
-            alias_order,
+            index: PropertyIndex {
+                aliases,
+                order,
+                alias_order,
+            },
         }
     }
 
@@ -376,8 +404,8 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         let mut i = 0;
         while i < A {
             aliases[i] = PropAlias {
-                alias: self.aliases[i].name,
-                name: self.entries[self.aliases[i].entry].spec.name,
+                alias: self.index.aliases[i].name,
+                name: self.entries[self.index.aliases[i].entry].spec.name,
             };
             i += 1;
         }
@@ -385,24 +413,13 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) fn lookup(&self, key: &str) -> Option<(usize, &Entry<S>)> {
-        if let Ok(position) = self
-            .order
-            .binary_search_by(|&index| compare(self.entries[index].spec.name, key).cmp(&0))
-        {
-            let index = self.order[position];
-            return Some((index, &self.entries[index]));
-        }
-        let position = self
-            .alias_order
-            .binary_search_by(|&index| compare(self.aliases[index].name, key).cmp(&0))
-            .ok()?;
-        let index = self.aliases[self.alias_order[position]].entry;
-        Some((index, &self.entries[index]))
+        let i = self.index.lookup(key, |i| self.entries[i].spec.name)?;
+        Some((i, &self.entries[i]))
     }
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, &Entry<S>)> {
-        self.lookup(key)
-            .ok_or_else(|| unknown_property(key, N, &self.aliases, &|i| self.entries[i].spec.name))
+        let i = self.index.resolve(key, |i| self.entries[i].spec.name)?;
+        Ok((i, &self.entries[i]))
     }
 }
 

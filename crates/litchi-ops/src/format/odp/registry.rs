@@ -138,18 +138,19 @@ const fn write_entries<const N: usize>(
 // The schema, navigator and writer share one set of descriptors.
 // Keep just the setter beside each descriptor and reconstruct the entry
 // for the requested property when the writer needs it.
-struct Properties<const N: usize> {
+struct Properties<const N: usize, const A: usize> {
+    index: crate::registry::PropertyIndex<N, A>,
     specs: [PropSpec; N],
     setters: [Option<Setter>; N],
 }
 
-const fn table_props<const N: usize>(
+const fn table_props<const N: usize, const A: usize>(
     base: &[PropSpec],
     names: &[&str],
     extra: &[(Setter, PropSpec)],
-) -> Properties<N> {
+    aliases: [(&'static str, &str); A],
+) -> Properties<N, A> {
     let mut entries = write_entries::<N>(base, names);
-    let mut specs = [base[0]; N];
     let mut setters = [None; N];
     let mut i = 0;
     while i < N {
@@ -165,72 +166,60 @@ const fn table_props<const N: usize>(
                 max: u32::MAX as i64,
             };
         }
-        specs[i] = entry.readable();
         if let Access::Set(setter) = entry.access {
             setters[i] = Some(setter);
         }
         i += 1;
     }
-    Properties { specs, setters }
+    let mut keys = [Alias { name: "", entry: 0 }; A];
+    let mut i = 0;
+    while i < A {
+        let (name, canonical) = aliases[i];
+        let mut entry = 0;
+        while !same_name(entries[entry].spec.name, canonical) {
+            entry += 1;
+        }
+        keys[i] = Alias { name, entry };
+        i += 1;
+    }
+    let table = crate::registry::Table::new(entries, keys);
+    Properties {
+        specs: table.readable(),
+        setters,
+        index: table.index,
+    }
 }
 
-static TABLE: Properties<{ TABLE_BASE.len() + super::table::TABLE.len() }> =
-    table_props(TABLE_BASE, GEOMETRY, super::table::TABLE);
-static CELL: Properties<{ CELL_BASE.len() + super::table::CELL.len() + 1 }> =
-    table_props(CELL_BASE, CHARACTER_KEYS, super::table::CELL);
+static TABLE: Properties<{ TABLE_BASE.len() + super::table::TABLE.len() }, 0> =
+    table_props(TABLE_BASE, GEOMETRY, super::table::TABLE, []);
+static CELL: Properties<{ CELL_BASE.len() + super::table::CELL.len() + 1 }, 5> = table_props(
+    CELL_BASE,
+    CHARACTER_KEYS,
+    super::table::CELL,
+    [
+        ("margin", "padding"),
+        ("margin.left", "padding.left"),
+        ("margin.right", "padding.right"),
+        ("margin.top", "padding.top"),
+        ("margin.bottom", "padding.bottom"),
+    ],
+);
 
 pub(super) static TABLE_PROPS: &[PropSpec] = &TABLE.specs;
 pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 1).0;
-
-const fn margin(name: &'static str, padding: &str) -> Alias {
-    let mut entry = 0;
-    while !same_name(CELL_PROPS[entry].name, padding) {
-        entry += 1;
-    }
-    Alias { name, entry }
-}
-
-static MARGINS: &[Alias] = &[
-    margin("margin", "padding"),
-    margin("margin.left", "padding.left"),
-    margin("margin.right", "padding.right"),
-    margin("margin.top", "padding.top"),
-    margin("margin.bottom", "padding.bottom"),
-];
 
 pub(super) fn table_setters(cell: bool) -> &'static [Option<Setter>] {
     if cell { &CELL.setters } else { &TABLE.setters }
 }
 
 pub(super) fn table_entry(cell: bool, key: &str) -> crate::Result<(usize, Entry<Setter>)> {
-    let (specs, aliases): (&[PropSpec], &[Alias]) = if cell {
-        (&CELL.specs, MARGINS)
+    let specs: &[PropSpec] = if cell { &CELL.specs } else { TABLE_PROPS };
+    let name = |i: usize| specs[i].name;
+    let index = if cell {
+        CELL.index.resolve(key, name)?
     } else {
-        (TABLE_PROPS, &[])
+        TABLE.index.resolve(key, name)?
     };
-    let index = specs
-        .iter()
-        .position(|p| key.eq_ignore_ascii_case(p.name))
-        .or_else(|| {
-            aliases
-                .iter()
-                .find(|a| key.eq_ignore_ascii_case(a.name))
-                .map(|a| a.entry)
-        })
-        .ok_or_else(|| {
-            let error = crate::Error::new(
-                Code::UnsupportedProperty,
-                "the element has no such property",
-            );
-            let spellings = specs
-                .iter()
-                .map(|p| (p.name, p.name))
-                .chain(aliases.iter().map(|a| (a.name, specs[a.entry].name)));
-            match crate::value::suggest::nearest_keyed(key, spellings) {
-                Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
-                None => error,
-            }
-        })?;
     let spec = specs[index];
     Ok((
         index,
