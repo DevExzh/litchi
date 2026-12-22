@@ -677,6 +677,7 @@ mod artifact {
 
 use artifact::Artifact;
 
+mod add_shape;
 mod blank;
 mod drawing;
 mod duplicate;

@@ -954,6 +954,7 @@ fn rewrite(
         u32::from(wire::record_instance(fdg)?),
         &ids,
         delta,
+        "table",
     )?;
     for id in removed {
         ids.remove(&id);

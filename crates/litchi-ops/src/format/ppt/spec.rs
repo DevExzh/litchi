@@ -1817,8 +1817,20 @@ pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_W
         shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
         [],
     );
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] =
-    &body_capabilities(SHAPE_WRITE_TABLE.readable());
+pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut props = body_capabilities(SHAPE_WRITE_TABLE.readable());
+    let mut i = 0;
+    while i < props.len() {
+        let name = props[i].name;
+        props[i].access.add = props[i].access.set
+            && !same_name(name, "link")
+            && !same_name(name, "tooltip")
+            && !same_name(name, "indent")
+            && !same_name(name, "marginLeft");
+        i += 1;
+    }
+    props
+};
 
 pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,

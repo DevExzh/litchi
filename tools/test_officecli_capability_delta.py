@@ -497,6 +497,17 @@ class ApplyingDispositions(unittest.TestCase):
         result = delta.compare("xlsx", self.officecli, self.litchi)
         return result, delta.apply_dispositions(result, loaded)
 
+    def test_partial_write_disposition_records_limits_with_matching_verbs(self) -> None:
+        self.litchi = report([element("cell", self.officecli[0].properties)])
+        result, problems = self.apply(dispositions([
+            entry("later", ["delta:xlsx:*"], "planned"),
+            entry("fills", ["delta:xlsx:cell.fill"], "deferred", partialWrite=True, reason="solid only"),
+        ]))
+        self.assertEqual(problems, [])
+        rows = {(row[0], row[1]): row for row in result.properties}
+        self.assertEqual(rows[("cell", "fill")][5:], ("solid only", "-sg", "partial"))
+        self.assertEqual(rows[("cell", "font")][7], "supported")
+
     def test_rows_resolve_and_missing_becomes_unlisted(self) -> None:
         result, problems = self.apply(dispositions([
             entry("cells", ["delta:xlsx:cell.*"], "planned"),

@@ -574,7 +574,7 @@
         "title"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -598,13 +598,13 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -667,14 +667,14 @@
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -685,7 +685,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -696,7 +696,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -706,37 +706,37 @@
             "min": -360.0,
             "max": 360.0
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "fill": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "line": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -747,13 +747,13 @@
             "minEmu": 0,
             "maxEmu": 20116800
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "geometry": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -767,13 +767,13 @@
             "false": "none",
             "resize": "shape"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -784,7 +784,7 @@
             "minEmu": 0,
             "maxEmu": 51206400
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -795,7 +795,7 @@
             "minEmu": 0,
             "maxEmu": 51206400
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -806,7 +806,7 @@
             "minEmu": 0,
             "maxEmu": 51206400
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -817,19 +817,19 @@
             "minEmu": 0,
             "maxEmu": 51206400
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "list": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -840,19 +840,19 @@
             "minEmu": 12700,
             "maxEmu": 50800000
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -865,14 +865,14 @@
           "valueAliases": {
             "sng": "single"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -891,7 +891,7 @@
             "lgDashDot",
             "lgDashDotDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -902,7 +902,7 @@
             "miter",
             "round"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -916,7 +916,7 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -930,7 +930,7 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -940,7 +940,7 @@
             "min": 1.0,
             "max": 32767.99998474121
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -951,7 +951,7 @@
             "square",
             "flat"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -964,7 +964,7 @@
             "thinThick",
             "tri"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -974,19 +974,19 @@
             "min": 0.0,
             "max": 100.0
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "valign": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "wrap": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -997,19 +997,19 @@
             "vertical90",
             "vertical270"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "opacity": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "margin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1031,7 +1031,7 @@
             "l": "left",
             "r": "right"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1041,25 +1041,25 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1087,13 +1087,13 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1117,14 +1117,14 @@
             "min": 1,
             "max": 4294967295
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "text": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
