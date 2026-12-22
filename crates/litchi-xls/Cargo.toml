@@ -22,7 +22,6 @@ equation = ["dep:litchi-equation", "litchi-equation/render"]
 [dependencies]
 bitflags           = { workspace = true }
 caseless           = { workspace = true }
-chrono             = { workspace = true }
 litchi-biff         = { workspace = true }
 litchi-cfb         = { workspace = true }
 litchi-codepage    = { workspace = true }

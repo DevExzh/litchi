@@ -22,7 +22,7 @@ litchi-core  = { workspace = true }
 litchi-sheet = { workspace = true }
 num-complex  = { workspace = true }
 phf          = { workspace = true }
-rand         = { workspace = true }
+rand         = { workspace = true, features = ["thread_rng"] }
 statrs       = { workspace = true }
 sxd-document = { workspace = true, optional = true }
 sxd-xpath    = { workspace = true, optional = true }
