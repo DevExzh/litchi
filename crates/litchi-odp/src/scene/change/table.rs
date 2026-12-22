@@ -3,7 +3,7 @@ use super::{
     Change, Fragment, ObjectRef, Planner, Range, Result, escape_attribute, fresh_style_name,
     invalid, missing, unsupported,
 };
-use crate::scene::{AutomaticStyles, TableAttribute as Attr, parts};
+use crate::scene::{AutomaticStyles, Cell, Object, Row, TableAttribute as Attr, parts};
 
 impl<'a> Planner<'a> {
     pub(super) fn table_cell(
@@ -11,7 +11,7 @@ impl<'a> Planner<'a> {
         object: &ObjectRef,
         row: usize,
         col: usize,
-    ) -> Result<(&'a crate::scene::Row, &'a crate::scene::Cell)> {
+    ) -> Result<(&'a Row, &'a Cell)> {
         let row = self
             .object(object)?
             .table()
@@ -24,6 +24,66 @@ impl<'a> Planner<'a> {
             ));
         }
         Ok((row, cell))
+    }
+
+    // ODF places the title after replacement images and before the description.
+    fn table_title(&mut self, frame: &Object, value: &str) -> Result<()> {
+        if frame.title() == Some(value) {
+            return Ok(());
+        }
+        let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "svg")?;
+        let children = parts::direct_children(self.xml, frame);
+        let mut range = frame.start_tag.end..frame.start_tag.end;
+        for (name, child) in children {
+            if name == "title" && frame.title().is_some() {
+                range = child;
+                break;
+            }
+            if matches!(name.as_str(), "desc" | "contour-path" | "contour-polygon") {
+                break;
+            }
+            range = child.end..child.end;
+        }
+        self.push(
+            range,
+            Fragment::Markup(format!(
+                "<{svg}:title>{}</{svg}:title>",
+                escape_attribute(value)
+            )),
+        );
+
+        Ok(())
+    }
+
+    // Impress also writes direct cell overrides on these two children.
+    // They follow table-cell-properties and win when Impress loads the file.
+    fn impress_overrides(
+        &self,
+        derived: &mut String,
+        changes: &[(String, Option<String>)],
+    ) -> Result<()> {
+        let mut graphic = Vec::new();
+        let mut borders = Vec::new();
+        for (name, value) in changes {
+            let local = name.rsplit(':').next().unwrap_or_default();
+            match local {
+                "background-color" | "vertical-align" if self.scene.prefixes.loext.is_some() => {
+                    let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+                    let key = if local == "background-color" {
+                        graphic.push((format!("{draw}:fill"), Some("solid".into())));
+                        "fill-color"
+                    } else {
+                        "textarea-vertical-align"
+                    };
+                    graphic.push((format!("{draw}:{key}"), value.clone()));
+                },
+                _ if local.starts_with("padding") => graphic.push((name.clone(), value.clone())),
+                _ if local.starts_with("border") => borders.push((name.clone(), value.clone())),
+                _ => {},
+            }
+        }
+        self.update_properties(derived, "loext:graphic-properties", &graphic, None)?;
+        self.update_properties(derived, "paragraph-properties", &borders, None)
     }
 
     pub(super) fn table_properties(
@@ -55,14 +115,12 @@ impl<'a> Planner<'a> {
                 let base = parent.as_deref().and_then(|n| styles.get(family, n));
                 let name = fresh_style_name(styles, family, taken);
                 let style = planner.prefix(prefixes.style.as_ref(), "style")?;
-                definitions.push_str(&planner.derive_style(
-                    base,
-                    family,
-                    parent.as_deref(),
-                    &name,
-                    changes,
-                    style,
-                )?);
+                let mut derived =
+                    planner.derive_style(base, family, parent.as_deref(), &name, changes, style)?;
+                if family == "table-cell" && base.is_some() {
+                    planner.impress_overrides(&mut derived, changes)?;
+                }
+                definitions.push_str(&derived);
                 planner.tag(&tag, format!("{t}:style-name"), Some(name.clone()));
                 taken.push(name);
                 Ok(())
@@ -105,35 +163,23 @@ impl<'a> Planner<'a> {
                         }
                     }
                 }
-                let default = attr(&start(row.range())?, "default-cell-style-name");
+                let mut default = attr(&start(row.range())?, "default-cell-style-name");
+                if default.is_none() && attr(&tag, "style-name").is_none() {
+                    let mut index = col;
+                    for column in parts::table_columns(xml, table) {
+                        if index < column.repeat() as usize {
+                            default = attr(&column.range(), "default-cell-style-name");
+                            break;
+                        }
+                        index -= column.repeat() as usize;
+                    }
+                }
                 derive(self, tag, "table-cell", default, &changes)?;
                 continue;
             }
             for (key, value) in properties {
                 match key {
-                    Attr::Title => {
-                        let svg = self.prefix(prefixes.svg.as_ref(), "svg")?;
-                        let children = parts::direct_children(self.xml, frame);
-                        let mut range = table.range.end..table.range.end;
-                        for (name, child) in children {
-                            if name == "title" && frame.title().is_some() {
-                                range = child;
-                                break;
-                            }
-                            if matches!(name.as_str(), "desc" | "contour-path" | "contour-polygon")
-                            {
-                                break;
-                            }
-                            range = child.end..child.end;
-                        }
-                        self.push(
-                            range,
-                            Fragment::Markup(format!(
-                                "<{svg}:title>{}</{svg}:title>",
-                                escape_attribute(value)
-                            )),
-                        );
-                    },
+                    Attr::Title => self.table_title(frame, value)?,
                     Attr::ColumnWidth | Attr::RowHeight => {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;
@@ -171,6 +217,9 @@ impl<'a> Planner<'a> {
                                 resize(col.range(), size)?;
                             }
                         } else {
+                            if table.rows().is_empty() {
+                                return Err(unsupported("this ODP table has no rows to resize"));
+                            }
                             for row in table.rows() {
                                 resize(start(row.range())?, value)?;
                             }

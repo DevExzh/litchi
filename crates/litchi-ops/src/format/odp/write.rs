@@ -100,8 +100,7 @@ pub(super) fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
         ),
         _ => Err(
             Error::new(Code::InvalidValue, "ODP colours are opaque #RRGGBB values")
-                .with_format(FileFormat::Odp)
-                .with_property_wire("color"),
+                .with_format(FileFormat::Odp),
         ),
     }
 }

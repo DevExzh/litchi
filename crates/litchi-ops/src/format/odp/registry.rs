@@ -140,7 +140,7 @@ const fn table_entries<const N: usize>(
     props: &[PropSpec],
     names: &[&str],
     extra: &[(Setter, PropSpec)],
-) -> crate::registry::Table<Setter, N, 0> {
+) -> [crate::registry::Entry<Setter>; N] {
     let mut entries = write_entries::<N>(props, names);
     let mut i = 0;
     while i < props.len() {
@@ -156,7 +156,15 @@ const fn table_entries<const N: usize>(
         }
         i += 1;
     }
-    crate::registry::Table::new(entries, [])
+    entries
+}
+
+const fn margin(name: &'static str, padding: &str) -> crate::registry::Alias {
+    let mut entry = 0;
+    while !same_name(CELL_PROPS[entry].name, padding) {
+        entry += 1;
+    }
+    crate::registry::Alias { name, entry }
 }
 
 const GEOMETRY: &[&str] = &["name", "x", "y", "width", "height"];
@@ -228,15 +236,27 @@ pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) static TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_COUNT, 0> =
-    table_entries(TABLE_PROPS, GEOMETRY, super::table::TABLE);
+    crate::registry::Table::new(
+        table_entries(TABLE_PROPS, GEOMETRY, super::table::TABLE),
+        [],
+    );
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
 pub(crate) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<Setter, PARAGRAPH_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(PARAGRAPH_PROPS, CHARACTER_KEYS), []);
 pub(crate) const RUN_WRITE_TABLE: crate::registry::Table<Setter, RUN_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(RUN_PROPS, CHARACTER_KEYS), []);
-pub(crate) static CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 0> =
-    table_entries(CELL_PROPS, CHARACTER_KEYS, super::table::CELL);
+pub(crate) static CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 5> =
+    crate::registry::Table::new(
+        table_entries(CELL_PROPS, CHARACTER_KEYS, super::table::CELL),
+        [
+            margin("margin", "padding"),
+            margin("margin.left", "padding.left"),
+            margin("margin.right", "padding.right"),
+            margin("margin.top", "padding.top"),
+            margin("margin.bottom", "padding.bottom"),
+        ],
+    );
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 

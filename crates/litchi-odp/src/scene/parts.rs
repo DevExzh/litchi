@@ -932,7 +932,12 @@ impl super::Scene {
         body: Range<usize>,
         kind: &str,
     ) -> Option<Range<usize>> {
-        let prefix = self.prefixes.style.as_ref()?;
+        let prefix = if kind == "loext:graphic-properties" {
+            self.prefixes.loext.as_ref()?
+        } else {
+            self.prefixes.style.as_ref()?
+        };
+        let kind = kind.strip_prefix("loext:").unwrap_or(kind);
         let base = body.start;
         let mut reader = Reader::from_str(xml.get(body)?);
         let mut depth = 0usize;
@@ -964,6 +969,8 @@ impl super::Scene {
 pub struct CellProperties<'a> {
     prefixes: &'a super::Prefixes,
     tag: &'a str,
+    graphic: &'a str,
+    paragraph: &'a str,
 }
 
 impl super::TableAttribute {
@@ -997,7 +1004,20 @@ impl CellProperties<'_> {
     pub fn get(&self, key: super::TableAttribute) -> Option<String> {
         use super::TableAttribute::*;
         let prefix = key.cell_prefix(self.prefixes)?;
-        let read = |k: super::TableAttribute| property(self.tag, prefix, k.as_str());
+        let read = |k: super::TableAttribute| {
+            property(self.tag, prefix, k.as_str()).or_else(|| match k {
+                Fill => property(self.graphic, self.prefixes.draw.as_deref()?, "fill-color"),
+                VerticalAlign => property(
+                    self.graphic,
+                    self.prefixes.draw.as_deref()?,
+                    "textarea-vertical-align",
+                ),
+                Border | BorderLeft | BorderRight | BorderTop | BorderBottom => {
+                    property(self.paragraph, prefix, k.as_str())
+                },
+                _ => property(self.graphic, prefix, k.as_str()),
+            })
+        };
         read(key).or_else(|| match key {
             BorderLeft | BorderRight | BorderTop | BorderBottom => read(Border),
             PaddingLeft | PaddingRight | PaddingTop | PaddingBottom => read(Padding),
@@ -1028,14 +1048,16 @@ impl super::Scene {
         let tag = xml.get(start_tag(xml, cell.range())?)?;
         let name = property_value(tag, self.prefixes.table.as_deref()?, "style-name")?;
         let base = styles.get("table-cell", &name)?;
-        let tag = self.properties_tag(
-            xml,
-            base.start_tag.end..base.range.end,
-            "table-cell-properties",
-        )?;
+        let tag = |kind| {
+            self.properties_tag(xml, base.start_tag.end..base.range.end, kind)
+                .and_then(|tag| xml.get(tag))
+                .unwrap_or_default()
+        };
         Some(CellProperties {
             prefixes: &self.prefixes,
-            tag: xml.get(tag)?,
+            tag: tag("table-cell-properties"),
+            graphic: tag("loext:graphic-properties"),
+            paragraph: tag("paragraph-properties"),
         })
     }
 

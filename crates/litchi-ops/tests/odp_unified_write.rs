@@ -1033,26 +1033,27 @@ fn table_template_and_shared_dimensions() {
 #[test]
 fn flat_cell_keeps_shared_style_and_rejects_repeats() {
     use litchi_ops::Key;
-    let xml = concat!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
-        r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "#,
-        r#"xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" "#,
-        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">"#,
-        r##"<office:automatic-styles><s:style s:name="shared" s:family="table-cell"><s:table-cell-properties f:background-color="#123456" f:padding="1cm"/></s:style></office:automatic-styles>"##,
-        r#"<office:body><office:presentation><d:page d:name="A" d:master-page-name="Default"><d:frame svg:x="1cm" svg:y="1cm" svg:width="12cm" svg:height="4cm"><t:table t:name="Table"><t:table-column t:number-columns-repeated="2"/><t:table-row>"#,
-        r#"<t:table-cell t:style-name="shared"><text:p>Left</text:p></t:table-cell><t:table-cell t:style-name="shared"/>"#,
-        r#"</t:table-row></t:table></d:frame></d:page></office:presentation></office:body></office:document>"#
-    );
+    let xml = FLAT_TABLE;
     let flat = |xml: &str| litchi_ops::open_bytes(xml.as_bytes().to_vec()).unwrap();
     let file = flat(xml);
-    let commit=file.edit(|tx| {
-        tx.set(CELL,props!{ Key::wire("fill")=>"FF0088", Key::wire("padding.left")=>"2cm", Key::wire("border.tl2br")=>"1pt dashed #FF0000", Key::wire("border.tr2bl")=>"none" })?;
-        Ok(())
-    }).unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set(CELL, props! {
+            Key::wire("fill") => "FF0088", Key::wire("margin.left") => "2cm",
+            Key::wire("border.tl2br") => "1pt dashed #FF0000", Key::wire("border.tr2bl") => "none"
+        })?;
+            Ok(())
+        })
+        .unwrap();
     let saved = reopen(commit.file());
     assert_eq!(prop(&saved, CELL, "fill").as_deref(), Some("#FF0088"));
     assert_eq!(prop(&saved, CELL, "padding.top").as_deref(), Some("1cm"));
     assert_eq!(prop(&saved, CELL, "padding.left").as_deref(), Some("2cm"));
+    assert_eq!(
+        prop(&saved, CELL, "border.tl2br").as_deref(),
+        Some("1pt dashed #FF0000")
+    );
+    assert_eq!(prop(&saved, CELL, "border.tr2bl").as_deref(), Some("none"));
     assert_eq!(
         prop(&saved, "/slide[1]/table[1]/tr[1]/tc[2]", "fill").as_deref(),
         Some("#123456")
@@ -1079,10 +1080,57 @@ fn flat_cell_keeps_shared_style_and_rejects_repeats() {
     ] {
         assert_eq!(
             flat(&xml)
-                .set(CELL, props! {Key::wire("fill")=>"000000"})
+                .set(CELL, props! { Key::wire("fill") => "000000" })
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
         );
     }
+}
+
+const FLAT_TABLE: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+    r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "#,
+    r#"xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" "#,
+    r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">"#,
+    r##"<office:automatic-styles><s:style s:name="shared" s:family="table-cell"><s:table-cell-properties f:background-color="#123456" f:padding="1cm"/></s:style></office:automatic-styles>"##,
+    r#"<office:body><office:presentation><d:page d:name="A" d:master-page-name="Default"><d:frame svg:x="1cm" svg:y="1cm" svg:width="12cm" svg:height="4cm"><t:table t:name="Table"><t:table-column t:number-columns-repeated="2"/><t:table-row>"#,
+    r#"<t:table-cell t:style-name="shared"><text:p>Left</text:p></t:table-cell><t:table-cell t:style-name="shared"/>"#,
+    r#"</t:table-row></t:table></d:frame></d:page></office:presentation></office:body></office:document>"#
+);
+
+#[test]
+fn impress_cell_overrides_stay_in_sync_on_the_copy() {
+    use litchi_ops::Key;
+    let xml = FLAT_TABLE.replace(r##"<s:table-cell-properties f:background-color="#123456" f:padding="1cm"/>"##, concat!(
+        r##"<loext:graphic-properties d:fill="solid" d:fill-color="#123456" d:textarea-vertical-align="top" f:padding-left="1cm"/>"##,
+        r#"<s:paragraph-properties f:border-top="none"/>"#
+    )).replace("<office:document ", r#"<office:document xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "#);
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let changed = file.set(CELL, props! {
+        Key::wire("fill") => "00FF00", Key::wire("valign") => "bottom",
+        Key::wire("padding.left") => "2cm", Key::wire("border.top") => "3pt solid AABBCC",
+        Key::wire("strike") => "double", Key::wire("font") => "Liberation Sans",
+        Key::wire("size") => "14pt", Key::wire("italic") => true, Key::wire("underline") => true, Key::wire("color") => "0000FF"
+    }).unwrap();
+    let xml = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(
+        r##"d:fill-color="#00ff00" d:textarea-vertical-align="bottom" f:padding-left="2cm""##
+    ));
+    assert!(xml.contains(r##"<s:paragraph-properties f:border-top="3pt solid #AABBCC"/>"##));
+    let saved = reopen(&changed);
+    for (key, value) in [
+        ("strike", "double"),
+        ("font", "Liberation Sans"),
+        ("size", "14pt"),
+        ("italic", "true"),
+        ("underline", "true"),
+        ("color", "#0000FF"),
+    ] {
+        assert_eq!(prop(&saved, CELL, key).as_deref(), Some(value), "{key}");
+    }
+    assert_eq!(
+        prop(&saved, "/slide[1]/table[1]/tr[1]/tc[2]", "fill").as_deref(),
+        Some("#123456")
+    );
 }

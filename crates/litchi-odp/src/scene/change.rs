@@ -1449,22 +1449,13 @@ impl<'a> Planner<'a> {
                 style,
             )?;
             if let Some(align) = format.properties.align {
-                let body = super::parts::start_tag(&derived, 0..derived.len())
-                    .ok_or_else(|| missing("paragraph style"))?
-                    .end;
                 let changes = [(format!("{fo}:text-align"), Some(align.as_str().to_owned()))];
-                let kind = "paragraph-properties";
-                if let Some(tag) = self
-                    .scene
-                    .properties_tag(&derived, body..derived.len(), kind)
-                {
-                    let raw = &derived[tag.clone()];
-                    let replacement =
-                        StartTag::parse(raw)?.write(&changes, raw.ends_with("/>"), false);
-                    derived.replace_range(tag, &replacement);
-                } else {
-                    derived.insert_str(body, &properties_tag(style, kind, &changes));
-                }
+                self.update_properties(
+                    &mut derived,
+                    "paragraph-properties",
+                    &changes,
+                    Some(style),
+                )?;
             }
             definitions.push_str(&derived);
             match format.pointer {
@@ -1685,6 +1676,34 @@ impl<'a> Planner<'a> {
                 let at = base.start_tag.end;
                 self.push(at..at, Fragment::Markup(markup));
             }
+        }
+        Ok(())
+    }
+
+    /// Update a properties child of a freshly derived style. Only insert a
+    /// missing child when its namespace prefix is supplied.
+    fn update_properties(
+        &self,
+        derived: &mut String,
+        kind: &str,
+        changes: &[(String, Option<String>)],
+        insert: Option<&str>,
+    ) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let body = super::parts::start_tag(derived, 0..derived.len())
+            .ok_or_else(|| missing("derived style"))?
+            .end;
+        if let Some(tag) = self
+            .scene
+            .properties_tag(derived, body..derived.len(), kind)
+        {
+            let raw = &derived[tag.clone()];
+            let replacement = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
+            derived.replace_range(tag, &replacement);
+        } else if let Some(style) = insert {
+            derived.insert_str(body, &properties_tag(style, kind, changes));
         }
         Ok(())
     }

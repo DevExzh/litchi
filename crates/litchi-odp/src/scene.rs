@@ -164,6 +164,7 @@ pub(crate) struct Prefixes {
     pub(crate) style: Option<String>,
     pub(crate) fo: Option<String>,
     pub(crate) table: Option<String>,
+    pub(crate) loext: Option<String>,
     pub(crate) office: Option<String>,
 }
 

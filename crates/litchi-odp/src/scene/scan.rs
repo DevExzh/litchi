@@ -372,6 +372,8 @@ pub(super) fn root_prefixes(element: &BytesStart<'_>) -> Result<Prefixes> {
             &mut prefixes.presentation
         } else if value == STYLE_NS {
             &mut prefixes.style
+        } else if value == b"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" {
+            &mut prefixes.loext
         } else if value == TABLE_NS {
             &mut prefixes.table
         } else if value == FO_NS {
