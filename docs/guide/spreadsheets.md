@@ -60,11 +60,32 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-On an XLSB workbook, read `firstSheet` and `calc.mode` at `/`. Both are
-read-only. `firstSheet` is the zero-based position of the leftmost tab in
-the primary window, including chart tabs. It can differ from `activeTab`
-and is absent if there is no workbook view. `calc.mode` is `auto`, `manual`
-or `autoExceptTables`.
+## XLSB worksheet layout
+
+Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
+`/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
+cell data. They are unavailable on sheets that expose only cached values.
+
+| Property | Value |
+|---|---|
+| `height` on a row | 0 to 409.6 points, rounded to the nearest twentieth of a point |
+| `width` on a column | 0 to 255 characters, rounded to the nearest 1/256 character |
+| `hidden`, `collapsed` | Boolean |
+| `outline` | Group level from 0 through 7, read back as `outlineLevel` |
+| `autofit` on a column | Set to `true` to estimate the width from the current cell text |
+| `numberformat` on a column | Excel format code, up to 255 UTF-16 code units |
+
+Autofit uses the longest line plus two characters of padding, up to 255.
+It counts wide characters such as Japanese kana and Chinese ideographs
+as two and does not measure fonts. Choose either `width` or `autofit=true`.
+
+The column number format belongs to the column. Existing cells keep their
+formats, and cells added with Litchi do not inherit the column format.
+To format a cell, set `numberformat` on the cell itself.
+
+An XLSB dump skips row and column layout and reports one warning per
+affected sheet. It restores non-default date and calculation settings
+together in one workbook command when the batch has room.
 
 In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
@@ -116,7 +137,7 @@ Use a separate `set` on `/` for workbook metadata such as `title`, `author`,
 the first scrollable cell. For example, `B2` freezes the first row and
 column. Set `freeze` to `none` to unfreeze the panes.
 
-## XLSX workbook settings
+## XLSX and XLSB workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document
 properties such as `title` in a separate set in the same transaction.
@@ -124,12 +145,21 @@ properties such as `title` in a separate set in the same transaction.
 | Property | Value |
 |---|---|
 | `workbook.date1904` | Boolean. Changes the date system while keeping stored cell numbers, so displayed dates can change. |
-| `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
 | `calc.mode` | `auto`, `manual` or `autoExceptTables` |
 | `calc.iterate` | Boolean. Enables iterative calculation. |
 | `calc.iterateCount` | Maximum iterations from 1 through 32767 |
 | `calc.iterateDelta` | Finite, non-negative convergence threshold |
 | `calc.fullPrecision` | Boolean. Set to false to calculate with displayed precision. |
+
+In XLSB, `firstSheet` is read-only. It gives the zero-based position of
+the leftmost tab in the primary window, including chart tabs. It can differ
+from `activeTab` and is absent if there is no workbook view.
+
+### Additional XLSX settings
+
+| Property | Value |
+|---|---|
+| `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
 | `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |

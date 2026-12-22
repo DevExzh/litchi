@@ -57,6 +57,7 @@ pub struct EmbeddedObject {
     /// VML preview image shown in place of the object, when the source
     /// declares a `v:imagedata` relationship.
     preview: Option<InlineImage>,
+    preview_matches_object: bool,
 
     /// COM program ID (`o:OLEObject` `ProgID`), when declared.
     prog_id: Option<String>,
@@ -84,6 +85,13 @@ impl EmbeddedObject {
     #[must_use]
     pub const fn preview_image(&self) -> Option<&InlineImage> {
         self.preview.as_ref()
+    }
+
+    /// Whether the preview belongs to the single OLE descriptor in this object.
+    /// Conflicting shape identifiers or ambiguous drawings are left unpaired.
+    #[must_use]
+    pub fn preview_matches_object(&self) -> bool {
+        self.preview_matches_object
     }
 
     /// Get the COM program ID (`o:OLEObject` `ProgID`), when declared.
@@ -185,8 +193,16 @@ impl EmbeddedObject {
 pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedObject>> {
     let mut reader = Reader::from_reader(xml_bytes);
     reader.config_mut().trim_text(true);
+    reader.config_mut().expand_empty_elements = true;
 
     // VML shape and preview state; the first element carrying each value wins.
+    let mut shape_id = None;
+    let mut descriptor_shape = None;
+    let mut shapes = 0;
+    let mut descriptors = 0;
+    let mut pictures = 0;
+    let mut in_shape = false;
+    let mut pictured_shape = false;
     let mut shape_alt: Option<String> = None;
     let mut shape_style: Option<String> = None;
     let mut preview_r_id: Option<String> = None;
@@ -202,12 +218,15 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
         match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => match e.local_name().as_ref() {
                 b"shape" => {
+                    shapes += 1;
+                    in_shape = true;
                     for attr in first_wins(&e).flatten() {
                         let value = match std::str::from_utf8(&attr.value) {
                             Ok(value) => value,
                             Err(_) => continue,
                         };
                         match attr.key.as_ref() {
+                            b"id" => shape_id = Some(value.to_owned()),
                             b"alt" if shape_alt.is_none() => {
                                 shape_alt = Some(value.to_owned());
                             },
@@ -219,6 +238,8 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
                     }
                 },
                 b"imagedata" => {
+                    pictures += 1;
+                    pictured_shape = in_shape;
                     for attr in first_wins(&e).flatten() {
                         let key = attr.key.as_ref();
                         let value = match std::str::from_utf8(&attr.value) {
@@ -236,6 +257,7 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
                     }
                 },
                 b"OLEObject" => {
+                    descriptors += 1;
                     for attr in first_wins(&e).flatten() {
                         let key = attr.key.as_ref();
                         let value = match std::str::from_utf8(&attr.value) {
@@ -243,6 +265,7 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
                             Err(_) => continue,
                         };
                         match key {
+                            b"ShapeID" => descriptor_shape = Some(value.to_owned()),
                             b"Type" if object_type.is_none() => {
                                 object_type = Some(value.to_owned());
                             },
@@ -262,6 +285,7 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
                 },
                 _ => {},
             },
+            Ok(Event::End(e)) if e.local_name().as_ref() == b"shape" => in_shape = false,
             Ok(Event::Eof) => break,
             Err(e) => return Err(Error::Xml(e.to_string())),
             _ => {},
@@ -284,6 +308,10 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
         return Ok(None);
     }
     Ok(Some(EmbeddedObject {
+        preview_matches_object: preview.is_some()
+            && pictured_shape
+            && (shapes, descriptors, pictures) == (1, 1, 1)
+            && (descriptor_shape.is_none() || descriptor_shape == shape_id),
         preview,
         prog_id,
         object_type,

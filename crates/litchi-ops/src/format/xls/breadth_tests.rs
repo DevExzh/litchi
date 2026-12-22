@@ -1006,3 +1006,232 @@ fn invalid_link_target_precedes_a_noncanonical_existing_moniker() {
     assert!(change("https://example.org").message().contains("moniker"));
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn chart_and_axis_edits_reopen_and_undo_on_both_hosts() {
+    for (name, path, expected) in [
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[2]/chart[1]",
+            &[
+                ("catTitle", "Jobs"),
+                ("axisTitle", "Total Σ"),
+                ("gapWidth", "70"),
+            ][..],
+        ),
+        (
+            "poi/test-data/spreadsheet/44010-TwoCharts.xls",
+            "/sheet[3]/chart[1]",
+            &[
+                ("title", "Chart Σ"),
+                ("axisMin", "-1"),
+                ("axisMax", "80"),
+                ("majorUnit", "8"),
+                ("minorUnit", "4"),
+            ],
+        ),
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[2]/chart[1]/axis[@role=category]",
+            &[("title", "Measurements"), ("axisOrientation", "maxMin")],
+        ),
+        (
+            "ole/xls/SimpleChart.xls",
+            "/sheet[1]/chart[1]/axis[@role=value]",
+            &[
+                ("majorGridlines", "false"),
+                ("minorGridlines", "true"),
+                ("min", "-5"),
+            ],
+        ),
+        (
+            "ole/xls/SimpleChart.xls",
+            "/sheet[1]/chart[1]",
+            &[
+                ("varyColors", "true"),
+                ("gridlines", "none"),
+                ("minorGridlines", "true"),
+                ("axisOrientation", "maxMin"),
+            ],
+        ),
+    ] {
+        let file = crate::open(fixture(name)).unwrap();
+        let mut props = crate::Props::new();
+        for &(key, value) in expected {
+            props = props.with(Key::wire(key), value);
+        }
+        exercise_set(&file, path, props.clone());
+        let bytes = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
+        let reopened = open_bytes(bytes.clone()).unwrap();
+        if path.ends_with("axis[@role=category]") {
+            assert_eq!(
+                property(&reopened, path, "axisTitle").as_deref(),
+                Some("Measurements")
+            );
+        }
+        if path.ends_with("axis[@role=value]") {
+            assert_eq!(property(&reopened, path, "axisMin").as_deref(), Some("-5"));
+        }
+        if name.ends_with("/SimpleChart.xls") {
+            let dump = reopened.dump().unwrap();
+            crate::create(litchi_core::FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), crate::BatchMode::Atomic)
+                .unwrap();
+        }
+        for &(key, value) in expected {
+            assert_eq!(
+                property(&reopened, path, key).as_deref(),
+                Some(value),
+                "{name} {key}"
+            );
+        }
+        assert_eq!(
+            reopened.set(path, props).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn none_removes_only_an_axis_path_title() {
+    let file = crate::open(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
+    let chart = "/sheet[2]/chart[1]";
+    let axis = "/sheet[2]/chart[1]/axis[@role=value]";
+    let named = file
+        .set(
+            chart,
+            props! {
+                Key::wire("title") => "none",
+                Key::wire("catTitle") => "none",
+                Key::wire("axisTitle") => "none"
+            },
+        )
+        .unwrap();
+    for key in ["title", "catTitle", "axisTitle"] {
+        assert_eq!(property(&named, chart, key).as_deref(), Some("none"));
+    }
+    let clear = crate::Props::new().with(Key::wire("title"), "NoNe");
+    exercise_set(&named, axis, &clear);
+    let bytes = named.set(axis, &clear).unwrap().to_bytes().unwrap();
+    let reopened = open_bytes(bytes.clone()).unwrap();
+    assert!(property(&reopened, axis, "title").is_none());
+    assert!(property(&reopened, chart, "axisTitle").is_none());
+    assert_eq!(
+        property(&reopened, chart, "catTitle").as_deref(),
+        Some("none")
+    );
+    assert_eq!(property(&reopened, chart, "title").as_deref(), Some("none"));
+    assert_eq!(
+        reopened.set(axis, clear).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn deleted_axis_caption_is_retained_but_hidden_from_both_paths() {
+    let mut bytes = std::fs::read(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
+    // The value title is the only Text record rotated by 90 degrees.
+    let at = bytes
+        .windows(36)
+        .position(|r| r.starts_with(&[0x25, 0x10, 32, 0]) && r.ends_with(&90u16.to_le_bytes()))
+        .unwrap();
+    bytes[at + 4 + 24] |= 0x40;
+    let details = litchi_xls::Package::from_bytes(&bytes)
+        .unwrap()
+        .sheet_charts_with_details(1)
+        .unwrap();
+    assert!(details[0].1.axis_titles[1].is_some());
+    let file = open_bytes(bytes).unwrap();
+    let chart = "/sheet[2]/chart[1]";
+    let axis = "/sheet[2]/chart[1]/axis[@role=value]";
+    assert!(property(&file, chart, "axisTitle").is_none());
+    assert!(property(&file, axis, "title").is_none());
+    assert!(property(&file, axis, "axisTitle").is_none());
+    assert!(property(&file, chart, "catTitle").is_some());
+    assert!(property(&file, chart, "title").is_some());
+}
+
+#[test]
+fn extended_gridlines_accept_identity_and_explain_changes() {
+    let file = crate::open(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let before = file.to_bytes().unwrap();
+    for (path, key) in [
+        ("/sheet[1]/chart[1]", "gridlines"),
+        ("/sheet[1]/chart[1]", "minorGridlines"),
+        ("/sheet[1]/chart[1]/axis[@role=value]", "majorGridlines"),
+        ("/sheet[1]/chart[1]/axis[@role=category]", "minorGridlines"),
+    ] {
+        let value = property(&file, path, key).unwrap();
+        let same = file.set(path, props! { Key::wire(key) => value }).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+    }
+    let error = file
+        .set(
+            "/sheet[1]/chart[1]",
+            props! { Key::wire("gridlines") => "hide" },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::UnsupportedCapability);
+    assert!(error.message().contains("extended line formatting"));
+}
+
+#[test]
+fn three_dimensional_bars_have_gap_width_but_no_overlap() {
+    let file = crate::open(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let path = "/sheet[10]/chart[1]";
+    assert!(property(&file, path, "overlap").is_none());
+    let error = file
+        .set(path, props! { Key::wire("overlap") => 50 })
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::UnsupportedType);
+    let edited = file
+        .set(path, props! { Key::wire("gapWidth") => 125 })
+        .unwrap();
+    assert_eq!(property(&edited, path, "gapWidth").as_deref(), Some("125"));
+}
+
+#[test]
+fn chart_plot_fields_follow_excel_overlap_sign_and_leave_extensions_intact() {
+    let path = "/sheet[1]/chart[1]";
+    let file = crate::open(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    assert_eq!(property(&file, path, "overlap").as_deref(), Some("-27"));
+    let before = file.to_bytes().unwrap();
+    for props in [
+        props! { Key::wire("gapWidth") => 501 }.to_vec(),
+        props! { Key::wire("overlap") => -101 }.to_vec(),
+        props! { Key::wire("varyColors") => true }.to_vec(),
+        props! { Key::wire("axisOrientation") => "backwards" }.to_vec(),
+        props! { Key::wire("overlap") => 50, Key::wire("gridlines") => "hide" }.to_vec(),
+    ] {
+        assert!(file.set(path, props).is_err());
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let after = file
+        .set(
+            path,
+            props! { Key::wire("overlap") => 50, Key::wire("gapWidth") => 125 },
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let workbook = |bytes: &[u8]| {
+        litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap()
+        .open_stream(&["Workbook"])
+        .unwrap()
+    };
+    let mut expected = workbook(&before);
+    let bar = [0x17, 0x10, 6, 0, 27, 0, 219, 0, 0, 0];
+    let at = expected.windows(bar.len()).position(|r| r == bar).unwrap();
+    expected[at + 4..at + 8].copy_from_slice(&[206, 255, 125, 0]);
+    assert_eq!(workbook(&after), expected);
+    let reopened = open_bytes(after).unwrap();
+    assert_eq!(property(&reopened, path, "overlap").as_deref(), Some("50"));
+}

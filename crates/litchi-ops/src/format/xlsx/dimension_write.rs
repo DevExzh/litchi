@@ -16,10 +16,11 @@ use litchi_core::FileFormat;
 use litchi_xlsx::{self as xlsx, HeightAt, RowAt, WidthAt};
 
 use super::node::Node;
-use super::spec::{COLUMN_WRITE_TABLE, ColumnSetter, Kind, ROW_WRITE_TABLE, RowSetter};
+use super::spec::{COLUMN_WRITE_TABLE, Kind, ROW_WRITE_TABLE};
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::dimensions::Setter;
 use crate::props::{Key, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -335,7 +336,7 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 match setter {
-                    RowSetter::Height => {
+                    Setter::Size => {
                         assign_once(&mut assignments.height, entry.spec.name)?;
                         assignments.height = Some(match value {
                             None => None,
@@ -343,7 +344,7 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    RowSetter::Hidden => {
+                    Setter::Hidden => {
                         assign_once(&mut assignments.hidden, entry.spec.name)?;
                         assignments.hidden = Some(match value {
                             None => None,
@@ -351,7 +352,7 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    RowSetter::Outline => {
+                    Setter::Outline => {
                         assign_once(&mut assignments.outline_level, entry.spec.name)?;
                         assignments.outline_level = Some(match value {
                             None => None,
@@ -362,7 +363,7 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    RowSetter::Collapsed => {
+                    Setter::Collapsed => {
                         assign_once(&mut assignments.collapsed, entry.spec.name)?;
                         assignments.collapsed = Some(match value {
                             None => None,
@@ -388,7 +389,7 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 match setter {
-                    ColumnSetter::Width => {
+                    Setter::Size => {
                         assign_once(&mut assignments.width, entry.spec.name)?;
                         assignments.width = Some(match value {
                             None => None,
@@ -396,7 +397,7 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    ColumnSetter::Hidden => {
+                    Setter::Hidden => {
                         assign_once(&mut assignments.hidden, entry.spec.name)?;
                         assignments.hidden = Some(match value {
                             None => None,
@@ -404,7 +405,7 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    ColumnSetter::Outline => {
+                    Setter::Outline => {
                         assign_once(&mut assignments.outline_level, entry.spec.name)?;
                         assignments.outline_level = Some(match value {
                             None => None,
@@ -415,7 +416,7 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
                             _ => return Err(invalid_property(entry.spec.name)),
                         });
                     },
-                    ColumnSetter::Collapsed => {
+                    Setter::Collapsed => {
                         assign_once(&mut assignments.collapsed, entry.spec.name)?;
                         assignments.collapsed = Some(match value {
                             None => None,

@@ -181,6 +181,9 @@ jobs:
       - name: Check native resave fixtures and filters
         run: python3 -m unittest tools.test_native_odf_resave
 
+      - name: Test the opt-in compiler cache setup
+        run: python3 -m unittest tools.test_sccache_env
+
       - name: Check that code never references the untracked upstream checkout
         run: python3 -m unittest tools.test_no_3rdparty_references
 
@@ -275,6 +278,13 @@ jobs:
         with:
           components: clippy
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: non-iwork-gate-static
+          workspaces: '. -> target/non-iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Test release-gate planner
         run: python3 -m unittest tools.test_non_iwork_gate
 
@@ -326,6 +336,13 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@1.95.0
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: non-iwork-gate-deprecated
+          workspaces: '. -> target/non-iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Reject deprecated non-iWork API use
         run: python3 tools/non_iwork_gate.py --jobs 4 --record-file target/non-iwork-gate-reports/deprecated.json deprecated
 
@@ -366,6 +383,14 @@ jobs:
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@1.95.0
+
+      # Every shard restores one cache; the shard that builds the most saves it.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: non-iwork-gate-tests
+          workspaces: '. -> target/non-iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'facade' }}
 
       # The facade's default feature set is empty, so its suite is not
       # reachable from any per-package selection. These focused runs come
@@ -428,6 +453,13 @@ jobs:
         with:
           components: clippy
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: iwork-gate-static
+          workspaces: '. -> target/iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Print and verify iWork-lane topology
         run: |
           python3 tools/non_iwork_gate.py --lane iwork print
@@ -478,6 +510,13 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@1.95.0
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: iwork-gate-deprecated
+          workspaces: '. -> target/iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Reject deprecated iWork-lane API use
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --record-file target/iwork-gate-reports/deprecated.json deprecated
 
@@ -497,7 +536,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [iwork-leaves, unified]
+        shard: [iwork-leaves, cli-facade, ops, ops-slides]
     env:
       CARGO_TARGET_DIR: target/iwork-gate
       CARGO_BUILD_JOBS: 4
@@ -519,10 +558,21 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@1.95.0
 
+      # Every shard restores one cache; the shard that builds the most saves it.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: iwork-gate-tests
+          workspaces: '. -> target/iwork-gate'
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'ops' }}
+
       - name: Run iWork-lane library and integration tests
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/lib-tests-${{ matrix.shard }}.json lib-tests
 
+      # The PowerPoint shard holds integration tests only; `ops` runs the
+      # documentation tests of the same package.
       - name: Run iWork-lane documentation tests
+        if: matrix.shard != 'ops-slides'
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/doc-tests-${{ matrix.shard }}.json doc-tests
 
       - name: Upload iWork gate reports
@@ -691,6 +741,16 @@ jobs:
           cargo check -p litchi --no-default-features --features pptx,vba-inspection
           cargo check -p litchi --no-default-features --features xlsb,vba-inspection
           cargo check -p litchi --no-default-features --features xlsx,vba-inspection
+
+      - name: Check minimal media feature boundaries
+        run: |
+          cargo check -p litchi-convert
+          for feature in images equations word sheet slide; do
+            cargo check -p litchi-convert --features "$feature"
+          done
+          for codec in avif dds exr ff hdr ico pnm qoi tga; do
+            cargo check -p litchi-imgconv --features "$codec"
+          done
 
       - name: Check optional OOXML encryption boundaries
         run: |

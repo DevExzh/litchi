@@ -260,11 +260,21 @@ impl Presentation {
     /// # Errors
     /// Returns the same XML and resource errors as [`Self::slides`].
     pub fn slide_texts_with_line_breaks(&self) -> FamilyResult<Vec<String>> {
-        self.slide_texts('\x0b')
+        self.slide_texts_with_pictures().map(|(values, _)| values)
     }
 
-    fn slide_texts(&self, manual_break: char) -> FamilyResult<Vec<String>> {
-        let mut texts = Vec::new();
+    /// Return text with manual breaks and whether a slide contains a picture.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::slide_texts_with_line_breaks].
+    pub fn slide_texts_with_pictures(&self) -> FamilyResult<(Vec<String>, bool)> {
+        let texts = self.slide_texts('\x0b')?;
+        Ok((texts.values, texts.has_pictures))
+    }
+
+    fn slide_texts(&self, manual_break: char) -> FamilyResult<crate::codec::SlideTexts> {
+        let mut texts = crate::codec::SlideTexts::default();
         let (_, report) = Parser::parse_slides_with_report_from_reader(
             self.inner.package.content_xml().as_bytes(),
             self.inner.package.styles_xml(),
@@ -596,7 +606,7 @@ impl Presentation {
     /// # Errors
     /// Returns an error when a package part is missing, malformed, or exceeds a configured limit.
     pub fn text(&self) -> FamilyResult<String> {
-        let mut all_text = self.slide_texts('\n')?;
+        let mut all_text = self.slide_texts('\n')?.values;
         all_text.retain(|text| !text.is_empty());
         Ok(all_text.join("\n\n"))
     }

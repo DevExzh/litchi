@@ -24,7 +24,7 @@ use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
 mod cell_formats;
 pub mod sheet_features;
-pub use cell_formats::CellFormats;
+pub use cell_formats::{CellAttribute, CellFormatRef, CellFormats};
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
@@ -4708,6 +4708,10 @@ fn style_graph_markup(graph: &StyleGraph) -> Result<String> {
 }
 
 fn number_style_markup(style: &NumberStyleNode) -> Result<String> {
+    decimal_markup(style, false)
+}
+
+fn decimal_markup(style: &NumberStyleNode, grouping: bool) -> Result<String> {
     let mut output = String::new();
     write!(
         output,
@@ -4722,8 +4726,14 @@ fn number_style_markup(style: &NumberStyleNode) -> Result<String> {
     }
     write!(
         output,
-        "<number:number number:decimal-places=\"{}\" number:min-integer-digits=\"{}\"/>",
-        style.decimal_places, style.min_integer_digits
+        "<number:number number:decimal-places=\"{}\" number:min-integer-digits=\"{}\"{}/>",
+        style.decimal_places,
+        style.min_integer_digits,
+        if grouping {
+            r#" number:grouping="true""#
+        } else {
+            ""
+        }
     )
     .map_err(|_error| invalid_error("ODS number style formatting failed"))?;
     if let Some(suffix) = &style.suffix {
@@ -4791,6 +4801,10 @@ fn text_style_markup(style: &TextStyleNode) -> Result<String> {
 }
 
 fn cell_style_node_markup(style: &CellStyleNode, padding: &str) -> Result<String> {
+    cell_formats::markup(style, padding, &[])
+}
+
+fn cell_style_open(style: &CellStyleNode) -> Result<String> {
     let mut output = String::new();
     write_style_open(
         &mut output,
@@ -4799,9 +4813,7 @@ fn cell_style_node_markup(style: &CellStyleNode, padding: &str) -> Result<String
         style.parent.as_deref(),
         style.data_style.as_deref(),
     )?;
-    write_cell_properties(&mut output, &style.cell, padding)?;
-    write_text_properties(&mut output, &style.text)?;
-    output.push_str("</style:style>");
+
     Ok(output)
 }
 
@@ -5832,7 +5844,15 @@ fn validate_cell_properties(value: &CellProperties) -> Result<()> {
 }
 
 fn write_text_properties(output: &mut String, value: &TextProperties) -> Result<()> {
-    if value == &TextProperties::default() {
+    write_text_attributes(output, value, "")
+}
+
+fn write_text_attributes(
+    output: &mut String,
+    value: &TextProperties,
+    attributes: &str,
+) -> Result<()> {
+    if attributes.is_empty() && value == &TextProperties::default() {
         return Ok(());
     }
     output.push_str("<style:text-properties");
@@ -5861,6 +5881,7 @@ fn write_text_properties(output: &mut String, value: &TextProperties) -> Result<
             .underline
             .map(|set| if set { "solid" } else { "none" }),
     );
+    output.push_str(attributes);
     output.push_str("/>");
     Ok(())
 }
