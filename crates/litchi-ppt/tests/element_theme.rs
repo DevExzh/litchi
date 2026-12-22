@@ -37,3 +37,24 @@ fn a_presentation_without_a_theme_atom_reads_none() {
             .is_none()
     );
 }
+
+#[test]
+fn palette_choices_cannot_replace_the_active_colors_or_fonts() {
+    let xml = br#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <a:themeElements>
+            <a:clrScheme name="Active"><a:lt1><a:srgbClr val="FFFF00"/></a:lt1></a:clrScheme>
+            <a:fontScheme name="Main"><a:majorFont><a:latin typeface="Heading"/></a:majorFont></a:fontScheme>
+        </a:themeElements>
+        <a:extraClrSchemeLst><a:extraClrScheme>
+            <a:clrScheme name="Unused">
+                <a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+                <a:accent1><a:srgbClr val="FF0000"/></a:accent1>
+            </a:clrScheme>
+        </a:extraClrScheme></a:extraClrSchemeLst>
+    </a:theme>"#;
+    let theme = litchi_ppt::theme::parse(xml).unwrap();
+    assert_eq!(theme.name.as_deref(), Some("Active"));
+    assert_eq!(theme.color("lt1"), Some([255, 255, 0]));
+    assert_eq!(theme.color("accent1"), None);
+    assert_eq!(theme.major.latin.as_deref(), Some("Heading"));
+}
