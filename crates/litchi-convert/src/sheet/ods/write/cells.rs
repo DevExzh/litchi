@@ -345,7 +345,7 @@ pub(super) fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
     } else {
         UNIX_EPOCH.checked_add(distance)?
     };
-    let date = Timestamp::Utc(stamp.into()).naive().date();
+    let date = Timestamp::Utc(stamp.try_into().ok()?).naive()?.date();
     Some(if seconds == 0 && fraction.is_empty() {
         date.to_string()
     } else {
