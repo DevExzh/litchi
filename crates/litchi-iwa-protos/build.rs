@@ -21,7 +21,7 @@ mod production_codec_guard;
 
 use generated_cache::Unless as _;
 use lexed_source::LexedSource;
-use production_codec_guard::{
+use production_codec_guard::source::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
     production_codec_source,
 };
