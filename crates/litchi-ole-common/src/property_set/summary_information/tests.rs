@@ -261,3 +261,22 @@ fn missing_codepage_is_added_on_change_and_wrong_identity_is_rejected() {
     versioned.version = Stream::VERSION_1;
     assert!(Snapshot::from_stream(&versioned).is_err());
 }
+
+#[test]
+fn filetime_precision_and_range() {
+    const UNIX: u64 = 116_444_736_000_000_000;
+    let limit = i64::MAX as u64 / 100;
+    for ticks in [UNIX - limit, UNIX - 1, UNIX, UNIX + 1, UNIX + limit] {
+        let time = FileTime::from_raw(ticks).date_time().unwrap();
+        assert_eq!(FileTime::from_date_time(time).unwrap().raw(), ticks);
+    }
+    for ticks in [0, UNIX - limit - 1, UNIX + limit + 1, u64::MAX] {
+        assert!(FileTime::from_raw(ticks).date_time().is_none());
+    }
+    for ticks in [0, 1, limit] {
+        let duration = FileTime::from_raw(ticks).duration().unwrap();
+        assert_eq!(FileTime::from_duration(duration).unwrap().raw(), ticks);
+    }
+    assert!(FileTime::from_raw(limit + 1).duration().is_none());
+    assert!(FileTime::from_raw(u64::MAX).duration().is_none());
+}

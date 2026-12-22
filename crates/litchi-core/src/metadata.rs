@@ -520,3 +520,68 @@ mod tests {
         assert_eq!(back.modified, Some(unzoned));
     }
 }
+
+#[cfg(test)]
+mod timestamp_wire_tests {
+    use super::Timestamp;
+
+    #[test]
+    fn exact_json_and_display() {
+        for (source, expected) in [
+            ("2024-02-29t01:02:03z", "2024-02-29T01:02:03Z"),
+            ("2024-02-29 01:02:03.1+14:00", "2024-02-28T11:02:03.100Z"),
+            (
+                "2024-02-29T01:02:03.0123-00:00",
+                "2024-02-29T01:02:03.012300Z",
+            ),
+            (
+                "2024-02-29T01:02:03.00000000123Z",
+                "2024-02-29T01:02:03.000000001Z",
+            ),
+            ("2016-12-31T23:59:60Z", "2016-12-31T23:59:60Z"),
+            ("-0001-1-2T3:4:5.4", "-0001-01-02T03:04:05.400"),
+            ("+10000-01-01T00:00:00", "+10000-01-01T00:00:00"),
+            ("2024-02-29T01:02:60.123400", "2024-02-29T01:02:60.123400"),
+            (
+                "2024-02-29T01:02:03.1234567899",
+                "2024-02-29T01:02:03.123456789",
+            ),
+            ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z"),
+        ] {
+            let stamp = Timestamp::parse(source).unwrap();
+            assert_eq!(stamp.to_string(), expected);
+            assert_eq!(
+                serde_json::to_string(&stamp).unwrap(),
+                format!("\"{expected}\"")
+            );
+            assert_eq!(
+                serde_json::from_str::<Timestamp>(&format!("\"{source}\"")).unwrap(),
+                stamp
+            );
+        }
+    }
+
+    #[test]
+    fn wire_grammars_are_distinct() {
+        for input in [
+            "2024-01-01T00:00Z",
+            "2024-01-01T00:00:00+24:00",
+            "2024-01-01T00:00:00Z[UTC]",
+            "2024-01-01t00:00:00",
+            "2024-01-01 00:00:00",
+            "10000-01-01T00:00:00",
+            "+262143-01-01T00:00:00",
+        ] {
+            assert!(Timestamp::parse(input).is_err(), "{input}");
+            assert!(
+                serde_json::from_str::<Timestamp>(&format!("\"{input}\"")).is_err(),
+                "{input}"
+            );
+        }
+        for input in ["2024-1-2T3:4:5 UTC", "2024-01-02T03:04:05+0000"] {
+            assert!(Timestamp::parse(input).is_err());
+            let value: Timestamp = serde_json::from_str(&format!("\"{input}\"")).unwrap();
+            assert_eq!(value.to_string(), "2024-01-02T03:04:05Z");
+        }
+    }
+}

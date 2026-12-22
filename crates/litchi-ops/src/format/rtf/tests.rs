@@ -174,3 +174,19 @@ fn paragraph_move_resolves_before_and_after_after_detach() {
         .expect("after move");
     assert_eq!(after.after.text().expect("text"), "First\nThird\nSecond");
 }
+
+#[test]
+fn rtf_date_components_must_form_a_valid_clock() {
+    let mut fields = litchi_rtf::metadata::Timestamp {
+        year: Some(2024),
+        month: Some(2),
+        day: Some(29),
+        ..Default::default()
+    };
+    assert!(timestamp_to_naive(Some(fields)).is_some());
+    fields.year = Some(2023);
+    assert!(timestamp_to_naive(Some(fields)).is_none());
+    fields.year = Some(2024);
+    fields.second = Some(60);
+    assert!(timestamp_to_naive(Some(fields)).is_none());
+}

@@ -174,3 +174,29 @@ fn duration_chrono_conversion_reports_range_errors() {
     assert!(huge.to_chrono().is_err());
     assert!(Duration::decode("P999999999999999999999999999D").is_err());
 }
+
+#[test]
+fn date_wire_boundaries() {
+    for (text, encoded) in [
+        (
+            "2000-02-29 01:02:03.4+14:00",
+            "2000-02-29T01:02:03.400+14:00",
+        ),
+        ("2020-01-01T00:00:60-00:00", "2020-01-01T00:00:60Z"),
+        (
+            "2020-01-01T00:00:00.1234567899",
+            "2020-01-01T00:00:00.123456789Z",
+        ),
+    ] {
+        assert_eq!(DateTime::encode(&DateTime::decode(text).unwrap()), encoded);
+    }
+    for bad in [
+        "2001-01-01T12:00",
+        "2001-01-01T12:00:00+24:00",
+        "2001-01-01T12:00:00Z[UTC]",
+    ] {
+        assert!(DateTime::decode(bad).is_err());
+    }
+    assert!(Duration::decode("PT9223372036854775.807S").is_ok());
+    assert!(Duration::decode("PT9223372036854775.808S").is_err());
+}
