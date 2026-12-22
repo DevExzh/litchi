@@ -199,7 +199,7 @@ impl ParagraphAppearance {
                 || shading.amount.unwrap_or(0) != p.shading.amount.unwrap_or(0)
                 || !same_color(shading.background_color, p.shading.background_color)
                 || !same_color(shading.foreground_color, p.shading.foreground_color)
-                || (!shading.is_present() && p.shading.is_present())
+                || shading.is_present() != p.shading.is_present()
             {
                 p.shading = shading;
             }

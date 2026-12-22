@@ -318,3 +318,55 @@ fn style_resolves_inherited_layout_and_explicit_zero_indents() {
     assert_eq!(value(&next, "/body/p[1]/tab[1]", "pos"), "720");
     replay(&next);
 }
+
+#[test]
+fn formatting_a_selection_preserves_each_equal_target_and_updates_the_rest() {
+    let f=open_bytes(br"{\rtf1{\colortbl;\red255;\red255;\blue255;}\pard\cbpat2 First\par\pard\cbpat3 Second\par}".to_vec()).unwrap();
+    let paragraphs = || {
+        litchi_ops::query::Query::parse("p")
+            .unwrap()
+            .with_scope(litchi_ops::path::Scope::Path(Box::new(
+                litchi_ops::path::Path::parse("/body").unwrap(),
+            )))
+    };
+    let next = f
+        .set(paragraphs(), props! {Key::wire("fill")=>"FF0000"})
+        .unwrap();
+    assert_eq!(value(&next, "/body/p[2]", "fill"), "#FF0000");
+    let bytes = next.to_bytes().unwrap();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains(r"\pard\cbpat2 First\par")
+    );
+    assert_eq!(
+        next.set(paragraphs(), props! {Key::wire("fill")=>"FF0000"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn an_explicit_clear_pattern_survives_add_and_an_equal_followup() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("paragraph".into());
+    add.props = Some(
+        Props::new()
+            .with(Key::wire("text"), "Fresh")
+            .with(Key::wire("shd"), "clear;"),
+    );
+    let mut set = BatchItem::new("set");
+    set.path = Some("/body/p[4]".into());
+    set.props = Some(Props::new().with(Key::wire("shd"), "clear;"));
+    let f = open_bytes(INPUT)
+        .unwrap()
+        .batch(&[add, set], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert_eq!(value(&f, "/body/p[4]", "shd"), "clear;");
+    replay(&f);
+}

@@ -212,6 +212,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let mut run = RunFormatPatch::new();
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
+    let styled = appearance::requested(props);
     let appearance = appearance::parse(file, props, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
@@ -235,7 +236,13 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes.saturating_add(tables.staged_bytes()),
+        staged_bytes
+            .saturating_add(tables.staged_bytes())
+            .saturating_add(if styled {
+                appearance::staged_bytes(&appearance)
+            } else {
+                0
+            }),
         limits.max_staged_bytes(),
     )?;
 
@@ -248,7 +255,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(Error::from)?;
     let options = EditOptions::new().semantic_limits(native_limits);
     let mut edit = file.0.package.edit_with_options(options);
-    let native = if appearance::requested(props)
+    let native = if styled
         || properties.layout.is_some()
         || properties.alignment.is_some()
         || !run.is_empty()

@@ -101,6 +101,10 @@ pub(super) fn parse(
     Ok(patch)
 }
 
+pub(super) fn staged_bytes(patch: &ParagraphAppearance) -> usize {
+    size_of_val(patch) + patch.tabs.as_deref().map_or(0, size_of_val)
+}
+
 pub(super) fn set(
     file: &Rtf,
     positions: &[Position],
@@ -125,7 +129,7 @@ pub(super) fn set(
         LimitKind::StagedBytes,
         positions
             .len()
-            .saturating_mul(size_of::<litchi_rtf::edit::ParagraphAppearance>())
+            .saturating_mul(staged_bytes(&patch))
             .saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;

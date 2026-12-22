@@ -66,7 +66,9 @@ impl Appends {
             if super::appearance::requested(node.props()) {
                 let patch =
                     super::appearance::parse(&self.base, node.props(), &fields, &mut self.tables)?;
-                self.bytes = self.bytes.saturating_add(size_of_val(&patch));
+                self.bytes = self
+                    .bytes
+                    .saturating_add(super::appearance::staged_bytes(&patch));
                 self.overrides.push((position, patch));
             }
             self.paragraphs
