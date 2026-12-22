@@ -1,8 +1,9 @@
 //! Physical spans from the same namespace-aware walk that resolves the members.
 
 use super::{
-    Color, ColorSlot, Context, EmptyCells, Parser, SPARKLINE_EXT_URI, SparklineType,
-    check_group_count, empty_cells_as_str, sparkline_type_as_str, write_color, write_item,
+    Color, ColorSlot, Context, EXCEL_MAIN_NAMESPACE, EmptyCells, Parser, SPARKLINE_EXT_URI,
+    SPARKLINE_NAMESPACE, SparklineType, check_group_count, empty_cells_as_str,
+    sparkline_type_as_str, write_color, write_item,
 };
 use crate::error::{invalid, malformed};
 use crate::part_edit::{Staged, exclusively_owned};
@@ -79,8 +80,8 @@ pub(super) fn record(
     ) {
         let has = |name: &[u8], uri: &[u8]| matches!(resolver.resolve_element(QName(name)).0, ResolveResult::Bound(Namespace(ns)) if ns == uri);
         bound = [
-            has(b"x14:sparklineGroup", super::SPARKLINE_NAMESPACE),
-            has(b"xm:f", super::EXCEL_MAIN_NAMESPACE),
+            has(b"x14:sparklineGroup", SPARKLINE_NAMESPACE),
+            has(b"xm:f", EXCEL_MAIN_NAMESPACE),
             has(b"xr2:uid", super::REVISION_NAMESPACE),
         ];
     }
@@ -90,6 +91,47 @@ pub(super) fn record(
         end,
         bound,
     });
+}
+
+// The reader can project a wrapped child into a different parent. An edit
+// must know its physical position before deciding a property is absent.
+pub(super) fn indirect_markup(
+    stack: &[Context],
+    namespace: ResolveResult<'_>,
+    tag: QName<'_>,
+) -> bool {
+    // Ranges hold only text, so a child element hides part of the value.
+    if matches!(stack.last(), Some(Context::Formula | Context::Location)) {
+        return true;
+    }
+    let ResolveResult::Bound(Namespace(uri)) = namespace else {
+        return false;
+    };
+    let inside = stack.starts_with(&[
+        Context::Worksheet,
+        Context::ExtensionList,
+        Context::SparklineExtension,
+    ]);
+    match uri {
+        SPARKLINE_NAMESPACE | EXCEL_MAIN_NAMESPACE if inside => true,
+        // A wrapper around the extension itself can also hide whole groups.
+        SPARKLINE_NAMESPACE => matches!(
+            tag.local_name().as_ref(),
+            b"sparklineGroups" | b"sparklineGroup" | b"sparkline"
+        ),
+        b"http://schemas.openxmlformats.org/markup-compatibility/2006" => {
+            inside && tag.local_name().as_ref() == b"AlternateContent"
+        },
+        _ => false,
+    }
+}
+
+pub(super) fn conditional_markup() -> crate::Error {
+    crate::Error::refused(
+        RefusalKind::UnsupportedContent,
+        "edit_sparkline",
+        "cannot edit conditional sparkline markup",
+    )
 }
 
 fn missing() -> crate::Error {

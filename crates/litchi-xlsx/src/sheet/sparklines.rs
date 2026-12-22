@@ -475,43 +475,6 @@ fn check_group_count(count: usize) -> SheetResult<()> {
     Ok(())
 }
 
-// The reader can project a wrapped child into a different parent. An edit
-// must know its physical position before deciding a property is absent.
-fn indirect_markup(stack: &[Context], namespace: ResolveResult<'_>, tag: QName<'_>) -> bool {
-    // Ranges hold only text, so a child element hides part of the value.
-    if matches!(stack.last(), Some(Context::Formula | Context::Location)) {
-        return true;
-    }
-    let ResolveResult::Bound(Namespace(uri)) = namespace else {
-        return false;
-    };
-    let inside = stack.starts_with(&[
-        Context::Worksheet,
-        Context::ExtensionList,
-        Context::SparklineExtension,
-    ]);
-    match uri {
-        SPARKLINE_NAMESPACE | EXCEL_MAIN_NAMESPACE if inside => true,
-        // A wrapper around the extension itself can also hide whole groups.
-        SPARKLINE_NAMESPACE => matches!(
-            tag.local_name().as_ref(),
-            b"sparklineGroups" | b"sparklineGroup" | b"sparkline"
-        ),
-        b"http://schemas.openxmlformats.org/markup-compatibility/2006" => {
-            inside && tag.local_name().as_ref() == b"AlternateContent"
-        },
-        _ => false,
-    }
-}
-
-fn conditional_markup() -> crate::Error {
-    crate::Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedContent,
-        "edit_sparkline",
-        "cannot edit conditional sparkline markup",
-    )
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
     Worksheet,
@@ -618,9 +581,9 @@ impl Parser {
                     let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
                     if spans.is_some()
                         && context == Context::Other
-                        && indirect_markup(&stack, namespace, element.name())
+                        && edit::indirect_markup(&stack, namespace, element.name())
                     {
-                        return Err(conditional_markup());
+                        return Err(edit::conditional_markup());
                     }
                     if empty {
                         if let Some(out) = spans.as_deref_mut() {
