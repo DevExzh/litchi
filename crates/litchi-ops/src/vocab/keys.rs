@@ -2580,7 +2580,7 @@ pub mod cell {
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
     /// `ref` (string), scoped to the `cell` element.
-    /// Declared by ods, xls, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `richtext` (bool, read only), scoped to the `cell` element.
@@ -9806,7 +9806,7 @@ pub mod sheet {
     pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
 
     /// `direction` (enum), scoped to the `sheet` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
 
     /// `fitToPage` (string, read only), scoped to the `sheet` element.

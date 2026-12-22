@@ -890,15 +890,15 @@ fn chart_text_and_fills_round_trip_on_each_host() {
             .prop(Key::wire("title.size"), "16pt")
             .prop(Key::wire("title.font"), "A & B")
             .prop(Key::wire("title.color"), "red")
-            .prop(Key::wire("title.overlay"), true)
-            .prop(Key::wire("legendFont"), "12:333333:Arial")
+            .prop(Key::wire("titleoverlay"), true)
+            .prop(Key::wire("legend.font"), "12:333333:Arial")
             .prop(Key::wire("dataLabels"), "value")
             .prop(Key::wire("labelfont"), "9:112233:true:Calibri")
             .prop(Key::wire("chartareafill"), "EEEEFF")
-            .prop(Key::wire("plotFill"), "none")
+            .prop(Key::wire("plotareafill"), "none")
             .prop(Key::wire("roundedCorners"), true)
-            .prop(Key::wire("style"), "2")
-            .prop(Key::wire("gradient"), "112233-ABCDEF:90");
+            .prop(Key::wire("styleid"), "2")
+            .prop(Key::wire("gradientfill"), "112233-ABCDEF:90");
         let added = ok(file.add(parent, node)).file;
         let added = reopen(&added, false);
         for (key, value) in [
@@ -907,7 +907,7 @@ fn chart_text_and_fills_round_trip_on_each_host() {
             ("title.color", "#FF0000"),
             ("title.font", "A & B"),
             ("title.overlay", "true"),
-            ("legendFont", "12:#333333:Arial"),
+            ("legendFont", "12:333333:Arial"),
             ("labelFont.size", "9pt"),
             ("labelFont.color", "#112233"),
             ("labelFont.bold", "true"),
@@ -925,16 +925,15 @@ fn chart_text_and_fills_round_trip_on_each_host() {
             );
         }
         let edited=ok(added.set(path,props!{
-            Key::wire("title.color")=>"accent2", Key::wire("labelFont.bold")=>false, Key::wire("labelFont.size")=>10.5,
+            Key::wire("title.bold")=>false, Key::wire("title.color")=>"accent2", Key::wire("labelFont.bold")=>false, Key::wire("labelFont.size")=>10.5,
             Key::wire("chartFill")=>"FAFAFA", Key::wire("plotFill")=>"FF0000-00FF00:45",
-            Key::wire("plotborder")=>"000000:0.5:dash", Key::wire("chartborder")=>"none",
+            Key::wire("plotarea.border")=>"000000:0.5:dash", Key::wire("chartarea.border")=>"none",
             Key::wire("gradients")=>"111111-222222:90;333333-444444:45",Key::wire("style")=>"none"
         }));
         let file = reopen(&edited, true);
         for (key, value) in [
             ("title.color", "accent2"),
             ("title.font", "A & B"),
-            ("labelFont.bold", "false"),
             ("labelFont.size", "10.5pt"),
             ("labelFont.name", "Calibri"),
             ("plotFill", "FF0000-00FF00:45"),
@@ -946,7 +945,11 @@ fn chart_text_and_fills_round_trip_on_each_host() {
                 "{path} {key}"
             );
         }
+        assert_eq!(prop(&file, path, "title.bold"), None);
+        assert_eq!(prop(&file, path, "labelFont.bold"), None);
         assert_eq!(prop(&file, path, "style"), None);
+        let solid = ok(file.set(path, props! {Key::wire("area.fill")=>"ABCDEF"}));
+        assert_eq!(prop(&solid, path, "gradient"), None);
         for (key, value) in [
             ("view3d.rotateX", "10"),
             ("style", "49"),
@@ -1052,7 +1055,7 @@ fn chart_formatting_is_independent_of_the_authoring_family() {
         for (key, expected) in [
             ("chartFill", "#FF0000"),
             ("plotFill", "#00EEFF"),
-            ("legendFont", "11:#00FF00:Arial"),
+            ("legendFont", "11:00FF00:Arial"),
             ("gradient", "ABCDEF-FF00AA:45"),
         ] {
             assert_eq!(
@@ -1098,5 +1101,30 @@ fn chart_format_errors_name_the_requested_field() {
             )
             .unwrap_err();
         assert_eq!(error.property_wire(), Some("labelfont"), "{error}");
+    }
+}
+
+#[test]
+fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
+    for fixture in [
+        "ooxml/xlsx/StructuredRefs-lots-with-lookups.xlsx",
+        "poi/test-data/spreadsheet/StructuredRefs-lots-with-lookups.xlsx",
+        "ooxml/pptx/scatter-chart.pptx",
+    ] {
+        let file = ok(litchi_ops::open(format!(
+            "{}/../../test-data/{fixture}",
+            env!("CARGO_MANIFEST_DIR")
+        )));
+        let chart = ok(ok(file.query("chart")).next().unwrap());
+        let path = chart.positional_path().to_string();
+        if fixture.ends_with(".pptx") {
+            assert!(
+                prop(&file, &path, "categories")
+                    .unwrap()
+                    .contains("1st Qtr")
+            );
+        } else {
+            assert!(prop(&file, &path, "seriesCount").is_some(), "{fixture}");
+        }
     }
 }
