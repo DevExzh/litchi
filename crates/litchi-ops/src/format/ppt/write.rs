@@ -118,6 +118,7 @@ impl ShapeValues {
 
 #[derive(Debug, Clone, Default)]
 struct SlideValues {
+    name: Option<String>,
     title: Option<String>,
     background: Option<[u8; 3]>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
@@ -180,6 +181,7 @@ enum Plan {
     ),
     Shape(ShapePlan),
     Slide(SlidePlan),
+    SlideName(SlideTextPlan),
     Title(SlideTextPlan),
     Notes(SlideTextPlan),
 }
@@ -456,7 +458,7 @@ fn admit_plans(
                 None
             },
             Plan::Shape(shape) => shape.text.as_ref(),
-            Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
+            Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
             Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
@@ -886,6 +888,7 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+    let mut name = None;
     let mut duplicate = None;
     for (key, value) in node.props().iter() {
         if key.eq_ignore_ascii_case("duplicateFrom") {
@@ -911,10 +914,21 @@ pub(crate) fn add_with_limits(
             );
             continue;
         }
+        if key.eq_ignore_ascii_case("name") {
+            if name.is_some() {
+                return Err(invalid_geometry("duplicate slide name"));
+            }
+            name = Some(
+                value
+                    .as_text()
+                    .ok_or_else(|| invalid_geometry("expected a slide name"))?,
+            );
+            continue;
+        }
         if !key.as_str().eq_ignore_ascii_case("layout") {
             return Err(Error::new(
                 Code::UnsupportedProperty,
-                "a new PPT slide accepts layout or duplicateFrom",
+                "a new PPT slide accepts layout and name, or duplicateFrom",
             )
             .with_format(FileFormat::Ppt)
             .with_property_wire(key.as_str().to_owned()));
@@ -961,6 +975,8 @@ pub(crate) fn add_with_limits(
     let native = stage_structural(file, 1, limits, move |edit| {
         if let Some(source) = duplicate {
             edit.duplicate_slide(source, Position::new(position))
+        } else if let Some(name) = name {
+            edit.insert_named_slide(Position::new(position), name)
         } else {
             edit.insert_slide(Position::new(position))
         }
@@ -1905,6 +1921,7 @@ fn build_plans(
             .notes
             .as_ref()
             .map_or(0, String::len)
+            .saturating_add(values.name.as_ref().map_or(0, String::len))
             .saturating_add(values.title.as_ref().map_or(0, String::len))
             .saturating_add(size_of::<SlideValues>() + 2 * size_of::<usize>());
         let staged = nodes
@@ -1923,6 +1940,12 @@ fn build_plans(
                 node.slide_position()
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
             );
+            if let Some(name) = &values.name {
+                plans.push(Plan::SlideName(SlideTextPlan {
+                    position,
+                    text: name.clone(),
+                }));
+            }
             if let Some(title) = &values.title {
                 plans.push(Plan::Title(SlideTextPlan {
                     position,
@@ -2343,6 +2366,13 @@ fn admit_slide_props(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::Name => {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(invalid_geometry("expected a slide name"));
+                    };
+                    values.name = Some(text.to_owned());
+                    Ok(())
+                },
                 SlideSetter::Title => {
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
@@ -2643,7 +2673,8 @@ fn stage_plans(
                     + usize::from(plan.visual.is_some())
             },
             Plan::Paragraphs { .. } => 1,
-            Plan::Title(_)
+            Plan::SlideName(_)
+            | Plan::Title(_)
             | Plan::Notes(_)
             | Plan::Scheme(_)
             | Plan::Dimensions(..)
@@ -2805,6 +2836,9 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::SlideName(plan) => edit
+                .set_slide_name(plan.position, &plan.text)
+                .map_err(native_edit_error)?,
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
                 .map_err(native_edit_error)?,

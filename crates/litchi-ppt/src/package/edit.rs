@@ -624,6 +624,24 @@ impl Edit {
         self.stage(1, |inner| inner.insert_slide(position))
     }
 
+    /// Insert a blank slide with a native slide name.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::insert_slide`], also refusing invalid names.
+    pub fn insert_named_slide(&mut self, position: Position, name: &str) -> Result<()> {
+        self.stage(1, |inner| inner.insert_named_slide(position, Some(name)))
+    }
+
+    /// Set a native slide name independently of the title placeholder.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid names, ambiguous slide records and signed changes.
+    pub fn set_slide_name(&mut self, position: Position, name: &str) -> Result<()> {
+        self.stage(1, |inner| inner.set_slide_name(position, name))
+    }
+
     /// Copy a self-contained slide to a new zero-based insertion position.
     /// The copy has independent shape, drawing, slide and persist identifiers.
     ///

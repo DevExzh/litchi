@@ -54,6 +54,23 @@ impl SlideLayout {
 }
 
 impl crate::Slide<'_> {
+    /// The optional SlideNameAtom, independent of the title placeholder.
+    #[must_use]
+    pub fn name(&self) -> Option<String> {
+        let mut names = self
+            .record()
+            .children
+            .iter()
+            .filter(|r| r.record_type == RecordType::CString && r.instance == 3);
+        let record = names.next()?;
+        if names.next().is_some() || record.version != 0 {
+            return None;
+        }
+        crate::master::metadata::Name::from_wire(&record.data)
+            .ok()
+            .map(|n| n.into_string())
+    }
+
     /// Returns the unique native layout assignment, if present and recognized.
     #[must_use]
     pub fn layout(&self) -> Option<SlideLayout> {
@@ -75,6 +92,71 @@ fn refuse(reason: &'static str) -> Error {
         element: "slide layout",
         reason,
     })
+}
+
+/// SlideNameAtom is the optional CString immediately after the active scheme
+/// ([MS-PPT] 2.5.1 and 2.5.17).
+pub(super) fn named_slide(page: &[u8], name: &str) -> Result<Vec<u8>> {
+    use crate::master::metadata::Name;
+    if name.is_empty()
+        || name.contains('\0')
+        || name.encode_utf16().count() > crate::master::metadata::MAX_NAME_BYTES / 2
+    {
+        return Err(Error::Refused(Refusal::InvalidElementValue {
+            element: "slide name",
+            reason: "use a nonempty name without NUL of at most 8192 UTF-16 units",
+        }));
+    }
+    let mut start = None;
+    let mut end = None;
+    let mut offset = 8;
+    for child in wire::children(page)? {
+        let child = child?;
+        match wire::record_type(child)? {
+            0x07f0 => {
+                if child.len() != 40
+                    || child[..2] != [16, 0]
+                    || start.replace(offset + child.len()).is_some()
+                {
+                    return Err(refuse(
+                        "the slide needs a unique color scheme before its name",
+                    ));
+                }
+            },
+            t if t == RecordType::CString.as_u16() && wire::record_instance(child)? == 3 => {
+                if start != Some(offset) || wire::record_version(child)? != 0 {
+                    return Err(refuse("the slide name is misplaced or ambiguous"));
+                }
+                Name::from_wire(&child[8..])?;
+                end = Some(offset + child.len());
+            },
+            _ => {},
+        }
+        offset += child.len();
+    }
+    let at = start.ok_or_else(|| refuse("the slide has no color scheme"))?;
+    let mut data = page[8..at].to_vec();
+    data.extend(wire::encode(
+        RecordType::CString.as_u16(),
+        0,
+        3,
+        &wire::utf16(name),
+    )?);
+    data.extend_from_slice(&page[end.unwrap_or(at)..]);
+    Ok(wire::rebuild(page, &data)?)
+}
+
+impl Transaction {
+    pub(crate) fn set_slide_name(&mut self, position: Position, name: &str) -> Result<()> {
+        self.stage_records(Some(position), false, |view| {
+            let page = view.slide.ok_or_else(|| refuse("missing slide"))?.bytes;
+            Ok(Replacement {
+                slide: Some(named_slide(page, name)?),
+                document: None,
+            })
+        })
+        .map(drop)
+    }
 }
 
 fn incompatible() -> Error {

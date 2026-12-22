@@ -463,6 +463,7 @@ pub(super) static ROOT_THEME: &[PropSpec] = PRESENTATION_PROPS.split_at(37).1;
 
 static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
     PropSpec::new("slideNumber", ValueType::Int),
     raw("slideId", ValueType::Int),
     raw("persistId", ValueType::Int),
@@ -648,10 +649,10 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
-const CONNECTOR_PRESETS: Tokens = Tokens::new(
+static CONNECTOR_PRESETS: Tokens = Tokens::new(
     "connector preset",
     &["straightConnector1", "bentConnector3", "curvedConnector3"],
-    &[("straight", 0), ("elbow", 1), ("curve", 2), ("curved", 2)],
+    &[("curve", 2), ("curved", 2), ("elbow", 1), ("straight", 0)],
 );
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -1585,6 +1586,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Name,
     Title,
     Background,
     DuplicateFrom,
@@ -1908,7 +1910,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     let mut index = 0;
     while index < SLIDE_PROPS.len() {
         entries[index] = Entry::read(SLIDE_PROPS[index]);
-        if same_name(SLIDE_PROPS[index].name, "hidden") {
+        if same_name(SLIDE_PROPS[index].name, "name") {
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Name);
+        } else if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
             entries[index].access = WriteAccess::Set(SlideSetter::Title);

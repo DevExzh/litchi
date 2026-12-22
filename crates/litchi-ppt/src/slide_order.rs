@@ -686,8 +686,8 @@ mod elements;
 mod layout;
 mod notes;
 mod order;
-mod scheme;
 mod photo_album;
+mod scheme;
 mod stacking;
 mod table;
 pub use layout::SlideLayout;
@@ -3000,6 +3000,14 @@ impl Transaction {
     /// error when the persist, slide, drawing or shape identifier space is
     /// exhausted.
     pub(crate) fn insert_slide(&mut self, position: Position) -> Result<()> {
+        self.insert_named_slide(position, None)
+    }
+
+    pub(crate) fn insert_named_slide(
+        &mut self,
+        position: Position,
+        name: Option<&str>,
+    ) -> Result<()> {
         self.require_change_allowed()?;
         let count = self.slide_count();
         if position.get() > count {
@@ -3033,7 +3041,10 @@ impl Transaction {
         };
         require_master(&self.document, master_id)?;
         let allocation = blank::allocate_blank(&self.working, &self.inserted_records)?;
-        let record = blank::slide_record(master_id, color_scheme, allocation)?;
+        let mut record = blank::slide_record(master_id, color_scheme, allocation)?;
+        if let Some(name) = name {
+            record = layout::named_slide(&record, name)?;
+        }
         let payload = SlidePayload {
             group: blank::slide_list_group(),
             record,

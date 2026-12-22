@@ -606,6 +606,7 @@ enum PropKind<'a> {
         persist_id: u32,
         layout: Option<litchi_ppt::slide_order::SlideLayout>,
         timing: Option<litchi_ppt::ParsedSlideTiming>,
+        name: Option<String>,
         background: Option<String>,
         title: Option<String>,
         transition: Option<&'static str>,
@@ -662,6 +663,7 @@ impl<'a> Props<'a> {
                         .flatten()
                         .and_then(|(_, shape)| shape.text().ok()),
                     timing: selected.timing(),
+                    name: selected.name(),
                     background: visual::background(&selected, node.file.reader()?)?,
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
                     speed: effect.map(|t| match t.speed {
@@ -779,6 +781,7 @@ impl<'a> Props<'a> {
                 persist_id,
                 layout,
                 timing,
+                name,
                 background,
                 title,
                 transition,
@@ -786,6 +789,7 @@ impl<'a> Props<'a> {
                 notes,
             } => {
                 match Kind::Slide.spec().props.get(index)?.name {
+                    "name" => name.clone().map(|s| Value::Text(Cow::Owned(s))),
                     "title" => title.as_ref().map(|s| Value::Text(Cow::Owned(s.clone()))),
                     "background" => background
                         .as_deref()
