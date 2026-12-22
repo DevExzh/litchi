@@ -1,6 +1,8 @@
 //! Write the nonvisual identity, transform and outline of a slide drawing.
 
 use litchi_core::Position;
+use litchi_core::selector::{Path, Predicate, Step};
+use litchi_drawingml::geom::Preset;
 use litchi_pptx::opened::{
     DrawingFormat, ShapePropertiesReplacement, TextAssignment, TextProperties, TextTarget,
 };
@@ -16,13 +18,14 @@ use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
-use crate::{Code, Props, Result};
+use crate::{Code, NewNode, Placement, Props, Result};
 
 #[derive(Clone, Copy)]
 enum Field {
     Name,
     Alt,
     Axis(usize),
+    Preset,
     Drawing(DrawingKey),
 }
 
@@ -62,6 +65,8 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         Field::Drawing(DrawingKey::FlipH)
     } else if matches!(kind, Kind::Group | Kind::Connector) && eq(key, "flipV") {
         Field::Drawing(DrawingKey::FlipV)
+    } else if matches!(kind, Kind::Connector) && eq(key, "shape") {
+        Field::Preset
     } else if matches!(kind, Kind::Connector) {
         Field::Drawing(if eq(key, "color") {
             DrawingKey::Line
@@ -85,7 +90,7 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     };
     Some(Entry {
         spec,
-        access: if spec.access.add {
+        access: if spec.access.add || matches!(kind, Kind::Connector) {
             Access::SetAndAdd(field)
         } else {
             Access::Set(field)
@@ -141,7 +146,148 @@ pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -
     result
 }
 
+pub(super) fn identity(value: &str, limits: &SemanticLimits) -> Result<String> {
+    super::write::validate_text(value)?;
+    if value.len() > 65_536 {
+        return Err(error(
+            Code::InvalidValue,
+            "drawing name or description exceeds 64 KiB",
+        ));
+    }
+    bound(
+        LimitKind::StagedBytes,
+        value.len(),
+        limits.max_staged_bytes(),
+    )?;
+    Ok(value.to_owned())
+}
+
+#[derive(Default)]
+struct FrameValues {
+    name: Option<String>,
+    alt: Option<Option<String>>,
+    axes: [Option<i64>; 4],
+    drawing: DrawingFormat,
+    preset: Option<Preset>,
+}
+
+impl FrameValues {
+    fn stage(
+        &mut self,
+        field: Field,
+        value: Option<Scalar<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<()> {
+        match (field, value) {
+            (Field::Name, Some(Scalar::Text(v))) => self.name = Some(identity(v, limits)?),
+            (Field::Alt, Some(Scalar::Text(v))) => self.alt = Some(Some(identity(v, limits)?)),
+            (Field::Alt, None) => self.alt = Some(None),
+            (Field::Axis(i), Some(Scalar::Length(v))) => self.axes[i] = Some(v.emu()),
+            (Field::Drawing(k), v) => k.stage(&mut self.drawing, v)?,
+            (Field::Preset, Some(Scalar::Token(v))) => {
+                self.preset = Some(
+                    v.parse()
+                        .map_err(|_| error(Code::InvalidValue, "invalid connector preset"))?,
+                )
+            },
+            _ => return Err(error(Code::InvalidValue, "invalid drawing property")),
+        }
+        Ok(())
+    }
+}
+
+fn drawing_properties(drawing: DrawingFormat, preset: Option<Preset>) -> TextProperties<'static> {
+    let props = TextProperties::default().with_drawing_format(drawing);
+    match preset {
+        Some(p) => props.with_geometry(p),
+        None => props,
+    }
+}
+
 impl Pptx {
+    pub(super) fn add_connector(
+        &self,
+        parent: crate::path::PathArg<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Slide(slide) = parent.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "connectors require a slide parent",
+            ));
+        };
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "connectors require end placement",
+            ));
+        }
+        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Connector, node.props(), limits)?;
+        let mut values = FrameValues::default();
+        for (key, value) in node.props().iter() {
+            let field = Kind::Connector
+                .spec()
+                .prop(key.as_str())
+                .and_then(|(_, p)| entry(Kind::Connector, *p))
+                .ok_or_else(|| {
+                    error(Code::UnsupportedProperty, "unsupported connector property")
+                        .with_property_wire(key.as_str().to_owned())
+                })?;
+            field.prepare(Operation::Add, value, |f, v| values.stage(f, v, limits))?;
+        }
+        let FrameValues {
+            name,
+            alt,
+            axes: [x, y, width, height],
+            drawing,
+            preset,
+        } = values;
+        drawing.validate()?;
+        let slide = slide.position as usize;
+        let source = self.editable_owner()?;
+        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
+        let mut native =
+            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
+        // Default to a one-inch horizontal line.
+        let (id, shape, ordinal) = native.add_connector(
+            slide,
+            preset.unwrap_or(Preset::StraightConnector1),
+            (
+                x.unwrap_or(0),
+                y.unwrap_or(0),
+                width.unwrap_or(914_400),
+                height.unwrap_or(0),
+            ),
+        )?;
+        if let Some(name) = name {
+            native.set_shape_name(slide, shape.get(), &name)?;
+        }
+        if let Some(Some(alt)) = alt {
+            native.set_shape_description(slide, shape.get(), Some(&alt))?;
+        }
+        if drawing != DrawingFormat::default() {
+            native.set_text_properties(
+                Position::new(slide),
+                &[TextAssignment::new(
+                    TextTarget::Shape { shape },
+                    drawing_properties(drawing, None),
+                )],
+            )?;
+        }
+        let commit = self.commit_native(source, native)?;
+        let path = Path::from_steps([
+            Step::new("slide").with(Predicate::Index(Position::new(slide))),
+            Step::new("connector").with(Predicate::Index(ordinal)),
+        ]);
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::Connector, id, 0)?;
+        Ok((commit, path))
+    }
+
     pub(super) fn try_set_frame(
         &self,
         target: &TargetArg<'_>,
@@ -194,10 +340,7 @@ impl Pptx {
             return Ok(None);
         }
         let table = kind.spec().props;
-        let mut name = None;
-        let mut alt = None;
-        let mut axes = [None; 4];
-        let mut drawing = DrawingFormat::default();
+        let mut values = FrameValues::default();
         let mut rest = Props::new();
         let mut seen = 0_u128;
         for (key, value) in props.iter() {
@@ -220,31 +363,15 @@ impl Pptx {
                 );
             }
             seen |= bit;
-            field.prepare(Operation::Set, value, |field, v| {
-                match (field, v) {
-                    (Field::Name | Field::Alt, Some(Scalar::Text(v))) => {
-                        super::write::validate_text(v)?;
-                        if v.len() > 65_536 {
-                            return Err(error(
-                                Code::InvalidValue,
-                                "drawing name or description exceeds 64 KiB",
-                            ));
-                        }
-                        bound(LimitKind::StagedBytes, v.len(), limits.max_staged_bytes())?;
-                        if matches!(field, Field::Name) {
-                            name = Some(v.to_owned());
-                        } else {
-                            alt = Some(Some(v.to_owned()));
-                        }
-                    },
-                    (Field::Alt, None) => alt = Some(None),
-                    (Field::Axis(i), Some(Scalar::Length(v))) => axes[i] = Some(v.emu()),
-                    (Field::Drawing(k), v) => k.stage(&mut drawing, v)?,
-                    _ => return Err(error(Code::InvalidValue, "invalid drawing property")),
-                }
-                Ok(())
-            })?;
+            field.prepare(Operation::Set, value, |f, v| values.stage(f, v, limits))?;
         }
+        let FrameValues {
+            name,
+            alt,
+            axes,
+            drawing,
+            preset,
+        } = values;
         if seen == 0 {
             return Ok(None);
         }
@@ -435,13 +562,13 @@ impl Pptx {
                     )
                     .map_err(unavailable)?;
             }
-            if drawing != DrawingFormat::default() {
+            if drawing != DrawingFormat::default() || preset.is_some() {
                 native
                     .set_text_properties(
                         Position::new(slide),
                         &[TextAssignment::new(
                             TextTarget::Shape { shape },
-                            TextProperties::default().with_drawing_format(drawing),
+                            drawing_properties(drawing, preset),
                         )],
                     )
                     .map_err(unavailable)?;
