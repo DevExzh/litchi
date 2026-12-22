@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog, package::EntryEdit};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsce::ast_node_array_archive::{AstNodeArchive, AstNodeType};
 use litchi_iwa_protos::{tn, tsce, tsd, tsk, tsp, tst, tswp};
 use litchi_numbers::cell::Value;
@@ -18,7 +19,6 @@ use litchi_numbers::cell::comment::Error as TableCellCommentError;
 use litchi_numbers::cell::comment::Path as TableCellCommentPath;
 use litchi_numbers::{At, Package, Workbook};
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -490,7 +490,7 @@ fn sidecar_object_with_message_type(
         payloads[0].data = vec![0xff];
     }
     if matches!(corruption, Corruption::NonCanonicalRootList) {
-        // Prost accepts a duplicate scalar field with last-wins semantics;
+        // Buffa accepts a duplicate scalar field with last-wins semantics;
         // the production strict list codec rejects this non-canonical wire.
         payloads[0].data.extend_from_slice(&[0x08, 0x01]);
     }
@@ -1069,16 +1069,16 @@ fn type_6201_hosts_use_strict_lists_without_public_raw_ids() -> TestResult {
     assert_semantics(&document)?;
     assert_eq!(bytes, original, "Document parsing mutated its source");
 
-    // This duplicate known scalar is accepted by generated Prost decoding,
+    // This duplicate known scalar is accepted by generated Buffa decoding,
     // but strict canonical-wire ingress must reject it on the 6201 route.
-    let mut prost_accepted = list_message(
+    let mut native_accepted = list_message(
         tst::table_data_list::ListType::String,
         vec![string_entry(1, "strict")],
         Vec::new(),
     )
     .encode_to_vec();
-    prost_accepted.extend_from_slice(&[0x08, 0x01]);
-    assert!(tst::TableDataList::decode(prost_accepted.as_slice()).is_ok());
+    native_accepted.extend_from_slice(&[0x08, 0x01]);
+    assert!(tst::TableDataList::decode_from_slice(native_accepted.as_slice()).is_ok());
 
     let malformed = synthetic_table_data_list_package_with_message_type(
         Corruption::NonCanonicalRootList,

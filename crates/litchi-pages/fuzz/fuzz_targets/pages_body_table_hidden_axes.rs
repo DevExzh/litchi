@@ -22,6 +22,7 @@ use litchi_iwa_common::{
     wire::{RawWireField, RawWireFields, WireView},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{
     pages_hidden_state_codec as hidden_codec, tp, tsa, tsce, tsd, tsp, tst, tswp,
 };
@@ -30,7 +31,6 @@ use litchi_pages::{
     BodyTableSelector, Package, PackageError, table::hidden_axes::transaction::Error,
     table::hidden_axes::transaction::LimitKind as BodyTableHiddenAxesLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const METADATA_MEMBER: &str = "Index/Metadata.iwa";
@@ -388,9 +388,7 @@ fn model_payload(index: usize, name: &str, options: TableOptions) -> TestResult<
         header_row_style: reference(model_id + 10_006),
         header_column_style: reference(model_id + 10_007),
         footer_row_style: reference(model_id + 10_008),
-        // `base_data_store` is a required nested field in the Pages archive
-        // schema.  Prost omits a default nested message, so keep one required
-        // scalar nonzero to ensure the outer field is emitted.
+        // Exercise a nonzero strip identifier in the required data store.
         base_data_store: tst::DataStore {
             next_row_strip_id: 1,
             ..tst::DataStore::default()
@@ -870,7 +868,7 @@ fn rewrite_metadata(
         .iter_mut()
         .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing metadata message")?;
-    let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     mutate(&mut metadata)?;
     message.data = metadata.encode_to_vec();
     let component =
@@ -1151,8 +1149,9 @@ fn append_duplicate_formula_owner(package: &[u8], index: usize) -> TestResult<Ve
 }
 
 fn duplicate_table_name(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
-    let first =
-        tst::TableModelArchive::decode(model_payload_from_package(package, index)?.as_slice())?;
+    let first = tst::TableModelArchive::decode_from_slice(
+        model_payload_from_package(package, index)?.as_slice(),
+    )?;
     let second_index = index.checked_add(1).ok_or("table index overflow")?;
     let second_payload = model_payload_from_package(package, second_index)?;
     let rewritten = replace_length_field(&second_payload, 8, first.table_name.as_bytes())?;
@@ -1181,7 +1180,8 @@ fn shared_formula_owner(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| message.type_ == FORMULA_OWNER_MESSAGE_TYPE)
             .ok_or("missing second formula-owner message")?;
-        let mut decoded = tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+        let mut decoded =
+            tsce::FormulaOwnerDependenciesArchive::decode_from_slice(message.data.as_slice())?;
         decoded.formula_owner = Some(reference(table_drawable(index)));
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -1216,7 +1216,7 @@ fn zero_owner_uuid(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
 
 fn wrong_active_uuid(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
     let payload = info_payload(package, index)?;
-    let mut info = tst::TableInfoArchive::decode(payload.as_slice())?;
+    let mut info = tst::TableInfoArchive::decode_from_slice(payload.as_slice())?;
     info.hidden_states_uuid = Some(uuid(0xdead, 0xbeef));
     let mut replacement = info.encode_to_vec();
     append_unknown_scalar_fields(&mut replacement, UNKNOWN_INFO_FIELD, UNKNOWN_INFO_VALUE)?;
@@ -1260,7 +1260,8 @@ fn dangling_formula_owner(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| message.type_ == FORMULA_OWNER_MESSAGE_TYPE)
             .ok_or("missing formula-owner message")?;
-        let mut decoded = tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+        let mut decoded =
+            tsce::FormulaOwnerDependenciesArchive::decode_from_slice(message.data.as_slice())?;
         decoded.formula_owner = Some(reference(0xdead_beef));
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -1268,7 +1269,7 @@ fn dangling_formula_owner(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
 }
 
 fn wrong_uid_map_lengths(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
-    let mut map = tst::ColumnRowUidMapArchive::decode(
+    let mut map = tst::ColumnRowUidMapArchive::decode_from_slice(
         document_archive(package)?
             .object(table_uid_map(index))
             .ok_or("missing UID map")?
@@ -1283,7 +1284,7 @@ fn wrong_uid_map_lengths(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
 }
 
 fn duplicate_uid_map_entry(package: &[u8], index: usize) -> TestResult<Vec<u8>> {
-    let mut map = tst::ColumnRowUidMapArchive::decode(
+    let mut map = tst::ColumnRowUidMapArchive::decode_from_slice(
         document_archive(package)?
             .object(table_uid_map(index))
             .ok_or("missing UID map")?
@@ -1359,7 +1360,7 @@ fn rewrite_model(
             .iter_mut()
             .find(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
             .ok_or("missing table-model message")?;
-        let mut decoded = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         mutate(&mut decoded);
         let mut payload = decoded.encode_to_vec();
         append_unknown_scalar_fields(&mut payload, UNKNOWN_MODEL_FIELD, UNKNOWN_MODEL_VALUE)?;
@@ -1448,7 +1449,7 @@ fn invalid_filter_metadata(package: &[u8], index: usize) -> TestResult<Vec<u8>> 
             .iter_mut()
             .find(|message| message.type_ == FILTER_SET_MESSAGE_TYPE)
             .ok_or("missing filter-set message")?;
-        let mut decoded = tst::FilterSetArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::FilterSetArchive::decode_from_slice(message.data.as_slice())?;
         decoded.needs_formula_rewrite_for_import = Some(true);
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -1644,8 +1645,9 @@ fn aggregate_ownerless_fixture(cross_component: bool) -> TestResult<Vec<u8>> {
     let owner = archive
         .object_mut(owner_id)
         .ok_or("formula owner missing")?;
-    let mut payload =
-        tsce::FormulaOwnerDependenciesArchive::decode(owner.messages[0].data.as_slice())?;
+    let mut payload = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
+        owner.messages[0].data.as_slice(),
+    )?;
     payload.owner_kind = Some(1);
     payload.cell_dependencies = Some(Default::default());
     payload.range_dependencies = Some(Default::default());
@@ -2358,7 +2360,7 @@ fn exercise_primary(source: &[u8], descriptor: &[u8]) {
 }
 
 fn metadata_from_package(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_payload_from_package(package)?.as_slice(),
     )?)
 }
@@ -2806,7 +2808,7 @@ fn assert_non_identity_uid_map(archive: &Archive, index: usize) {
         .iter()
         .find(|message| message.type_ == UID_MAP_MESSAGE_TYPE)
         .unwrap_or_else(|| panic!("missing canonical UID-map message for table {index}"));
-    let decoded = tst::ColumnRowUidMapArchive::decode(message.data.as_slice())
+    let decoded = tst::ColumnRowUidMapArchive::decode_from_slice(message.data.as_slice())
         .unwrap_or_else(|error| panic!("table {index} UID-map payload is valid: {error}"));
     assert_ne!(
         decoded.column_uid_for_index,
@@ -3033,7 +3035,7 @@ fn assert_owner_creation_state(source: &[u8], target: &[u8], index: usize, after
         .unwrap_or_else(|| panic!("target model payload is present"));
     let owner_payload = hidden_owner_payload_from_package(target, index)
         .unwrap_or_else(|error| panic!("owner-created hidden-state owner is present: {error}"));
-    let owner = tst::HiddenStatesOwnerArchive::decode(owner_payload.as_slice())
+    let owner = tst::HiddenStatesOwnerArchive::decode_from_slice(owner_payload.as_slice())
         .unwrap_or_else(|error| panic!("owner-created hidden-state owner decodes: {error}"));
     assert_eq!(owner.hidden_states.len(), 1);
     let active = owner
@@ -3044,7 +3046,7 @@ fn assert_owner_creation_state(source: &[u8], target: &[u8], index: usize, after
 
     let target_info_payload = info_payload(target, index)
         .unwrap_or_else(|error| panic!("target table-info payload is present: {error}"));
-    let target_info = tst::TableInfoArchive::decode(target_info_payload.as_slice())
+    let target_info = tst::TableInfoArchive::decode_from_slice(target_info_payload.as_slice())
         .unwrap_or_else(|error| panic!("target table-info payload decodes: {error}"));
     assert_eq!(target_info.hidden_states_uuid, Some(owner.owner_uid));
     assert!(
@@ -3060,7 +3062,9 @@ fn assert_owner_creation_state(source: &[u8], target: &[u8], index: usize, after
                 .iter()
                 .find(|message| message.type_ == UID_MAP_MESSAGE_TYPE)
         })
-        .and_then(|message| tst::ColumnRowUidMapArchive::decode(message.data.as_slice()).ok())
+        .and_then(|message| {
+            tst::ColumnRowUidMapArchive::decode_from_slice(message.data.as_slice()).ok()
+        })
         .unwrap_or_else(|| panic!("target table {index} UID map is present and decodable"));
     let expected_uids = |row: bool| {
         after
@@ -3155,7 +3159,9 @@ fn assert_existing_owner_wire_state_preserved(
                 .iter()
                 .find(|message| message.type_ == UID_MAP_MESSAGE_TYPE)
         })
-        .and_then(|message| tst::ColumnRowUidMapArchive::decode(message.data.as_slice()).ok())
+        .and_then(|message| {
+            tst::ColumnRowUidMapArchive::decode_from_slice(message.data.as_slice()).ok()
+        })
         .unwrap_or_else(|| panic!("source table {index} UID map is present and decodable"));
     let source_model = model_payload_from_package(source, index)
         .unwrap_or_else(|error| panic!("source model payload is present: {error}"));
@@ -3254,9 +3260,9 @@ fn assert_existing_owner_wire_state_preserved(
     ];
     assert_unknown_wire_fields_exact(&source_owner, &target_owner, &top_level_unknown_fields);
 
-    let source_owner = tst::HiddenStatesOwnerArchive::decode(source_owner.as_slice())
+    let source_owner = tst::HiddenStatesOwnerArchive::decode_from_slice(source_owner.as_slice())
         .unwrap_or_else(|error| panic!("source hidden owner is decodable: {error}"));
-    let target_owner = tst::HiddenStatesOwnerArchive::decode(target_owner.as_slice())
+    let target_owner = tst::HiddenStatesOwnerArchive::decode_from_slice(target_owner.as_slice())
         .unwrap_or_else(|error| panic!("target hidden owner is decodable: {error}"));
     let source_active = source_owner
         .hidden_states

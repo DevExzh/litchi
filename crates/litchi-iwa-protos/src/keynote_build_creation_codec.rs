@@ -3,7 +3,7 @@
 //! The native build and chunk archives contain many fields that are not part
 //! of the audio/movie-start contract.  This module owns the small canonical
 //! writer used by the focused Keynote package adapter. It emits typed Buffa
-//! views; it never constructs the generated native Prost messages and it
+//! views; it never constructs the generated native Buffa messages and it
 //! never decodes an existing build to manufacture a replacement.
 
 use std::fmt;
@@ -754,7 +754,7 @@ fn chunk_view(write: &StartBuildWrite) -> projection::BuildChunkArchiveView<'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn write() -> StartAudioBuildWrite {
         StartAudioBuildWrite::new(11, 17, 19, 0x0102_0304_0506_0708, 0x1112_1314_1516_1718, 23)
@@ -887,13 +887,13 @@ mod tests {
     fn movie_and_audio_builds_differ_only_by_the_typed_effect() {
         let audio = write();
         let movie = movie_write();
-        let audio = crate::kn::BuildArchive::decode(
+        let audio = crate::kn::BuildArchive::decode_from_slice(
             encode_start_audio_build(&audio, EncodeOptions::for_write(&audio))
                 .expect("audio build")
                 .bytes(),
         )
         .expect("decode audio build");
-        let movie = crate::kn::BuildArchive::decode(
+        let movie = crate::kn::BuildArchive::decode_from_slice(
             encode_start_movie_build(&movie, EncodeOptions::for_movie_write(&movie))
                 .expect("movie build")
                 .bytes(),

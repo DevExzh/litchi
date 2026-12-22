@@ -3,7 +3,7 @@ use litchi_iwa_core::{
     KnownFieldRule, LimitKind, Limits as ArchiveLimits, RawMessage, SnappyLimits, SnappyStream,
     UnknownFieldRule,
 };
-use prost::Message;
+use litchi_iwa_protos::Message;
 use std::io::{self, Cursor, Read};
 
 struct FailingReader;
@@ -841,14 +841,14 @@ fn nested_duplicates_and_unknown_wire_payloads_preserve_the_raw_header() -> Resu
     header.extend_from_slice(&message_info);
     header.extend_from_slice(&[0xcd, 0x06, 13, 14, 15, 16]);
 
-    let prost = match litchi_iwa_protos::tsp::ArchiveInfo::decode(header.as_slice()) {
-        Ok(prost) => prost,
+    let native = match litchi_iwa_protos::tsp::ArchiveInfo::decode_from_slice(header.as_slice()) {
+        Ok(native) => native,
         Err(error) => panic!("adversarial header must remain valid protobuf: {error}"),
     };
-    assert_eq!(prost.identifier, Some(42));
-    assert_eq!(prost.message_infos[0].r#type, 7);
-    assert_eq!(prost.message_infos[0].length, 3);
-    assert_eq!(prost.message_infos[0].version, [1]);
+    assert_eq!(native.identifier, Some(42));
+    assert_eq!(native.message_infos[0].r#type, 7);
+    assert_eq!(native.message_infos[0].length, 3);
+    assert_eq!(native.message_infos[0].version, [1]);
 
     let mut source = vec![one_byte_length(header.len())];
     source.extend_from_slice(&header);

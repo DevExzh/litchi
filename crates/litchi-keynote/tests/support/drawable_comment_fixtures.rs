@@ -14,9 +14,9 @@ use std::{
 use litchi_iwa_archive::iwa::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp};
 use litchi_keynote::{DrawableSelector, Package, SlideSelector};
-use prost::Message as _;
 
 pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -157,7 +157,7 @@ fn first_slide(source: &[u8]) -> TestResult<(String, u64, Vec<u64>)> {
             else {
                 continue;
             };
-            let slide = kn::SlideArchive::decode(message.data.as_slice())?;
+            let slide = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
             if slide.owned_drawables.is_empty() {
                 continue;
             }
@@ -207,7 +207,7 @@ fn nested_reference(payload: &[u8], path: &[u32]) -> TestResult<Option<u64>> {
     if fields.len() != 1 || fields[0].wire_type() != 0 {
         return Err(io::Error::other("drawable reference has duplicate identifier").into());
     }
-    let reference = tsp::Reference::decode(current)?;
+    let reference = tsp::Reference::decode_from_slice(current)?;
     if reference.identifier == 0 {
         return Err(io::Error::other("drawable reference has zero identifier").into());
     }
@@ -370,7 +370,7 @@ fn comment_object(
         located.component,
         archive,
         message_index,
-        tsd::CommentStorageArchive::decode(payload.as_slice())?,
+        tsd::CommentStorageArchive::decode_from_slice(payload.as_slice())?,
     ))
 }
 
@@ -452,7 +452,8 @@ fn register_object_uuid(source: &[u8], identifier: u64) -> TestResult<Vec<u8>> {
     let uuid = comment
         .storage_uuid
         .ok_or_else(|| io::Error::other("comment object has no storage UUID"))?;
-    let mut metadata = tsp::PackageMetadata::decode(metadata_payload(source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_payload(source)?.as_slice())?;
     if metadata
         .components
         .iter()
@@ -472,7 +473,7 @@ fn register_object_uuid(source: &[u8], identifier: u64) -> TestResult<Vec<u8>> {
         .push(tsp::ObjectUuidMapEntry { identifier, uuid });
     let registered = replace_metadata_payload(source, &metadata)?;
     let registered_metadata =
-        tsp::PackageMetadata::decode(metadata_payload(&registered)?.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_payload(&registered)?.as_slice())?;
     assert_eq!(
         metadata.last_object_identifier,
         registered_metadata.last_object_identifier
@@ -631,7 +632,8 @@ fn rewrite_metadata_for_relocation(
     destination_component: &str,
     moved_object: &ArchiveObject,
 ) -> TestResult<Vec<u8>> {
-    let mut metadata = tsp::PackageMetadata::decode(metadata_payload(source_before)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_payload(source_before)?.as_slice())?;
     let old_component = component_id_for_name(&metadata, source_component)?;
     let new_component = component_id_for_name(&metadata, destination_component)?;
     if old_component == new_component {
@@ -894,8 +896,9 @@ fn attach_reply_reference(
         .iter()
         .position(|message| message.type_ == COMMENT_STORAGE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("root message disappeared"))?;
-    let mut root =
-        tsd::CommentStorageArchive::decode(object.messages[message_index].data.as_slice())?;
+    let mut root = tsd::CommentStorageArchive::decode_from_slice(
+        object.messages[message_index].data.as_slice(),
+    )?;
     if root
         .replies
         .iter()
@@ -930,8 +933,8 @@ pub(crate) fn assert_metadata_relocated(
     candidate: &[u8],
     moved: u64,
 ) -> TestResult<()> {
-    let before = tsp::PackageMetadata::decode(metadata_payload(source)?.as_slice())?;
-    let after = tsp::PackageMetadata::decode(metadata_payload(candidate)?.as_slice())?;
+    let before = tsp::PackageMetadata::decode_from_slice(metadata_payload(source)?.as_slice())?;
+    let after = tsp::PackageMetadata::decode_from_slice(metadata_payload(candidate)?.as_slice())?;
     assert_eq!(before.last_object_identifier, after.last_object_identifier);
     assert_eq!(before.components.len(), after.components.len());
     assert_eq!(before.versioned_components, after.versioned_components);

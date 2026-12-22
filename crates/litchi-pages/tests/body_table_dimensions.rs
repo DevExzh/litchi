@@ -6,10 +6,10 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsp, tst, tswp};
 use litchi_pages::table::dimension::{Dimension, Points, Size};
 use litchi_pages::{BodyTableSelector, Package, table::dimension::transaction::Error};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const ROW_BUCKET_MEMBER: &str = "Index/RowHeaderBuckets.iwa";
@@ -139,7 +139,8 @@ fn model_payload(name: &str) -> Vec<u8> {
     let mut payload = model.encode_to_vec();
     litchi_iwa_common::wire::append_varint_field(&mut payload, UNKNOWN_BUCKET_FIELD, 7)
         .expect("unknown model field fits");
-    model = tst::TableModelArchive::decode(payload.as_slice()).expect("model remains decodable");
+    model = tst::TableModelArchive::decode_from_slice(payload.as_slice())
+        .expect("model remains decodable");
     let mut payload = model.encode_to_vec();
     litchi_iwa_common::wire::append_varint_field(&mut payload, UNKNOWN_BUCKET_FIELD, 7)
         .expect("unknown model field fits");

@@ -6,8 +6,8 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::append_length_delimited_field;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsp, tst};
-use prost::Message as _;
 
 pub(crate) const TABLES_MEMBER: &str = "Index/Tables.iwa";
 pub(crate) const DOCUMENT: u64 = 1;

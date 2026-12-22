@@ -1,6 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::numbers_formula_codec::{
     BinaryOperator, DecodeError, DecodeOptions, FormulaContext, FormulaNode, FormulaRenderEvent,
     FormulaRenderVisitor, FormulaVisitor, LocalPrecedent, decode_formula_archive_for_render,
@@ -10,7 +11,6 @@ use litchi_iwa_protos::tsce::ast_node_array_archive::{
     AstColumnCoordinateArchive, AstNodeArchive, AstRowCoordinateArchive,
 };
 use litchi_iwa_protos::tsce::{AstNodeArrayArchive, FormulaArchive};
-use prost::Message as _;
 use std::hint::black_box;
 
 // The target deliberately skips inputs above the same finite profile used by
@@ -333,7 +333,7 @@ fuzz_target!(|data: &[u8]| {
         exercise_source(&aggregate);
         exercise_render_source(&aggregate);
     } else {
-        // The generated Prost value is intentionally used only as a bounded
+        // The generated Buffa value is intentionally used only as a bounded
         // oracle for a strict rejection. This exercises nested AST recursion
         // without allowing the permissive generated decoder to define the
         // acceptance policy.
@@ -572,9 +572,9 @@ fn assert_generated_render_parity(
     facts: &RenderFacts,
     report: &litchi_iwa_protos::numbers_formula_codec::DecodeReport,
 ) {
-    let Ok(generated) = FormulaArchive::decode(source) else {
+    let Ok(generated) = FormulaArchive::decode_from_slice(source) else {
         // Opaque unknown fields are intentionally accepted by the render
-        // adapter even when a future generated Prost schema rejects them.
+        // adapter even when a future generated native schema rejects them.
         // The strict codec report and borrowed event sink remain authoritative
         // for that forward-compatible case.
         return;
@@ -775,8 +775,8 @@ fn assert_report_bounds(report: Option<&litchi_iwa_protos::numbers_formula_codec
 }
 
 fn assert_formula_parity(source: &[u8], facts: &Facts) {
-    let generated = FormulaArchive::decode(source)
-        .unwrap_or_else(|error| panic!("strict acceptance disagreed with Prost: {error}"));
+    let generated = FormulaArchive::decode_from_slice(source)
+        .unwrap_or_else(|error| panic!("strict acceptance disagreed with Buffa: {error}"));
     assert_eq!(generated.ast_node_array.ast_node.len(), facts.nodes.len());
 
     for (node, expected) in facts
@@ -964,7 +964,7 @@ fn binary_code(operator: BinaryOperator) -> u8 {
 fn exercise_generated_decoder(source: &[u8]) {
     assert!(source.len() <= MAX_INPUT_BYTES);
     let before = source.to_vec();
-    let generated = FormulaArchive::decode(source);
+    let generated = FormulaArchive::decode_from_slice(source);
     assert_eq!(
         source,
         before.as_slice(),
@@ -1032,7 +1032,7 @@ fn wrong_wire_formula() -> Vec<u8> {
 
 fn noncanonical_formula() -> Vec<u8> {
     // The node type is a known scalar, so its overlong varint must be rejected
-    // before generated Prost gets a chance to normalize it.
+    // before generated Buffa gets a chance to normalize it.
     let node = vec![0x08, 0x91, 0x00, 0x21, 0, 0, 0, 0, 0, 0, 0, 0];
     formula(&[node])
 }

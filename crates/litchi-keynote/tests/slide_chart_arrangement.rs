@@ -22,7 +22,7 @@ use litchi_keynote::{
     chart::arrangement::Patch as ChartArrangementPatch,
 };
 
-use prost::Message as _;
+use litchi_iwa_protos::Message as _;
 
 #[path = "support/chart_axis_fixture.rs"]
 mod chart_fixture;
@@ -286,7 +286,7 @@ fn empty_slide_source(source: &[u8]) -> TestResult<Vec<u8>> {
         .iter_mut()
         .find(|message| message.type_ == 5)
         .ok_or_else(|| io::Error::other("missing synthetic slide message"))?;
-    let mut value = kn::SlideArchive::decode(message.data.as_slice())?;
+    let mut value = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
     value.owned_drawables.clear();
     value.drawables_z_order.clear();
     message.data = value.encode_to_vec();
@@ -385,7 +385,7 @@ fn with_shared_non_style(source: &[u8]) -> TestResult<Vec<u8>> {
         .fields()
         .find(|field| field.number() == GENERATED_CHART_EXTENSION_FIELD)
         .ok_or_else(|| io::Error::other("missing chart extension"))?;
-    let mut chart = tsch::ChartArchive::decode(extension.payload())?;
+    let mut chart = tsch::ChartArchive::decode_from_slice(extension.payload())?;
     chart.chart_non_style = Some(reference(CHART_NON_STYLES[0]));
     let replacement = chart_fixture::length_delimited_field_with_key_width(
         GENERATED_CHART_EXTENSION_FIELD,
@@ -406,7 +406,7 @@ fn with_shared_title(source: &[u8]) -> TestResult<Vec<u8>> {
         .fields()
         .find(|field| field.number() == DRAWABLE_SUPER_FIELD)
         .ok_or_else(|| io::Error::other("missing chart drawable"))?;
-    let mut value = tsd::DrawableArchive::decode(drawable.payload())?;
+    let mut value = tsd::DrawableArchive::decode_from_slice(drawable.payload())?;
     value.title = Some(reference(TITLES[0]));
     let replacement = chart_fixture::length_delimited_field_with_key_width(
         DRAWABLE_SUPER_FIELD,
@@ -424,7 +424,7 @@ fn with_parent_mismatch(source: &[u8]) -> TestResult<Vec<u8>> {
         .fields()
         .find(|field| field.number() == DRAWABLE_SUPER_FIELD)
         .ok_or_else(|| io::Error::other("missing chart drawable"))?;
-    let mut value = tsd::DrawableArchive::decode(drawable.payload())?;
+    let mut value = tsd::DrawableArchive::decode_from_slice(drawable.payload())?;
     value.parent = Some(reference(999));
     let replacement = chart_fixture::length_delimited_field_with_key_width(
         DRAWABLE_SUPER_FIELD,

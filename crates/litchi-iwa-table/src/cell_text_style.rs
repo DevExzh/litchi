@@ -3010,8 +3010,8 @@ mod tests {
         package::{Catalog, EntryEdit},
     };
     use litchi_iwa_core::{Archive, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tst;
-    use prost::Message as _;
 
     use super::minimal;
     use super::{
@@ -3136,7 +3136,8 @@ mod tests {
                 for message in &object.messages {
                     if message.type_ == TABLE_MODEL_MESSAGE_TYPE {
                         let model =
-                            tst::TableModelArchive::decode(message.data.as_slice()).expect("model");
+                            tst::TableModelArchive::decode_from_slice(message.data.as_slice())
+                                .expect("model");
                         style_list_id = Some(model.base_data_store.style_table.identifier);
                         style_id = Some(model.body_text_style.identifier);
                     }
@@ -3175,8 +3176,8 @@ mod tests {
             .iter_mut()
             .find(|message| message.type_ == LIST_MESSAGE_TYPE)
             .expect("style-list message");
-        let mut style_list =
-            tst::TableDataList::decode(style_message.data.as_slice()).expect("style list");
+        let mut style_list = tst::TableDataList::decode_from_slice(style_message.data.as_slice())
+            .expect("style list");
         style_list.list_type = tst::table_data_list::ListType::Style as i32;
         let style_key = style_list
             .entries
@@ -3223,7 +3224,7 @@ mod tests {
             .flat_map(|object| object.messages.iter_mut())
             .find(|message| message.type_ == TILE_MESSAGE_TYPE)
             .expect("tile message");
-        let mut tile = tst::Tile::decode(tile_message.data.as_slice()).expect("tile");
+        let mut tile = tst::Tile::decode_from_slice(tile_message.data.as_slice()).expect("tile");
         let mut changed_rows = 0;
         for row in &mut tile.row_infos {
             if changed_rows == 2 || row.cell_count == 0 {
@@ -3678,7 +3679,8 @@ mod tests {
             .iter()
             .find(|rewrite| rewrite.message_type == LIST_MESSAGE_TYPE)
             .expect("shared-key list rewrite");
-        let list = tst::TableDataList::decode(list_rewrite.data.as_slice()).expect("list rewrite");
+        let list = tst::TableDataList::decode_from_slice(list_rewrite.data.as_slice())
+            .expect("list rewrite");
         assert!(
             list.entries.iter().all(|entry| entry.key != old_key),
             "shared key remains after both cells move"

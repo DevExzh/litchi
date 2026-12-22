@@ -19,9 +19,9 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsk, tsp, tst};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind, StoredValue};
-use prost::Message as _;
 
 /// A fixture operation result that keeps helper errors out of production
 /// error vocabularies.
@@ -421,7 +421,8 @@ pub(crate) fn corrupted_custom_package(
                 .messages
                 .first_mut()
                 .ok_or_else(|| io::Error::other("custom registry payload is missing"))?;
-            let mut decoded = tsk::CustomFormatListArchive::decode(message.data.as_slice())?;
+            let mut decoded =
+                tsk::CustomFormatListArchive::decode_from_slice(message.data.as_slice())?;
             let wrong = match family {
                 CustomFamily::Number => CustomFamily::Text,
                 CustomFamily::Text => CustomFamily::DateTime,
@@ -657,7 +658,7 @@ fn attach_custom_registry(
                 .messages
                 .first_mut()
                 .ok_or_else(|| io::Error::other("custom document payload is missing"))?;
-            let mut decoded = tn::DocumentArchive::decode(message.data.as_slice())?;
+            let mut decoded = tn::DocumentArchive::decode_from_slice(message.data.as_slice())?;
             decoded.custom_format_list = Some(reference(CUSTOM_REGISTRY_ID));
             message.data = decoded.encode_to_vec();
             let info = document
@@ -684,7 +685,7 @@ fn rewrite_custom_metadata(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("custom metadata payload is missing"))?;
-        let mut decoded = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut decoded = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         let document = decoded
             .components
             .iter_mut()
@@ -829,7 +830,7 @@ pub(crate) fn corrupted_package_for(
                 .iter()
                 .find(|message| {
                     message.type_ == TABLE_DATA_LIST_TYPE
-                        && tst::TableDataList::decode(message.data.as_slice())
+                        && tst::TableDataList::decode_from_slice(message.data.as_slice())
                             .map(|list| {
                                 list.list_type == tst::table_data_list::ListType::Format as i32
                             })
@@ -1199,7 +1200,7 @@ pub(crate) fn duration_cross_owner_secondary_package() -> FixtureResult<Vec<u8>>
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture model payload is missing"))?;
-        let mut model_payload = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut model_payload = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         model_payload.number_of_columns = 3;
         message.data = model_payload.encode_to_vec();
 
@@ -1210,7 +1211,7 @@ pub(crate) fn duration_cross_owner_secondary_package() -> FixtureResult<Vec<u8>>
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture tile payload is missing"))?;
-        let mut tile_payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut tile_payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         let row = tile_payload
             .row_infos
             .first_mut()
@@ -2144,7 +2145,7 @@ fn zero_cell_row_with_storage(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture model payload is missing"))?;
-        let mut decoded = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         decoded.number_of_rows = 2;
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -2177,7 +2178,7 @@ fn rewrite_format_list(
     mutate: impl FnOnce(&mut tst::TableDataList) -> FixtureResult,
 ) -> FixtureResult<Vec<u8>> {
     rewrite_format_list_raw(source, |payload| {
-        let mut list = tst::TableDataList::decode(payload)?;
+        let mut list = tst::TableDataList::decode_from_slice(payload)?;
         mutate(&mut list)?;
         Ok(list.encode_to_vec())
     })
@@ -2210,7 +2211,7 @@ fn duplicate_custom_uuid(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("custom registry payload is missing"))?;
-        let mut decoded = tsk::CustomFormatListArchive::decode(message.data.as_slice())?;
+        let mut decoded = tsk::CustomFormatListArchive::decode_from_slice(message.data.as_slice())?;
         let first = decoded
             .custom_formats
             .first()
@@ -2245,7 +2246,7 @@ fn detach_custom_registry_reference(
                 .messages
                 .first_mut()
                 .ok_or_else(|| io::Error::other("custom document payload is missing"))?;
-            let mut decoded = tn::DocumentArchive::decode(message.data.as_slice())?;
+            let mut decoded = tn::DocumentArchive::decode_from_slice(message.data.as_slice())?;
             decoded.custom_format_list = if retain_detached_registry {
                 Some(reference(DETACHED_CUSTOM_REGISTRY_ID))
             } else {
@@ -2276,7 +2277,7 @@ fn detach_custom_registry_reference(
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("custom metadata payload is missing"))?;
-        let mut decoded = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut decoded = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         let document = decoded
             .components
             .iter_mut()
@@ -2318,7 +2319,7 @@ fn deprecated_custom_table_registry(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("custom format model payload is missing"))?;
-        let mut decoded = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         decoded.base_data_store.deprecated_custom_format_table =
             Some(reference(DEPRECATED_CUSTOM_TABLE_ID));
         message.data = decoded.encode_to_vec();
@@ -2359,7 +2360,7 @@ fn deprecated_custom_table_registry(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("custom metadata payload is missing"))?;
-        let mut decoded = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut decoded = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         if let Some(component) = decoded
             .components
             .iter_mut()
@@ -2397,7 +2398,7 @@ pub(crate) fn format_list_payload(source: &[u8]) -> FixtureResult<Vec<u8>> {
         .iter()
         .find(|message| {
             message.type_ == TABLE_DATA_LIST_TYPE
-                && tst::TableDataList::decode(message.data.as_slice())
+                && tst::TableDataList::decode_from_slice(message.data.as_slice())
                     .map(|list| list.list_type == tst::table_data_list::ListType::Format as i32)
                     .unwrap_or(false)
         })
@@ -2407,7 +2408,7 @@ pub(crate) fn format_list_payload(source: &[u8]) -> FixtureResult<Vec<u8>> {
 
 /// Return sorted `(format-list key, refcount)` facts for the current list.
 pub(crate) fn format_entry_facts(source: &[u8]) -> FixtureResult<Vec<(u32, u32)>> {
-    let list = tst::TableDataList::decode(format_list_payload(source)?.as_slice())?;
+    let list = tst::TableDataList::decode_from_slice(format_list_payload(source)?.as_slice())?;
     let mut facts = list
         .entries
         .into_iter()
@@ -2419,19 +2420,22 @@ pub(crate) fn format_entry_facts(source: &[u8]) -> FixtureResult<Vec<(u32, u32)>
 
 /// Return the list allocator cursor without exposing native package objects.
 pub(crate) fn format_next_list_id(source: &[u8]) -> FixtureResult<u32> {
-    Ok(tst::TableDataList::decode(format_list_payload(source)?.as_slice())?.next_list_id)
+    Ok(
+        tst::TableDataList::decode_from_slice(format_list_payload(source)?.as_slice())?
+            .next_list_id,
+    )
 }
 
 /// Return one raw nested format payload by its list key.
 ///
-/// The lookup is wire-oriented rather than a prost re-encode so unknown
+/// The lookup is wire-oriented rather than a schema re-encode so unknown
 /// fields and non-canonical bytes remain available for exact preservation
 /// assertions.
 pub(crate) fn format_payload_by_key(source: &[u8], key: u32) -> FixtureResult<Vec<u8>> {
     let payload = format_list_payload(source)?;
     let list = WireView::parse(&payload, litchi_iwa_common::WireLimits::DEFAULT)?;
     for field in list.fields().filter(|field| field.number() == 3) {
-        let entry = tst::table_data_list::ListEntry::decode(field.payload())?;
+        let entry = tst::table_data_list::ListEntry::decode_from_slice(field.payload())?;
         if entry.key != key {
             continue;
         }
@@ -2458,7 +2462,7 @@ pub(crate) fn custom_registry_payload_bytes(source: &[u8]) -> FixtureResult<Vec<
 /// Return exact `(UUID lower, UUID upper, custom-format name)` registry facts.
 pub(crate) fn custom_registry_facts(source: &[u8]) -> FixtureResult<Vec<((u64, u64), String)>> {
     let payload = custom_registry_payload_bytes(source)?;
-    let registry = tsk::CustomFormatListArchive::decode(payload.as_slice())?;
+    let registry = tsk::CustomFormatListArchive::decode_from_slice(payload.as_slice())?;
     Ok(registry
         .uuids
         .iter()
@@ -2474,7 +2478,7 @@ pub(crate) fn custom_archive_payload_by_name(source: &[u8], name: &str) -> Fixtu
     let payload = custom_registry_payload_bytes(source)?;
     let view = WireView::parse(&payload, litchi_iwa_common::WireLimits::DEFAULT)?;
     for field in view.fields().filter(|field| field.number() == 2) {
-        let archive = tsk::CustomFormatArchive::decode(field.payload())?;
+        let archive = tsk::CustomFormatArchive::decode_from_slice(field.payload())?;
         if archive.name == name {
             return Ok(field.payload().to_vec());
         }
@@ -2504,7 +2508,7 @@ pub(crate) fn custom_format_descriptor(
     source: &[u8],
     key: u32,
 ) -> FixtureResult<tsk::FormatStructArchive> {
-    Ok(tsk::FormatStructArchive::decode(
+    Ok(tsk::FormatStructArchive::decode_from_slice(
         format_payload_by_key(source, key)?.as_slice(),
     )?)
 }
@@ -2521,7 +2525,7 @@ pub(crate) fn unknown_field_record(payload: &[u8], field_number: u32) -> Fixture
 /// Return all encoded BNC cells in the fixture tile's first row.
 pub(crate) fn tile_cells(source: &[u8]) -> FixtureResult<Vec<Vec<u8>>> {
     let payload = object_message(source, TABLES_MEMBER, TILE_ID, TILE_TYPE)?;
-    let tile = tst::Tile::decode(payload.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(payload.as_slice())?;
     let row = tile
         .row_infos
         .first()
@@ -2573,7 +2577,7 @@ fn rewrite_format_list_raw(
             .iter_mut()
             .find(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| list.list_type == tst::table_data_list::ListType::Format as i32)
                         .unwrap_or(false)
             })
@@ -2586,7 +2590,7 @@ fn rewrite_format_list_raw(
 /// Replace one nested format payload selected by its list key.
 ///
 /// This is deliberately kept raw: decoding and re-encoding the enclosing
-/// list with prost would discard unknown fields that owner rewrites are
+/// list with the owned schema would discard unknown fields that owner rewrites are
 /// required to preserve byte-for-byte.
 pub(crate) fn rewrite_format_payload_by_key(
     source: &[u8],
@@ -2602,7 +2606,7 @@ pub(crate) fn rewrite_format_payload_by_key(
                 output.extend_from_slice(field.raw());
                 continue;
             }
-            let entry = tst::table_data_list::ListEntry::decode(field.payload())?;
+            let entry = tst::table_data_list::ListEntry::decode_from_slice(field.payload())?;
             if entry.key != key {
                 output.extend_from_slice(field.raw());
                 continue;
@@ -2668,7 +2672,7 @@ fn rewrite_tile(
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture tile payload is missing"))?;
-        let mut decoded = tst::Tile::decode(message.data.as_slice())?;
+        let mut decoded = tst::Tile::decode_from_slice(message.data.as_slice())?;
         mutate(&mut decoded)?;
         message.data = decoded.encode_to_vec();
         Ok(())
@@ -2684,7 +2688,7 @@ fn aliased_format_list(source: &[u8]) -> FixtureResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture model payload is missing"))?;
-        let mut decoded = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         decoded.base_data_store.format_table = Some(reference(ALIASED_SIDECAR_ID));
         message.data = decoded.encode_to_vec();
 
@@ -2736,7 +2740,7 @@ fn rewrite_format_payload_by_key_from_payload(
             output.extend_from_slice(field.raw());
             continue;
         }
-        let entry = tst::table_data_list::ListEntry::decode(field.payload())?;
+        let entry = tst::table_data_list::ListEntry::decode_from_slice(field.payload())?;
         if entry.key != key {
             output.extend_from_slice(field.raw());
             continue;

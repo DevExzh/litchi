@@ -824,7 +824,7 @@ fn take<'a>(s: &mut &'a [u8], n: usize) -> Result<&'a [u8], DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use buffa::Message as _;
     fn options(root: &[u8], settings: &[u8]) -> DecodeOptions {
         DecodeOptions::new(
             root.len() + settings.len(),
@@ -861,7 +861,7 @@ mod tests {
         (root, settings)
     }
     #[test]
-    fn prost_parity_and_root_only() -> Result<(), Box<dyn std::error::Error>> {
+    fn native_parity_and_root_only() -> Result<(), Box<dyn std::error::Error>> {
         let (root, settings) = fixture();
         let o = options(&root, &settings);
         let r = decode_document_settings_reference(&root, o)?;

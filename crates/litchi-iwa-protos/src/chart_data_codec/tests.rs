@@ -1,6 +1,6 @@
 use std::ptr;
 
-use prost::Message as _;
+use buffa::Message as _;
 
 use super::{
     ChartDataSnapshot, DecodeError, DecodeLimit, DecodeOptions, decode_grid,
@@ -195,7 +195,7 @@ fn modern_data_keeps_optional_numeric_presence_and_borrows_every_repetition() {
 }
 
 #[test]
-fn direct_grid_matches_the_native_prost_wire_oracle() {
+fn direct_grid_matches_the_native_native_wire_oracle() {
     let native = crate::tsch::ChartGridArchive {
         row_name: vec![String::from("North"), String::from("South")],
         column_name: vec![String::from("Q1"), String::from("Q2")],
@@ -228,8 +228,8 @@ fn direct_grid_matches_the_native_prost_wire_oracle() {
         id_map: None,
     };
     let source = native.encode_to_vec();
-    let decoded_native = crate::tsch::ChartGridArchive::decode(source.as_slice())
-        .expect("prost should decode its own canonical fixture");
+    let decoded_native = crate::tsch::ChartGridArchive::decode_from_slice(source.as_slice())
+        .expect("native should decode its own canonical fixture");
     assert_eq!(decoded_native, native);
 
     let snapshot = decode_grid(&source, &permissive(&source)).expect("grid data");

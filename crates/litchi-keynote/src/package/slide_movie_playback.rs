@@ -1671,8 +1671,8 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
 mod tests {
     use std::time::Duration;
 
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tsd;
-    use prost::Message as _;
 
     use super::*;
 

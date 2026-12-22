@@ -5,9 +5,9 @@
 
 use litchi_iwa_archive::iwa::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::{tsce, tsp, tst};
 use litchi_numbers::Package;
-use prost::Message;
 
 const BASIC: &[u8] = include_bytes!("../../../test-data/iwork/numbers/basic.numbers");
 const ENGINE: &str = "Index/CalculationEngine.iwa";

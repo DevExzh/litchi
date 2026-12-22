@@ -3,7 +3,7 @@
 //! Pages stores user-hidden rows and columns in a small graph rooted at
 //! `TST.TableInfoArchive.hidden_states_uuid` and
 //! `TST.TableModelArchive.hidden_states_owner`.  The graph is deliberately
-//! handled here instead of through generated Prost values: a rewrite changes
+//! handled here instead of through owned messages: a rewrite changes
 //! only selected graph fields, while every unrelated field (including unknown
 //! fields and groups) is copied byte-for-byte from the caller-owned source.
 //!
