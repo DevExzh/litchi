@@ -83,6 +83,11 @@ impl Table {
         Ok((*self.rows).clone())
     }
 
+    /// Borrow the rows in document order without copying their formatting.
+    pub fn iter_rows(&self) -> std::slice::Iter<'_, Row> {
+        self.rows.iter()
+    }
+
     /// Get a specific cell by row and column index.
     ///
     /// Returns `None` if the indices are out of bounds.
@@ -208,6 +213,10 @@ impl Row {
     /// cloning is relatively cheap (only increments reference counts).
     pub fn cells(&self) -> Result<Vec<Cell>> {
         Ok((*self.cells).clone())
+    }
+
+    pub(crate) fn cells_slice(&self) -> &[Cell] {
+        &self.cells
     }
 
     /// Get the row properties.
