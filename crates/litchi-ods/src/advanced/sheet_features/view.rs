@@ -34,6 +34,13 @@ impl ViewChange {
             if x >= super::MAX_COLUMNS || y >= super::MAX_ROWS {
                 return invalid("Calc freeze is outside the grid");
             }
+            // Calc measures each fixed split from the origin of its leading pane.
+            if x != 0 {
+                items.push(("PositionLeft", "int", "0".to_owned()));
+            }
+            if y != 0 {
+                items.push(("PositionTop", "int", "0".to_owned()));
+            }
             for (key, ty, n) in [
                 ("HorizontalSplitMode", "short", if x == 0 { 0 } else { 2 }),
                 ("VerticalSplitMode", "short", if y == 0 { 0 } else { 2 }),
@@ -48,31 +55,6 @@ impl ViewChange {
         }
         Ok(items)
     }
-}
-
-// Both the view and each table are config-item-map-entry elements.
-// Only the innermost opening tag identifies the selected sheet.
-fn config_name(xml: &str, spans: &[super::Span], i: usize) -> Result<Option<String>> {
-    let (openings, depth) = super::super::resolved_element_openings(xml, spans, i)?;
-    let mut reader = quick_xml::reader::NsReader::from_str(&openings);
-    for level in 0..=depth {
-        use quick_xml::events::Event;
-        let event = reader
-            .read_event()
-            .map_err(|_| invalid_error("invalid Calc view entry"))?;
-        if level == depth
-            && let Event::Start(tag) | Event::Empty(tag) = event
-        {
-            return crate::model::protection::optional_attribute_resolved(
-                reader.resolver(),
-                reader.decoder(),
-                &tag,
-                CONFIG.as_bytes(),
-                b"name",
-            );
-        }
-    }
-    invalid("missing Calc view entry")
 }
 
 pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> Result<Vec<u8>> {
@@ -105,7 +87,9 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
                 found = Some(i);
                 break;
             }
-            if config_name(&xml, &spans, i)?.as_deref() == Some(name) && found.replace(i).is_some()
+            if super::super::resolved_attribute(&xml, &spans, i, CONFIG, "name")?.as_deref()
+                == Some(name)
+                && found.replace(i).is_some()
             {
                 return invalid("ambiguous Calc view");
             }
@@ -116,18 +100,24 @@ pub(crate) fn set(source: &[u8], sheet: &str, view: &ViewChange, max: usize) -> 
     }
     let mut edits = Vec::new();
     let mut extra = String::new();
+    let mut existing = Vec::new();
+    if remaining.is_empty() {
+        for i in children(&spans, parent, CONFIG, "config-item") {
+            if let Some(key) = super::super::resolved_attribute(&xml, &spans, i, CONFIG, "name")? {
+                existing.push((key, i));
+            }
+        }
+    }
     for (name, ty, value) in view.items()? {
-        let mut found = false;
         let item = format!(
             r#"<config:config-item xmlns:config="{CONFIG}" config:name="{name}" config:type="{ty}">{value}</config:config-item>"#
         );
-        if remaining.is_empty() {
-            for i in children(&spans, parent, CONFIG, "config-item") {
-                if config_name(&xml, &spans, i)?.as_deref() == Some(name) {
-                    let span = &spans[i];
-                    edits.push((span.start..span.end, item.clone().into_bytes()));
-                    found = true;
-                }
+        let mut found = false;
+        for (key, i) in &existing {
+            if key == name {
+                let span = &spans[*i];
+                edits.push((span.start..span.end, item.as_bytes().to_vec()));
+                found = true;
             }
         }
         if !found {

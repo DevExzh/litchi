@@ -6932,6 +6932,9 @@ fn resolved_attribute(
             .ok_or_else(|| invalid_error("ODS resolved attribute start tag is invalid"))?,
         crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
     )?;
+    // A Calc view and its nested sheet entries have the same element
+    // name. Only the last opening tag owns the requested attribute.
+    let target_end = wrapped.len();
     if !wrapped.ends_with("/>") {
         bounded_append(
             &mut wrapped,
@@ -6984,6 +6987,10 @@ fn resolved_attribute(
                         if span.namespace.as_deref() == std::str::from_utf8(uri).ok()
                 ) && element.local_name().as_ref() == span.local.as_bytes() =>
             {
+                if position(&reader)? != target_end {
+                    buffer.clear();
+                    continue;
+                }
                 for raw in element.attributes().with_checks(true) {
                     let raw = raw.map_err(|error| {
                         invalid_error(format!("invalid ODS resolved attribute: {error}"))
