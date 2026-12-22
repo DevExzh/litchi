@@ -557,6 +557,26 @@ fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>
     Ok(positions)
 }
 
+fn missing_border() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "table border",
+        reason: "no separate line covers exactly this edge. For a shared line, set border.horizontal or border.vertical on the table, or set the outer side on the table",
+    })
+}
+
+// The cell's own stroke is independent of the divider shapes. Without
+// an explicit fUsefLine override, the rectangle may inherit an outline.
+fn may_have_outline(cell: &[u8]) -> Result<bool> {
+    if let Some(opt) = blank::find_nested(cell, &[0xf00b])? {
+        for field in options(opt)? {
+            if u16::from_le_bytes([field[0], field[1]]) == 0x01ff {
+                return Ok(word(field, 2)? & 0x0008_0008 != 0x0008_0000);
+            }
+        }
+    }
+    Ok(true)
+}
+
 // A physical border may span many cells. Account for every unit segment
 // exactly once so overlapping lines, gaps and partial edits fail atomically.
 pub(super) fn format_grid(
@@ -639,6 +659,26 @@ pub(super) fn format_grid(
     }
     let mut occupied = [false; MAX_SLOTS];
     let mut painted = BTreeSet::new();
+    let vertical = |col| {
+        if col == left {
+            Left
+        } else if col == right {
+            Right
+        } else {
+            Vertical
+        }
+    };
+    let horizontal = |row| {
+        if row == top {
+            Top
+        } else if row == bottom {
+            Bottom
+        } else {
+            Horizontal
+        }
+    };
+    let requested = |edge: TableEdge| borders[edge as usize].is_some();
+    let mut outlined = false;
     for child in wire::children(original)?.skip(1) {
         let child = child?;
         let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied, true)?;
@@ -657,6 +697,12 @@ pub(super) fn format_grid(
             child
         };
         if !part.line() {
+            let touches =
+                (y < bottom && base > top && (requested(vertical(x)) || requested(vertical(end))))
+                    || (x < right
+                        && end > left
+                        && (requested(horizontal(y)) || requested(horizontal(base))));
+            outlined |= touches && may_have_outline(child)?;
             if cell.is_some() && (x, y) == (left, top) && !direct.is_empty() {
                 out.extend(apply(child, &direct)?);
             } else {
@@ -665,23 +711,9 @@ pub(super) fn format_grid(
             continue;
         }
         let (edge, line, from, to, lo, hi) = if x == end {
-            let side = if x == left {
-                Left
-            } else if x == right {
-                Right
-            } else {
-                Vertical
-            };
-            (side, x, y, base, top, bottom)
+            (vertical(x), x, y, base, top, bottom)
         } else {
-            let side = if y == top {
-                Top
-            } else if y == bottom {
-                Bottom
-            } else {
-                Horizontal
-            };
-            (side, y, x, end, left, right)
+            (horizontal(y), y, x, end, left, right)
         };
         // A labelled shape or an arrow can lie on a grid edge without
         // belonging to it. Never resize it or overwrite its stroke.
@@ -698,9 +730,11 @@ pub(super) fn format_grid(
             continue;
         };
         if from < lo || to > hi || (from..to).any(|i| !painted.insert((x == end, line, i))) {
-            return Err(unsupported());
+            return Err(missing_border());
         }
-        remaining = remaining.checked_sub(to - from).ok_or_else(unsupported)?;
+        remaining = remaining
+            .checked_sub(to - from)
+            .ok_or_else(missing_border)?;
         use crate::odraw::prop::Id;
         use DrawingChange::{Line, Scalar};
         let edits = match stroke {
@@ -713,7 +747,16 @@ pub(super) fn format_grid(
         };
         out.extend(apply(child, edits)?);
     }
-    if remaining != 0 || occupied[..rows * cols].contains(&false) {
+    if remaining != 0 {
+        return Err(missing_border());
+    }
+    if outlined {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: "table border",
+            reason: "a cell rectangle also draws an outline along the selected edge",
+        }));
+    }
+    if occupied[..rows * cols].contains(&false) {
         return Err(unsupported());
     }
     finish_group(&mut out, [slide, drawing, dg, group, original])?;

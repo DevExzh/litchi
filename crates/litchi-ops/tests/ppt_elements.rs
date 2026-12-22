@@ -1898,3 +1898,42 @@ fn table_borders_require_full_coverage_without_overlaps() {
             .is_noop()
     );
 }
+
+#[test]
+fn a_shared_line_cannot_override_a_neighbours_outline() {
+    use litchi_ops::props::wire_entries;
+    use litchi_ppt::writer::table::{CellBorder, CellBorderSide::*};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut grid = litchi_ppt::writer::Table::new(1, 2).unwrap();
+    let stroke = CellBorder {
+        width_pt: 1,
+        color: 0xff,
+    };
+    for side in [Left, Top, Right, Bottom] {
+        grid.set_cell_border(0, 1, side, stroke).unwrap();
+    }
+    for side in [Left, Right] {
+        grid.set_cell_border(0, 0, side, stroke).unwrap();
+    }
+    writer.add_table(slide, 20, 20, grid).unwrap();
+    let file = eager(&writer.build().unwrap().to_bytes().unwrap());
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let error = file
+        .set(cell, wire_entries(&["border.right=none"][..]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.to_string().contains("outline"), "{error}");
+    file.set(cell, wire_entries(&["border.left=none"][..]))
+        .unwrap();
+    let error = file
+        .set(cell, wire_entries(&["border.top=none"][..]))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("no separate line covers exactly this edge"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("border.horizontal"));
+}
