@@ -337,10 +337,9 @@ impl Edit {
                     if !remove.contains(&opcode)
                         && let Some(value) = value
                     {
-                        expanded
-                            .push(setting(i16::try_from(value).map_err(|_| {
-                                Error::Refused(Refusal::ParagraphLayoutDependency)
-                            })?));
+                        expanded.push(setting(i16::try_from(value).map_err(|_overflow| {
+                            Error::Refused(Refusal::ParagraphLayoutDependency)
+                        })?));
                     }
                     Ok(())
                 };
