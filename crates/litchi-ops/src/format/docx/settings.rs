@@ -98,7 +98,7 @@ pub(super) fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
 }
 
 pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
-    let spec = DOCUMENT_ROOT_PROPS.get(index)?;
+    let spec = PROPS.get(index.checked_sub(DOCUMENT_PROPS.len())?)?;
     if !spec.access.get {
         return None;
     }

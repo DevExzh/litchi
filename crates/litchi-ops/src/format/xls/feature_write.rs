@@ -472,11 +472,16 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let admitted = admit(&super::spec::WORKBOOK_WRITE_TABLE, Operation::Set, props)?;
-        let [((), _, Arg::Bool(enabled))] = admitted.as_slice() else {
-            return Err(invalid(
-                "workbook.date1904",
-                "the date system requires a boolean",
+        use super::spec::{WORKBOOK_WRITE_TABLE, WorkbookKey::Date1904};
+
+        let admitted = admit(&WORKBOOK_WRITE_TABLE, Operation::Set, props)?;
+        if !admitted.iter().any(|(key, _, _)| *key == Date1904) {
+            return self.set_metadata(props, limits);
+        }
+        let [(Date1904, _, Arg::Bool(enabled))] = admitted.as_slice() else {
+            return Err(error(
+                Code::InvalidArgument,
+                "set workbook metadata separately from the XLS date system",
             ));
         };
         if limits.max_staged_bytes() < 1 {

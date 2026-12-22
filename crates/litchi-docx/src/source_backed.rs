@@ -1128,6 +1128,32 @@ impl Package {
         }
     }
 
+    /// The existing main-document theme part, if present.
+    ///
+    /// # Errors
+    /// Returns an error when the source changed or the relationship is unreadable.
+    pub fn theme_xml(&self) -> Result<Option<Arc<Vec<u8>>>> {
+        let uri = self.with_main_relationships(|rels| {
+            crate::theme::target(rels, |uri| {
+                Ok(match &self.effective {
+                    Some(graph) => graph
+                        .part(uri)?
+                        .content_type()
+                        .eq_ignore_ascii_case(ct::OFC_THEME),
+                    None => self
+                        .source_backed_package()?
+                        .part(uri)?
+                        .content_type()
+                        .eq_ignore_ascii_case(ct::OFC_THEME),
+                })
+            })
+        })?;
+        match uri {
+            Some(target) => self.effective_part_xml(&target),
+            None => Ok(None),
+        }
+    }
+
     /// Read the document preferences from the related settings part alone.
     ///
     /// # Errors
