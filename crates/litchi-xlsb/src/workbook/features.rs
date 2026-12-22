@@ -164,6 +164,18 @@ impl Workbook {
         crate::drawing::edit::eager_charts(&self.package, &worksheet)
     }
 
+    /// Whether the drawing of the worksheet at complete-catalog position
+    /// `sheet` hosts a chart. The chart parts are not read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing or non-worksheet tab or a malformed
+    /// drawing graph.
+    pub fn has_drawing_charts(&self, sheet: usize) -> Result<bool> {
+        let worksheet = crate::part_edit::worksheet_uri(self, sheet)?;
+        crate::drawing::edit::eager_has_charts(&self.package, &worksheet)
+    }
+
     /// The differential formats (`BrtDXF`) of the styles part.
     ///
     /// # Errors
