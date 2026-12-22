@@ -899,7 +899,7 @@ fn size(value: &PropValue<'_>) -> Result<u16> {
         })
 }
 
-fn color(value: &PropValue<'_>) -> Result<Option<[u8; 3]>> {
+pub(super) fn color(value: &PropValue<'_>) -> Result<Option<[u8; 3]>> {
     value
         .with_coerced(ValueType::Color(ColorContext::Word), |value| {
             let Some(Scalar::Color(color)) = value else {

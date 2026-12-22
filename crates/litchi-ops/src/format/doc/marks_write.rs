@@ -7,6 +7,8 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+mod table;
+
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{FieldPart, HyperlinkInsert, SectionValue, TextTarget};
@@ -315,6 +317,12 @@ fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -> Path<'sta
 fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
     path.path().last().is_some_and(|step| {
         [
+            "tbl",
+            "tr",
+            "tc",
+            "table",
+            "row",
+            "cell",
             "hyperlink",
             "link",
             "bookmark",
@@ -356,7 +364,10 @@ impl Doc {
         let kind = node.element_kind();
         if !matches!(
             kind,
-            Kind::Hyperlink
+            Kind::Table
+                | Kind::Row
+                | Kind::Cell
+                | Kind::Hyperlink
                 | Kind::Bookmark
                 | Kind::Tab
                 | Kind::Section
@@ -376,6 +387,11 @@ impl Doc {
         let mut edit = self.native_edit(limits)?;
         let mut operations = 0usize;
         match (kind, node.item()) {
+            (Kind::Table | Kind::Row | Kind::Cell, _) => {
+                limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+                table::stage(&mut edit, &node, props, limits)?;
+                operations = props.len();
+            },
             (Kind::Revision, Item::Revision(revision)) => {
                 let (key, value) = props
                     .iter()

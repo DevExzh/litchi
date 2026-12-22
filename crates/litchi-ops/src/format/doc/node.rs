@@ -452,6 +452,26 @@ impl<'f> Node<'f> {
             .then(|| Position::new(steps.positions[1]))
     }
 
+    /// Recover a selected cell's row using the resolved positional steps.
+    pub(super) fn cell_row(&self) -> Result<Option<(litchi_doc::Row, u8)>> {
+        let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {
+            return Ok(None);
+        };
+        let Some(table) = self
+            .doc
+            .reader()?
+            .body_blocks()?
+            .table(Position::new(table))?
+        else {
+            return Ok(None);
+        };
+        Ok(table
+            .rows()?
+            .into_iter()
+            .nth(row)
+            .zip(u8::try_from(cell).ok()))
+    }
+
     /// The node's own position among its kind's siblings.
     pub(crate) fn own_position(&self) -> Option<Position> {
         let len = self.steps.len();
@@ -831,6 +851,18 @@ impl<'a> NodeProps<'a> {
                 _ => None,
             },
             Self::Table(table) => match index {
+                3 => Some(Value::Token(match table.justification()? {
+                    litchi_doc::parts::tap::TableJustification::Left => "left",
+                    litchi_doc::parts::tap::TableJustification::Center => "center",
+                    litchi_doc::parts::tap::TableJustification::Right => "right",
+                })),
+                4 => table
+                    .properties()?
+                    .preferred_indent
+                    .map(super::parts::width_value),
+                6 => Some(Value::Int(i64::from(
+                    table.properties()?.cell_spacing?.width,
+                ))),
                 2 => {
                     let p = table.properties()?;
                     p.preferred_width
@@ -855,9 +887,33 @@ impl<'a> NodeProps<'a> {
             },
             Self::Row(row) => match index {
                 0 => Some(Value::Bool(row.is_header())),
+                1 => Some(Value::Length(Length::from_twips(
+                    i32::from(row.height()?).abs(),
+                ))),
+                3 => Some(Value::Bool(!row.properties()?.allow_row_break)),
                 _ => None,
             },
             Self::Cell(cell, grid_width) => match index {
+                5 => Some(Value::Token(match cell.vertical_alignment()? {
+                    litchi_doc::parts::tap::VerticalAlignment::Top => "top",
+                    litchi_doc::parts::tap::VerticalAlignment::Center => "center",
+                    litchi_doc::parts::tap::VerticalAlignment::Bottom => "bottom",
+                })),
+                6 => Some(Value::Int(i64::from(cell.padding_top()?))),
+                7 => Some(Value::Int(i64::from(cell.padding_left()?))),
+                8 => Some(Value::Int(i64::from(cell.padding_bottom()?))),
+                9 => Some(Value::Int(i64::from(cell.padding_right()?))),
+                10 => cell.no_wrap().map(Value::Bool),
+                12 => cell.fit_text().map(Value::Bool),
+                13 => {
+                    use litchi_doc::parts::tap::TextDirection as Flow;
+                    Some(Value::Token(match cell.properties()?.text_direction {
+                        Flow::LrTb => "lrTb",
+                        Flow::TbRl => "tbRl",
+                        Flow::BtLr => "btLr",
+                        _ => return None,
+                    }))
+                },
                 2 => cell
                     .properties()
                     .and_then(|p| p.preferred_width)
