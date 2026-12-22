@@ -632,6 +632,7 @@ PropertyKey: TypeAlias = Literal[
     "decreaseColor",
     "default",
     "defaultFont",
+    "defaultSubtotal",
     "defaultTabStop",
     "delay",
     "description",

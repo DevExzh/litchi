@@ -552,7 +552,14 @@ impl Serialize for PropertyJson {
         let ty = property.value_type();
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("type", ty.schema_type())?;
-        if self.1 {
+        if self.1
+            && matches!(
+                property.name(),
+                "theme.color.dk1" | "theme.color.dk2" | "theme.color.lt1" | "theme.color.lt2"
+            )
+        {
+            map.serialize_entry("description", "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.")?;
+        } else if self.1 {
             map.serialize_entry("description", "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.")?;
         }
         if property.aliases().next().is_some() {

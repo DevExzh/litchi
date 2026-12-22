@@ -36,7 +36,8 @@ pub(crate) use workbook::{
 };
 
 static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
-pub(super) const DIRECT_PROPERTIES: usize = EXCEL_PROPS.len() + 8;
+pub(super) const THEME_START: usize = EXCEL_PROPS.len();
+pub(super) const DIRECT_PROPERTIES: usize = THEME_START + 20;
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
     let mut i = 0;
@@ -53,6 +54,18 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     props[i + 5] = PropSpec::new("theme.color.accent6", color);
     props[i + 6] = PropSpec::new("theme.color.hlink", color);
     props[i + 7] = PropSpec::new("theme.color.folHlink", color);
+    props[i + 8] = PropSpec::new("theme.color.dk1", color);
+    props[i + 9] = PropSpec::new("theme.color.dk2", color);
+    props[i + 10] = PropSpec::new("theme.color.lt1", color);
+    props[i + 11] = PropSpec::new("theme.color.lt2", color);
+    props[i + 12] = PropSpec::new("theme.font.major.latin", ValueType::Text);
+    props[i + 13] = PropSpec::new("theme.font.major.eastAsia", ValueType::Text);
+    props[i + 14] = PropSpec::new("theme.font.minor.latin", ValueType::Text);
+    props[i + 15] = PropSpec::new("theme.font.minor.eastAsia", ValueType::Text);
+    props[i + 16] = PropSpec::new("theme.name", ValueType::Text);
+    props[i + 17] = PropSpec::new("theme.colorScheme", ValueType::Text);
+    props[i + 18] = PropSpec::new("theme.fontScheme", ValueType::Text);
+    props[i + 19] = PropSpec::new("theme.formatScheme", ValueType::Text);
     let i = DIRECT_PROPERTIES;
     props[i] = PropSpec::new("calc.fullCalcOnLoad", ValueType::Bool);
     props[i + 1] = PropSpec::new("calc.refMode", ValueType::Text);
@@ -1136,6 +1149,7 @@ pub(crate) enum WorkbookSetter {
     Delta,
     Precision,
     Theme(usize),
+    ThemeFont(usize),
     Application,
     Pages,
     Words,
@@ -1163,11 +1177,23 @@ const fn setting(
     panic!("workbook setter requires a readable property")
 }
 
+const fn theme_slot(index: usize) -> Entry<WorkbookSetter> {
+    let (setter, constraint) = if index < 12 {
+        (WorkbookSetter::Theme(index), Constraint::None)
+    } else {
+        (
+            WorkbookSetter::ThemeFont(index - 12),
+            Constraint::Chars { max: 256 },
+        )
+    };
+    setting(WORKBOOK_PROPS[THEME_START + index].name, setter, constraint)
+}
+
 const COUNT: Constraint = Constraint::Int {
     min: 0,
     max: i32::MAX as i64,
 };
-pub(crate) static WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 25, 8> = Table::new(
+pub(crate) static WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 33, 8> = Table::new(
     [
         setting(
             "workbook.date1904",
@@ -1215,46 +1241,14 @@ pub(crate) static WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 25, 8> = Table::ne
             WorkbookSetter::Precision,
             Constraint::None,
         ),
-        setting(
-            "theme.color.accent1",
-            WorkbookSetter::Theme(0),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.accent2",
-            WorkbookSetter::Theme(1),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.accent3",
-            WorkbookSetter::Theme(2),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.accent4",
-            WorkbookSetter::Theme(3),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.accent5",
-            WorkbookSetter::Theme(4),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.accent6",
-            WorkbookSetter::Theme(5),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.hlink",
-            WorkbookSetter::Theme(6),
-            Constraint::None,
-        ),
-        setting(
-            "theme.color.folHlink",
-            WorkbookSetter::Theme(7),
-            Constraint::None,
-        ),
+        theme_slot(0),
+        theme_slot(1),
+        theme_slot(2),
+        theme_slot(3),
+        theme_slot(4),
+        theme_slot(5),
+        theme_slot(6),
+        theme_slot(7),
         setting(
             "workbook.dateCompatibility",
             WorkbookSetter::DateCompatibility,
@@ -1280,6 +1274,14 @@ pub(crate) static WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 25, 8> = Table::ne
             WorkbookSetter::LockWindows,
             Constraint::None,
         ),
+        theme_slot(8),
+        theme_slot(9),
+        theme_slot(10),
+        theme_slot(11),
+        theme_slot(12),
+        theme_slot(13),
+        theme_slot(14),
+        theme_slot(15),
     ],
     [
         Alias {
