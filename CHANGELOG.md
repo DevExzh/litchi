@@ -424,6 +424,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi markdown` now renders embedded DOC and DOCX equations as LaTeX and skips their preview images by default when conversion succeeds. Use `--keep-equation-previews` to include both.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
