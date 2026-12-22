@@ -1,19 +1,12 @@
 //! Patch only the requested axis leaves, in schema order.
 use super::{
     Document, Error,
-    NamespaceKind::{Chart, Drawing},
+    NamespaceKind::Chart,
     Result,
-    order::{Update, drawing_prefix},
-    remove_node, replace_range,
+    order::{Patch, Update},
+    replace_range,
 };
 use crate::chart::edit::AxisChange;
-
-fn child_namespace(local: &[u8]) -> super::NamespaceKind {
-    match local {
-        b"txPr" | b"p" | b"pPr" | b"defRPr" | b"spPr" | b"ln" => Drawing,
-        _ => Chart,
-    }
-}
 
 fn validate(change: &AxisChange) -> Result<()> {
     use AxisChange as C;
@@ -180,87 +173,9 @@ impl Update<'_> {
     }
 }
 
-struct Patch {
-    xml: Vec<u8>,
-    doc: Document,
-    axis: usize,
-    worksheet: bool,
-}
-
 impl Patch {
-    fn update(&self) -> Update<'_> {
-        Update {
-            xml: &self.xml,
-            doc: &self.doc,
-            worksheet: self.worksheet,
-        }
-    }
-
-    fn replace(&mut self, xml: Vec<u8>) -> Result<()> {
-        if self.xml != xml {
-            self.doc = Document::parse(&xml)?;
-            self.xml = xml;
-        }
-        Ok(())
-    }
-
-    fn remove(&mut self, parent: usize, name: &str) -> Result<()> {
-        let ns = child_namespace(&self.doc.node(parent).local);
-        if let Some(node) = self.doc.child(parent, name.as_bytes(), ns)? {
-            self.replace(remove_node(&self.xml, &self.doc, node)?)?;
-        }
-        Ok(())
-    }
-
-    fn child(&mut self, parent: usize, name: &str) -> Result<usize> {
-        let ns = child_namespace(&self.doc.node(parent).local);
-        let get = |doc: &Document| {
-            if name == "p" {
-                Ok(doc.children(parent, b"p", Drawing).first().copied())
-            } else {
-                doc.child(parent, name.as_bytes(), ns)
-            }
-        };
-        if let Some(node) = get(&self.doc)? {
-            return Ok(node);
-        }
-        let prefix = if ns == Chart {
-            self.doc.prefix(self.doc.root)
-        } else {
-            self.doc
-                .namespace_prefix(ns)
-                .ok_or_else(|| Error::Invalid("missing axis namespace".into()))?
-        };
-        let update = self.update();
-        let fragment = update.leaf(&prefix, name, "");
-        self.replace(update.insert(parent, name, ns, fragment)?)?;
-        get(&self.doc)?.ok_or_else(|| Error::Invalid("missing axis child".into()))
-    }
-
-    fn attr(&mut self, node: usize, key: &str, value: &str) -> Result<()> {
-        let (range, fragment) = self.update().attribute(node, key, value, true)?;
-        if range.end != 0 {
-            self.replace(replace_range(&self.xml, range, fragment.as_bytes())?)?;
-        }
-        Ok(())
-    }
-
-    fn val(&mut self, parent: usize, name: &str, value: &str) -> Result<()> {
-        let node = self.child(parent, name)?;
-        self.attr(node, "val", value)
-    }
-
-    fn drawing(&mut self) -> Result<Vec<u8>> {
-        let (prefix, amended) = drawing_prefix(&mut self.doc, &self.xml)?;
-        if let Some(xml) = amended {
-            self.xml = xml;
-        }
-        Ok(prefix)
-    }
-
-    fn apply(&mut self, change: &AxisChange) -> Result<()> {
+    fn apply_axis(&mut self, axis: usize, change: &AxisChange) -> Result<()> {
         use AxisChange as C;
-        let axis = self.axis;
         validate(change)?;
         match change {
             C::Visible(_)
@@ -305,49 +220,33 @@ impl Patch {
                 self.remove(units, "custUnit")?;
                 self.val(units, "builtInUnit", v.xml_value())
             },
-            C::Rotation(_) | C::Font(..) => {
-                let prefix = self.drawing()?;
-                let tx = self.child(axis, "txPr")?;
-                let body = self.child(tx, "bodyPr")?;
-                let p = self.child(tx, "p")?;
-                if let C::Font(size, color, name) = change {
-                    let props = self.child(p, "pPr")?;
-                    let run = self.child(props, "defRPr")?;
-                    if let Some(size) = size {
-                        self.attr(run, "sz", &size.to_string())?;
-                    }
-                    if let Some(color) = color {
-                        let fill = self.update().solid_fill(&prefix, (*color).into());
-                        self.replace(self.update().fill(run, Some(fill))?)?;
-                    }
-                    if let Some(name) = name {
-                        let latin = self.child(run, "latin")?;
-                        self.attr(latin, "typeface", name)?;
-                    }
-                } else if let C::Rotation(rot) = change {
-                    self.attr(body, "rot", &rot.to_string())?;
-                }
-                Ok(())
+            C::Rotation(rot) => {
+                let (body, _) = self.text_body(axis)?;
+                self.attr(body, "rot", &rot.to_string())
+            },
+            C::Font(size, color, name) => {
+                use crate::chart::edit::formatting::{Color, Font};
+                let font = Font {
+                    size: size
+                        .map(crate::text::TextSize::new)
+                        .transpose()
+                        .map_err(|e| Error::Invalid(e.to_string()))?,
+                    color: color.map(Color::Rgb),
+                    name: name.clone(),
+                    bold: None,
+                };
+                self.font(axis, &font)
             },
             C::Line(line) => {
-                let prefix = self.drawing()?;
+                use crate::chart::edit::formatting::{Color, Fill};
+                self.drawing()?;
                 let sp = self.child(axis, "spPr")?;
-                let ln = self.child(sp, "ln")?;
-                let fill = line.as_ref().map_or_else(
-                    || self.update().leaf(&prefix, "noFill", ""),
-                    |v| self.update().solid_fill(&prefix, v.color.into()),
-                );
-                self.replace(self.update().fill(ln, Some(fill))?)?;
                 if let Some(line) = line {
-                    if let Some(w) = line.width {
-                        self.attr(ln, "w", &(w * 12700.0).round().to_string())?;
-                    }
-                    if let Some(dash) = &line.dash {
-                        self.remove(ln, "custDash")?;
-                        self.val(ln, "prstDash", &dash.to_string())?;
-                    }
+                    let width = line.width.map(|w| (w * 12_700.0).round() as u32);
+                    self.line(sp, Fill::Solid(Color::Rgb(line.color)), width, line.dash)
+                } else {
+                    self.line(sp, Fill::None, None, None)
                 }
-                Ok(())
             },
         }
     }
@@ -359,10 +258,9 @@ pub(crate) fn set(xml: &[u8], id: u32, change: &AxisChange, worksheet: bool) -> 
     let mut patch = Patch {
         xml: xml.to_vec(),
         doc,
-        axis,
         worksheet,
     };
-    patch.apply(change)?;
+    patch.apply_axis(axis, change)?;
     Ok(patch.xml)
 }
 

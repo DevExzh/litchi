@@ -1806,7 +1806,15 @@ impl<'hook> SvgRenderer<'hook> {
             .state
             .mapping
             .vector(0.0, f64::from(self.state.font.height).abs().max(1.0));
-        let font_size = self.transform.device_height(font_height).max(1.0);
+        // Positive LOGFONT heights include internal leading. With no font
+        // metrics in the record, use the WMF bounds pass's 80% ascent
+        // estimate for the SVG em. Negative heights already specify the em.
+        let em = if self.state.font.height > 0 {
+            font_height * 0.8
+        } else {
+            font_height
+        };
+        let font_size = self.transform.device_height(em).max(1.0);
         let logical_advance = if advances.is_empty() {
             let nominal = if self.state.font.width == 0 {
                 f64::from(self.state.font.height).abs() * 0.6

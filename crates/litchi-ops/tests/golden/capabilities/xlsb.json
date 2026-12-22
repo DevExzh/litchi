@@ -1989,6 +1989,150 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "title.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "title.overlay": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legendFont": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelfont": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "labelFont.size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelFont.color": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelFont.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelFont.name": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "chartFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "plotFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "chartareafill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "areafill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "gradient": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gradients": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "chartborder": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "plotborder": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "roundedCorners": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "view3d.perspective": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "view3d.rotateX": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "view3d.rotateY": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

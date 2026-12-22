@@ -24,7 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{CHART_WRITE_TABLE, ChartSetter, Kind};
+use super::spec::{ChartSetter, Kind, chart_assignment};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -104,8 +104,7 @@ impl Pptx {
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
         for (key, value) in node.props().iter() {
-            let (index, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
+            let (index, entry) = chart_assignment(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
@@ -171,7 +170,7 @@ impl Pptx {
         let source = self.editable_owner()?;
         let base = eager(&source, self.0.ooxml_limits)?;
         props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
-        let (spec, axes) = props.into_chart()?;
+        let (spec, axes, formatting) = props.into_chart()?;
         let bounds = (
             geometry[0].unwrap_or(DEFAULT_BOUNDS.0),
             geometry[1].unwrap_or(DEFAULT_BOUNDS.1),
@@ -190,7 +189,14 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let id = edit.add_chart_with_axes(slide, &spec, &name, bounds, &axes)?;
+        let id = edit.add_formatted_chart(
+            slide.into(),
+            &spec,
+            &name,
+            bounds,
+            &axes,
+            formatting.as_ref().map(|f| &f.format),
+        )?;
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Chart)?;
         let (target, patch) = edit.commit()?.into_parts();
@@ -430,8 +436,7 @@ fn admit_set(
     for (key, value) in props.iter() {
         match which {
             SetTarget::Chart => {
-                let (index, entry) = CHART_WRITE_TABLE
-                    .resolve(key.as_str())
+                let (index, entry) = chart_assignment(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 let name = entry.spec.name;
                 let entry = shared::axis::input(&entry);

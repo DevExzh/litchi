@@ -111,11 +111,7 @@ impl Key {
             Self::MajorGridlines => "majorGridlines",
             Self::MinorGridlines => "minorGridlines",
             Self::MajorUnit => "majorUnit",
-            _ => {
-                super::CHART_EXTRA_PROPS[super::SERIES_KEYS + self as usize]
-                    .1
-                    .name
-            },
+            _ => super::extra(super::SERIES_KEYS + self as usize).1.name,
         }
     }
 }
