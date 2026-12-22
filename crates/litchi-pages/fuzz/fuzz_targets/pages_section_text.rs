@@ -208,11 +208,11 @@ fn publish_and_reverse(package: &Package, result: Result<SectionTextCommit, Sect
     assert_eq!(package_bytes(package), source_before);
     assert_eq!(diagnostics.changed(), !patch.is_noop());
     // A changed body text also drops the saved layout and previews, which
-    // can live in further components; a no-op touches none.
+    // can live in one further component; a no-op touches none.
     if patch.is_noop() {
         assert_eq!(diagnostics.touched_components(), 0);
     } else {
-        assert!(diagnostics.touched_components() >= 1);
+        assert!((1..=2).contains(&diagnostics.touched_components()));
     }
     assert_eq!(diagnostics.full_reparse_performed(), !patch.is_noop());
     assert_eq!(patch.position(), Position::new(0));

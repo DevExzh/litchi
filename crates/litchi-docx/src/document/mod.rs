@@ -81,10 +81,10 @@ pub use owned::{
 pub use owned::{EquationContent, EquationSource};
 pub use owned::{Preferences, Setting};
 pub(crate) use transaction::Edit as TransactionEdit;
-pub(crate) use transaction::validate_paragraph_text;
 pub(crate) use transaction::{AppendLayout, MAX_DOCUMENT_XML_BYTES};
 pub(crate) use transaction::{ManagedAdmission, ManagedNamespaceAdmission, ManagedParserAdmission};
 pub(crate) use transaction::{TransferPart, TransferRelationship, durable_transfer_operations};
+pub(crate) use transaction::{is_revision_range_marker, validate_paragraph_text};
 
 pub use blocks::{BlockContentControl, BlockKind, Blocks, IndexedBlock};
 pub(crate) use blocks::{BlockIndex, ContainerRoot, index as index_blocks};
