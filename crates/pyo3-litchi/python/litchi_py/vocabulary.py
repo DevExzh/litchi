@@ -3111,7 +3111,11 @@ RevisionProps = TypedDict("RevisionProps", {}, total=False)
 RowProps = TypedDict(
     "RowProps",
     {
+        "cantSplit": bool,
         "cols": int,
+        "header": bool,
+        "height": Union[int, float, str, Length],
+        "height.exact": Union[int, float, str, Length],
     },
     total=False,
 )
@@ -3512,6 +3516,7 @@ TabProps = TypedDict(
 TableProps = TypedDict(
     "TableProps",
     {
+        "align": str,
         "border.all": str,
         "border.bottom": str,
         "border.horizontal": str,
@@ -3525,7 +3530,9 @@ TableProps = TypedDict(
         "columns": int,
         "data": str,
         "height": Union[int, float, str, Length],
+        "indent": Union[int, float, str, Length],
         "name": str,
+        "padding": Union[int, float, str, Length],
         "rowCount": int,
         "rows": Union[int, str],
         "style": str,

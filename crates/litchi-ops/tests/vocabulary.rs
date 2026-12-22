@@ -394,7 +394,10 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // formats that still accept free text. The format-scoped key is numeric.
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
-    if matches!(name, "pageNumFmt" | "opacity") && property.types.contains("string") {
+    // DOCX row heights were published as text. ODF also has a length key.
+    if matches!(name, "pageNumFmt" | "opacity" | "height.exact")
+        && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     let types: BTreeSet<&str> = property.types.iter().map(|t| base(t)).collect();
@@ -426,8 +429,10 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
-    // The DOC form field type remains a free-text key.
-    if (element, name) == ("formfield", "type") && property.types.contains("string") {
+    // Keep the published free-text keys for DOC form fields and DOCX tables.
+    if matches!((element, name), ("formfield", "type") | ("table", "indent"))
+        && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     // Keep existing text keys for spreadsheet and binary PowerPoint
@@ -711,6 +716,13 @@ fn render_keys(registry: &Registry) -> String {
             // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
             let ident = if element == "tc" && name.starts_with("border.") {
                 format!("BORDER_{}", screaming(last))
+            } else if element == "cell"
+                && matches!(name.as_str(), "bold" | "italic" | "size" | "color")
+            {
+                // Spreadsheet BOLD, ITALIC and SIZE name font.*. COLOR names border.all.color.
+                format!("TEXT_{}", screaming(last))
+            } else if element == "cell" && name.starts_with("padding.") {
+                format!("PADDING_{}", screaming(last))
             } else if element == "chart"
                 && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
             {
@@ -963,4 +975,13 @@ fn presentation_keys_keep_their_existing_types() {
     assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
     assert_eq!(keys::shape::EA.name(), "font.ea");
     assert_eq!(keys::shape::LATIN.name(), "font.latin");
+}
+#[test]
+fn table_formatting_keeps_spreadsheet_and_word_keys() {
+    use litchi_ops::{PropKey, keys, vocab::Text};
+    let _: [PropKey<Text>; 3] = [keys::height::EXACT, keys::row::EXACT, keys::table::INDENT];
+    assert_eq!(keys::cell::BOLD.name(), "font.bold");
+    assert_eq!(keys::cell::ITALIC.name(), "font.italic");
+    assert_eq!(keys::cell::SIZE.name(), "font.size");
+    assert_eq!(keys::cell::COLOR.name(), "border.all.color");
 }
