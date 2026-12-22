@@ -51,7 +51,7 @@ use super::spec::{
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_PROPS, SLIDE_PROPS, SLIDE_SIZE,
+    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_PROPS, SLIDE_SIZE,
     SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
@@ -1511,7 +1511,7 @@ impl<'f> Node<'f> {
                     let mut props = TreeProps::read(tree, true)?;
                     props.visual = visual::Visual::of_shape(tree.handle.view())?;
                     props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
-                    (SHAPE_PROPS, PropKind::Shape(Box::new(props)))
+                    (SHAPE_READ_PROPS, PropKind::Shape(Box::new(props)))
                 },
                 Kind::Picture | Kind::Group => {
                     let mut props = TreeProps::read(tree, false)?;

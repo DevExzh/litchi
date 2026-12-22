@@ -1,6 +1,6 @@
 //! Direct slide and shape properties in the selected PresentationML scene.
 
-use super::super::spec::{SHAPE_PROPS, ShapeKey};
+use super::super::spec::{SHAPE_READ_PROPS, ShapeKey};
 use crate::node::Value;
 use crate::value::Length;
 use crate::{Code, Error, Result};
@@ -234,7 +234,7 @@ impl Visual {
         if key as usize >= ShapeKey::Opacity as usize {
             super::super::style::value(self.style.as_deref()?, key)
         } else {
-            self.value(SHAPE_PROPS[key as usize].name)
+            self.value(SHAPE_READ_PROPS[key as usize].name)
         }
     }
 }

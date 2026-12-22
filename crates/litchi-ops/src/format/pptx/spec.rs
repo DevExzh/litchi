@@ -1422,7 +1422,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_PROPS,
+            SHAPE_READ_PROPS,
         ),
         element(
             Placeholder,
@@ -1436,7 +1436,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/placeholder[TYPE]",
                 "/slide[N]/placeholder[@type=TYPE][@idx=K]",
             ],
-            SHAPE_PROPS,
+            PLACEHOLDER_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0,
         ),
         element(
             Picture,
@@ -2574,7 +2574,12 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
 };
 pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+// Navigation and the registry share each completed table. Only the
+// trailing write-only text entry has no corresponding ShapeKey.
+pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
+pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
+    SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
 pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
     &SHAPE_WRITE_TABLE.prop_aliases();
@@ -2640,9 +2645,8 @@ pub(super) const PLACEHOLDER_ADD_TABLE: crate::registry::Table<PlaceholderSetter
             entry: 0,
         }],
     );
-const PLACEHOLDER_CAPABILITY_PROPS_ARRAY: [PropSpec; SHAPE_WRITE_COUNT] =
-    placeholder_capability_props();
-pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_CAPABILITY_PROPS_ARRAY;
+pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props());
 
 #[derive(Clone, Copy)]
 pub(super) enum SlideProperty {
