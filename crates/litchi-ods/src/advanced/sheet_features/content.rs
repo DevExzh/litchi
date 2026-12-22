@@ -8,7 +8,7 @@ pub(in crate::advanced) fn splice_sheet(
     mut edits: Vec<Splice>,
     limit: usize,
 ) -> Result<Vec<u8>> {
-    edits.sort_by_key(|edit| edit.0.start);
+    super::sort_edits(&mut edits);
     if let Some(bytes) = preserve(source, &edits, limit) {
         return Ok(bytes);
     }

@@ -6,7 +6,10 @@ use quick_xml::{encoding::Decoder, events::BytesStart, name::NamespaceResolver};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Filters(BTreeMap<String, AutoFilter>);
+pub(super) struct Filters {
+    sheets: BTreeMap<String, usize>,
+    ranges: Vec<AutoFilter>,
+}
 
 impl Filters {
     pub(super) fn observe(
@@ -30,13 +33,11 @@ impl Filters {
             && let Some((Some(owner), range)) =
                 get(b"target-range-address").and_then(|s| parse_address(&s))
         {
-            self.0.insert(
-                owner,
-                AutoFilter {
-                    name: get(b"name").unwrap_or_default(),
-                    range,
-                },
-            );
+            self.sheets.insert(owner, self.ranges.len());
+            self.ranges.push(AutoFilter {
+                name: get(b"name").unwrap_or_default(),
+                range,
+            });
         }
     }
 }
@@ -44,6 +45,7 @@ impl Filters {
 impl LayoutIndex {
     /// The database range with filter buttons for a named sheet.
     pub fn auto_filter(&self, sheet: &str) -> Option<&AutoFilter> {
-        self.filters.0.get(sheet)
+        let filters = self.filters.as_ref()?;
+        filters.ranges.get(*filters.sheets.get(sheet)?)
     }
 }

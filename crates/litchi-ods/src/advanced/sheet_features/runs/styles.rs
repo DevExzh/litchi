@@ -1,10 +1,10 @@
 //! Copy-on-write automatic text styles for spreadsheet spans.
 
-use super::super::{
-    OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
-};
+use super::super::{OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, tag_parts};
 use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
-use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
+use crate::advanced::{
+    invalid, push_optional_attribute, scan_part, validate_token, write_style_open,
+};
 use std::collections::BTreeMap;
 
 /// Character attributes of an ODF text style.
@@ -40,7 +40,7 @@ static NAMES: &[&str] = &[
 pub(super) struct Style {
     automatic: bool,
     parent: Option<String>,
-    attributes: Vec<(String, String)>,
+    attributes: BTreeMap<String, String>,
     base: Option<Arc<Style>>,
     opaque: bool,
 }
@@ -48,15 +48,17 @@ pub(super) struct Style {
 impl Style {
     pub(super) fn get(&self, key: Property) -> Option<&str> {
         self.attributes
-            .iter()
-            .find(|(k, _)| k == NAMES[key as usize])
-            .map(|(_, v)| v.as_str())
+            .get(NAMES[key as usize])
+            .map(String::as_str)
             .or_else(|| self.base.as_ref()?.get(key))
     }
 }
 
 #[derive(Default)]
-pub(super) struct Styles(BTreeMap<String, Arc<Style>>);
+pub(super) struct Styles {
+    names: BTreeMap<String, usize>,
+    entries: Vec<Arc<Style>>,
+}
 
 impl Styles {
     pub(super) fn read(xml: &str, spans: &[Span], common: Option<&str>) -> Result<Self> {
@@ -98,19 +100,21 @@ impl Styles {
             };
             for (_, child) in descendants(spans, i) {
                 if child.parent == Some(i) && is_element(child, STYLE, "text-properties") {
-                    style.attributes = tag_parts(&xml[child.start..child.tag_end])?.1;
-                    style.attributes.sort_unstable();
+                    for (key, value) in tag_parts(&xml[child.start..child.tag_end])?.1 {
+                        style.attributes.insert(key, value);
+                    }
                 } else {
                     style.opaque = true;
                 }
             }
-            self.0.insert(name, Arc::new(style));
+            self.names.insert(name, self.entries.len());
+            self.entries.push(Arc::new(style));
         }
         Ok(())
     }
 
     pub(super) fn get(&self, name: &str) -> Option<Arc<Style>> {
-        self.0.get(name).cloned()
+        self.entries.get(*self.names.get(name)?).cloned()
     }
 
     pub(super) fn derive(
@@ -134,10 +138,10 @@ impl Styles {
                 }
                 (old.parent.clone(), old.attributes.clone())
             } else {
-                (Some(n.to_owned()), Vec::new())
+                (Some(n.to_owned()), BTreeMap::new())
             }
         } else {
-            (None, Vec::new())
+            (None, BTreeMap::new())
         };
         for (key, value) in changes {
             if *key == Property::FontName
@@ -146,29 +150,34 @@ impl Styles {
                 ensure_face(xml, spans, family, edits)?;
             }
             let key = NAMES[*key as usize];
-            attrs.retain(|(k, _)| k != key);
+
             if let Some(v) = value {
                 validate_token(v, "run property")?;
-                attrs.push((key.to_owned(), v.clone()));
+                attrs.insert(key.to_owned(), v.clone());
+            } else {
+                attrs.remove(key);
             }
         }
         if attrs.is_empty() {
             return Ok(parent);
         }
-        attrs.sort_unstable();
-        for (n, s) in &self.0 {
+        for (n, &index) in &self.names {
+            let s = &self.entries[index];
             if s.automatic && !s.opaque && s.parent == parent && s.attributes == attrs {
                 return Ok(Some(n.clone()));
             }
         }
-        let name = (1..=self.0.len() + 1)
+        let name = (1..=self.names.len() + 1)
             .map(|i| format!("Litchi_T{i}"))
-            .find(|n| !self.0.contains_key(n))
+            .find(|n| !self.names.contains_key(n))
             .ok_or_else(|| invalid_error("no unused ODS text style name"))?;
         let mut markup = String::new();
         write_style_open(&mut markup, &name, "text", parent.as_deref(), None)?;
-        markup.push_str(&render_tag("style:text-properties", &attrs, true));
-        markup.push_str("</style:style>");
+        markup.push_str("<style:text-properties");
+        for (name, value) in &attrs {
+            push_optional_attribute(&mut markup, name, Some(value));
+        }
+        markup.push_str("/></style:style>");
         let (range, style) = append_automatic_styles(xml, spans, markup)?;
         if let Some((at, faces)) = edits.last_mut()
             && range.is_empty()
