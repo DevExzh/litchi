@@ -842,6 +842,9 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                             max_id = max_id.max(id);
                         }
                     },
+                    b"hlinkClick" if depth == 5 && object.kind == ElementKind::Picture => {
+                        object.link = picture::click_id(&element);
+                    },
                     b"hlinkClick" if depth == 5 => {
                         object.link = relationship_attribute(&element, b"id");
                     },
@@ -855,16 +858,7 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                     b"alphaModFix"
                         if depth == 5 && stack[3] == b"blipFill" && stack[4] == b"blip" =>
                     {
-                        object.opacity = litchi_drawingml::lexical::attribute(
-                            &element,
-                            b"amt",
-                            element.decoder(),
-                        )
-                        .ok()
-                        .flatten()
-                        .and_then(|v| {
-                            litchi_drawingml::lexical::percentage_in(&v, 0, 100_000).ok()
-                        });
+                        object.opacity = picture::read_opacity(&element);
                     },
                     b"xfrm" if depth == 4 && own => {
                         object.rotation = attribute(&element, b"rot")

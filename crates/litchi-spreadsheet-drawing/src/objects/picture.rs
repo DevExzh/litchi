@@ -38,11 +38,23 @@ pub struct PictureFormat {
 pub(super) fn read_crop(tag: &BytesStart<'_>) -> Result<Option<[i32; 4]>> {
     let mut sides = None;
     for (i, key) in [b"l", b"t", b"r", b"b"].into_iter().enumerate() {
-        if let Some(v) = litchi_drawingml::lexical::attribute(tag, key, tag.decoder())? {
-            sides.get_or_insert([0; 4])[i] = litchi_drawingml::lexical::percentage(&v)?;
+        if let Some(v) = lexical::attribute(tag, key, tag.decoder())? {
+            sides.get_or_insert([0; 4])[i] = lexical::percentage(&v)?;
         }
     }
     Ok(sides)
+}
+
+pub(super) fn read_opacity(tag: &BytesStart<'_>) -> Option<i32> {
+    let value = lexical::attribute(tag, b"amt", tag.decoder()).ok()??;
+    lexical::percentage_in(&value, 0, 100_000).ok()
+}
+
+pub(super) fn click_id(tag: &BytesStart<'_>) -> Option<String> {
+    let attr = litchi_ooxml_common::xml::attributes::first_wins(tag)
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == b"id" && a.key.prefix().is_some())?;
+    Some(lexical::string(&attr, tag.decoder()).ok()?.into_owned())
 }
 
 type Edits = Vec<(Range<usize>, String)>;
@@ -203,7 +215,8 @@ pub fn format_picture(
             if let Some(tag) = &slots[CLICK]
                 && (lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
                     .is_some_and(|v| !v.is_empty())
-                    || (target.is_none() && tag.close > tag.open))
+                    || (target.is_none()
+                        && !xml[tag.open..tag.close].iter().all(u8::is_ascii_whitespace)))
             {
                 return Err(ambiguous());
             }
@@ -211,7 +224,9 @@ pub fn format_picture(
             if let Some(url) = target {
                 if url.trim().is_empty()
                     || url.trim().starts_with('#')
-                    || url.chars().any(char::is_control)
+                    || url
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
                 {
                     return Err(invalid("a picture hyperlink needs an external target"));
                 }
@@ -391,9 +406,23 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
         }
         for attr in tag.checked_attributes() {
             let attr = attr.map_err(|_| ambiguous())?;
+            if attr.key.prefix().is_none() && slot != CLICK {
+                continue;
+            }
             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
-            let relationship = matches!(ns, ResolveResult::Bound(n)
-                if n.as_ref() == STRICT_REL.as_bytes() || n.as_ref() == super::RELATIONSHIP_NS.as_bytes());
+            let relationship = if let ResolveResult::Bound(n) = ns {
+                // NsReader retains references in namespace declarations. A
+                // second use of the same relationship can have an aliased prefix.
+                if n.as_ref().contains(&b'&') {
+                    let uri = lexical::spanned_string(n.as_ref())?;
+                    uri == STRICT_REL || uri == super::RELATIONSHIP_NS
+                } else {
+                    n.as_ref() == STRICT_REL.as_bytes()
+                        || n.as_ref() == super::RELATIONSHIP_NS.as_bytes()
+                }
+            } else {
+                false
+            };
             if slot == CLICK
                 && key.as_ref() == b"id"
                 && (!relationship || old.is_none() || std::mem::replace(&mut click_id, true))
