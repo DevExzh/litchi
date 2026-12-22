@@ -13,7 +13,7 @@ macro_rules! fields {
         #[repr(u8)]
         pub(crate) enum Field { $($field),+ }
 
-        pub(super) const ROWS: [(super::FormatKey,PropSpec);24] = [
+        pub(super) static ROWS: [(super::FormatKey,PropSpec);37] = [
             $((super::FormatKey::Formatting(Field::$field),$spec)),+
         ];
     }
@@ -44,9 +44,26 @@ fields! {
     Perspective => read_write("view3d.perspective", ValueType::Int),
     RotateX => read_write("view3d.rotateX", ValueType::Int),
     RotateY => read_write("view3d.rotateY", ValueType::Int),
+    Blanks => read_write("dispBlanksAs", ValueType::Text),
+    VisibleOnly => read_write("plotvisonly", ValueType::Bool),
+    DataTable => read_write("dataTable", ValueType::Bool),
+    DropLines => read_write("droplines", ValueType::Text),
+    HighLowLines => read_write("hilowlines", ValueType::Text),
+    UpDownBars => read_write("updownbars", ValueType::Text),
+    SeriesLines => read_write("serlines", ValueType::Text),
+    LeaderLines => read_write("leaderlines", ValueType::Bool),
+    GapDepth => read_write("gapdepth", ValueType::Int),
+    Shape => read_write("shape", ValueType::Text),
+    BubbleScale => read_write("bubbleScale", ValueType::Int),
+    ShowNegative => read_write("shownegbubbles", ValueType::Bool),
+    Size => read_write("sizerepresents", ValueType::Text),
 }
 
 impl Field {
+    pub(super) fn is_plot(self) -> bool {
+        self as u8 >= Self::Blanks as u8
+    }
+
     pub(super) fn name(self) -> &'static str {
         super::FORMAT_PROPS[super::TEXT_START + self as usize]
             .1
@@ -128,7 +145,7 @@ fn fill(text: &str, gradient: bool) -> Option<Fill> {
         .then_some(Fill::Linear(colors, angle))
 }
 
-fn border(text: &str) -> Option<Border> {
+pub(super) fn border(text: &str) -> Option<Border> {
     use litchi_drawingml::line::PresetDash;
     let mut parts = text.split(':');
     let color = color(parts.next()?)?;
@@ -165,7 +182,7 @@ fn border(text: &str) -> Option<Border> {
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
     pub(crate) format: Formatting,
-    assigned: u32,
+    assigned: u64,
 }
 
 impl Changes {
@@ -176,6 +193,9 @@ impl Changes {
     }
 
     pub(super) fn check_spec(&self, spec: &super::Spec) -> Result<()> {
+        for field in self.plot_fields() {
+            super::plot::check_spec(field, spec)?;
+        }
         if spec.variant().kind.is_extended() {
             return Err(invalid(
                 "formatting requires a classic chart",
@@ -190,6 +210,17 @@ impl Changes {
         )
     }
 
+    fn plot_fields(&self) -> impl Iterator<Item = Field> {
+        super::FORMAT_PROPS[super::TEXT_START + Field::Blanks as usize..]
+            .iter()
+            .filter_map(|(key, _)| match key {
+                super::FormatKey::Formatting(field) if self.assigned & (1 << *field as u8) != 0 => {
+                    Some(*field)
+                },
+                _ => None,
+            })
+    }
+
     pub(crate) fn check_chart(
         &self,
         chart: &super::Chart,
@@ -198,6 +229,9 @@ impl Changes {
     ) -> Result<()> {
         use super::TypeGroup;
         let groups = &chart.plot_area.type_groups;
+        for field in self.plot_fields() {
+            super::plot::check_chart(field, chart)?;
+        }
         self.check(
             title,
             legend,
@@ -349,12 +383,15 @@ pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>
         Field::Perspective if (0.0..=240.).contains(&number) => f.perspective = Some(number as u8),
         Field::RotateX if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
         Field::RotateY if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
+        field if field.is_plot() => f
+            .plot_options
+            .push(super::plot::parse(field, text, flag, number)?),
         _ => return Err(bad()),
     }
     Ok(())
 }
 
-fn color_name(c: Paint) -> String {
+pub(super) fn color_name(c: Paint) -> String {
     match c {
         Paint::Rgb(c) => format!("#{c}"),
         Paint::Scheme(s) => s.token().to_owned(),

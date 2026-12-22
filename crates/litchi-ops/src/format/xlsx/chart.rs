@@ -183,6 +183,7 @@ pub(crate) enum ChartSetter {
     CatTitle,
     Data,
     DataRange,
+    Anchor,
     AxisTitle,
     Name,
     X,
@@ -220,7 +221,7 @@ const fn entry(
     }
 }
 
-const CHART_BASE_COUNT: usize = 14;
+const CHART_BASE_COUNT: usize = 15;
 const CHART_FORMAT_START: usize = CHART_BASE_COUNT;
 const CHART_NUMBERED_START: usize = CHART_FORMAT_START + shared::FORMAT_PROPS.len();
 const CHART_DOTTED_START: usize = CHART_NUMBERED_START + shared::NUMBERED_SERIES_PROPS.len();
@@ -312,6 +313,12 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
                 min: 1,
                 max: 1_048_576,
             },
+            false,
+        ),
+        entry(
+            write_only("anchor", ValueType::Text),
+            Access::SetAndAdd(ChartSetter::Anchor),
+            Constraint::NotEmpty,
             false,
         ),
     ];
@@ -561,6 +568,7 @@ impl Xlsx {
         let mut name = None;
         let mut origin = [0_u32; 2];
         let mut span = [8_u32, 15];
+        let mut placement = None;
         let mut assigned = shared::Assigned::default();
         // `series{N}.values` given as a cell range, on any sheet:
         // the series number and the range's absolute reference.
@@ -634,6 +642,12 @@ impl Xlsx {
                         }
                         name = Some(value);
                     },
+                    ChartSetter::Anchor => {
+                        staged.add(scalar_text_bytes(scalar), "anchor")?;
+                        placement = Some(super::feature_write::chart_anchor(
+                            text(scalar).unwrap_or_default(),
+                        )?);
+                    },
                     ChartSetter::X => origin[0] = int(scalar),
                     ChartSetter::Y => origin[1] = int(scalar),
                     ChartSetter::Width => span[0] = int(scalar),
@@ -664,6 +678,10 @@ impl Xlsx {
                 }
                 Ok(())
             })?;
+        }
+        if let Some([x, y, w, h]) = placement {
+            origin = [x, y];
+            span = [w, h];
         }
         if range.is_some() && props.data.is_some() {
             return Err(error(
@@ -1226,6 +1244,7 @@ impl Xlsx {
             }
         }
         let mut geometry = [None::<u32>; 4];
+        let mut placement = None;
         let summary = || item.summary();
         for (key, value) in props.iter() {
             match node.item() {
@@ -1279,6 +1298,11 @@ impl Xlsx {
                             },
                             ChartSetter::Format(key) => {
                                 edit.format(summary()?, key, name, scalar)?
+                            },
+                            ChartSetter::Anchor => {
+                                placement = Some(super::feature_write::chart_anchor(
+                                    text(scalar).unwrap_or_default(),
+                                )?)
                             },
                             ChartSetter::X => geometry[0] = Some(int(scalar)),
                             ChartSetter::Y => geometry[1] = Some(int(scalar)),
@@ -1346,6 +1370,9 @@ impl Xlsx {
             }
         }
         let sheet = node.sheet_position();
+        if let Some(cells) = placement {
+            geometry = cells.map(Some);
+        }
         let axis_format = matches!(node.item(), Item::Axis(_))
             && !edit.axis_changes.is_empty()
             && edit.axis_ranges.is_empty()

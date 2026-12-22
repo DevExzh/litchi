@@ -25,6 +25,7 @@
 
 pub(crate) mod axis;
 mod formatting;
+mod plot;
 mod series;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
@@ -565,7 +566,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
 /// Resolve an alias to the shared series, axis and formatting index used by [`extra`].
 pub(crate) fn extra_alias(key: &str) -> Option<usize> {
     use formatting::Field;
-    static ALIASES: [(&str, Field); 8] = [
+    static ALIASES: [(&str, Field); 12] = [
         ("legend.font", Field::LegendFont),
         ("gradientfill", Field::Gradient),
         ("titleoverlay", Field::TitleOverlay),
@@ -574,6 +575,10 @@ pub(crate) fn extra_alias(key: &str) -> Option<usize> {
         ("plotareafill", Field::PlotFill),
         ("plotarea.border", Field::PlotBorder),
         ("styleid", Field::Style),
+        ("plotvisibleonly", Field::VisibleOnly),
+        ("serieslines", Field::SeriesLines),
+        ("showleaderlines", Field::LeaderLines),
+        ("barshape", Field::Shape),
     ];
     ALIASES
         .iter()
@@ -1903,6 +1908,9 @@ impl Summary {
             use crate::node::Value;
             use formatting::Field;
             let chart = self.chart.as_ref()?;
+            if index.is_plot() {
+                return plot::value(chart, index);
+            }
             if let Some(font) = self.header.title_font.as_ref()
                 && let Some(value) = formatting::title(font, index)
             {
@@ -2311,6 +2319,12 @@ impl ChartEdit {
     ) -> Result<()> {
         if let FormatKey::Formatting(index) = key {
             let name = index.name();
+            if summary.extended && index.is_plot() {
+                return Err(plot::unsupported(
+                    index,
+                    &summary.chart_type().unwrap_or_default(),
+                ));
+            }
             if summary.extended {
                 return Err(Error::new(
                     Code::UnsupportedCapability,

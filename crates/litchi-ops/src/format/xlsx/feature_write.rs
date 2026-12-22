@@ -1354,6 +1354,18 @@ struct Geometry {
     mode: Option<String>,
 }
 
+/// Resolve a chart range with the same inclusive cell bounds as pictures and shapes.
+pub(super) fn chart_anchor(anchor: String) -> Result<[u32; 4]> {
+    let geometry = Geometry {
+        anchor: Some(anchor),
+        ..Geometry::default()
+    };
+    let Placement::TwoCell { from, to } = geometry.placement(None, [0; 4])? else {
+        return Err(invalid("anchor", "the chart requires a two-cell anchor"));
+    };
+    Ok([from.col, from.row, to.col - from.col, to.row - from.row])
+}
+
 impl Geometry {
     fn is_empty(&self) -> bool {
         self.x.is_none()

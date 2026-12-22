@@ -571,6 +571,7 @@ fn binary_chart_batches_axis_fill_and_series_changes() {
             .with(Key::wire("axisMin"), 1)
             .with(Key::wire("axisFont"), "11:447711:Calibri")
             .with(Key::wire("chartFill"), "FFEEDD")
+            .with(Key::wire("droplines"), "true")
             .with(Key::wire("markerColor"), "114477"),
     );
     let mut label = BatchItem::new("set");
@@ -583,6 +584,7 @@ fn binary_chart_batches_axis_fill_and_series_changes() {
         (axis, "axisFont", "Calibri"),
         (chart, "chartFill", "#FFEEDD"),
         (chart, "labelFont.name", "Arial"),
+        (chart, "droplines", "true"),
         (series, "markerColor", "#114477"),
     ] {
         assert_eq!(prop(&read, path, key).as_deref(), Some(expected), "{key}");
@@ -1127,4 +1129,117 @@ fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
             assert!(prop(&file, &path, "seriesCount").is_some(), "{fixture}");
         }
     }
+}
+
+#[test]
+fn shared_plot_options_round_trip_on_compatible_groups() {
+    use litchi_ops::Key;
+    for (file, parent) in [
+        (document(), "/body/p[2]"),
+        (deck(), "/slide[1]"),
+        (workbook(), "/Sheet1"),
+    ] {
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), "combo")
+            .prop(Key::wire("data"), "A:1,2;B:3,4;C:5,6")
+            .prop(Key::wire("comboTypes"), "column,line,area")
+            .prop(Key::wire("dispBlanksAs"), "span")
+            .prop(Key::wire("plotvisonly"), false)
+            .prop(Key::wire("dataTable"), true)
+            .prop(Key::wire("droplines"), "808080:0.5:dash")
+            .prop(Key::wire("hilowlines"), "true")
+            .prop(Key::wire("updownbars"), "150:00AA00:FF0000")
+            .prop(Key::wire("serlines"), "true");
+        let added = ok(file.add(parent, chart));
+        let path = added.path.to_string();
+        let read = reopen(&added.file, false);
+        for (key, value) in [
+            ("dispBlanksAs", "span"),
+            ("plotvisonly", "false"),
+            ("dataTable", "true"),
+            ("droplines", "808080:0.5:dash"),
+            ("hilowlines", "true"),
+            ("updownbars", "150:00AA00:FF0000"),
+            ("serlines", "true"),
+        ] {
+            assert_eq!(
+                prop(&read, &path, key).as_deref(),
+                Some(value),
+                "{path} {key}"
+            );
+        }
+        let changed = ok(read.set(&path,props!{Key::wire("droplines")=>"none",Key::wire("dataTable")=>false,Key::wire("updownbars")=>"false"}));
+        let changed = reopen(&changed, true);
+        for key in ["droplines", "dataTable", "updownbars"] {
+            assert_eq!(prop(&changed, &path, key).as_deref(), Some("false"));
+        }
+        assert_eq!(prop(&changed, &path, "bubbleScale"), None);
+        let err = changed
+            .set(&path, props! {Key::wire("bubbleScale")=>40})
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("bubbleScale"));
+        assert!(err.to_string().contains("combo"), "{err}");
+    }
+}
+
+#[test]
+fn plot_options_are_family_specific() {
+    use litchi_ops::Key;
+    for (family, pairs) in [
+        ("bar3d", &[("gapdepth", "500"), ("shape", "coneToMax")][..]),
+        (
+            "bubble",
+            &[
+                ("bubbleScale", "300"),
+                ("shownegbubbles", "true"),
+                ("sizerepresents", "width"),
+            ],
+        ),
+        ("pie", &[("leaderlines", "true")]),
+    ] {
+        let mut chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), family)
+            .prop(Key::wire("data"), "A:1,2");
+        for &(key, value) in pairs {
+            chart = chart.prop(Key::wire(key), value);
+        }
+        let added = ok(workbook().add("/Sheet1", chart));
+        let file = reopen(&added.file, true);
+        let path = "/Sheet1/chart[1]";
+        for &(key, value) in pairs {
+            assert_eq!(
+                prop(&file, path, key).as_deref(),
+                Some(value),
+                "{family} {key}"
+            );
+        }
+        assert!(file.set(path, props! {Key::wire("gapdepth")=>501}).is_err());
+        assert!(
+            file.set(path, props! {Key::wire("bubbleScale")=>301})
+                .is_err()
+        );
+    }
+    let err = workbook()
+        .add("/Sheet1", column().prop(Key::wire("shape"), "box"))
+        .unwrap_err();
+    assert!(err.to_string().contains("column"), "{err}");
+}
+
+#[test]
+fn worksheet_chart_anchor_uses_two_cell_markers() {
+    use litchi_ops::Key;
+    let file = ok(workbook().add("/Sheet1", column().prop(Key::wire("anchor"), "D2:J18"))).file;
+    let path = "/Sheet1/chart[1]";
+    for (key, expected) in [("x", "3"), ("y", "1"), ("width", "7"), ("height", "17")] {
+        assert_eq!(prop(&file, path, key).as_deref(), Some(expected));
+    }
+    let file = ok(file.set(
+        path,
+        props! {Key::wire("anchor")=>"B4:H11",Key::wire("x")=>10},
+    ));
+    assert_eq!(prop(&reopen(&file, true), path, "x").as_deref(), Some("1"));
+    assert!(
+        file.set(path, props! {Key::wire("anchor")=>"D2:B3"})
+            .is_err()
+    );
 }
