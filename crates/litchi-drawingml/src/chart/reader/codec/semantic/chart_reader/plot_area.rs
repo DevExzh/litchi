@@ -15,7 +15,12 @@ use super::{
     required_positive_f64_attr, required_string_attr, required_u32_attr,
 };
 
-pub(crate) fn parse_title<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result<ParsedTitle> {
+pub(crate) fn parse_title<R: BufRead>(
+    reader: &mut ChartXmlReader<R>,
+    mut header: Option<&mut crate::chart::reader::Header>,
+) -> Result<ParsedTitle> {
+    let title_depth = reader.depth();
+    let mut in_tx = false;
     let mut text = String::new();
     let mut formula = None;
     let mut layout = None;
@@ -118,6 +123,22 @@ pub(crate) fn parse_title<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result<
                 extension_list = Some(ExtensionList::from_xml(
                     reader.capture_empty_fragment(element)?,
                 )?);
+            },
+            Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"tx" => {
+                in_tx = reader.depth() == title_depth + 1;
+            },
+            Ok(Event::End(ref e)) if e.local_name().as_ref() == b"tx" => in_tx = false,
+            Ok(Event::Start(ref e))
+                if in_tx
+                    && reader.depth() == title_depth + 2
+                    && e.local_name().as_ref() == b"rich" =>
+            {
+                if let Some(header) = header.take() {
+                    header.title_font = reader
+                        .paragraph_font()
+                        .filter(|f| f != &Default::default())
+                        .map(Box::new);
+                }
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"f" => {
                 if formula.is_some() {

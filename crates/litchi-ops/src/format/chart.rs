@@ -32,8 +32,9 @@ use litchi_drawingml::chart::authoring::{
 };
 use litchi_drawingml::chart::data::TitleText;
 use litchi_drawingml::chart::edit::SeriesFormat;
-use litchi_drawingml::chart::edit::formatting::{Font, Formatting};
+use litchi_drawingml::chart::edit::formatting::Formatting;
 use litchi_drawingml::chart::plot_area::TypeGroup;
+use litchi_drawingml::chart::reader::Header;
 use litchi_drawingml::chart::types::{AxisType, LegendPosition};
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
 use litchi_drawingml::chart::{Axis, Chart};
@@ -1665,8 +1666,7 @@ pub(crate) struct AxisSummary {
 /// The read projection of one chart part.
 #[derive(Debug, Clone)]
 pub(crate) struct Summary {
-    rich_title: Option<Box<Font>>,
-    has_rounding: bool,
+    header: Header,
     formatting: std::sync::OnceLock<std::sync::Arc<Formatting>>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
@@ -1727,13 +1727,13 @@ impl Summary {
             .map_err(|error| parsed(error, "chart part"))?;
             return Ok(Self::of_extended(parsed.spec));
         }
-        let chart =
-            litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
-                .map_err(|error| parsed(error, "chart part"))?;
+        let (chart, header) = litchi_drawingml::chart::reader::read_with_header(
+            xml,
+            &litchi_drawingml::chart::Limits::DEFAULT,
+        )
+        .map_err(|error| parsed(error, "chart part"))?;
         let mut summary = Self::of(chart);
-        let (font, rounding) = Font::chart_header(xml);
-        summary.has_rounding = rounding;
-        summary.rich_title = font.filter(|f| f != &Font::default()).map(Box::new);
+        summary.header = header;
         Ok(summary)
     }
 
@@ -1789,8 +1789,7 @@ impl Summary {
             axes,
             spec: std::sync::OnceLock::from(Some(spec)),
             chart: None,
-            rich_title: None,
-            has_rounding: false,
+            header: Header::default(),
             formatting: Default::default(),
             extended: true,
         }
@@ -1866,8 +1865,7 @@ impl Summary {
             axes,
             spec: std::sync::OnceLock::new(),
             chart: Some(std::sync::Arc::new(chart)),
-            rich_title: None,
-            has_rounding: false,
+            header: Header::default(),
             formatting: Default::default(),
             extended: false,
         }
@@ -1905,7 +1903,7 @@ impl Summary {
             use crate::node::Value;
             use formatting::Field;
             let chart = self.chart.as_ref()?;
-            if let Some(font) = self.rich_title.as_ref()
+            if let Some(font) = self.header.title_font.as_ref()
                 && let Some(value) = formatting::title(font, index)
             {
                 // An explicit non-bold run also overrides a bold title default.
@@ -1913,11 +1911,7 @@ impl Summary {
             }
             return Some(match index {
                 Field::Style => text_value(chart.style?.to_string()),
-                Field::RoundedCorners => {
-                    return self
-                        .has_rounding
-                        .then_some(Value::Bool(chart.rounded_corners));
-                },
+                Field::RoundedCorners => Value::Bool(self.header.rounded_corners?),
                 Field::TitleOverlay if chart.title.is_some() => Value::Bool(chart.title_overlay),
                 Field::RotateX => Value::Int(chart.view_3d.as_ref()?.elevation()?),
                 Field::RotateY => Value::Int(i64::from(chart.view_3d.as_ref()?.rot_y?)),

@@ -19,6 +19,7 @@ use crate::chart::model::{
     UserShapes, View3D, WallFloor,
 };
 use crate::chart::plot_area::PlotArea;
+use crate::chart::reader::Header;
 use crate::{Error, Result};
 use quick_xml::events::Event;
 use std::io::{BufRead, Read};
@@ -33,6 +34,20 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
     reader
         .take((limits.max_input_bytes as u64).saturating_add(1))
         .read_to_end(&mut input)?;
+    decode(&input, limits, None)
+}
+
+/// Read a chart and its source formatting from the same XML stream.
+///
+/// # Errors
+/// Returns the same errors as [`read`].
+pub fn read_with_header(input: &[u8], limits: &Limits) -> Result<(Chart, Header)> {
+    let mut header = Header::default();
+    let chart = decode(input, limits.validate()?, Some(&mut header))?;
+    Ok((chart, header))
+}
+
+fn decode(input: &[u8], limits: Limits, mut header: Option<&mut Header>) -> Result<Chart> {
     if input.len() > limits.max_input_bytes {
         return Err(Error::limit(
             crate::LimitKind::InputBytes,
@@ -41,7 +56,7 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
         ));
     }
     let xml = litchi_ooxml_common::mce::process_markup_compatibility(
-        &input,
+        input,
         &litchi_ooxml_common::mce::Capabilities::default(),
         &litchi_ooxml_common::mce::Limits {
             max_input_bytes: limits.max_input_bytes,
@@ -54,9 +69,8 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
         },
     )
     .map_err(map_mce_error)?
-    .xml
-    .into_owned();
-    let mut xml_reader = ChartXmlReader::from_reader(std::io::Cursor::new(xml), limits);
+    .xml;
+    let mut xml_reader = ChartXmlReader::from_reader(xml.as_ref(), limits);
     xml_reader.config_mut().trim_text(false);
 
     let mut chart = Chart::new();
@@ -370,7 +384,7 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                         if chart.title.is_some() {
                             return Err(Error::Invalid("chart contains duplicate titles".into()));
                         }
-                        let title = parse_title(&mut xml_reader)?;
+                        let title = parse_title(&mut xml_reader, header.as_deref_mut())?;
                         chart.title = Some(title.text);
                         chart.title_layout = title.layout;
                         chart.title_overlay = title.overlay;
@@ -401,6 +415,9 @@ pub fn read<R: BufRead>(reader: R, limits: &Limits) -> Result<Chart> {
                     },
                     b"roundedCorners" => {
                         chart.rounded_corners = parse_bool_attr(e)?;
+                        if !saw_chart && let Some(header) = header.as_deref_mut() {
+                            header.rounded_corners = Some(chart.rounded_corners);
+                        }
                     },
                     b"style" => {
                         chart.style = Some(bounded_u32_attr(e, "chart style", 1, 48)?);

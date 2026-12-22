@@ -519,6 +519,11 @@ fn rich_title_uses_the_bound_drawing_prefix_and_keeps_one_text_body() {
     assert!(!xml.contains("<c:txPr"));
     assert!(xml.contains(r#"xmlns:a="urn:other""#));
     let (font, rounding) = Font::chart_header(xml.as_bytes());
+    let (_, header) =
+        crate::chart::reader::read_with_header(xml.as_bytes(), &crate::chart::Limits::DEFAULT)
+            .unwrap();
+    assert_eq!(header.title_font.as_deref(), font.as_ref());
+    assert_eq!(header.rounded_corners, Some(false));
     assert!(rounding);
     assert_eq!(font.unwrap().name.as_deref(), Some("Arial"));
 }
@@ -537,6 +542,11 @@ fn title_run_inherits_the_paragraph_font_without_reading_extensions() {
         <d:r><d:rPr sz="2400"/><d:t>Second</d:t></d:r>
         </d:p></rich></tx></title></chart></chartSpace>"#;
     let (font, rounding) = Font::chart_header(xml);
+    let (_, header) =
+        crate::chart::reader::read_with_header(xml.as_slice(), &crate::chart::Limits::DEFAULT)
+            .unwrap();
+    assert_eq!(header.title_font.as_deref(), font.as_ref());
+    assert_eq!(header.rounded_corners, None);
     let font = font.unwrap();
     assert!(!rounding);
     assert_eq!(font.name.as_deref(), Some("A&B"));
@@ -562,4 +572,33 @@ fn title_without_text_keeps_its_overlay_and_formatting() {
     assert!(out[start..end].contains("<a:t>A &amp; B</a:t>"));
     assert!(out[end..].starts_with(body));
     assert_eq!(format!("{}{}", &out[..start], &out[end..]), xml);
+}
+
+#[test]
+fn chart_readback_uses_last_label_font_and_first_series_gradient() {
+    use super::formatting::{Fill, Formatting};
+    let series = |i, fill: &str, bold| {
+        format!(
+            r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:spPr>{fill}</c:spPr>
+        <c:dLbls><c:txPr><a:p><a:pPr><a:defRPr b="{bold}"/></a:pPr></a:p></c:txPr></c:dLbls></c:ser>"#
+        )
+    };
+    let gradient = r#"<a:gradFill><a:gsLst>
+        <a:gs pos="0"><a:srgbClr val="112233"/></a:gs>
+        <a:gs pos="100000"><a:srgbClr val="445566"/></a:gs>
+        </a:gsLst><a:lin ang="60000"/></a:gradFill>"#;
+    let mut xml = std::str::from_utf8(CHART).unwrap().to_owned();
+    xml.replace_range(
+        xml.find("<c:ser>").unwrap()..xml.find("</c:ser>").unwrap() + 8,
+        &[
+            series(0, "<a:noFill/>", 0),
+            series(1, gradient, 0),
+            series(2, &gradient.replace("60000", "120000"), 1),
+        ]
+        .concat(),
+    );
+    let package = Package::from_xml(xml.into_bytes()).unwrap();
+    let format = Formatting::of(package.value());
+    assert_eq!(format.labels.bold, Some(true));
+    assert!(matches!(format.series.as_slice(), [Fill::Linear(_, 1)]));
 }
