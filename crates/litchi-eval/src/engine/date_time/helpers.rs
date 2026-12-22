@@ -467,6 +467,20 @@ pub(super) fn networkdays_core(
         (end, start, -1)
     };
 
+    // Without holidays each weekday occurs once per complete week,
+    // including in calendars with nonstandard weekend patterns.
+    if holidays.is_empty() {
+        let days = to.days_since(from) + 1;
+        let first = from.civil.weekday();
+        let mut count = 0;
+        for offset in 0..7 {
+            if !weekend.is_weekend(first.wrapping_add(offset)) {
+                count += days / 7 + i64::from(offset < days % 7);
+            }
+        }
+        return count * sign;
+    }
+
     let mut count = 0i64;
     while from <= to {
         if is_business_day(from, holidays, weekend) {
@@ -479,4 +493,22 @@ pub(super) fn networkdays_core(
     }
 
     count * sign
+}
+
+#[test]
+fn complete_weeks_match_a_daily_walk_for_every_weekend() {
+    let start = Date::new(1999, 12, 27).unwrap();
+    let outside = [Date::new(1999, 12, 26).unwrap()];
+    for weekend in (1..=7)
+        .chain(11..=17)
+        .map(WeekendConfig::Code)
+        .chain([WeekendConfig::Pattern("1011000".into())])
+    {
+        let mut end = start;
+        for _ in 0..23 {
+            let expected = networkdays_core(start, end, &outside, &weekend);
+            assert_eq!(networkdays_core(start, end, &[], &weekend), expected);
+            end = end.next(true).unwrap();
+        }
+    }
 }
