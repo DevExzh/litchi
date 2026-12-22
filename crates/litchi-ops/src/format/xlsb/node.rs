@@ -312,10 +312,39 @@ impl Grid {
         Ok(None)
     }
 
+    pub(super) fn check_layout(&self, dimension: &str, index: u32) -> Result<()> {
+        if self.cached_only {
+            return Err(unsupported(
+                "cannot edit XLSB row or column layout when only cached cell values are available",
+            ));
+        }
+        // The reader checks the strong protection flags against the companion
+        // BrtSheetProtection record before exposing the worksheet.
+        if self
+            .full()?
+            .worksheet()
+            .sheet_protection()
+            .is_some_and(|p| p.locked)
+        {
+            let name = self.handle.name();
+            return Err(Error::new(
+                Code::DocumentProtected,
+                format!("cannot edit {dimension} index {index} on sheet '{name}': the worksheet is protected"),
+            ).with_format(FileFormat::Xlsb));
+        }
+        Ok(())
+    }
+
     pub(super) fn check_cell_add(&self, at: litchi_sheet::Cell) -> Result<()> {
-        // Propagate the merge lookup failure on cached-only grids. An absent
-        // scalar there does not establish that a cell is visible or editable.
-        let merge = self.merge((at.row().get(), at.column().get()))?;
+        let merge = self
+            .merge((at.row().get(), at.column().get()))
+            .map_err(|err| {
+                if self.cached_only {
+                    err.with_suggestion("use `set` on an existing cell address instead")
+                } else {
+                    err
+                }
+            })?;
         let (code, reason) = if self
             .full()?
             .worksheet()
@@ -772,6 +801,28 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
+    pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
+        let Item::Sheet(sheet) = &self.item else {
+            return Ok(false);
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(false);
+        }
+        let grid = sheet.grid()?;
+        let worksheet = grid.leaf.worksheet();
+        Ok(!worksheet.column_infos().is_empty()
+            || worksheet.row_infos().iter().any(|row| {
+                row.height.is_some()
+                    || row.hidden
+                    || row.collapsed
+                    || row.outline_level > 0
+                    || row.style_id.is_some()
+                    || row.show_phonetic
+                    || row.extra_ascender
+                    || row.extra_descender
+            }))
+    }
+
     pub(super) fn props(&self) -> Result<Format<'_>> {
         self.props_for(None)
     }
@@ -833,7 +884,26 @@ impl<'f> Node<'f> {
                     return Ok(Format::empty());
                 }
                 let info = column.grid.column_info(column.index);
-                (COLUMN_PROPS, Props::Column(info))
+                let format = if let Some(col) = info.as_ref().filter(|col| {
+                    col.style_id != 0
+                        && crate::format::workbook::settings::wants(requested, "numberformat")
+                }) {
+                    let source;
+                    let styles = match &self.file.0.owner {
+                        XlsbOwner::Source(book) => {
+                            source = book.workbook().styles()?;
+                            &*source
+                        },
+                        XlsbOwner::Eager(package) => super::projection(package)?.styles(),
+                    };
+                    styles
+                        .get_cell_format(col.style_id as usize)
+                        .and_then(|xf| styles.get_num_fmt(xf.num_fmt_id))
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
+                (COLUMN_PROPS, Props::Column(info, format))
             },
             Item::Table(table) => (TABLE_PROPS, Props::Table(&table.part)),
             Item::Feature(feature) => {
@@ -1154,7 +1224,7 @@ pub(crate) enum Props<'a> {
         date_1904: bool,
         active_tab: Option<usize>,
         first_sheet: Option<usize>,
-        calculation_mode: Option<xlsb::calc::Mode>,
+        calculation: Option<&'a xlsb::calc::Props>,
     },
     Sheet {
         settings: Box<super::spec::print::Settings>,
@@ -1164,7 +1234,7 @@ pub(crate) enum Props<'a> {
     Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
     CellInfo(crate::format::workbook::links::CellInfo),
     Row(Option<xlsb::sheet::RowInfo>),
-    Column(Option<xlsb::sheet::ColumnInfo>),
+    Column(Option<xlsb::sheet::ColumnInfo>, Option<String>),
     Table(&'a xlsb::package::table::Table),
     NamedRange {
         entry: xlsb::named_ranges::Entry,
@@ -1194,7 +1264,7 @@ impl fmt::Debug for Props<'_> {
             Self::Sheet { .. } => "Sheet",
             Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Row(_) => "Row",
-            Self::Column(_) => "Column",
+            Self::Column(..) => "Column",
             Self::Table(_) => "Table",
             Self::NamedRange { .. } => "NamedRange",
             Self::Range { .. } => "Range",
@@ -1213,12 +1283,21 @@ impl<'a> Props<'a> {
                 date_1904,
                 active_tab,
                 first_sheet,
-                calculation_mode,
+                calculation,
             } => match WORKBOOK_PROPS.get(index)?.name {
                 "firstSheet" => first_sheet
                     .and_then(|index| i64::try_from(index).ok())
                     .map(Value::Int),
-                "calc.mode" => calculation_mode.map(|mode| {
+                "calc.iterate" => {
+                    calculation.map(|c| Value::Bool(c.has(xlsb::calc::Opts::ITERATE)))
+                },
+                "calc.iterateCount" => calculation.map(|c| Value::Int(c.iters().into())),
+                "calc.iterateDelta" => calculation.and_then(|c| Value::number(c.delta().get())),
+                "calc.fullPrecision" => {
+                    calculation.map(|c| Value::Bool(c.has(xlsb::calc::Opts::FULL_PRECISION)))
+                },
+                "calc.mode" => calculation.map(|c| {
+                    let mode = c.mode();
                     Value::Token(match mode {
                         xlsb::calc::Mode::Auto => "auto",
                         xlsb::calc::Mode::Manual => "manual",
@@ -1245,7 +1324,12 @@ impl<'a> Props<'a> {
             Self::Row(row) => row
                 .as_ref()
                 .and_then(|row| row_value(row, RowKey::at(index)?)),
-            Self::Column(column) => column
+            Self::Column(_, format)
+                if index == crate::format::workbook::spec::COLUMN_PROPS.len() =>
+            {
+                format.clone().map(|v| Value::Text(Cow::Owned(v)))
+            },
+            Self::Column(column, _) => column
                 .as_ref()
                 .and_then(|column| column_value(column, ColumnKey::at(index)?)),
             Self::Table(table) => table_value(table, TableKey::at(index)?),
@@ -1364,7 +1448,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
     use crate::format::workbook::settings::wants;
     // The enclosing property read fences this snapshot. A request for one
     // setting need not observe the source for unrelated settings.
-    let (date_1904, active_tab, first_sheet, calculation_mode) = match &file.0.owner {
+    let (date_1904, active_tab, first_sheet, calculation) = match &file.0.owner {
         XlsbOwner::Source(source) => {
             let book = source.workbook();
             (
@@ -1379,8 +1463,8 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 } else {
                     None
                 },
-                if wants(requested, "calc.mode") {
-                    Some(book.calculation_mode()?)
+                if requested.is_none_or(|key| key.starts_with("calc.")) {
+                    Some(book.calculation()?)
                 } else {
                     None
                 },
@@ -1392,7 +1476,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 book.is_1904_date_system(),
                 book.active_catalog_position(),
                 book.first_catalog_position(),
-                Some(book.calc().mode()),
+                Some(book.calc()),
             )
         },
     };
@@ -1401,7 +1485,7 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
         date_1904,
         active_tab,
         first_sheet,
-        calculation_mode,
+        calculation,
     })
 }
 

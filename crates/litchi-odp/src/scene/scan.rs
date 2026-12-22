@@ -257,12 +257,13 @@ struct TableBuilder {
     style_name: Option<String>,
     columns: usize,
     rows: Vec<Row>,
-    row: Option<(usize, Vec<Cell>)>,
+    row: Option<(usize, Vec<Cell>, u32)>,
 }
 
 struct CellBuilder {
     start: usize,
     covered: bool,
+    repeat: u32,
     column_span: u32,
     row_span: u32,
 }
@@ -371,6 +372,10 @@ pub(super) fn root_prefixes(element: &BytesStart<'_>) -> Result<Prefixes> {
             &mut prefixes.presentation
         } else if value == STYLE_NS {
             &mut prefixes.style
+        } else if value == b"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" {
+            &mut prefixes.loext
+        } else if value == TABLE_NS {
+            &mut prefixes.table
         } else if value == FO_NS {
             &mut prefixes.fo
         } else if value == OFFICE_NS {
@@ -1156,11 +1161,14 @@ impl Scanner<'_> {
             },
             b"table-rows" | b"table-header-rows" => Ok(Frame::RowGroup),
             b"table-row" => {
+                let repeated = self
+                    .attribute(element, TABLE_NS, b"number-rows-repeated")?
+                    .map_or(1, |s| s.trim().parse().unwrap_or(0));
                 if let Some(table) = &mut self.table {
                     if table.rows.len() >= MAX_ITEMS {
                         return Err(invalid("ODP table exceeds the scene row limit"));
                     }
-                    table.row = Some((start, Vec::new()));
+                    table.row = Some((start, Vec::new(), repeated));
                 }
                 if empty {
                     return Ok(Frame::Row);
@@ -1192,6 +1200,9 @@ impl Scanner<'_> {
         self.cells.push(CellBuilder {
             start,
             covered: local == b"covered-table-cell",
+            repeat: self
+                .attribute(element, TABLE_NS, b"number-columns-repeated")?
+                .map_or(1, |s| s.trim().parse().unwrap_or(0)),
             column_span: span(self.attribute(element, TABLE_NS, b"number-columns-spanned")?),
             row_span: span(self.attribute(element, TABLE_NS, b"number-rows-spanned")?),
         });
@@ -1292,9 +1303,10 @@ impl Scanner<'_> {
             },
             Frame::Row => {
                 if let Some(table) = &mut self.table
-                    && let Some((row_start, cells)) = table.row.take()
+                    && let Some((row_start, cells, repeat)) = table.row.take()
                 {
                     table.rows.push(Row {
+                        repeat,
                         range: row_start..end,
                         cells,
                     });
@@ -1305,11 +1317,13 @@ impl Scanner<'_> {
                 if let (Some(cell), Some(story)) = (self.cells.pop(), story) {
                     let story = finish_story(story, content_end.max(cell.start));
                     if let Some(table) = &mut self.table
-                        && let Some((_, cells)) = &mut table.row
+                        && let Some((_, cells, repeated)) = &mut table.row
                     {
                         cells.push(Cell {
                             range: cell.start..end,
                             covered: cell.covered,
+                            repeated: cell.repeat != 1 || *repeated != 1,
+                            column_repeat: cell.repeat,
                             column_span: cell.column_span,
                             row_span: cell.row_span,
                             story,

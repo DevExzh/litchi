@@ -1632,7 +1632,7 @@
         "alt": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "columns": {
@@ -1682,6 +1682,60 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "colWidths": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "rowHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2012,12 +2066,6 @@
           "set": true,
           "type": "string"
         },
-        "text": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
         "textDirection": {
           "add": false,
           "get": true,
@@ -2055,6 +2103,42 @@
           "get": true,
           "set": true,
           "type": "bool"
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
