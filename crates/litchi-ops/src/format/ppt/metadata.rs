@@ -181,6 +181,41 @@ pub(super) static PRESETS: &[(SlideSizeType, i32, i32)] = &[
     (SlideSizeType::Screen, 7680, 4800),
 ];
 
+impl Ppt {
+    /// The presentation node, theme path and theme query share one projection.
+    pub(super) fn theme(&self) -> Result<Option<&std::sync::Arc<litchi_ppt::theme::Theme>>> {
+        let reader = self.reader()?;
+        self.0
+            .theme
+            .get_or_init(|| {
+                Ok(reader
+                    .uniform_theme()
+                    .map_err(litchi_ppt::package::edit::Error::from)?
+                    .map(std::sync::Arc::new))
+            })
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(Clone::clone)
+    }
+
+    /// A damaged optional theme must not hide the document properties.
+    pub(super) fn theme_property(&self, index: usize) -> Option<Value<'_>> {
+        let theme = self.theme().ok()??;
+        if let Some(color) = theme.colors.get(index) {
+            return color.map(|[r, g, b]| Value::Color(crate::value::Color::rgb(r, g, b)));
+        }
+        let face = [
+            &theme.major.latin,
+            &theme.minor.latin,
+            &theme.major.east_asian,
+            &theme.minor.east_asian,
+        ]
+        .get(index - theme.colors.len())?
+        .as_deref()?;
+        Some(Value::Text(Cow::Borrowed(face)))
+    }
+}
+
 pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static>)>> {
     let mut out = Vec::new();
     if let Some(meta) = file.metadata()? {
@@ -388,4 +423,45 @@ pub(super) fn preference(
         },
     }
     Ok(())
+}
+
+/// The theme is the last group in the root table. Comparing a print or
+/// canvas assignment should never have to decode embedded ZIP packages.
+pub(super) fn comparison_keys(keys: &Props<'_>) -> &'static [crate::node::spec::PropSpec] {
+    let table = super::spec::Kind::Presentation.spec().props;
+    if keys.iter().any(|(k, _)| {
+        k.as_str()
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case("theme."))
+    }) {
+        table
+    } else {
+        &table[..super::spec::ROOT_THEME_START]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_non_theme_lookup_does_not_initialize_the_theme() {
+        let package = Package::from_bytes(include_bytes!(
+            "../../../../../test-data/poi/test-data/slideshow/45543.ppt"
+        ))
+        .unwrap();
+        let file = Ppt::from_package(package).unwrap();
+        let root = super::super::Node::root(&file);
+        assert!(root.format_member().unwrap().get(0).is_some());
+        let keys = Props::new();
+        let _ = root.project_values(Some(&keys)).unwrap().count();
+        assert!(file.0.theme.get().is_none());
+        assert!(
+            root.format_member()
+                .unwrap()
+                .get(super::super::spec::ROOT_THEME_START)
+                .is_some()
+        );
+        assert!(file.0.theme.get().is_some());
+    }
 }

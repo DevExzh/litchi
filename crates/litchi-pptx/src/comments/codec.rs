@@ -6,7 +6,6 @@ use super::{
 };
 use crate::leniency::{CommentDefect, MarkupDefect, ToleranceReport};
 use crate::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
@@ -922,9 +921,7 @@ fn validate_string_with_limit(_label: &str, value: &str, max_string_bytes: usize
 }
 
 fn validate_date_time(value: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid XML dateTime '{value}'")))

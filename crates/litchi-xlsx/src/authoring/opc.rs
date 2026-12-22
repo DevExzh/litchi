@@ -174,9 +174,7 @@ pub(super) fn core_xml(metadata: &litchi_core::Metadata) -> String {
     element("dc:description", metadata.description.as_deref());
     element("cp:lastModifiedBy", metadata.last_modified_by.as_deref());
     element("cp:category", metadata.category.as_deref());
-    let stamp = |time: &litchi_core::metadata::Timestamp| {
-        time.naive().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-    };
+    let stamp = |time: &litchi_core::metadata::Timestamp| format!("{:.0}Z", time.clock());
     if let Some(created) = &metadata.created {
         xml.push_str(&format!(
             "<dcterms:created xsi:type=\"dcterms:W3CDTF\">{}</dcterms:created>",

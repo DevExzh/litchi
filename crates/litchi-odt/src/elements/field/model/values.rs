@@ -447,7 +447,7 @@ impl CalculatedFieldValue {
                         Error::InvalidFormat(format!("invalid office:date-value '{value}'"))
                     })?;
                 } else {
-                    crate::datatype::Date::decode(value).map_err(|_error| {
+                    litchi_core::metadata::WallTime::date(value).ok_or_else(|| {
                         Error::InvalidFormat(format!("invalid office:date-value '{value}'"))
                     })?;
                 }

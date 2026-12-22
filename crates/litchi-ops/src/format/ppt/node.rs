@@ -517,13 +517,19 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn format_member(&self) -> Result<Format<'_>> {
-        self.project_values(false)
+        self.project_values(None)
     }
 
     /// Include implicit Boolean and baseline defaults when testing assignments.
-    pub(super) fn project_values(&self, include_defaults: bool) -> Result<Format<'_>> {
-        let props = Props::new(self, include_defaults)?;
-        let table = self.property_kind().spec().props;
+    pub(super) fn project_values(
+        &self,
+        assignments: Option<&crate::Props<'_>>,
+    ) -> Result<Format<'_>> {
+        let props = Props::new(self, assignments.is_some())?;
+        let table = match (self.property_kind(), assignments) {
+            (Kind::Presentation, Some(keys)) => super::metadata::comparison_keys(keys),
+            (kind, _) => kind.spec().props,
+        };
         Ok(Format::new(table, Source::Ppt(props)))
     }
 }
@@ -591,6 +597,7 @@ pub(crate) struct Props<'a> {
 
 enum PropKind<'a> {
     Root {
+        file: &'a Ppt,
         properties: Vec<(&'static str, Value<'static>)>,
         slide_count: usize,
         size: Option<litchi_ppt::DocumentDimensions>,
@@ -606,6 +613,7 @@ enum PropKind<'a> {
         persist_id: u32,
         layout: Option<litchi_ppt::slide_order::SlideLayout>,
         timing: Option<litchi_ppt::ParsedSlideTiming>,
+        name: Option<String>,
         background: Option<String>,
         title: Option<String>,
         transition: Option<&'static str>,
@@ -630,6 +638,7 @@ impl<'a> Props<'a> {
     fn new(node: &'a Node<'_>, include_defaults: bool) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
+                file: node.file,
                 properties: super::metadata::root_values(node.file)?,
                 slide_count: node.file.slide_count()?,
                 size: node.file.slide_dimensions()?,
@@ -662,6 +671,7 @@ impl<'a> Props<'a> {
                         .flatten()
                         .and_then(|(_, shape)| shape.text().ok()),
                     timing: selected.timing(),
+                    name: selected.name(),
                     background: visual::background(&selected, node.file.reader()?)?,
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
                     speed: effect.map(|t| match t.speed {
@@ -705,10 +715,15 @@ impl<'a> Props<'a> {
                             | Kind::Connector
                             | Kind::Group
                     ) {
-                        node.file
-                            .0
-                            .styles
-                            .read(&slide, shape.id(), node.file.reader()?)?
+                        let mut style =
+                            node.file
+                                .0
+                                .styles
+                                .read(&slide, shape.id(), node.file.reader()?)?;
+                        if kind == Kind::Connector {
+                            style.connections(&slide, shape.id());
+                        }
+                        style
                     } else {
                         Default::default()
                     },
@@ -755,10 +770,14 @@ impl<'a> Props<'a> {
                     .map(|notes| Value::Text(Cow::Owned(notes))),
                 _ => None,
             },
+            PropKind::Root { file, .. } if index >= super::spec::ROOT_THEME_START => {
+                file.theme_property(index - super::spec::ROOT_THEME_START)
+            },
             PropKind::Root {
                 slide_count,
                 size,
                 properties,
+                ..
             } => match Kind::Presentation.spec().props.get(index)?.name {
                 "slideWidth" => size.map(|s| length(s.width)),
                 "slideHeight" => size.map(|s| length(s.height)),
@@ -774,6 +793,7 @@ impl<'a> Props<'a> {
                 persist_id,
                 layout,
                 timing,
+                name,
                 background,
                 title,
                 transition,
@@ -781,6 +801,7 @@ impl<'a> Props<'a> {
                 notes,
             } => {
                 match Kind::Slide.spec().props.get(index)?.name {
+                    "name" => name.clone().map(|s| Value::Text(Cow::Owned(s))),
                     "title" => title.as_ref().map(|s| Value::Text(Cow::Owned(s.clone()))),
                     "background" => background
                         .as_deref()

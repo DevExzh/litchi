@@ -8,6 +8,7 @@
 pub(crate) mod axis;
 mod order;
 mod paint;
+mod plot;
 pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
@@ -506,18 +507,18 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
             let drawing = document
                 .namespace_prefix(NamespaceKind::Drawing)
                 .unwrap_or_else(|| b"a".to_vec());
+            let update = Update {
+                xml: &source,
+                doc: &document,
+                worksheet: false,
+            };
             if let Some(node) = node {
                 // An automatic title can already have layout and text properties.
                 let tx = title_text_fragment(&document.prefix(node), &drawing, title);
-                return Update {
-                    xml: &source,
-                    doc: &document,
-                    worksheet: false,
-                }
-                .insert(node, "tx", NamespaceKind::Chart, tx);
+                return update.insert(node, "tx", NamespaceKind::Chart, tx);
             }
             let fragment = title_fragment(&prefix, &drawing, title);
-            insert_before_child(&source, &document, chart, b"plotArea", &fragment)
+            update.insert(chart, "title", NamespaceKind::Chart, fragment)
         },
         (None, None) => Ok(source),
     }
@@ -1341,7 +1342,7 @@ fn title_text_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) 
     }
 }
 
-fn qname(prefix: &[u8], local: &str) -> String {
+pub(crate) fn qname(prefix: &[u8], local: &str) -> String {
     if prefix.is_empty() {
         local.to_owned()
     } else {
@@ -1349,7 +1350,7 @@ fn qname(prefix: &[u8], local: &str) -> String {
     }
 }
 
-fn element(prefix: &[u8], local: &str, attributes: &str, content: &str) -> String {
+pub(crate) fn element(prefix: &[u8], local: &str, attributes: &str, content: &str) -> String {
     let name = qname(prefix, local);
     if content.is_empty() {
         format!("<{name}{attributes}/>")

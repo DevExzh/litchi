@@ -10,8 +10,8 @@ rust-version.workspace = true
 
 [dependencies]
 base64          = { workspace = true }
-chrono          = { workspace = true }
 fast-float2     = { workspace = true }
+jiff            = { workspace = true }
 litchi-simd     = { workspace = true }
 memchr          = { workspace = true }
 rand            = { workspace = true }

@@ -214,7 +214,70 @@ fn effective(
     }
 }
 
+fn master_color(page: &[u8], limits: crate::SourceLimits) -> Result<[u8; 3]> {
+    let title = wire::record_type(page)? == RecordType::Slide.as_u16();
+    let atom = find_nested(page, ATOM)?.ok_or_else(missing)?;
+    if atom.len() != 32 || title && atom[28] & FOLLOW_BACKGROUND != 0 {
+        return Err(missing());
+    }
+    match solid(
+        background(page, limits)?,
+        crate::odraw::limits_for_source(limits),
+    )? {
+        Some(FillColor::Rgb(rgb)) => Ok(rgb),
+        Some(FillColor::Scheme(slot)) if !title || atom[28] & FOLLOW_SCHEME == 0 => {
+            scheme_rgb(page, slot)
+        },
+        _ => Err(missing()),
+    }
+}
+
+impl crate::Presentation {
+    /// Return the local opaque background of a main or title master,
+    /// if the color can be resolved without following another master.
+    #[must_use]
+    pub fn master_background(&self, master: crate::master::Master<'_>) -> Option<[u8; 3]> {
+        let bytes = self
+            .persisted_record_bytes(master.identity().persist().id())
+            .ok()?;
+        master_color(bytes, self.source_limits()).ok()
+    }
+}
+
 impl Transaction {
+    pub(crate) fn set_master_background(&mut self, id: u32, rgb: [u8; 3]) -> Result<()> {
+        use crate::slide_order::records::{Owner, Rewrite};
+        let (page, _) = master_record(&self.working, id, true)?;
+        let limits = self.working.limits;
+        if master_color(&page, limits)? == rgb {
+            return Ok(());
+        }
+        crate::slide_order::order::background(&page)?;
+        let shape = rewrite(
+            background(&page, limits)?,
+            &[DrawingChange::Fill(Some(rgb))],
+            crate::odraw::limits_for_source(limits),
+            &Defaults::default(),
+            false,
+        )?;
+        let after = replace_nested(&page, PATH, wire::payload(&shape)?)?;
+        if master_color(&after, limits)? != rgb {
+            return Err(missing());
+        }
+        let owner = self
+            .working
+            .document
+            .masters()
+            .iter()
+            .find(|m| m.master_id() == id)
+            .ok_or_else(missing)?;
+        self.publish_pages(vec![Rewrite {
+            owner: Owner::Persist(owner.persist_id()),
+            before: page.into(),
+            after: after.into(),
+        }])
+    }
+
     pub(crate) fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
         let limits = crate::odraw::limits_for_source(self.source.limits());
         self.stage_records(Some(position), false, |view| {

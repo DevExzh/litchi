@@ -94,9 +94,9 @@ impl EditOptions {
 pub(crate) use append::TextBoxCache;
 pub(crate) use text_format::guard as property_guard;
 pub use text_format::{
-    CellFill, CellMargin, CharacterFormat, DrawingFormat, ListStyle, MAX_FONT_SIZE,
-    MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, TextAssignment, TextBody,
-    TextFrameFormat, TextProperties, TextTarget,
+    CellFill, CellMargin, CharacterFormat, DrawingFormat, LinearGradient, ListStyle, MAX_FONT_SIZE,
+    MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, ShapeStyle, TextAssignment,
+    TextBody, TextFrameFormat, TextProperties, TextTarget,
 };
 pub(crate) use text_format::{
     TextChange, stage_text_properties_with_limits, stage_text_property_chunks_with_limits,

@@ -148,9 +148,6 @@ impl Edit {
             }
             .into());
         }
-        self.steps
-            .try_reserve(steps.len())
-            .map_err(|source| Error::Allocation { source })?;
         for step in steps {
             self.current = step.after.clone();
             self.steps.push(step);

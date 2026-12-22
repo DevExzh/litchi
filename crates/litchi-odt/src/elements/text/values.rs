@@ -5,7 +5,7 @@ use super::attr;
 use crate::elements::xml::{
     NUMBER_NAMESPACE, OFFICE_NAMESPACE, STYLE_NAMESPACE, TEXT_NAMESPACE, is_bound,
 };
-use chrono::{Datelike, NaiveDate};
+use litchi_core::metadata::WallTime;
 use litchi_odf_common::namespace::TABLENS;
 use quick_xml::{
     NsReader,
@@ -392,7 +392,7 @@ impl ValueStyles {
     fn render(&self, style: &str, raw: &str, date: bool) -> Option<String> {
         let parts = self.formats.get(style)?;
         let day = date
-            .then(|| NaiveDate::parse_from_str(raw.split('T').next()?, "%Y-%m-%d").ok())
+            .then(|| WallTime::date(raw.split('T').next()?))
             .flatten();
         let mut out = String::new();
         let mut displayed = false;
@@ -403,7 +403,7 @@ impl ValueStyles {
                     continue;
                 },
                 Part::Year(long) => {
-                    let year = day?.year();
+                    let year = day?.year;
                     if *long {
                         write!(out, "{year:04}").ok()?;
                     } else {
@@ -413,17 +413,13 @@ impl ValueStyles {
                 Part::Month(long) => write!(
                     out,
                     "{:0width$}",
-                    day?.month(),
+                    day?.month,
                     width = 1 + usize::from(*long)
                 )
                 .ok()?,
-                Part::Day(long) => write!(
-                    out,
-                    "{:0width$}",
-                    day?.day(),
-                    width = 1 + usize::from(*long)
-                )
-                .ok()?,
+                Part::Day(long) => {
+                    write!(out, "{:0width$}", day?.day, width = 1 + usize::from(*long)).ok()?
+                },
                 Part::Decimal {
                     places,
                     digits,
