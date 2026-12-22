@@ -769,7 +769,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX cell edits preserve sparkline date ranges on the same worksheet.
 - Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
@@ -780,6 +779,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX Markdown preserves nesting and numbering across empty bullets, removes note separator tabs, protects indented prose and groups consecutive paragraphs of the same code style in one fence.
 - Markdown export keeps visible DOCX code and list markers, and places spaces outside bold, italic and strikethrough delimiters.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
+- XLSX cell edits preserve sparkline date ranges on the same worksheet.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.
