@@ -57,10 +57,15 @@ fn literal(
     let [before @ .., label, begin, pos] = prefix else {
         return Err(unsupported());
     };
+    // Graph uses row/column zero and a literal source for attached
+    // labels, including labels carrying its automatic text flag.
+    let graph = input.get(4..8) == Some(&[0x80, 6, 0, 0x80]);
+    let mask = if graph { 0x40 } else { 0x50 };
+    let flags = if graph { 2 } else { 0 };
     if label.kind != TEXT || body(label).len() != 32
-        || body(label)[24] & 0x50 != 0 // fAutoText or fDeleted
+        || body(label)[24] & mask != 0 // fAutoText or fDeleted
         || begin.kind != BEGIN || pos.kind != POS
-        || source.kind != BRAI || body(source) != [0, 1, 0, 0, 0, 0, 0, 0]
+        || source.kind != BRAI || body(source) != [0, 1, flags, 0, 0, 0, 0, 0]
         || text.kind != SERIES_TEXT || parse_short_text(body(text))? != current
     {
         return Err(unsupported());
