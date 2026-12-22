@@ -181,9 +181,9 @@ impl Staged {
             + self.attributes.len()
     }
 
-    /// Whether the staged edits replace the node's content.
+    /// Whether a later edit inside this node must see the published content first.
     pub(crate) const fn replaces_content(&self) -> bool {
-        self.text.is_some()
+        self.text.is_some() || self.cell_text
     }
 
     fn bytes(&self) -> usize {
@@ -293,15 +293,12 @@ fn text_of(coerced: Option<Coerced>, key: &'static str) -> Result<Option<String>
 }
 
 fn check_style(body: litchi_odt::body::Body<'_>, name: &str, kind: Kind) -> Result<()> {
-    let Some(style) = body
-        .automatic_style(name)
-        .or_else(|| body.common_style(name))
-    else {
+    if body.automatic_style(name).is_none() && body.common_style(name).is_none() {
         return Err(refusal(Code::InvalidValue, "the ODT style does not exist")
             .with_property_wire("style")
             .with_suggestion("name a style listed under /styles"));
     };
-    if kind == Kind::Run && style.family().as_deref() != Some("text") {
+    if kind == Kind::Run && body.style_in_family(name, "text").is_none() {
         return Err(
             refusal(Code::InvalidValue, "an ODT run needs a character style")
                 .with_property_wire("style"),
@@ -349,14 +346,7 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             "style" => {
                 let value = text_of(coerced, key)?;
                 if let Some(style) = &value {
-                    if kind == Kind::Table
-                        && body
-                            .automatic_style(style)
-                            .or_else(|| body.common_style(style))
-                            .and_then(litchi_odt::body::Style::family)
-                            .as_deref()
-                            != Some("table")
-                    {
+                    if kind == Kind::Table && body.style_in_family(style, "table").is_none() {
                         return Err(wrong(key));
                     }
                     check_style(body, style, kind)?;
@@ -477,7 +467,7 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     }
     if staged.cell_text {
         edit.set_cell_text_format(id, &staged.text_properties, &staged.paragraph_properties)
-            .map_err(staging_error)?;
+            .map_err(text_error)?;
         return Ok(());
     }
     if !staged.text_properties.is_empty() {
@@ -1244,7 +1234,15 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                 columns: size("cols")?,
             }
         },
-        Kind::Row => LeafNew::Row,
+        Kind::Row => {
+            let staged = translate(Kind::Row, props, body)?;
+            match staged.table {
+                Some(update) => LeafNew::StyledRow {
+                    properties: update.direct,
+                },
+                None => LeafNew::Row,
+            }
+        },
         Kind::List => {
             admit_add(props, &["text"])?;
             LeafNew::List {
@@ -1341,7 +1339,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     }
     let body = file.body()?;
     let mut formatting = Props::new();
-    if matches!(kind, Kind::Table | Kind::Row) {
+    if kind == Kind::Table {
         for (key, value) in node.props().iter() {
             let Some(spec) = spec::SPEC.elements[kind as usize]
                 .props
@@ -1350,7 +1348,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
             else {
                 return Err(refusal(
                     Code::UnsupportedProperty,
-                    "the property is not accepted on an ODT table or row add",
+                    "the property is not accepted on an ODT table add",
                 )
                 .with_property_wire(key.as_str().to_owned()));
             };
@@ -1359,7 +1357,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
             }
         }
     }
-    let new = new_node(kind, node.props(), body)?;
+    let mut new = new_node(kind, node.props(), body)?;
+    if let LeafNew::StyledRow { properties } = &mut new {
+        if let Some(i) = properties
+            .iter()
+            .position(|(k, _)| *k == litchi_odt::body::TableProperty::Header)
+        {
+            formatting.push(crate::Key::wire("header"), properties.remove(i).1 == "true");
+        }
+        if properties.is_empty() {
+            new = LeafNew::Row;
+        }
+    }
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
@@ -1669,10 +1678,9 @@ pub(crate) fn plan(
         return Ok(None);
     };
     let staged = translate(node.element_kind(), props, file.body()?)?;
-    // Cell shortcuts edit descendants. Table styles and widths can depend on the preceding edit.
-    if staged.cell_text
-        || (leaf.kind() == LeafKind::Table
-            && (staged.table.is_some() || find_prop(props, "style").is_some()))
+    // Table styles and widths can depend on the preceding edit.
+    if leaf.kind() == LeafKind::Table
+        && (staged.table.is_some() || find_prop(props, "style").is_some())
     {
         return Ok(None);
     }

@@ -53,6 +53,8 @@ pub(crate) struct LeafNodeRef<'a> {
     style: Option<Option<Style<'a>>>,
 }
 
+type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
+
 /// Decoded groups live on the stack while testing one candidate, skipping
 /// absent properties in a step, or serializing a map. The public iterator
 /// only retains the much smaller resolved style between steps.
@@ -60,6 +62,7 @@ pub(crate) struct LeafNodeRef<'a> {
 pub(crate) struct Groups<'a> {
     paragraph: Option<ParagraphProperties<'a>>,
     text: Option<TextProperties<'a>>,
+    cell: Option<Option<Box<CellText>>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -179,6 +182,23 @@ impl<'a> Props<'a> {
             },
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
+            Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {
+                let (t, a) = groups
+                    .cell
+                    .get_or_insert_with(|| leaf.node.cell_text_format().map(Box::new))
+                    .as_deref()?;
+                match index {
+                    20 => align(*a),
+                    21 => t.bold.map(Value::Bool),
+                    22 => t.italic.map(Value::Bool),
+                    23 => t.underline.map(Value::Bool),
+                    24 => t.strike.map(Value::Bool),
+                    25 => typed_length(t.size, font_size),
+                    26 => rgb(t.color),
+                    27 => t.font.clone().map(|v| Value::Text(v.into())),
+                    _ => rgb(t.highlight),
+                }
+            },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
@@ -338,9 +358,15 @@ fn table_value(leaf: LeafNode<'_>, kind: Kind, index: usize) -> Option<Value<'_>
         P::Width => leaf
             .table_property(P::RelativeWidth)
             .or_else(|| leaf.table_property(key)),
-        P::Height => leaf
-            .table_property(P::ExactHeight)
-            .or_else(|| leaf.table_property(key)),
+        P::Indent
+            if matches!(
+                leaf.table_property(P::Align).as_deref(),
+                Some("center" | "right")
+            ) =>
+        {
+            None
+        },
+        P::Height if leaf.table_property(P::ExactHeight).is_some() => None,
         _ => leaf.table_property(key),
     }?;
     match key {
@@ -396,18 +422,6 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             2 => int(leaf.attribute(Attribute::RowsSpanned)),
             3 => Some(Value::Bool(leaf.kind() == LeafKind::CoveredCell)),
             4 => text(leaf.attribute(Attribute::ValueType)),
-            20..=28 => {
-                let p = leaf
-                    .children()
-                    .find(|c| matches!(c.kind(), LeafKind::Paragraph | LeafKind::Heading))?;
-                if index == 20 {
-                    return paragraph_value(&p.paragraph_properties(), 2);
-                }
-                p.children()
-                    .find(|c| c.kind().is_run())
-                    .and_then(|r| character(&r.text_properties(), index - 21))
-                    .or_else(|| character(&p.text_properties(), index - 21))
-            },
             _ => table_value(leaf, kind, index),
         },
         Kind::Section => match index {
