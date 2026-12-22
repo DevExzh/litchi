@@ -371,6 +371,9 @@
             "exact",
             "atLeast"
           ],
+          "valueAliases": {
+            "multiple": "auto"
+          },
           "clearable": true,
           "add": true,
           "set": true,
