@@ -24,6 +24,7 @@ pub use time::{OffsetDateTime, WallTime};
 
 use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 pub use keywords::Keywords;
 
