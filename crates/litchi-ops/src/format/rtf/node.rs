@@ -448,20 +448,14 @@ impl<'f> Node<'f> {
                 parent,
                 cell,
                 ..
-            } => {
-                let previous = match cell.checked_sub(1) {
-                    Some(previous) => parent.cells().get(previous).and_then(Cell::right_boundary),
-                    None => Some(parent.geometry().left_edge_twips().unwrap_or(0)),
-                };
-                (
-                    spec::CELL_PROPS,
-                    Props::Cell {
-                        doc: self.doc,
-                        value,
-                        previous,
-                    },
-                )
-            },
+            } => (
+                spec::CELL_PROPS,
+                Props::Cell {
+                    doc: self.doc,
+                    value,
+                    width: cell_width(parent, cell),
+                },
+            ),
             Item::Story { value, .. } => (spec::STORY_PROPS, Props::Story(value)),
             Item::Note { number, .. } => (spec::NOTE_PROPS, Props::Note(number)),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
@@ -551,8 +545,7 @@ pub(crate) enum Props<'a> {
     Cell {
         doc: &'a Rtf,
         value: &'a Cell<'a>,
-        /// The right boundary of the preceding cell, or the row's left edge.
-        previous: Option<i32>,
+        width: Option<i32>,
     },
     Story(&'a HeaderFooter<'a>),
     Note(usize),
@@ -714,23 +707,10 @@ impl<'a> Props<'a> {
             Self::Cell {
                 doc,
                 value: cell,
-                previous,
+                width,
             } => match index {
                 0 => Some(Value::Text(Cow::Borrowed(cell.text()))),
-                1 => cell
-                    .preferred_width()
-                    .and_then(|width| match width.unit() {
-                        litchi_rtf::table::TablePreferredWidthUnit::Twips => {
-                            width.value().map(i32::from)
-                        },
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        cell.right_boundary()?
-                            .checked_sub(previous?)
-                            .filter(|width| *width > 0)
-                    })
-                    .map(|twips| Value::Length(Length::from_twips(twips))),
+                1 => width.map(|twips| Value::Length(Length::from_twips(twips))),
                 2 => cell.layout().vertical_alignment.map(|alignment| {
                     Value::Token(match alignment {
                         litchi_rtf::table::TableCellVerticalAlignment::Top => "top",
@@ -931,6 +911,22 @@ impl<'a> Props<'a> {
             Self::Shape(shape) => super::parts::shape_value(shape, index),
         }
     }
+}
+
+pub(super) fn cell_width(row: &Row<'_>, index: usize) -> Option<i32> {
+    let cell = row.cells().get(index)?;
+    if let Some(width) = cell.preferred_width()
+        && width.unit() == litchi_rtf::TablePreferredWidthUnit::Twips
+    {
+        return width.value().map(i32::from);
+    }
+    let previous = match index.checked_sub(1) {
+        Some(previous) => row.cells().get(previous)?.right_boundary()?,
+        None => row.geometry().left_edge_twips().unwrap_or(0),
+    };
+    cell.right_boundary()?
+        .checked_sub(previous)
+        .filter(|width| *width > 0)
 }
 
 fn cell_spacing(row: &Row<'_>) -> Option<crate::node::Value<'static>> {

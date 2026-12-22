@@ -215,3 +215,192 @@ fn libreoffice_cell_padding_has_word_orientation_and_requires_twips() {
         );
     }
 }
+
+const FIRST: &str = "/body/tbl[1]/tr[1]/tc[1]";
+
+#[test]
+fn inheritance_stops_at_the_selection_even_across_a_table_break() {
+    let colors = r"{\rtf1\ansi{\colortbl;\red255\green0\blue0;}";
+    let grid = r"\trowd\cellx2000\cellx5000";
+    let gap = r"\pard mid\par";
+    let end = r"\intbl E\cell F\cell\row\pard Tail\par}";
+    for (path, key, value, between) in [
+        (FIRST, "fill", "#ff0000", r"\intbl C\cell D\cell\row"),
+        (ROW, "header", "true", r"\intbl C\cell D\cell\row"),
+        (TABLE, "align", "right", ""),
+    ] {
+        let input = format!(r"{colors}{grid}\intbl A\cell B\cell\row{between}{gap}{end}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let commit = file
+            .edit(|e| e.set(path, props! {Key::wire(key) => value}))
+            .unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(text.matches(r"\trowd").count(), 2);
+        if between.is_empty() {
+            assert!(text.ends_with(&format!("{gap}{grid}{end}")));
+        } else {
+            assert!(text.ends_with(&format!("{grid}{between}{gap}{end}")));
+        }
+        let reopened = open_bytes(bytes).unwrap();
+        assert_eq!(prop(&reopened, "/body/tbl[2]/tr[1]", "header"), "false");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input.as_bytes()
+        );
+    }
+    let src = br"{\rtf1\trowd\custom42\cellx1000\intbl A\cell\row\intbl B\cell\row}";
+    let file = open_bytes(src.to_vec()).unwrap();
+    assert_eq!(
+        file.set(ROW, props! {Key::wire("header") => true})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    assert_eq!(file.to_bytes().unwrap(), src);
+}
+
+#[test]
+fn updates_the_opening_and_grouped_closing_definitions_in_word_files() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/word");
+    for name in [
+        "word-rtf-table-grid.rtf",
+        "word-tables-layout.rtf",
+        "word-layout-extensions.rtf",
+    ] {
+        let src = std::fs::read_to_string(root.join(name)).unwrap();
+        let file = open_bytes(src.as_bytes().to_vec()).unwrap();
+        let changed = file
+            .set(ROW, props! {Key::wire("height") => "19pt"})
+            .unwrap();
+        let bytes = changed.to_bytes().unwrap();
+        let out = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(out.matches(r"\trrh380").count(), 2, "{name}");
+        assert_eq!(out.replace(r"\trrh380", ""), src, "{name}");
+        assert_eq!(
+            prop(&open_bytes(bytes).unwrap(), ROW, "height.rule"),
+            "atLeast"
+        );
+    }
+    for closing in [r"{\trowd\cellx2000}\row", r"{\trowd\cellx2000\row}"] {
+        let src = format!(r"{{\rtf1\trowd\cellx2000\intbl A\cell{closing}}}");
+        let file = open_bytes(src.as_bytes().to_vec()).unwrap();
+        let changed = file
+            .set(FIRST, props! {Key::wire("nowrap") => true})
+            .unwrap();
+        assert_eq!(
+            changed.to_bytes().unwrap(),
+            src.replace(r"\cellx", r"\clNoWrap\cellx").as_bytes()
+        );
+    }
+}
+
+#[test]
+fn equal_values_preserve_exact_height_palette_slots_and_control_order() {
+    let grid =
+        r"\trowd\trql\trrh-400\trhdr\trgaph108\clpadfl3\clpadl144\clcbpat2\clvertalc\cellx3000";
+    let src = format!(
+        r"{{\rtf1{{\colortbl;\red255\green0\blue0;\red255\green0\blue0;}}{grid}\intbl A\cell{{{grid}\row}}}}"
+    );
+    let file = open_bytes(src.as_bytes().to_vec()).unwrap();
+    assert_eq!(prop(&file, ROW, "height.rule"), "exact");
+    for (path, key) in [
+        (TABLE, "align"),
+        (ROW, "height"),
+        (ROW, "header"),
+        (FIRST, "padding.top"),
+        (FIRST, "width"),
+        (FIRST, "valign"),
+        (FIRST, "fill"),
+    ] {
+        let value = prop(&file, path, key);
+        let changed = file.set(path, props! {Key::wire(key) => value}).unwrap();
+        assert_eq!(changed.to_bytes().unwrap(), src.as_bytes(), "{key}");
+    }
+    let changed = file
+        .set(ROW, props! {Key::wire("height.exact") => "20pt"})
+        .unwrap();
+    assert_eq!(changed.to_bytes().unwrap(), src.as_bytes());
+    for definition in [r"\clftsWidth3\clwWidth0\cellx2000", r"\cellx50000"] {
+        let src = format!(r"{{\rtf1\trowd{definition}\intbl A\cell\row}}");
+        let file = open_bytes(src.as_bytes().to_vec()).unwrap();
+        let value = prop(&file, FIRST, "width");
+        let changed = file
+            .set(FIRST, props! {Key::wire("width") => value})
+            .unwrap();
+        assert_eq!(changed.to_bytes().unwrap(), src.as_bytes());
+    }
+}
+
+#[test]
+fn resizing_moves_boundaries_and_keeps_the_preferred_table_width_consistent() {
+    let grid = r"\trowd\trftsWidth3\trwWidth6000\cellx3000\cellx6000";
+    let src = format!(r"{{\rtf1{grid}\intbl A\cell B\cell{grid}\row}}");
+    let file = open_bytes(src.into_bytes()).unwrap();
+    let changed = file
+        .set(FIRST, props! {Key::wire("width") => "50pt"})
+        .unwrap();
+    let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(out.matches(r"\cellx1000\cellx4000").count(), 2);
+    assert_eq!(out.matches(r"\trwWidth4000").count(), 2);
+    assert_eq!(prop(&changed, CELL, "width"), "150pt");
+    let changed = changed
+        .set(TABLE, props! {Key::wire("colWidths") => "1in,1in"})
+        .unwrap();
+    assert_eq!(prop(&changed, TABLE, "width"), "144pt");
+    assert_eq!(prop(&changed, CELL, "width"), "72pt");
+    assert_eq!(prop(&changed, FIRST, "width"), "72pt");
+}
+
+#[test]
+fn table_borders_follow_outer_and_inner_cell_edges() {
+    let file = open_bytes(input().into_bytes()).unwrap();
+    let changed = file
+        .set(
+            TABLE,
+            props! {
+                Key::wire("border.all") => "thick;30;FF0000",
+                Key::wire("border.horizontal") => "double",
+                Key::wire("border.vertical") => "dotted",
+            },
+        )
+        .unwrap();
+    let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(out.matches(r"\trowd\trbrdrt\brdrth").count(), 3);
+    for (word, n) in [
+        (r"\clbrdrt\brdrth\brdrw75\brdrcf1", 4),
+        (r"\clbrdrt\brdrdb", 2),
+        (r"\clbrdrb\brdrdb", 4),
+        (r"\clbrdrb\brdrth", 2),
+        (r"\clbrdrl\brdrdot", 3),
+        (r"\clbrdrr\brdrdot", 3),
+        (r"\clbrdrl\brdrth", 3),
+        (r"\clbrdrr\brdrth", 3),
+    ] {
+        assert_eq!(out.matches(word).count(), n, "{word}");
+    }
+}
+
+#[test]
+fn replaces_raw_shading_and_preserves_extensions_inside_borders() {
+    let src=br"{\rtf1{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}\trowd\clbrdrt\foo\brdrdb\brdrw50\clcbpat2\clcbpatraw2\clcfpat1\clcfpatraw1\clshdng10000\clshdngraw5000\cellx2000\intbl A\cell\row}";
+    let file = open_bytes(src.to_vec()).unwrap();
+    assert_eq!(prop(&file, FIRST, "fill"), "#FF0000");
+    let changed = file
+        .set(
+            FIRST,
+            props! {Key::wire("fill") => "#0000FF",Key::wire("border.top") => "single"},
+        )
+        .unwrap();
+    let out = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert!(out.contains(r"\foo\clbrdrt\brdrs"));
+    assert!(!out.contains("raw"));
+    assert_eq!(prop(&changed, FIRST, "fill"), "#0000FF");
+}

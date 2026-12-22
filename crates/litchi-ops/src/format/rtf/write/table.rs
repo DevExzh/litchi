@@ -99,12 +99,13 @@ fn width(text: &str) -> Result<u16> {
 fn assign(
     file: &Rtf,
     patch: &mut TableFormat,
-    target: Target,
+    targets: &[Target],
     index: usize,
     value: Scalar<'_>,
 ) -> Result<()> {
     use Scalar::{Bool, Int, Text, Token};
     use Target::{Cell, Row, Table};
+    let target = *targets.first().ok_or_else(invalid)?;
     match (target, index, value) {
         (Table(_), 2, Token(v)) => {
             patch.alignment = Some(match v {
@@ -118,8 +119,36 @@ fn assign(
             patch.indent = Some(i32::try_from(v).map_err(|_| invalid())?)
         },
         (Table(_), 4, Scalar::Length(v)) | (Cell(..), 1, Scalar::Length(v)) => {
-            let n = v.checked_twips().filter(|n| *n > 0).ok_or_else(invalid)?;
-            patch.width = Some(distance(n.into())?);
+            let n = v.checked_twips().ok_or_else(invalid)?;
+            // The reader also reports zero preferred widths and grid widths
+            // beyond the range that can be authored as a twip preference.
+            if (1..=31680).contains(&n) {
+                patch.width = Some(distance(n.into())?);
+            } else if !targets.iter().all(|t| match *t {
+                Cell(t, r, c) => {
+                    file.0
+                        .package
+                        .tables()
+                        .get(t)
+                        .and_then(|table| table.rows().get(r))
+                        .and_then(|row| node::cell_width(row, c))
+                        == Some(n)
+                },
+                Table(t) => {
+                    n == 0
+                        && file.0.package.tables().get(t).is_some_and(|table| {
+                            table.rows().iter().all(|row| {
+                                row.geometry().preferred_width().is_some_and(|w| {
+                                    w.unit() == litchi_rtf::TablePreferredWidthUnit::Twips
+                                        && w.value() == Some(0)
+                                })
+                            })
+                        })
+                },
+                Row(..) => false,
+            }) {
+                return Err(invalid());
+            }
         },
         (Table(_), 5, Text(v)) => {
             for column in v.split(',') {
@@ -232,7 +261,7 @@ pub(super) fn set(
             })?;
         value
             .with_coerced(spec.ty, |v| {
-                assign(file, &mut patch, target, index, v.ok_or_else(invalid)?)
+                assign(file, &mut patch, &targets, index, v.ok_or_else(invalid)?)
             })
             .map_err(|e| e.with_property_wire(spec.name))?;
     }
