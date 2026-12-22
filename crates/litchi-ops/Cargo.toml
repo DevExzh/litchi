@@ -114,7 +114,6 @@ conversion = [
 # `Signed::unsign` through `litchi-sign`.
 doc     = [
     "dep:base64",
-    "serde_json/raw_value",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
     "dep:litchi-doc",

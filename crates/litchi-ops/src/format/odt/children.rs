@@ -64,6 +64,8 @@ impl<'f> Children<'f> {
                 let body = parent.odt.body()?;
                 Axis::Styles(body.common_styles())
             },
+            // Nested spans are part of the outer run in the unified view.
+            (Kind::Run, _) => Axis::Empty,
             (_, Target::Body(body, id)) => match body.node(id) {
                 Some(node) => Axis::Body(body, node.children()),
                 None => Axis::Empty,

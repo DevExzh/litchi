@@ -587,7 +587,10 @@ impl Element {
                             )
                         })?;
                     (
-                        super::node::visual::ShapeStyle::read(&slide, id, node.file().reader()?)?,
+                        node.file()
+                            .0
+                            .styles
+                            .read(&slide, id, node.file().reader()?)?,
                         super::node::visual::ParagraphStyle::read(
                             &slide,
                             None,

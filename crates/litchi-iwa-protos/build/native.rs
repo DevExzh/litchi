@@ -24,7 +24,6 @@ use quote::{format_ident, quote};
 pub(super) fn generate(root: &Path, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing OUT_DIR")?);
     let path = out.join("iwa.bin");
-    println!("cargo:rerun-if-env-changed=PROTOC");
     let status = Command::new(env::var_os("PROTOC").unwrap_or_else(|| "protoc".into()))
         .arg("-I")
         .arg(root)

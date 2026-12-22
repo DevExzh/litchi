@@ -1547,6 +1547,7 @@ pub(super) enum ShapeSetter {
     Order,
     Graph,
     Drawing,
+    Border(litchi_ppt::slide_order::TableEdge),
     Text,
     FlipH,
     FlipV,
@@ -1690,9 +1691,7 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if matches!(kind, Kind::Table) && same_name(readable[index].name, "alt") {
-            None
-        } else if same_name(readable[index].name, "zorder") {
+        let setter = if same_name(readable[index].name, "zorder") {
             Some(ShapeSetter::Order)
         } else if drawing_key(readable[index].name)
             || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
@@ -1748,7 +1747,7 @@ macro_rules! frame_tables {
     )+};
 }
 frame_tables! {
-    TABLE_FRAME: TABLE_PROPS => Table, GROUP_FRAME: GROUP_PROPS => Group,
+    GROUP_FRAME: GROUP_PROPS => Group,
     CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
@@ -2004,9 +2003,58 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
 
-const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
+// A border is a separate line shape. Keep its setters out of the
+// per-cell property projection, which only reads the rectangle.
+static BORDERS: &[(&str, litchi_ppt::slide_order::TableEdge)] = {
+    use litchi_ppt::slide_order::TableEdge::*;
+    &[
+        ("border.left", Left),
+        ("border.top", Top),
+        ("border.right", Right),
+        ("border.bottom", Bottom),
+        ("border.all", All),
+        ("border.horizontal", Horizontal),
+        ("border.vertical", Vertical),
+    ]
+};
+
+const fn set_only(mut spec: PropSpec, setter: ShapeSetter) -> crate::registry::Entry<ShapeSetter> {
+    spec.access.get = false;
+    let mut entry = crate::registry::Entry::read(spec);
+    entry.access = crate::registry::Access::Set(setter);
+    entry
+}
+
+const fn borders(entries: &mut [crate::registry::Entry<ShapeSetter>], start: usize, count: usize) {
+    let mut i = 0;
+    while i < count {
+        entries[start + i] = set_only(
+            PropSpec::new(BORDERS[i].0, ValueType::Text),
+            ShapeSetter::Border(BORDERS[i].1),
+        );
+        i += 1;
+    }
+}
+
+const TABLE_WRITE_COUNT: usize = TABLE_PROPS.len() + BORDERS.len() + 2;
+pub(super) static TABLE_FRAME: crate::registry::Table<ShapeSetter, TABLE_WRITE_COUNT, 0> = {
+    let mut entries = shape_write_entries::<TABLE_WRITE_COUNT>(TABLE_PROPS, Kind::Table);
+    borders(&mut entries, TABLE_PROPS.len(), BORDERS.len());
+    entries[TABLE_WRITE_COUNT - 2] = set_only(
+        PropSpec::new("colWidths", ValueType::Text),
+        ShapeSetter::Drawing,
+    );
+    entries[TABLE_WRITE_COUNT - 1] = set_only(
+        length("rowHeight", LengthSpec::EXTENT),
+        ShapeSetter::Drawing,
+    );
+    crate::registry::Table::new(entries, [])
+};
+
+const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 5 + 1;
 const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUNT] {
     let mut entries = shape_write_entries(CELL_PROPS, Kind::Cell);
+    borders(&mut entries, CELL_PROPS.len(), 5);
     let mut index = 0;
     while index < CELL_PROPS.len() {
         if same_name(CELL_PROPS[index].name, "textDirection") {
@@ -2027,7 +2075,7 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
     }
     entries
 }
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<ShapeSetter, CELL_WRITE_COUNT, 0> =
+pub(super) static CELL_WRITE_TABLE: crate::registry::Table<ShapeSetter, CELL_WRITE_COUNT, 0> =
     crate::registry::Table::new(cell_entries(), []);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(CELL_WRITE_TABLE.readable());
