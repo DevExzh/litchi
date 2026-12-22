@@ -236,6 +236,13 @@ impl Connections {
                             }
                             by_id = Some(drawing);
                         }
+                        if by_id.is_none() && current[1 - i].is_some_and(|(id, _)| id == n) {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "the other connector end refers to a missing drawing",
+                            )
+                            .with_property_wire(["from", "to"][i]));
+                        }
                         // Only an unused ID can be a one-based frame position.
                         by_id
                             .or_else(|| scene.roots().nth(n.checked_sub(1)? as usize))
@@ -282,6 +289,16 @@ impl Connections {
                 retargeted = Some(i);
             }
             if previous != Some((id, idx)) {
+                if previous.is_some_and(|p| p.0 == id)
+                    && !scene.iter().any(|drawing| drawing.view().id() == Some(id))
+                {
+                    return Err(error(
+                        Code::InvalidValue,
+                        "cannot change the connection site because the attached drawing is missing",
+                    )
+                    .with_property_wire(["fromIdx", "toIdx"][i])
+                    .with_suggestion("attach the connector end to an existing drawing first"));
+                }
                 endpoints.sites[i] = Some((id, idx));
             }
         }

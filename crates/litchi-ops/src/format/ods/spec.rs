@@ -99,10 +99,10 @@ impl CellKey {
 /// fact, its merge span and its first hyperlink. The direct cell style name
 /// is the node view's `style` member.
 pub(crate) static CELL_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS
-    .split_at(CELL_CAPABILITY_PROPS.len() - 3)
+    .split_at(CELL_CAPABILITY_PROPS.len() - 5)
     .0;
 
-// Keep the readable prefix and the three write-only keys in one allocation.
+// Keep the readable prefix and the write-only keys in one allocation.
 static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     PropSpec::new("type", ValueType::Token(&CELL_TYPE)),
     CELL_WRITE_PROPS[2],
@@ -120,6 +120,28 @@ static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     CELL_WRITE_PROPS[8],
     CELL_WRITE_PROPS[9],
     CELL_WRITE_PROPS[10],
+    CELL_WRITE_PROPS[11],
+    CELL_WRITE_PROPS[12],
+    CELL_WRITE_PROPS[13],
+    CELL_WRITE_PROPS[14],
+    CELL_WRITE_PROPS[15],
+    CELL_WRITE_PROPS[16],
+    CELL_WRITE_PROPS[17],
+    CELL_WRITE_PROPS[18],
+    CELL_WRITE_PROPS[19],
+    CELL_WRITE_PROPS[20],
+    CELL_WRITE_PROPS[21],
+    CELL_WRITE_PROPS[22],
+    CELL_WRITE_PROPS[23],
+    CELL_WRITE_PROPS[24],
+    CELL_WRITE_PROPS[25],
+    CELL_WRITE_PROPS[26],
+    CELL_WRITE_PROPS[27],
+    CELL_WRITE_PROPS[28],
+    CELL_WRITE_PROPS[29],
+    CELL_WRITE_PROPS[30],
+    CELL_WRITE_PROPS[31],
+    CELL_WRITE_PROPS[32],
     Entry {
         spec: write_only("ref", ValueType::Text),
         access: Access::Add(()),
@@ -232,11 +254,58 @@ pub(crate) enum FormatKey {
     Color,
     Fill,
     Wrap,
+    Border(usize),
+    BorderColor,
+    DiagonalColor,
+    Direction(usize),
+    Horizontal,
+    Vertical,
+    Indent,
+    Shrink,
+    Rotation,
+    ReadingOrder,
+    Underline,
+    Strike,
+    Sub,
+    Super,
+    Locked,
+    NumberFormat,
 }
+
+pub(super) static LINE: Tokens = Tokens::new(
+    "border style",
+    &[
+        "none",
+        "thin",
+        "medium",
+        "thick",
+        "hair",
+        "dashed",
+        "mediumDashed",
+        "dotted",
+        "double",
+        "dashDot",
+        "mediumDashDot",
+        "dashDotDot",
+        "mediumDashDotDot",
+    ],
+    &[],
+);
+static HORIZONTAL: Tokens = Tokens::new(
+    "horizontal alignment",
+    &["general", "left", "center", "right", "justify"],
+    &[],
+);
+static VERTICAL: Tokens = Tokens::new("vertical alignment", &["top", "center", "bottom"], &[]);
+static UNDERLINE: Tokens = Tokens::new("underline", &["none", "single", "double"], &[]);
 
 /// Cell assignments. `text` names `value`, as in the other workbook
 /// registries.
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 11, 1> = Table::new(
+static CELL_ENTRIES: [Entry<CellSetter>; 33] = {
+    use FormatKey::*;
+    use ValueType::{Bool, Int, Token};
+    let line = Token(&LINE);
+    let color = ValueType::Color(ColorContext::Spreadsheet);
     [
         Entry {
             spec: PropSpec::new("value", ValueType::Scalar),
@@ -245,7 +314,7 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 11, 1> = Table::new(
             clear: true,
         },
         Entry {
-            spec: write_only("clear", ValueType::Bool),
+            spec: write_only("clear", Bool),
             access: Access::SetAndAdd(CellSetter::Clear),
             constraint: Constraint::None,
             clear: false,
@@ -262,39 +331,91 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 11, 1> = Table::new(
             constraint: Constraint::NotEmpty,
             clear: true,
         },
-        format_entry("font.bold", ValueType::Bool, FormatKey::Bold),
-        format_entry("font.italic", ValueType::Bool, FormatKey::Italic),
-        format_entry("font.name", ValueType::Text, FormatKey::Name),
-        format_entry(
-            "font.size",
-            ValueType::Length(LengthSpec::FONT_SIZE),
-            FormatKey::Size,
-        ),
+        format_entry("font.bold", Bool, Bold),
+        format_entry("font.italic", Bool, Italic),
+        format_entry("font.name", ValueType::Text, Name),
+        format_entry("font.size", ValueType::Length(LengthSpec::FONT_SIZE), Size),
         format_entry(
             "font.color",
             ValueType::Color(ColorContext::Spreadsheet),
-            FormatKey::Color,
+            Color,
         ),
+        format_entry("fill", ValueType::Color(ColorContext::Spreadsheet), Fill),
+        format_entry("alignment.wrapText", Bool, Wrap),
+        format_entry("border.top", line, Border(0)),
+        format_entry("border.bottom", line, Border(1)),
+        format_entry("border.left", line, Border(2)),
+        format_entry("border.right", line, Border(3)),
+        format_entry("border.diagonal", line, Border(4)),
+        format_entry("border.diagonal.color", color, DiagonalColor),
+        format_entry("border.diagonalDown", Bool, Direction(0)),
+        format_entry("border.diagonalUp", Bool, Direction(1)),
+        format_entry("alignment.horizontal", Token(&HORIZONTAL), Horizontal),
+        format_entry("alignment.vertical", Token(&VERTICAL), Vertical),
+        format_entry("alignment.indent", Int, Indent),
+        format_entry("alignment.shrinkToFit", Bool, Shrink),
+        format_entry("alignment.textRotation", Int, Rotation),
         format_entry(
-            "fill",
-            ValueType::Color(ColorContext::Spreadsheet),
-            FormatKey::Fill,
+            "alignment.readingOrder",
+            Token(&workbook::READING_ORDER),
+            ReadingOrder,
         ),
-        format_entry("alignment.wrapText", ValueType::Bool, FormatKey::Wrap),
+        format_entry("underline", Token(&UNDERLINE), Underline),
+        format_entry("strike", Bool, Strike),
+        format_entry("subscript", Bool, Sub),
+        format_entry("superscript", Bool, Super),
+        format_entry("numberformat", ValueType::Text, NumberFormat),
+        format_entry("protection.locked", Bool, Locked),
+        format_entry("border.all", line, Border(5)),
+        format_entry("border.color", color, BorderColor),
+    ]
+};
+
+// Project just the setter keys for indexed reads, so no second entry table is needed.
+pub(super) static FORMAT_KEYS: [FormatKey; CELL_ENTRIES.len() - 4] = {
+    let mut keys = [FormatKey::Bold; CELL_ENTRIES.len() - 4];
+    let mut i = 0;
+    while i < keys.len() {
+        if let Access::SetAndAdd(CellSetter::Format(key)) = CELL_ENTRIES[i + 4].access {
+            keys[i] = key;
+        }
+        i += 1;
+    }
+    keys
+};
+
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 33, 3> = Table::new(
+    CELL_ENTRIES,
+    [
+        Alias {
+            name: "text",
+            entry: 0,
+        },
+        Alias {
+            name: "locked",
+            entry: 30,
+        },
+        Alias {
+            name: "border",
+            entry: 31,
+        },
     ],
-    [Alias {
-        name: "text",
-        entry: 0,
-    }],
 );
 
 pub(crate) static CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
 const fn format_entry(name: &'static str, ty: ValueType, key: FormatKey) -> Entry<CellSetter> {
     Entry {
-        spec: PropSpec::new(name, ty),
+        spec: match key {
+            FormatKey::Border(5) | FormatKey::BorderColor => write_only(name, ty),
+            _ => PropSpec::new(name, ty),
+        },
         access: Access::SetAndAdd(CellSetter::Format(key)),
-        constraint: Constraint::None,
+        constraint: match key {
+            FormatKey::Indent => Constraint::Int { min: 0, max: 255 },
+            FormatKey::Rotation => Constraint::Int { min: 0, max: 180 },
+            _ => Constraint::None,
+        },
         clear: false,
     }
 }
@@ -651,12 +772,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         property_gap(
             "cell",
-            "numberformat",
-            FOLLOW_UP,
-            "ODS number formats are data styles referenced by the cell style, which node views do not resolve yet",
-        ),
-        property_gap(
-            "cell",
             "computedValue",
             FOLLOW_UP,
             "ODS formulas use OpenFormula syntax; `File::evaluate` covers the Excel-syntax workbook formats only",
@@ -759,7 +874,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "cell",
         "formatting-properties",
-        "font, fill and wrap changes require a shared base style that can be reproduced exactly. Use style to reference other existing formats",
+        "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting.",
     ),
     operation_gap(
         "set",
