@@ -312,6 +312,29 @@ impl Grid {
         Ok(None)
     }
 
+    pub(super) fn check_layout(&self, dimension: &str, index: u32) -> Result<()> {
+        if self.cached_only {
+            return Err(unsupported(
+                "cannot edit XLSB row or column layout when only cached cell values are available",
+            ));
+        }
+        // The reader checks the strong protection flags against the companion
+        // BrtSheetProtection record before exposing the worksheet.
+        if self
+            .full()?
+            .worksheet()
+            .sheet_protection()
+            .is_some_and(|p| p.locked)
+        {
+            let name = self.handle.name();
+            return Err(Error::new(
+                Code::DocumentProtected,
+                format!("cannot edit {dimension} index {index} on sheet '{name}': the worksheet is protected"),
+            ).with_format(FileFormat::Xlsb));
+        }
+        Ok(())
+    }
+
     pub(super) fn check_cell_add(&self, at: litchi_sheet::Cell) -> Result<()> {
         // Propagate the merge lookup failure on cached-only grids. An absent
         // scalar there does not establish that a cell is visible or editable.

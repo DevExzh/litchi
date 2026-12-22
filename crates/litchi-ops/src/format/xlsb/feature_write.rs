@@ -655,8 +655,14 @@ impl Xlsb {
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
         let (index, table) = match node.item() {
-            Item::Row(row) => (row.index, &spec::ROW_WRITE_TABLE),
-            Item::Column(col) => (col.index, &COLUMN_WRITE_TABLE),
+            Item::Row(row) => {
+                row.grid.check_layout("row", row.index)?;
+                (row.index, &spec::ROW_WRITE_TABLE)
+            },
+            Item::Column(col) => {
+                col.grid.check_layout("column", col.index)?;
+                (col.index, &COLUMN_WRITE_TABLE)
+            },
             _ => return Ok(None),
         };
         let mut change = Layout::default();
@@ -688,7 +694,11 @@ impl Xlsb {
                 })?;
                 continue;
             }
-            let (i, entry) = table.resolve(key.as_str())?;
+            let (i, entry) = table.resolve(key.as_str()).map_err(|error| {
+                error
+                    .with_format(FileFormat::Xlsb)
+                    .with_property_wire(key.as_str().to_owned())
+            })?;
             once(i)?;
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {

@@ -2273,6 +2273,14 @@ fn append_sheet(
     node: Node<'_>,
     limits: &SemanticLimits,
 ) -> Result<()> {
+    if matches!(node.element(), Kind::Row | Kind::Column) {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "XLSB layout edits require a single row or column path",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("use a path such as /sheet[1]/row[3] or /sheet[1]/col[B]"));
+    }
     if node.element() != Kind::Sheet {
         return Err(Error::new(
             Code::UnsupportedElement,

@@ -2080,3 +2080,106 @@ fn first_custom_column_format_in_an_excel_workbook() {
         Some("0.0000%")
     );
 }
+
+#[test]
+fn layout_refuses_locked_and_cached_only_sheets() {
+    use litchi_ops::Key;
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+
+    let locked = workbook()
+        .set("/Sheet1", props! {Key::wire("protect") => true})
+        .unwrap();
+    let mut package = litchi_opc::OpcPackage::from_vec(
+        locked.to_bytes().unwrap(),
+        litchi_opc::SourceLimits::default(),
+    )
+    .unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let sheet = package.get_part(&uri).unwrap().blob();
+    let base = Records::new(sheet, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::SHEET_PROTECTION)
+        .unwrap();
+    let mut iso = 100_000u32.to_le_bytes().to_vec();
+    iso.extend_from_slice(&base.payload()[2..]);
+    iso.extend_from_slice(&[1, 0, 0, 0, 42, 1, 0, 0, 0, 43]);
+    Encoder::new(&mut iso, Limits::DEFAULT)
+        .write_wide_string("SHA-512")
+        .unwrap();
+    let mut bytes = sheet[..base.offset()].to_vec();
+    Encoder::new(&mut bytes, Limits::DEFAULT)
+        .write_record(kind::SHEET_PROTECTION_ISO, &iso)
+        .unwrap();
+    bytes.extend_from_slice(&sheet[base.offset()..]);
+    package.get_part_mut(&uri).unwrap().set_blob(bytes);
+    let strong =
+        litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    for file in [locked, strong] {
+        for (path, key, what) in [
+            ("/Sheet1/col[C]", "width", "column index 2"),
+            ("/Sheet1/row[2]", "height", "row index 1"),
+        ] {
+            let error = file.set(path, props! {Key::wire(key) => 20}).unwrap_err();
+            assert_eq!(error.code(), Code::DocumentProtected);
+            assert_eq!(
+                error.message(),
+                format!("cannot edit {what} on sheet 'Sheet1': the worksheet is protected")
+            );
+        }
+    }
+    let cached = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ooxml/xlsb/pivot-cache-ac-prefixed.xlsb"
+    ))
+    .unwrap();
+    for path in ["/sheet[1]/row[1]", "/sheet[1]/col[A]"] {
+        let error = cached
+            .set(path, props! {Key::wire("hidden")=>true})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("cached"), "{error:?}");
+    }
+}
+
+#[test]
+fn layout_errors_identify_the_property_or_selector() {
+    use litchi_ops::Key;
+    let file = workbook()
+        .set("/Sheet1/row[2]", props! {Key::wire("height")=>"20pt"})
+        .unwrap();
+    for path in ["/Sheet1/row[2]", "/Sheet1/col[A]"] {
+        let error = file
+            .set(path, props! {Key::wire("hidde")=>true})
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("hidde"));
+    }
+    let error = file
+        .set("/Sheet1/row[height>1]", props! {Key::wire("hidden")=>true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("single row or column path"));
+}
+
+#[test]
+fn unchanged_width_keeps_the_best_fit_span() {
+    use litchi_ops::Key;
+    use litchi_xlsb::builder::{Builder, ColumnSpan, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_column_span_with(
+        0,
+        3,
+        ColumnSpan {
+            width: Some(17.5),
+            best_fit: true,
+            ..Default::default()
+        },
+    );
+    let mut writer = Builder::new();
+    writer.add_worksheet(sheet);
+    let file = litchi_ops::open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let commit = file
+        .edit(|edit| edit.set("/Sheet1/col[B]", props! {Key::wire("width")=>17.5}))
+        .unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}
