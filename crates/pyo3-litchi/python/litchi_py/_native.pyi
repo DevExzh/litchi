@@ -938,6 +938,12 @@ class File:
         """The document properties that are set, or None when the format
         reports none."""
         ...
+    def replace(
+        self, target: TargetArg, find: str, replacement: str, *,
+        match_case: bool = True, whole_word: bool = False,
+    ) -> File:
+        """Replace literal text in a target and return the changed File."""
+        ...
     def set(self, target: TargetArg, props: Props) -> File:
         """Set properties on the element(s) ``target`` names; return the
         changed File. The File this is called on is unchanged.

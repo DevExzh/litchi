@@ -47,7 +47,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
-| `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. `--find`/`--replace` are find and replace. |
+| `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
 | `add FILE PARENT (--type T \| --from PATH) [--prop K=V...] [--index N \| --after PATH \| --before PATH]` | Add an element, or a copy of the element at `--from`. `--at` is another name for `--index`. |
 | `remove FILE PATH [--prop K=V...]` | Remove a node. |
 | `move FILE PATH [--to PARENT] [--index N \| --after PATH \| --before PATH]` | Move a node. |

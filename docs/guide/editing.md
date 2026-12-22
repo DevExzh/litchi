@@ -85,7 +85,8 @@ removes the title.
 
 ## Find and replace
 
-Find and replace is a `set` whose properties include `find`. Without
+Use `file.replace("/", "draft", "final")` for a literal replacement.
+For additional options, use `set` with a `find` property. Without
 `replace` the other properties format the matched text; with it, the
 replacement.
 
@@ -112,6 +113,12 @@ fn main() -> litchi::Result<()> {
     Ok(())
 }
 ```
+
+Pages searches the body, inline text boxes, tables, headers and footers.
+Keynote searches slide titles, bodies, speaker notes and tables. Numbers
+searches text cells. These formats preserve styles and require a replacement.
+If a match touches protected text such as a smart field, the edit fails and
+the original stays unchanged.
 
 ## Transactions and patches
 
