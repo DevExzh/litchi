@@ -1,6 +1,9 @@
 //! Select cell style properties that a fresh XLSB workbook can replay.
 
-use super::{Node, node::CellState};
+use super::{
+    Node,
+    node::{CellState, Item},
+};
 use crate::error::Result;
 use crate::node::{Prop, Value};
 use crate::{Key, Props};
@@ -21,7 +24,13 @@ impl Node<'_> {
             | ("alignment.vertical", Value::Token("bottom"))
             | ("protection.locked", Value::Bool(false)) => return Ok(true),
             ("protection.locked", _) => {
-                let default_xf = matches!(self.cell_state()?, Some(CellState::Stored(cell)) if cell.style_id() == 0);
+                // The format iterator has already checked the source and
+                // pinned this cell. Read its header from the same grid.
+                let Item::Cell(cell) = self.item() else {
+                    return Ok(false);
+                };
+                let default_xf =
+                    matches!(cell.state()?, CellState::Stored(record) if record.style_id() == 0);
                 *omitted_default_lock |= default_xf;
                 return Ok(default_xf);
             },
