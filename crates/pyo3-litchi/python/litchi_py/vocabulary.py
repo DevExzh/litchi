@@ -2407,7 +2407,7 @@ ConnectorProps = TypedDict(
         "lineDash": Literal["dash", "dashDot", "dot", "lgDash", "lgDashDot", "lgDashDotDot", "longdash", "longdashdot", "solid", "sysDash", "sysDashDot", "sysDashDotDot", "sysDot"],
         "lineJoin": str,
         "lineWidth": Union[int, float, str, Length],
-        "miterLimit": int,
+        "miterLimit": Union[int, float],
         "name": str,
         "rotation": Union[int, float],
         "shape": Literal["bentConnector3", "bentConnector4", "bentConnector5", "bentconnector2", "curve", "curved", "curvedConnector3", "curvedConnector4", "curvedConnector5", "curvedconnector2", "elbow", "line", "straight", "straightConnector1"],
@@ -2417,6 +2417,7 @@ ConnectorProps = TypedDict(
         "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
+        "zorder": int,
     },
     total=False,
 )
