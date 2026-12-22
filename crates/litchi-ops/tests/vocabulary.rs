@@ -426,6 +426,11 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Keep the shared picture anchor key textual for spreadsheet drawings.
+    // DOCX has its own boolean anchor flag.
+    if (element, name) == ("picture", "anchor") && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // The DOC form field type remains a free-text key.
     if (element, name) == ("formfield", "type") && property.types.contains("string") {
         return KeyType::Plain("Text");
