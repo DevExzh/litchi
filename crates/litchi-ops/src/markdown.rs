@@ -58,13 +58,22 @@ pub struct MarkdownExport {
     pub external_images: bool,
     /// Omit unlabeled missing images and links without visible text. Keep the label of a targetless link.
     pub omit_empty: bool,
+    /// Skip an embedded equation's own preview when its LaTeX is rendered.
+    /// By default previews are kept.
+    pub omit_equation_previews: bool,
     /// Optional image conversion before encoding or collecting the image.
     pub convert_image: Option<ImageConverter>,
-    /// Called once if an image cannot be included within the export image budget.
+    /// Called once if an image or equation cannot be included within the export image budget.
     pub on_image_limit: Option<fn()>,
 }
 
 impl MarkdownExport {
+    /// Call only for the preview belonging to this rendered equation.
+    #[cfg(any(feature = "doc", all(feature = "docx", feature = "markdown-equations")))]
+    fn omit_preview(&self, latex: &str) -> bool {
+        self.omit_equation_previews && !latex.trim().is_empty()
+    }
+
     /// Start with inline images, no conversion and empty elements preserved.
     #[must_use]
     pub fn new() -> Self {
