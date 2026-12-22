@@ -50,8 +50,13 @@ Use `/Sheet1/chart[1]` for a packaged chart and
 `/Sheet1/chart[1]/axis[@role=value]` for its value axis. You can set the
 chart title and its font, size, bold and color, legend position, axis titles,
 bounds, intervals, direction, visibility, gridlines and bar spacing. A minor
-interval must divide an explicit major interval evenly. Logarithmic axes
-use base 10.
+interval must divide an explicit major interval evenly. Changing the major
+interval preserves a specified minor interval. If it would no longer divide
+evenly, set both intervals together. Logarithmic axes use base 10.
+
+Replacing a title keeps the formatting of its first run. When title runs
+have different styles, set the replacement text and its formatting together
+to give the new title one style.
 
 An edit changes only the chart's `content.xml`. The package keeps its
 replacement image and manifest entry. LibreOffice loads the edited chart,
