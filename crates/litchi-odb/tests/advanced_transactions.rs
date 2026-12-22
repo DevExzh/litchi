@@ -7,7 +7,7 @@ use litchi_odb::{
     Patch, ProtectionDecision, ProtectionOperation, ProtectionRefusal, ProtectionSupport, Query,
     QueryDependencyReason, QueryDependencySupport, QueryJoinKind, QueryParameterKind,
     QueryRelationRole, QueryStatementKind, QueryUpdateTarget, RelationResolution, SealedPatch,
-    SignaturePolicy, SubEdit, Table, TableKind,
+    SignatureCapability, SignaturePolicy, SubEdit, Table, TableKind,
 };
 
 const SOURCE: &str = r#"<?xml version="1.0" encoding="UTF-8"?><o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:database:1.0" xmlns:x="http://www.w3.org/1999/xlink"><o:body><o:database><d:data-source/><d:queries/></o:database></o:body></o:document-content>"#;
@@ -19,6 +19,33 @@ fn source() -> Package {
 
 fn limits() -> CompositionLimits {
     CompositionLimits::new(16, 16, 64, 16)
+}
+
+#[test]
+fn signature_capabilities_are_public_with_or_without_verification() {
+    let removal_only = SignatureCapability::InvalidationRemovalOnly;
+    let unavailable = ProtectionRefusal::VerificationUnavailable;
+    assert!(removal_only.can_remove_invalidated());
+    assert!(!removal_only.can_verify());
+    assert_eq!(
+        unavailable.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedOperation
+    );
+
+    let capabilities = source().database().protection_capabilities();
+    let (signature, decision) = if cfg!(feature = "sign") {
+        (
+            SignatureCapability::VerificationAndInvalidationRemovalOnly,
+            ProtectionDecision::Supported,
+        )
+    } else {
+        (removal_only, ProtectionDecision::Refused(unavailable))
+    };
+    assert_eq!(capabilities.signature(), signature);
+    assert_eq!(
+        capabilities.decision(ProtectionOperation::VerifySignatures),
+        decision
+    );
 }
 
 #[test]

@@ -90,7 +90,6 @@ pub enum SignatureCapability {
     /// Verify signature math or remove invalidated signatures, but never sign.
     VerificationAndInvalidationRemovalOnly,
     /// Remove invalidated signatures in builds without signature verification.
-    #[cfg(not(feature = "sign"))]
     InvalidationRemovalOnly,
 }
 
@@ -134,7 +133,6 @@ pub enum ProtectionRefusal {
     /// ODB cannot publish newly encrypted changed packages.
     ReEncryptionUnavailable,
     /// The `sign` feature is disabled.
-    #[cfg(not(feature = "sign"))]
     VerificationUnavailable,
 }
 
@@ -144,11 +142,9 @@ impl ProtectionRefusal {
     #[must_use]
     pub const fn kind(self) -> litchi_core::edit::RefusalKind {
         match self {
-            #[cfg(not(feature = "sign"))]
-            Self::VerificationUnavailable => litchi_core::edit::RefusalKind::UnsupportedOperation,
-            Self::ReSigningUnavailable | Self::ReEncryptionUnavailable => {
-                litchi_core::edit::RefusalKind::UnsupportedOperation
-            },
+            Self::VerificationUnavailable
+            | Self::ReSigningUnavailable
+            | Self::ReEncryptionUnavailable => litchi_core::edit::RefusalKind::UnsupportedOperation,
         }
     }
 }
@@ -168,7 +164,6 @@ impl SignatureCapability {
     pub const fn can_verify(self) -> bool {
         match self {
             Self::VerificationAndInvalidationRemovalOnly => true,
-            #[cfg(not(feature = "sign"))]
             Self::InvalidationRemovalOnly => false,
         }
     }
