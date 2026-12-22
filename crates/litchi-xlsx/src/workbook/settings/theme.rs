@@ -1,10 +1,11 @@
-//! Direct sRGB theme colours on the workbook's single DrawingML theme.
+//! Colour, font and scheme properties on the workbook's single DrawingML theme.
 
 use super::{guard, splice, unsupported};
 use crate::part_edit::Staged;
 use crate::workbook::SourceBackedWorkbook;
 use crate::{EditOptions, Package, Result};
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, Relationships};
 use quick_xml::events::Event;
@@ -21,6 +22,17 @@ pub const SLOTS: [&str; 8] = [
 
 /// Opaque sRGB triples, indexed by [SLOTS]. Unassigned slots are preserved.
 pub type Colors = [Option<[u8; 3]>; SLOTS.len()];
+
+/// Scalars from the workbook theme. Missing fields have no direct representation.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Fields {
+    /// The slots in [SLOTS], followed by dk1, dk2, lt1 and lt2.
+    pub colors: [Option<[u8; 3]>; 12],
+    /// Major Latin, major East Asian, minor Latin and minor East Asian faces.
+    pub fonts: [Option<String>; 4],
+    /// Theme, colour scheme, font scheme and format scheme names.
+    pub names: [Option<String>; 4],
+}
 
 const STRICT_THEME: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/theme";
 const DRAWING: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -53,8 +65,10 @@ fn target(links: &Relationships) -> Result<Option<PackURI>> {
 
 #[derive(Default)]
 struct Palette {
-    colors: Colors,
-    spans: [Range<usize>; SLOTS.len()],
+    fields: Fields,
+    spans: [Range<usize>; 12],
+    systems: [Option<Range<usize>>; 12],
+    fonts: [Range<usize>; 4],
 }
 
 fn rgb(xml: &[u8]) -> Result<[u8; 3]> {
@@ -74,6 +88,12 @@ fn rgb(xml: &[u8]) -> Result<[u8; 3]> {
 // occur exactly once on the theme/themeElements/clrScheme path and own
 // exactly one colour. Transforms would change the requested RGB.
 fn palette(xml: &[u8]) -> Result<Palette> {
+    // An unsupported dark/light colour or font must not take away access
+    // to the independently editable accents and hyperlinks.
+    scan(xml, true).or_else(|_| scan(xml, false))
+}
+
+fn scan(xml: &[u8], extended: bool) -> Result<Palette> {
     if xml.len() > LIMIT || std::str::from_utf8(xml).is_err() {
         return Err(ambiguous());
     }
@@ -88,6 +108,9 @@ fn palette(xml: &[u8]) -> Result<Palette> {
     let mut in_scheme = false;
     let mut slot: Option<usize> = None;
     let mut extension = None;
+    let mut in_fonts = false;
+    let mut face = None;
+    let mut seen = [false; 4];
     loop {
         let at = origin
             .offset(reader.buffer_position())
@@ -113,16 +136,29 @@ fn palette(xml: &[u8]) -> Result<Palette> {
                     }
                     namespace = uri;
                 } else if let Some(i) = slot {
+                    let system = i >= SLOTS.len() && name == b"sysClr";
                     if depth != 4
-                        || name != b"srgbClr"
+                        || (!system && name != b"srgbClr")
                         || uri != namespace
-                        || result.colors[i].is_some()
+                        || !result.spans[i].is_empty()
                     {
                         return Err(ambiguous());
                     }
-                    let range = guard::attribute(xml, at, &tag, b"val")?;
-                    result.colors[i] = Some(rgb(&xml[range.clone()])?);
+                    let key = if system {
+                        b"lastClr".as_slice()
+                    } else {
+                        b"val"
+                    };
+                    let range = guard::attribute(xml, at, &tag, key)?;
+                    result.fields.colors[i] = Some(rgb(&xml[range.clone()])?);
                     result.spans[i] = range;
+                    if system {
+                        result.systems[i] = Some(
+                            at..origin
+                                .offset(reader.buffer_position())
+                                .ok_or_else(ambiguous)?,
+                        );
+                    }
                 } else if name == b"themeElements" {
                     if depth != 1 || !start || uri != namespace || elements {
                         return Err(ambiguous());
@@ -135,12 +171,17 @@ fn palette(xml: &[u8]) -> Result<Palette> {
                     }
                     scheme = true;
                     in_scheme = true;
-                } else if let Some(i) = SLOTS.iter().position(|key| key.as_bytes() == name) {
+                } else if let Some(i) = SLOTS
+                    .iter()
+                    .chain(["dk1", "dk2", "lt1", "lt2"].iter())
+                    .take(if extended { 12 } else { SLOTS.len() })
+                    .position(|key| key.as_bytes() == name)
+                {
                     if depth != 3
                         || !start
                         || !in_scheme
                         || uri != namespace
-                        || result.colors[i].is_some()
+                        || result.fields.colors[i].is_some()
                     {
                         return Err(ambiguous());
                     }
@@ -150,6 +191,46 @@ fn palette(xml: &[u8]) -> Result<Palette> {
                 } else if extension.is_some() && name == b"srgbClr" {
                     return Err(ambiguous());
                 }
+                if extended && uri == namespace {
+                    let scheme = match (depth, name) {
+                        (0, b"theme") => Some(0),
+                        (2, b"clrScheme") if in_elements => Some(1),
+                        (2, b"fontScheme") if in_elements => {
+                            in_fonts = start;
+                            Some(2)
+                        },
+                        (2, b"fmtScheme") if in_elements => Some(3),
+                        _ => None,
+                    };
+                    if let Some(i) = scheme {
+                        if std::mem::replace(&mut seen[i], true) {
+                            return Err(ambiguous());
+                        }
+                        result.fields.names[i] =
+                            unqualified_attribute_value(&tag, b"name", tag.decoder())?;
+                    } else if depth == 3 && in_fonts && start {
+                        face = match name {
+                            b"majorFont" => Some(0),
+                            b"minorFont" => Some(2),
+                            _ => None,
+                        };
+                    } else if depth == 4
+                        && let Some(base) = face
+                        && matches!(name, b"latin" | b"ea")
+                    {
+                        let i = base + usize::from(name == b"ea");
+                        if result.fields.fonts[i].is_some() {
+                            return Err(ambiguous());
+                        }
+                        let attr = tag
+                            .try_get_attribute("typeface")
+                            .map_err(|_| ambiguous())?
+                            .ok_or_else(ambiguous)?;
+                        result.fonts[i] = crate::source_attributes::value_span(xml, &attr.value)?;
+                        result.fields.fonts[i] =
+                            unqualified_attribute_value(&tag, b"typeface", tag.decoder())?;
+                    }
+                }
                 depth += usize::from(start);
             },
             Event::End(_) => {
@@ -158,10 +239,26 @@ fn palette(xml: &[u8]) -> Result<Palette> {
                     extension = None;
                 }
                 match depth {
-                    3 if slot.take().is_some_and(|i| result.colors[i].is_none()) => {
+                    3 if slot
+                        .take()
+                        .is_some_and(|i| result.fields.colors[i].is_none()) =>
+                    {
                         return Err(ambiguous());
                     },
-                    2 => in_scheme = false,
+                    4 => {
+                        if let Some(i) = slot
+                            && let Some(span) = &mut result.systems[i]
+                        {
+                            span.end = origin
+                                .offset(reader.buffer_position())
+                                .ok_or_else(ambiguous)?;
+                        }
+                    },
+                    3 => face = None,
+                    2 => {
+                        in_scheme = false;
+                        in_fonts = false;
+                    },
                     1 => in_elements = false,
                     _ => {},
                 }
@@ -171,13 +268,42 @@ fn palette(xml: &[u8]) -> Result<Palette> {
             },
             Event::GeneralRef(_) | Event::CData(_) if slot.is_some() => return Err(ambiguous()),
             Event::DocType(_) => return Err(ambiguous()),
-            Event::Eof if depth == 0 && result.colors.iter().all(Option::is_some) => {
+            Event::Eof
+                if depth == 0
+                    && result.fields.colors[..SLOTS.len()]
+                        .iter()
+                        .all(Option::is_some) =>
+            {
                 return Ok(result);
             },
             Event::Eof => return Err(ambiguous()),
             _ => {},
         }
     }
+}
+
+// Preserve the prefix and any local namespace declarations when changing
+// the colour choice. Only an untransformed system colour reaches this point.
+fn system_rgb(xml: &[u8], rgb: String) -> Result<String> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let event = reader.read_event().map_err(|_| ambiguous())?;
+    let (Event::Empty(tag) | Event::Start(tag)) = event else {
+        return Err(ambiguous());
+    };
+    let end = reader.buffer_position() as usize;
+    let name = tag.name().as_ref().len() + 1;
+    let opening =
+        crate::sheet::settings::attrs(&xml[..end], &[("val", Some(rgb)), ("lastClr", None)])?;
+    let mut text = String::from_utf8(opening).map_err(|_| ambiguous())?;
+    text.replace_range(name - 6..name, "srgbClr");
+    if end < xml.len() {
+        let tail = std::str::from_utf8(&xml[end..]).map_err(|_| ambiguous())?;
+        let at = tail.rfind("sysClr").ok_or_else(ambiguous)?;
+        text.push_str(&tail[..at]);
+        text.push_str("srgbClr");
+        text.push_str(&tail[at + 6..]);
+    }
+    Ok(text)
 }
 
 impl SourceBackedWorkbook {
@@ -196,6 +322,15 @@ impl SourceBackedWorkbook {
     /// Read the directly represented RGB slots of the workbook theme.
     /// Missing or non-scalar palettes have no such projection.
     pub fn theme_colors(&self) -> Result<Colors> {
+        let fields = self.theme_fields()?;
+        Ok(std::array::from_fn(|i| fields.colors[i]))
+    }
+
+    /// Read the workbook theme's directly represented colours, faces and names.
+    ///
+    /// # Errors
+    /// Returns package errors when the related part cannot be loaded.
+    pub fn theme_fields(&self) -> Result<Fields> {
         let package = self.source_backed_package()?;
         let Ok(Some(name)) = target(package.main_document_part()?.rels()) else {
             return Ok(Default::default());
@@ -207,7 +342,7 @@ impl SourceBackedWorkbook {
         {
             return Ok(Default::default());
         }
-        Ok(palette(part.data()?.as_bytes()).unwrap_or_default().colors)
+        Ok(palette(part.data()?.as_bytes()).unwrap_or_default().fields)
     }
 }
 
@@ -227,6 +362,15 @@ impl Package {
     /// Read the directly represented RGB slots of the workbook theme.
     /// Missing or non-scalar palettes have no such projection.
     pub fn theme_colors(&self) -> Result<Colors> {
+        let fields = self.theme_fields()?;
+        Ok(std::array::from_fn(|i| fields.colors[i]))
+    }
+
+    /// Read the workbook theme's directly represented colours, faces and names.
+    ///
+    /// # Errors
+    /// Returns package errors when the related part cannot be loaded.
+    pub fn theme_fields(&self) -> Result<Fields> {
         let opc = self.opc();
         let Ok(Some(name)) = target(opc.main_document_part()?.rels()) else {
             return Ok(Default::default());
@@ -239,7 +383,7 @@ impl Package {
         }
         Ok(palette(opc.get_part(&name)?.blob())
             .unwrap_or_default()
-            .colors)
+            .fields)
     }
 
     fn theme_owner(&self) -> Result<PackURI> {
@@ -266,28 +410,77 @@ impl Package {
     /// # Errors
     /// Refuses signed changes and ambiguous, shared or transformed colours.
     pub fn set_theme_colors(&self, update: Colors, options: EditOptions) -> Result<Commit> {
+        let mut colors = [None; 12];
+        colors[..SLOTS.len()].copy_from_slice(&update);
+        self.set_theme_fields(colors, Default::default(), options)
+    }
+
+    /// Change the specified [Fields] slots. Replacing a system colour with
+    /// a different RGB fixes the slot to that colour on every platform.
+    ///
+    /// # Errors
+    /// Refuses missing or ambiguous slots, invalid typefaces and signed changes.
+    pub fn set_theme_fields(
+        &self,
+        colors: [Option<[u8; 3]>; 12],
+        fonts: [Option<String>; 4],
+        options: EditOptions,
+    ) -> Result<Commit> {
         let mut staged = Staged::new_with_options(self, OP, options)?;
-        if update.iter().all(Option::is_none) {
+        if colors.iter().all(Option::is_none) && fonts.iter().all(Option::is_none) {
             return Ok(Commit::new(staged.commit()?));
         }
         let name = self.theme_owner()?;
         let xml = self.opc().get_part(&name)?.blob();
         let before = palette(xml)?;
-        let mut expected = before.colors;
+        let mut expected = before.fields;
         let mut edits = Vec::new();
-        for (i, color) in update.into_iter().enumerate() {
+        for (i, color) in colors.into_iter().enumerate() {
             if let Some([r, g, b]) = color
-                && color != before.colors[i]
+                && color != expected.colors[i]
             {
-                expected[i] = color;
-                edits.push((before.spans[i].clone(), format!("{r:02X}{g:02X}{b:02X}")));
+                if expected.colors[i].is_none() {
+                    return Err(ambiguous());
+                }
+                expected.colors[i] = color;
+                let rgb = format!("{r:02X}{g:02X}{b:02X}");
+                if let Some(span) = &before.systems[i] {
+                    edits.push((span.clone(), system_rgb(&xml[span.clone()], rgb)?));
+                } else {
+                    edits.push((before.spans[i].clone(), rgb));
+                }
+            }
+        }
+        for (i, font) in fonts.into_iter().enumerate() {
+            if let Some(value) = font
+                && expected.fonts[i].as_ref() != Some(&value)
+            {
+                if expected.fonts[i].is_none() {
+                    return Err(unsupported(
+                        "the theme has no editable typeface in this slot",
+                    ));
+                }
+                if value.chars().count() > 256
+                    || value
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+                {
+                    return Err(crate::error::invalid(
+                        "expected a theme typeface of at most 256 printable characters",
+                    ));
+                }
+                edits.push((
+                    before.fonts[i].clone(),
+                    quick_xml::escape::escape(&value).into_owned(),
+                ));
+                expected.fonts[i] = Some(value);
             }
         }
         if !edits.is_empty() {
             staged.replace_blob(&name, splice(xml, edits)?)?;
         }
         let commit = Commit::new(staged.commit()?);
-        if commit.package().theme_owner()? != name || commit.package().theme_colors()? != expected {
+        if commit.package().theme_owner()? != name || commit.package().theme_fields()? != expected {
             return Err(ambiguous());
         }
         Ok(commit)

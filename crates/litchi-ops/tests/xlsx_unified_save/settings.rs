@@ -1371,3 +1371,59 @@ fn direct_calculation_print_and_protection_properties() {
         }
     }
 }
+
+#[test]
+fn theme_names_fonts_and_system_colours_round_trip() {
+    let input = with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap());
+    for eager in [true, false] {
+        let file = open_bytes_owner(input.clone(), eager);
+        let same = file
+            .set(
+                "/",
+                Props::new()
+                    .with(Key::wire("theme.color.dk1"), "#000000")
+                    .with(Key::wire("theme.color.lt1"), "#FFFFFF"),
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), input);
+
+        let change = || {
+            Props::new()
+                .with(Key::wire("theme.color.dk1"), "#123456")
+                .with(Key::wire("theme.color.dk2"), "#123457")
+                .with(Key::wire("theme.color.lt1"), "#123458")
+                .with(Key::wire("theme.color.lt2"), "#123459")
+                .with(Key::wire("theme.font.major.latin"), "A & B")
+                .with(Key::wire("theme.font.minor.latin"), "Calibri Light")
+                .with(Key::wire("theme.font.major.eastAsia"), "游明朝")
+                .with(Key::wire("theme.font.minor.eastAsia"), "游ゴシック")
+        };
+        let saved = file.set("/", change()).unwrap().to_bytes().unwrap();
+        let after = String::from_utf8(member(&saved, THEME)).unwrap();
+        assert!(after.contains(r#"<a:dk1><a:srgbClr val="123456"/></a:dk1>"#));
+        assert!(after.contains(r#"typeface="A &amp; B" panose="#));
+        let reopened = open_bytes_owner(saved.clone(), eager);
+        let root = reopened.root().unwrap();
+        let values: std::collections::BTreeMap<_, _> = root
+            .view()
+            .format()
+            .unwrap()
+            .map(|p| (p.key(), p.to_string()))
+            .collect();
+        for (key, value) in change().iter() {
+            assert_eq!(values[key.as_str()], value.to_string());
+        }
+        assert_eq!(values["theme.name"], "Office Theme");
+        for scheme in [
+            "theme.colorScheme",
+            "theme.fontScheme",
+            "theme.formatScheme",
+        ] {
+            assert_eq!(values[scheme], "Office");
+        }
+        assert_eq!(
+            reopened.set("/", change()).unwrap().to_bytes().unwrap(),
+            saved
+        );
+    }
+}
