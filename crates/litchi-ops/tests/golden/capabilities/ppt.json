@@ -2103,14 +2103,80 @@
           "set": true,
           "type": "string"
         },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "catTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "categories": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "chartType": {
           "type": "string",
           "add": false,
           "set": false,
           "get": true
         },
+        "gapWidth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "height": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
           "add": false,
           "set": true,
           "get": true
@@ -2125,6 +2191,12 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "overlap": {
+          "type": "int",
+          "add": false,
+          "set": true,
           "get": true
         },
         "persistId": {
@@ -2148,7 +2220,13 @@
         "title": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "varyColors": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -3908,6 +3986,12 @@
         ]
       },
       "properties": {
+        "categories": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "categoryCount": {
           "type": "int",
           "add": false,
@@ -3922,6 +4006,12 @@
         },
         "valueCount": {
           "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "values": {
+          "type": "string",
           "add": false,
           "set": false,
           "get": true
@@ -4401,7 +4491,7 @@
       "context": "graph-object",
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
-      "reason": "the embedded Graph object's chart stream is read through MS-OGRAPH; the native anchor edit changes the frame bounds; editing the embedded chart stream is unsupported"
+      "reason": "Only standalone Microsoft Graph chart settings can change. The slide preview stays unchanged until the object is refreshed. Excel and package charts, shared objects and series data cannot be edited."
     },
     {
       "subject": "operation",
