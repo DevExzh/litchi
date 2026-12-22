@@ -105,15 +105,15 @@ impl Node<'_> {
     }
 }
 
-pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<&str>>> {
+pub(super) fn paths(file: &Ods, sheet: u32) -> Result<impl Iterator<Item = Option<&str>>> {
     let name = &file.worksheets()?[sheet as usize].name;
     Ok(inventory(file)?
         .iter()
-        .filter(|(s, _)| s == name)
-        .map(|(_, p)| p.as_deref())
-        .collect())
+        .filter(move |(s, _)| s == name)
+        .map(|(_, p)| p.as_deref()))
 }
 
+#[inline(never)]
 fn chart_feature(file: &Ods, index: usize, path: Option<&str>) -> Result<Feature> {
     let path = path.ok_or_else(inline)?;
     let resource = file
@@ -241,11 +241,11 @@ pub(super) fn set(
 }
 
 pub(super) fn list(file: &Ods, sheet: u32) -> Result<Vec<Feature>> {
-    paths(file, sheet)?
-        .into_iter()
-        .enumerate()
-        .map(|(index, path)| chart_feature(file, index, path))
-        .collect()
+    let mut out = Vec::new();
+    for (index, path) in paths(file, sheet)?.enumerate() {
+        out.push(chart_feature(file, index, path)?);
+    }
+    Ok(out)
 }
 
 pub(super) fn lookup_chart(
@@ -256,16 +256,16 @@ pub(super) fn lookup_chart(
     if file.flat_bytes().is_some() {
         return Err(inline());
     }
-    let paths = paths(file, sheet)?;
-    let Some(index) = index
-        .or_else(|| paths.len().checked_sub(1))
-        .filter(|&i| i < paths.len())
-    else {
+    let mut entries = paths(file, sheet)?.enumerate();
+    let Some((index, path)) = (match index {
+        Some(i) => entries.nth(i),
+        None => entries.last(),
+    }) else {
         return Ok(Lookup::Missing);
     };
     Ok(Lookup::Found(Node::new_feature(
         file,
         sheet,
-        chart_feature(file, index, paths[index])?,
+        chart_feature(file, index, path)?,
     )))
 }
