@@ -24,7 +24,7 @@ mod format;
 mod layout;
 mod record_group;
 mod structural;
-pub(crate) use structural::write_run_string;
+pub(crate) use structural::{references_name_from, write_run_string};
 mod tabs;
 
 pub use format::FormatChange;
