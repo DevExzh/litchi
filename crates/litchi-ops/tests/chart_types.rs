@@ -1280,3 +1280,33 @@ fn visible_pie_labels_and_table_support_are_checked_before_editing() {
         );
     }
 }
+
+#[test]
+fn chart_anchor_reaches_the_last_row_and_column() {
+    use litchi_ops::Key;
+    let book = ok(workbook().add("/Sheet1", column().prop(Key::wire("anchor"), "XFD1048576"))).file;
+    let path = "/Sheet1/chart[1]";
+    for (key, value) in [
+        ("x", "16383"),
+        ("y", "1048575"),
+        ("width", "1"),
+        ("height", "1"),
+    ] {
+        assert_eq!(
+            prop(&reopen(&book, false), path, key).as_deref(),
+            Some(value)
+        );
+    }
+    let moved = ok(book.set(path, props! {Key::wire("anchor")=>"A1:XFD1048576"}));
+    assert_eq!(
+        prop(&reopen(&moved, true), path, "width").as_deref(),
+        Some("16384")
+    );
+    assert_eq!(prop(&moved, path, "height").as_deref(), Some("1048576"));
+    for value in ["A1:XFE1", "A1:B1048577"] {
+        let error = moved
+            .set(path, props! {Key::wire("anchor")=>value})
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("anchor"));
+    }
+}

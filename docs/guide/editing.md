@@ -75,7 +75,7 @@ groups agree.
 
 On XLSX charts, `anchor=D2:J18` spans the cells D2 through J18
 inclusive. The anchor takes precedence over individual
-position and size properties.
+position and size properties. Ranges can include XFD and the last row.
 
 Some edits, including `data`, `chartType` and `dataLabels`, rebuild the chart.
 They can be refused if rebuilding would lose settings such as `droplines`,

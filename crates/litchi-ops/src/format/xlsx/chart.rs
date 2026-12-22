@@ -25,7 +25,10 @@ use std::sync::Arc;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_drawingml::chart::authoring::{Binding, Series};
+use litchi_sheet::{COLUMNS, ROWS};
 use litchi_xlsx as xlsx;
+use xlsx::builder::chart::Anchor;
+use xlsx::drawing::edit::{COLUMN_EMU, ROW_EMU};
 
 use super::node::{ChartItem, Item, Node};
 use super::write::Commit;
@@ -196,6 +199,29 @@ pub(crate) enum ChartSetter {
     Numbered(u8),
     /// `series{N}.name`, `.values` or `.color`, by the zero-based number.
     Dotted(u8, shared::SeriesField),
+}
+
+// The outer grid edges have no following cell. Use a full cell offset
+// on the last marker, with the same units as other worksheet drawings.
+fn chart_bounds([x, y, width, height]: [u32; 4], ranged: bool) -> Result<Anchor> {
+    let col = x.saturating_add(width);
+    let row = y.saturating_add(height);
+    if x >= COLUMNS || y >= ROWS || col > COLUMNS || row > ROWS {
+        return Err(
+            error(Code::OutOfRange, "the chart extends past the worksheet")
+                .with_property_wire(if ranged { "anchor" } else { "width" }),
+        );
+    }
+    let mut anchor = Anchor::new(x, y, col, row);
+    if col == COLUMNS {
+        anchor.to_col -= 1;
+        anchor.to_col_offset = COLUMN_EMU;
+    }
+    if row == ROWS {
+        anchor.to_row -= 1;
+        anchor.to_row_offset = ROW_EMU;
+    }
+    Ok(anchor)
 }
 
 const CELL_SPAN: Constraint = Constraint::Int {
@@ -534,8 +560,10 @@ impl Xlsx {
             [
                 anchor.from_col,
                 anchor.from_row,
-                anchor.to_col.saturating_sub(anchor.from_col),
-                anchor.to_row.saturating_sub(anchor.from_row),
+                anchor.to_col.saturating_sub(anchor.from_col)
+                    + u32::from(anchor.to_col == COLUMNS - 1 && anchor.to_col_offset == COLUMN_EMU),
+                anchor.to_row.saturating_sub(anchor.from_row)
+                    + u32::from(anchor.to_row == ROWS - 1 && anchor.to_row_offset == ROW_EMU),
             ]
         }))
     }
@@ -790,15 +818,10 @@ impl Xlsx {
                 .map_err(|e| shared::native(e, change.property()))?,
             None => xml,
         };
-        let to_col = origin[0].saturating_add(span[0]);
-        let to_row = origin[1].saturating_add(span[1]);
-        if to_col >= 16_384 || to_row >= 1_048_576 {
-            return Err(
-                error(Code::OutOfRange, "the chart extends past the worksheet")
-                    .with_property_wire("width"),
-            );
-        }
-        let anchor = xlsx::builder::chart::Anchor::new(origin[0], origin[1], to_col, to_row);
+        let anchor = chart_bounds(
+            [origin[0], origin[1], span[0], span[1]],
+            placement.is_some(),
+        )?;
         let source = match source {
             Some(source) => source,
             None => self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?,
@@ -1370,9 +1393,6 @@ impl Xlsx {
             }
         }
         let sheet = node.sheet_position();
-        if let Some(cells) = placement {
-            geometry = cells.map(Some);
-        }
         let axis_format = matches!(node.item(), Item::Axis(_))
             && !edit.axis_changes.is_empty()
             && edit.axis_ranges.is_empty()
@@ -1384,7 +1404,7 @@ impl Xlsx {
         let series = edit.worksheet_formats();
         if !axis_format && series.is_none() {
             return self
-                .publish_chart(sheet, item, edit, geometry, limits)
+                .publish_chart(sheet, item, edit, geometry, placement, limits)
                 .map(Some);
         }
 
@@ -1452,7 +1472,7 @@ impl Xlsx {
             Step::new("series").with(Predicate::Index(Position::new(summary.series.len()))),
         ]);
         Ok((
-            self.publish_chart(sheet, item, edit, [None; 4], limits)?,
+            self.publish_chart(sheet, item, edit, [None; 4], None, limits)?,
             path,
         ))
     }
@@ -1463,13 +1483,14 @@ impl Xlsx {
         item: &ChartItem,
         mut edit: ChartEdit,
         geometry: [Option<u32>; 4],
+        placement: Option<[u32; 4]>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;
-        if geometry.iter().any(Option::is_some) {
+        if placement.is_some() || geometry.iter().any(Option::is_some) {
             let current = self
                 .sheet_chart_cells(sheet, item.chart as usize)?
                 .ok_or_else(|| {
@@ -1477,21 +1498,19 @@ impl Xlsx {
                         Code::UnsupportedCapability,
                         "only a chart placed by a two-cell anchor can be moved",
                     )
-                    .with_property_wire("x")
+                    .with_property_wire(if placement.is_some() {
+                        "anchor"
+                    } else {
+                        "x"
+                    })
                 })?;
-            let [x, y, width, height] =
-                [0, 1, 2, 3].map(|slot| geometry[slot].unwrap_or(current[slot]));
-            let (to_col, to_row) = (x.saturating_add(width), y.saturating_add(height));
-            if to_col >= 16_384 || to_row >= 1_048_576 {
-                return Err(
-                    error(Code::OutOfRange, "the chart extends past the worksheet")
-                        .with_property_wire("width"),
-                );
-            }
+            let cells = placement.unwrap_or_else(|| {
+                [0, 1, 2, 3].map(|slot| geometry[slot].unwrap_or(current[slot]))
+            });
             native.set_anchor(
                 sheet,
                 item.chart as usize,
-                &xlsx::builder::chart::Anchor::new(x, y, to_col, to_row),
+                &chart_bounds(cells, placement.is_some())?,
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;
