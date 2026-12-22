@@ -1288,7 +1288,9 @@
             "left",
             "center",
             "right",
-            "justify"
+            "justify",
+            "start",
+            "end"
           ],
           "valueAliases": {
             "ctr": "center",

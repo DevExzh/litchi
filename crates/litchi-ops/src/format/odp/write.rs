@@ -20,9 +20,8 @@ use litchi_odp::scene::{
 
 use super::node::{Item, Node, object_kind};
 use super::registry::{
-    CELL_WRITE_TABLE, FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE,
-    PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-    TABLE_WRITE_TABLE,
+    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE,
+    RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
 };
 use super::spec::Kind;
 use super::{Nav, Odp, core_error, odf_error};
@@ -70,6 +69,9 @@ pub(crate) struct Plan {
     // A text replacement can expand an empty cell and replaces its paragraphs.
     // Format the resulting nodes in a second splice of the same edit.
     cell_text: Vec<Change>,
+    // Grid extents are constrained by one call. Comparisons that elide a
+    // property must also see the results of all earlier calls.
+    separate: bool,
     pub(crate) changes: Vec<Change>,
     /// Text bytes the changes stage.
     pub(crate) staged: usize,
@@ -375,15 +377,23 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
+        let table_entry;
         let (index, entry) = match kind {
             Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
             Kind::Shape | Kind::Placeholder => SHAPE_WRITE_TABLE.resolve(key),
             Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Table => TABLE_WRITE_TABLE.resolve(key),
+            Kind::Table | Kind::Cell => {
+                match super::registry::table_entry(kind == Kind::Cell, key) {
+                    Ok((index, entry)) => {
+                        table_entry = entry;
+                        Ok((index, &table_entry))
+                    },
+                    Err(error) => Err(error),
+                }
+            },
             Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
             Kind::Paragraph => PARAGRAPH_WRITE_TABLE.resolve(key),
             Kind::Run => RUN_WRITE_TABLE.resolve(key),
-            Kind::Cell => CELL_WRITE_TABLE.resolve(key),
             Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
             _ => {
                 return Err(unsupported_target(
@@ -529,10 +539,61 @@ fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) 
     Ok(values)
 }
 
+/// Admit cell-only overrides before dropping any redundant ones. Legacy
+/// character writes keep their original repeated and covered cell semantics.
+fn prepare_cell(node: &Node<'_>, values: &mut Values, plan: &mut Plan) -> Result<()> {
+    let current = super::node::Props::new(node)?;
+    let (cell, style) = current
+        .cell()
+        .ok_or_else(|| unsupported_target("missing ODP cell"))?;
+    if cell.is_covered() || cell.is_repeated() {
+        return Err(unsupported_target(
+            "a covered or repeated ODP cell cannot be styled separately",
+        ));
+    }
+    if !values.format.is_empty()
+        && cell.story().paragraphs().is_empty()
+        && values.text.as_ref().is_none_or(String::is_empty)
+    {
+        return Err(unsupported_target(
+            "the ODP cell has no paragraph to format",
+        ));
+    }
+    if let Some(style) = style {
+        let count = values.table.len();
+        values
+            .table
+            .retain(|(k, v)| super::table::normalized(style, *k).as_ref() != Some(v));
+        plan.separate |= count != values.table.len();
+    }
+    if values.text.is_none() && (values.format.strike.is_some() || values.format.align.is_some()) {
+        plan.separate = true;
+        let same = |key, value| {
+            matches!(current.shared(node.file(), cell.story(), key),
+                    Some(crate::node::Value::Token(token)) if token == value)
+        };
+        if values
+            .format
+            .strike
+            .is_some_and(|v| same("strike", v.as_str()))
+        {
+            values.format.strike = None;
+        }
+        if values
+            .format
+            .align
+            .is_some_and(|v| same("align", v.as_str()))
+        {
+            values.format.align = None;
+        }
+    }
+    Ok(())
+}
+
 /// The scene changes one node's values make.
 fn plan_node(
     node: &Node<'_>,
-    values: Values,
+    mut values: Values,
     plan: &mut Plan,
     limits: &SemanticLimits,
 ) -> Result<()> {
@@ -540,6 +601,13 @@ fn plan_node(
     plan.staged = plan.staged.saturating_add(text_len);
     let style_cell = matches!(node.item(), Item::Cell(..))
         && (!values.table.is_empty() || !values.format.is_empty());
+    if matches!(node.item(), Item::Cell(..))
+        && (!values.table.is_empty()
+            || values.format.align.is_some()
+            || values.format.strike.is_some())
+    {
+        prepare_cell(node, &mut values, plan)?;
+    }
     if !values.table.is_empty() {
         let target = match node.item() {
             Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),
@@ -547,7 +615,9 @@ fn plan_node(
                 .own_story()
                 .ok_or_else(|| unsupported_target("missing ODP cell"))?,
         };
-        for (_, value) in &values.table {
+        for (attr, value) in &values.table {
+            use litchi_odp::scene::TableAttribute::{ColumnWidth, RowHeight};
+            plan.separate |= matches!(attr, ColumnWidth | RowHeight);
             plan.staged = plan.staged.saturating_add(value.len());
         }
         plan.changes.push(Change::SetTableProperties {
@@ -726,14 +796,6 @@ fn format_story(
         .story(story)
         .ok_or_else(|| unsupported_target("this ODP element has no text story"))?
         .paragraphs();
-    if story.cell.is_some()
-        && paragraphs.is_empty()
-        && (format.strike.is_some() || format.align.is_some())
-    {
-        return Err(unsupported_target(
-            "the ODP cell has no paragraph to format",
-        ));
-    }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
     for (index, paragraph) in paragraphs.iter().enumerate() {

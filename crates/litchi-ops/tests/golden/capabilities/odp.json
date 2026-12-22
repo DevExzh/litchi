@@ -1295,7 +1295,9 @@
             "left",
             "center",
             "right",
-            "justify"
+            "justify",
+            "start",
+            "end"
           ],
           "add": false,
           "set": true,

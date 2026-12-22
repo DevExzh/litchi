@@ -602,7 +602,7 @@ enum PropValues<'a> {
 }
 
 impl<'a> Props<'a> {
-    fn new(node: &'a Node<'_>) -> Result<Self> {
+    pub(super) fn new(node: &'a Node<'_>) -> Result<Self> {
         let scene = node.scene;
         let values = match &node.item {
             Item::Presentation => PropValues::Root {
@@ -696,13 +696,7 @@ impl<'a> Props<'a> {
                 .and_then(|table| table.rows().get(*row))
                 .and_then(|row| row.cells().get(*cell))
                 .map_or(PropValues::None, |cell| {
-                    PropValues::Cell(
-                        cell,
-                        node.file,
-                        node.file.content_xml().ok().and_then(|xml| {
-                            scene.cell_properties(xml, node.file.automatic_styles().ok()?, cell)
-                        }),
-                    )
+                    PropValues::Cell(cell, node.file, super::table::style(node.file, cell))
                 }),
             Item::Notes(page) => PropValues::Notes(
                 scene
@@ -734,6 +728,18 @@ impl<'a> Props<'a> {
             values,
             shared: std::cell::OnceCell::new(),
         })
+    }
+
+    pub(super) fn cell(
+        &self,
+    ) -> Option<(
+        &litchi_odp::scene::Cell,
+        Option<&litchi_odp::scene::parts::CellProperties<'_>>,
+    )> {
+        match &self.values {
+            PropValues::Cell(cell, _, style) => Some((cell, style.as_ref())),
+            _ => None,
+        }
     }
 
     /// Read one property by its static table index.
@@ -839,8 +845,8 @@ impl<'a> Props<'a> {
             PropValues::Object(object, _, file, _)
                 if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>
             {
-                let super::registry::Setter::Table(attr) =
-                    super::table::TABLE_KEYS[index - super::spec::TABLE_BASE.len()]
+                let Some(super::registry::Setter::Table(attr)) =
+                    super::registry::table_setters(false)[index]
                 else {
                     return None;
                 };
@@ -854,9 +860,14 @@ impl<'a> Props<'a> {
                     attr,
                 )?;
                 match attr {
-                    TableAttribute::ColumnWidth => owned(Some(raw)),
-                    TableAttribute::RowHeight => length(Some(&raw)),
-                    _ => match raw.as_str() {
+                    TableAttribute::ColumnWidth => owned(super::table::widths(&raw)),
+                    TableAttribute::RowHeight => {
+                        Length::parse_in(&raw, crate::value::LengthContext::Extent)
+                            .ok()
+                            .filter(|l| l.emu() > 0)
+                            .map(Value::Length)
+                    },
+                    _ => match raw.trim() {
                         "true" | "1" => Some(Value::Bool(true)),
                         "false" | "0" => Some(Value::Bool(false)),
                         _ => None,
@@ -882,8 +893,13 @@ impl<'a> Props<'a> {
                 "colSpan" => Some(Value::Int(i64::from(cell.column_span()))),
                 "rowSpan" => Some(Value::Int(i64::from(cell.row_span()))),
                 _ if index >= super::spec::CELL_BASE.len()
-                    && let super::registry::Setter::Table(attr) =
-                        super::table::CELL_KEYS[index - super::spec::CELL_BASE.len()] =>
+                    && (cell.is_covered() || cell.is_repeated()) =>
+                {
+                    None
+                },
+                _ if index >= super::spec::CELL_BASE.len()
+                    && let Some(super::registry::Setter::Table(attr)) =
+                        super::registry::table_setters(true)[index] =>
                 {
                     super::table::cell(style.as_ref()?, attr)
                 },
@@ -1106,7 +1122,7 @@ impl fmt::Debug for Props<'_> {
 
 impl Props<'_> {
     /// The character property `key` every run of `story` shares.
-    fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
+    pub(super) fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
         let index = CHARACTER_KEYS
             .iter()
             .position(|candidate| *candidate == key)?;

@@ -316,8 +316,6 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
 ];
 
 /// A table frame.
-pub(crate) static TABLE_PROPS: &[PropSpec] =
-    &extend::<_, { TABLE_BASE.len() + super::table::TABLE.len() }>(TABLE_BASE, super::table::TABLE);
 pub(super) static TABLE_BASE: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
@@ -354,8 +352,6 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] =
     &extend::<_, { GROUP_PROPS.len() + ENDPOINTS.len() }>(GROUP_PROPS, ENDPOINTS);
 
 /// A table cell.
-pub(crate) static CELL_PROPS: &[PropSpec] =
-    &extend::<_, { CELL_BASE.len() + super::table::CELL.len() }>(CELL_BASE, super::table::CELL);
 pub(super) static CELL_BASE: &[PropSpec] = &[
     PropSpec::new("colSpan", ValueType::Int),
     PropSpec::new("rowSpan", ValueType::Int),
@@ -689,7 +685,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Row, Kind::Col],
             SHAPE_IDS,
             &["/slide[N]/table[N]"],
-            TABLE_PROPS,
+            super::registry::TABLE_PROPS,
         ),
         element(
             Kind::Row,
@@ -709,7 +705,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
-            CELL_PROPS,
+            super::registry::CELL_PROPS,
         ),
         element(
             Kind::Chart,

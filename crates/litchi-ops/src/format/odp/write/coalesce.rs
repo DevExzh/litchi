@@ -195,7 +195,7 @@ impl Odp {
             return Ok(None);
         }
         let plan = plan_set(&nodes, props, limits)?;
-        Ok(plan.cell_text.is_empty().then_some(plan))
+        Ok((!plan.separate && plan.cell_text.is_empty()).then_some(plan))
     }
 }
 

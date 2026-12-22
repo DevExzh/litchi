@@ -18,7 +18,7 @@ static STRIKE: Tokens = Tokens::new(
 );
 static ALIGN: Tokens = Tokens::new(
     "alignment",
-    &["left", "center", "right", "justify"],
+    &["left", "center", "right", "justify", "start", "end"],
     &[("ctr", 1), ("just", 3), ("l", 0), ("r", 2)],
 );
 const EXTENT: ValueType = ValueType::Length(LengthSpec::EXTENT);
@@ -69,32 +69,81 @@ pub(super) static TABLE: &[(Setter, PropSpec)] = &[
     property(Attr::BandedColumns, "bandedCols", ValueType::Bool),
 ];
 
-// Project only the dispatch keys into the reader. The wide descriptors
-// are consumed at compile time by the registry.
-const fn keys<const N: usize>(defs: &[(Setter, PropSpec)]) -> [Setter; N] {
-    let mut out = [defs[0].0; N];
-    let mut i = 0;
-    while i < N {
-        out[i] = defs[i].0;
-        i += 1;
-    }
-    out
+pub(super) fn style<'a>(
+    file: &'a super::Odp,
+    cell: &litchi_odp::scene::Cell,
+) -> Option<CellProperties<'a>> {
+    file.scene().ok()?.cell_properties_with_common(
+        file.content_xml().ok()?,
+        file.automatic_styles().ok()?,
+        file.common_styles().ok()?,
+        cell,
+    )
 }
-pub(super) static CELL_KEYS: [Setter; CELL.len()] = keys(CELL);
-pub(super) static TABLE_KEYS: [Setter; TABLE.len()] = keys(TABLE);
+
+fn border(s: &str) -> Option<String> {
+    let raw = s.trim();
+    if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("hidden") {
+        return Some(raw.to_ascii_lowercase());
+    }
+    let mut words = raw.split_whitespace();
+    let width = Length::parse_in(words.next()?, LengthContext::LineWidth).ok()?;
+    let style = match words.next()? {
+        style @ ("solid" | "double" | "dotted" | "dashed" | "groove" | "ridge" | "inset"
+        | "outset" | "dash-dot" | "dash-dot-dot" | "hidden") => style,
+        _ => return None,
+    };
+    let color = Color::parse(words.next()?, ColorContext::Drawing).ok()?;
+    if words.next().is_some() {
+        return None;
+    }
+    Some(format!(
+        "{} {style} {}",
+        odf_length(width),
+        rgb(color).ok()?.to_hex_string().to_ascii_uppercase()
+    ))
+}
+
+pub(super) fn widths(s: &str) -> Option<String> {
+    let mut out = String::new();
+    for part in s.split([',', ';']) {
+        let width = Length::parse_in(part.trim(), LengthContext::Extent).ok()?;
+        if width.emu() == 0 {
+            return None;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&odf_length(width));
+    }
+    Some(out)
+}
+
+// Use the same lexical representation for comparisons and for authored values.
+pub(super) fn normalized(style: &CellProperties<'_>, key: Attr) -> Option<String> {
+    let value = style.get(key)?;
+    match key {
+        Attr::Fill | Attr::Wrap => Some(value),
+        Attr::VerticalAlign => super::graphic::VALIGN.get(&value).map(vertical),
+        _ if key.as_str().starts_with("padding") => Length::parse_in(&value, LengthContext::Extent)
+            .ok()
+            .map(odf_length),
+        _ => border(&value),
+    }
+}
 
 pub(super) fn cell(style: &CellProperties<'_>, key: Attr) -> Option<Value<'static>> {
     let value = if let Some(sides) = key.sides() {
-        let first = style.get(sides[0])?;
+        let first = normalized(style, sides[0])?;
         if !sides[1..]
             .iter()
-            .all(|k| style.get(*k).as_ref() == Some(&first))
+            .all(|k| normalized(style, *k).as_ref() == Some(&first))
         {
             return None;
         }
         first
     } else {
-        style.get(key)?
+        normalized(style, key)?
     };
     match key {
         Attr::Fill => Color::parse(&value, ColorContext::Drawing)
@@ -111,68 +160,40 @@ pub(super) fn cell(style: &CellProperties<'_>, key: Attr) -> Option<Value<'stati
     }
 }
 
+fn vertical(s: &str) -> String {
+    if s == "center" { "middle" } else { s }.to_owned()
+}
+
 pub(super) fn stage(changes: &mut Vec<(Attr, String)>, key: Attr, v: Scalar<'_>) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP table property value");
     let value = match (key, v) {
         (Attr::Fill, Scalar::Color(c)) => rgb(c)?.to_hex_string(),
         (Attr::Wrap, Scalar::Bool(b)) => if b { "wrap" } else { "no-wrap" }.to_owned(),
-        (Attr::VerticalAlign, Scalar::Token(s)) => {
-            if s == "center" { "middle" } else { s }.to_owned()
-        },
+        (Attr::VerticalAlign, Scalar::Token(s)) => vertical(s),
         (Attr::Title, Scalar::Text(s)) => s.to_owned(),
-        (Attr::ColumnWidth, Scalar::Text(s)) => {
-            let mut widths = String::new();
-            for part in s.split([',', ';']) {
-                let width =
-                    Length::parse_in(part.trim(), LengthContext::Extent).map_err(|_| invalid())?;
-                if width.emu() == 0 {
-                    return Err(invalid());
-                }
-                if !widths.is_empty() {
-                    widths.push(',');
-                }
-                widths.push_str(&odf_length(width));
-            }
-            widths
-        },
+        (Attr::ColumnWidth, Scalar::Text(s)) => widths(s).ok_or_else(invalid)?,
         (Attr::RowHeight, Scalar::Length(l)) if l.emu() == 0 => return Err(invalid()),
         (_, Scalar::Length(l)) => odf_length(l),
         (_, Scalar::Bool(b)) => b.to_string(),
-        (_, Scalar::Text(s)) if s.eq_ignore_ascii_case("none") => "none".into(),
-        (_, Scalar::Text(s)) => {
-            let mut words = s.split_whitespace();
-            let width =
-                Length::parse_in(words.next().ok_or_else(invalid)?, LengthContext::LineWidth)
-                    .map_err(|_| invalid())?;
-            let style = match words.next() {
-                Some(style @ ("solid" | "double" | "dotted" | "dashed")) => style,
-                _ => return Err(invalid()),
-            };
-            let color = Color::parse(words.next().ok_or_else(invalid)?, ColorContext::Drawing)
-                .map_err(|_| invalid())?;
-            if words.next().is_some() || width.emu() < 0 {
-                return Err(invalid());
-            }
-            format!(
-                "{} {style} {}",
-                odf_length(width),
-                rgb(color)?.to_hex_string().to_ascii_uppercase()
-            )
-        },
+        (_, Scalar::Text(s)) => border(s).ok_or_else(invalid)?,
         _ => return Err(invalid()),
+    };
+    let mut put = |side, value| {
+        if changes.iter().any(|(k, _)| *k == side) {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "overlapping ODP cell properties, use either the shorthand or individual sides",
+            ));
+        }
+        changes.push((side, value));
+        Ok(())
     };
     if let Some(sides) = key.sides() {
         for side in sides {
-            if changes.iter().any(|(k, _)| *k == side) {
-                return Err(invalid());
-            }
-            changes.push((side, value.clone()));
+            put(side, value.clone())?;
         }
     } else {
-        if changes.iter().any(|(k, _)| *k == key) {
-            return Err(invalid());
-        }
-        changes.push((key, value));
+        put(key, value)?;
     }
     Ok(())
 }

@@ -2,11 +2,12 @@
 //! tables of [`super::spec`].
 
 use super::spec::{
-    CELL_PROPS, CHARACTER_KEYS, FRAME_PROPS, GROUP_PROPS, NOTES_PROPS, PARAGRAPH_PROPS, RUN_PROPS,
-    SHAPE_PROPS, SLIDE_PROPS, TABLE_PROPS,
+    CELL_BASE, CHARACTER_KEYS, FRAME_PROPS, GROUP_PROPS, NOTES_PROPS, PARAGRAPH_PROPS, RUN_PROPS,
+    SHAPE_PROPS, SLIDE_PROPS, TABLE_BASE,
 };
 use crate::Code;
 use crate::node::spec::{GapSpec, PropSpec, Subject};
+use crate::registry::{Access, Alias, Entry};
 use crate::value::ValueType;
 
 /// The setters of the ODP write registry.
@@ -136,35 +137,112 @@ const fn write_entries<const N: usize>(
     entries
 }
 
-const fn table_entries<const N: usize>(
-    props: &[PropSpec],
+// The schema, navigator and writer share one set of descriptors.
+// Keep just the setter beside each descriptor and reconstruct the entry
+// for the requested property when the writer needs it.
+struct Properties<const N: usize> {
+    specs: [PropSpec; N],
+    setters: [Option<Setter>; N],
+}
+
+const fn table_props<const N: usize>(
+    base: &[PropSpec],
     names: &[&str],
     extra: &[(Setter, PropSpec)],
-) -> [crate::registry::Entry<Setter>; N] {
-    let mut entries = write_entries::<N>(props, names);
+) -> Properties<N> {
+    let mut entries = write_entries::<N>(base, names);
+    let mut specs = [base[0]; N];
+    let mut setters = [None; N];
     let mut i = 0;
-    while i < props.len() {
-        if i >= props.len() - extra.len() {
-            entries[i].access =
-                crate::registry::Access::Set(extra[i - (props.len() - extra.len())].0);
-        } else if same_name(props[i].name, "zorder") {
-            entries[i].access = crate::registry::Access::Set(Setter::ZIndex);
-            entries[i].constraint = crate::registry::Constraint::Int {
+    while i < N {
+        let entry = &mut entries[i];
+        if i >= base.len() && i < base.len() + extra.len() {
+            let (setter, spec) = extra[i - base.len()];
+            *entry = Entry::read(spec);
+            entry.access = Access::Set(setter);
+        } else if same_name(entry.spec.name, "zorder") {
+            entry.access = Access::Set(Setter::ZIndex);
+            entry.constraint = crate::registry::Constraint::Int {
                 min: 0,
                 max: u32::MAX as i64,
             };
         }
+        specs[i] = entry.readable();
+        if let Access::Set(setter) = entry.access {
+            setters[i] = Some(setter);
+        }
         i += 1;
     }
-    entries
+    Properties { specs, setters }
 }
 
-const fn margin(name: &'static str, padding: &str) -> crate::registry::Alias {
+static TABLE: Properties<{ TABLE_BASE.len() + super::table::TABLE.len() }> =
+    table_props(TABLE_BASE, GEOMETRY, super::table::TABLE);
+static CELL: Properties<{ CELL_BASE.len() + super::table::CELL.len() + 1 }> =
+    table_props(CELL_BASE, CHARACTER_KEYS, super::table::CELL);
+
+pub(super) static TABLE_PROPS: &[PropSpec] = &TABLE.specs;
+pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 1).0;
+
+const fn margin(name: &'static str, padding: &str) -> Alias {
     let mut entry = 0;
     while !same_name(CELL_PROPS[entry].name, padding) {
         entry += 1;
     }
-    crate::registry::Alias { name, entry }
+    Alias { name, entry }
+}
+
+static MARGINS: &[Alias] = &[
+    margin("margin", "padding"),
+    margin("margin.left", "padding.left"),
+    margin("margin.right", "padding.right"),
+    margin("margin.top", "padding.top"),
+    margin("margin.bottom", "padding.bottom"),
+];
+
+pub(super) fn table_setters(cell: bool) -> &'static [Option<Setter>] {
+    if cell { &CELL.setters } else { &TABLE.setters }
+}
+
+pub(super) fn table_entry(cell: bool, key: &str) -> crate::Result<(usize, Entry<Setter>)> {
+    let (specs, aliases): (&[PropSpec], &[Alias]) = if cell {
+        (&CELL.specs, MARGINS)
+    } else {
+        (TABLE_PROPS, &[])
+    };
+    let index = specs
+        .iter()
+        .position(|p| key.eq_ignore_ascii_case(p.name))
+        .or_else(|| {
+            aliases
+                .iter()
+                .find(|a| key.eq_ignore_ascii_case(a.name))
+                .map(|a| a.entry)
+        })
+        .ok_or_else(|| {
+            let error = crate::Error::new(
+                Code::UnsupportedProperty,
+                "the element has no such property",
+            );
+            let spellings = specs
+                .iter()
+                .map(|p| (p.name, p.name))
+                .chain(aliases.iter().map(|a| (a.name, specs[a.entry].name)));
+            match crate::value::suggest::nearest_keyed(key, spellings) {
+                Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
+                None => error,
+            }
+        })?;
+    let spec = specs[index];
+    Ok((
+        index,
+        Entry {
+            spec,
+            access: table_setters(cell)[index].map_or(Access::ReadOnly, Access::Set),
+            constraint: spec.admission.constraint,
+            clear: spec.admission.clear,
+        },
+    ))
 }
 
 const GEOMETRY: &[&str] = &["name", "x", "y", "width", "height"];
@@ -198,11 +276,9 @@ const NOTES_WRITABLE: &[&str] = &[
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const FRAME_WRITE_COUNT: usize = FRAME_PROPS.len();
-const TABLE_WRITE_COUNT: usize = TABLE_PROPS.len();
 const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len();
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
 const RUN_WRITE_COUNT: usize = RUN_PROPS.len() + 1;
-const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
 const NOTES_WRITE_COUNT: usize = NOTES_PROPS.len();
 
 pub(crate) const SLIDE_WRITE_TABLE: crate::registry::Table<Setter, SLIDE_WRITE_COUNT, 0> =
@@ -235,28 +311,12 @@ pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_
 };
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
-pub(crate) static TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(
-        table_entries(TABLE_PROPS, GEOMETRY, super::table::TABLE),
-        [],
-    );
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
 pub(crate) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<Setter, PARAGRAPH_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(PARAGRAPH_PROPS, CHARACTER_KEYS), []);
 pub(crate) const RUN_WRITE_TABLE: crate::registry::Table<Setter, RUN_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(RUN_PROPS, CHARACTER_KEYS), []);
-pub(crate) static CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 5> =
-    crate::registry::Table::new(
-        table_entries(CELL_PROPS, CHARACTER_KEYS, super::table::CELL),
-        [
-            margin("margin", "padding"),
-            margin("margin.left", "padding.left"),
-            margin("margin.right", "padding.right"),
-            margin("margin.top", "padding.top"),
-            margin("margin.bottom", "padding.bottom"),
-        ],
-    );
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
@@ -272,11 +332,9 @@ static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
 };
 pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
-pub(crate) static TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
 pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
-pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
 static CONNECTOR_CAPABILITY_PROPS: &[PropSpec] = &super::spec::extend::<
@@ -291,12 +349,12 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "picture" | "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
-        "table" => TABLE_CAPABILITY_PROPS,
+        "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
         "connector" => CONNECTOR_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
-        "tc" => CELL_CAPABILITY_PROPS,
+        "tc" => &CELL.specs,
         "notes" => NOTES_CAPABILITY_PROPS,
         _ => return None,
     })
