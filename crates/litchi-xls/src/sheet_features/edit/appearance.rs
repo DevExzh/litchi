@@ -128,7 +128,7 @@ impl Edit {
     ///
     /// Refuses missing or ambiguous cells, merged cells without their
     /// anchor, continued records, rich-text font
-    /// overrides and extended XFs. A refusal leaves every staged record unchanged.
+    /// overrides and inconsistent XF extensions. A refusal leaves every staged record unchanged.
     pub fn set_cell_appearance(
         &mut self,
         targets: &[(usize, Reference)],
@@ -528,6 +528,7 @@ struct Styles {
     new_fonts: Vec<u8>,
     new_formats: Vec<u8>,
     new_xfs: Vec<u8>,
+    new_extensions: Vec<crate::XfExt>,
 }
 
 fn table(globals: &Globals, kind: u16) -> Result<&[Raw]> {
@@ -630,6 +631,7 @@ impl Styles {
             new_fonts: Vec::new(),
             new_formats: Vec::new(),
             new_xfs: Vec::new(),
+            new_extensions: Vec::new(),
         })
     }
 
@@ -731,20 +733,21 @@ impl Styles {
         let xf = self
             .formatting
             .extended_format(index)
-            .filter(|xf| {
-                (index == 0 || xf.is_cell_format()) && !xf.has_xf_extension() && !xf.pivot_button()
-            })
+            .filter(|xf| (index == 0 || xf.is_cell_format()) && !xf.pivot_button())
             .ok_or_else(|| unsupported("cell formatting requires an ordinary cell XF"))?;
         let parent = xf.parent_style_xf_index().unwrap_or(0);
         // Normal stays the parent of a fresh cell XF. Leave its XFExt on
         // the style ([MS-XLS] 2.2.6.1.2.1), including on subsequent edits.
-        if self
-            .formatting
-            .xf_extensions()
+        let extensions = self.formatting.xf_extensions();
+        let mut matching = extensions
             .iter()
-            .any(|ext| ext.xf_index() != 0 && (ext.xf_index() == index || ext.xf_index() == parent))
+            .filter(|e| index != 0 && e.xf_index() == index);
+        let extension = matching.next();
+        if extension.is_some() != xf.has_xf_extension()
+            || matching.next().is_some()
+            || (parent != 0 && extensions.iter().any(|e| e.xf_index() == parent))
         {
-            return Err(unsupported("the cell or parent has an XF extension"));
+            return Err(unsupported("ambiguous cell or parent XF extension"));
         }
         let mut original = self.xfs[usize::from(index)].clone();
         if old == 0 {
@@ -767,6 +770,21 @@ impl Styles {
             payload[2..4].copy_from_slice(&id.to_le_bytes());
             payload[9] |= 4;
         }
+        let mut properties =
+            crate::cell_values::retained_format_properties(extension, &change.format, &mut payload);
+        if extension.is_some() {
+            let count = properties.len();
+            properties.retain(|p| {
+                !matches!(p, crate::ExtProp::TextColor(_) if change.font.color.is_some())
+                    && !matches!(p, crate::ExtProp::FontScheme(_) if change.font.name.is_some())
+            });
+            if count != properties.len() {
+                payload[9] |= 8;
+                if properties.is_empty() {
+                    payload[17] &= !2;
+                }
+            }
+        }
         if change.font != FontChange::default() {
             let base = xf.font_index();
             if !xf.applications().applies_font()
@@ -780,17 +798,24 @@ impl Styles {
                 payload[9] |= 8;
             }
         }
-        if payload == original {
+        let matches_extension = |i: usize| {
+            self.formatting
+                .xf_extensions()
+                .iter()
+                .chain(&self.new_extensions)
+                .find(|e| usize::from(e.xf_index()) == i)
+                .map_or(&[][..], crate::XfExt::properties)
+                == properties
+        };
+        if payload == original && (old == 0 || matches_extension(usize::from(old))) {
             return Ok(old);
         }
-        if let Some(i) = self.xfs.iter().enumerate().position(|(i, other)| {
-            *other == payload
-                && !self
-                    .formatting
-                    .xf_extensions()
-                    .iter()
-                    .any(|ext| usize::from(ext.xf_index()) == i)
-        }) {
+        if let Some(i) = self
+            .xfs
+            .iter()
+            .enumerate()
+            .position(|(i, other)| *other == payload && matches_extension(i))
+        {
             return Ok(i as u16);
         }
         if self.xfs.len() >= crate::writer::formatting::MAX_XF_RECORDS_WITH_XFCRC {
@@ -802,6 +827,10 @@ impl Styles {
         }
         self.new_xfs.extend(stream::record(XF, &payload)?);
         let id = self.xfs.len() as u16;
+        if !properties.is_empty() {
+            self.new_extensions
+                .push(crate::XfExt::try_new(id, properties)?);
+        }
         self.xfs.push(payload);
         Ok(id)
     }
@@ -814,6 +843,20 @@ impl Styles {
             bytes[crc.start + 18..crc.start + 20]
                 .copy_from_slice(&(self.xfs.len() as u16).to_le_bytes());
             bytes[crc.start + 20..crc.end].copy_from_slice(&checksum(&self.xfs).to_le_bytes());
+        }
+        if !self.new_extensions.is_empty() {
+            let extensions = table(globals, crate::xf_ext::XF_EXT_RECORD_TYPE)?;
+            let last = extensions
+                .last()
+                .ok_or_else(|| unsupported("missing XFExt table"))?;
+            if globals.first(XFCRC_RECORD).is_none() || last.end <= self.xf_end {
+                return Err(unsupported("missing or misplaced XF checksum"));
+            }
+            let mut extra = Vec::new();
+            for extension in &self.new_extensions {
+                crate::writer::biff::write_xf_ext(&mut extra, extension)?;
+            }
+            stream::splice(bytes, last.end, last.end, &extra)?;
         }
         // Work backwards so each insertion point still denotes its original record boundary.
         for (at, extra) in [

@@ -343,7 +343,7 @@ pub(super) fn extension(workbook: &[u8], index: u16, xf: &[u8]) -> Result<Option
     Ok(None)
 }
 
-pub(super) fn retained_properties(
+pub(crate) fn retained_properties(
     extension: Option<&crate::XfExt>,
     change: &FormatChange,
     target: &mut [u8],
