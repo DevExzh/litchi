@@ -24,6 +24,7 @@ fn pictures_between_table_controls_never_create_rows_or_cells() {
         r"{\rtf1 \trowd\cellx3000 \intbl c1\cell @\row\pard b\par}",
         r"{\rtf1 \trowd\cellx3000 \intbl c1\cell\row @\pard b\par}",
         r"{\rtf1 \trowd\cellx3000\cellx6000 \intbl c1\cell c2\cell @\row\trowd\cellx3000\cellx6000 \intbl d1\cell d2\cell\row\pard b\par}",
+        r"{\rtf1 \trowd\cellx3000\cellx6000 \intbl c1\cell c2\cell\row @\trowd\cellx3000\cellx6000 \intbl d1\cell d2\cell\row\pard b\par}",
     ] {
         let plain = Package::parse(&rtf.replace('@', "")).unwrap();
         for group in [

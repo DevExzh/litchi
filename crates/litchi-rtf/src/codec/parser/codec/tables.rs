@@ -560,7 +560,7 @@ impl<'a> Parser<'a> {
     }
 
     #[cold]
-    fn finish_cell_pictures(&mut self) {
+    pub(super) fn finish_cell_pictures(&mut self) {
         let pending = &mut self.current_cell_drawings.pictures;
         let row = self
             .current_row
