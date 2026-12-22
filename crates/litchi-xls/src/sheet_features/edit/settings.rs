@@ -120,7 +120,13 @@ impl Edit {
         let next = self.next_operation()?;
         self.ensure_ready()?;
         let (_, layout) = self.sheet(sheet)?;
-        let records = &layout.records;
+        // Saved custom views follow the live window and own their own
+        // pane and selection records ([MS-XLS] 2.1.7.20.5).
+        let records = layout
+            .records
+            .split(|r| r.kind == crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE)
+            .next()
+            .unwrap_or_default();
         let window = unique(records, stream::WINDOW2)?
             .ok_or_else(|| unsupported("expected a BIFF8 worksheet window"))?;
         // [MS-XLS] 2.1.7.20.6 orders Window2, optional PLV, Scl and
@@ -226,6 +232,33 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_live_pane_preserves_the_saved_view() {
+        use crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE;
+        use crate::writer::{Column, Row};
+        let bytes = include_bytes!("../../../../../test-data/ole/xls/WithCustomViews.xls");
+        let package = crate::Package::from_bytes(bytes).unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.ensure_ready().unwrap();
+        let saved_view = |edit: &Edit| {
+            let (_, sheet) = edit.sheet(0).unwrap();
+            let start = unique(&sheet.records, USER_S_VIEW_BEGIN_RECORD_TYPE)
+                .unwrap()
+                .unwrap()
+                .start;
+            edit.stream[start..sheet.records[sheet.eof()].end].to_vec()
+        };
+        let before = saved_view(&edit);
+        edit.set_frozen_panes(
+            0,
+            FrozenPanes::new(Row::new(2).unwrap(), Column::new(0).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(saved_view(&edit), before);
+        let book = edit.commit().unwrap().into_package();
+        assert_eq!(book.sheet_settings(0).unwrap().frozen_panes, Some((0, 2)));
+    }
 
     #[test]
     fn pane_follows_scale_and_unfreezing_restores_the_original_selection() {
