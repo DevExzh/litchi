@@ -43,7 +43,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
-| `markdown FILE [-o PATH] [--hard-breaks]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
+| `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
@@ -120,6 +120,12 @@ links at the directory or file destinations.
   a destination keeps its label. Descriptive image labels and informational
   markers such as `![Chart inventory unavailable]` remain visible. Use
   `--keep-empty` to retain empty links and unlabeled image placeholders.
+- By default, when an embedded DOC or DOCX equation renders as LaTeX,
+  the CLI skips its preview image. Use `--keep-equation-previews` to include
+  both. If the equation cannot be converted, produces empty LaTeX or
+  exceeds the export budget, the CLI keeps its preview or a placeholder.
+  Other pictures are unaffected, even if they reuse the same image.
+  Skipped previews do not count toward creating a ZIP.
 - `--math dollar` is the default. It writes inline math as `$x$` and puts
   display math between lines containing `$$`. Use `--math latex` for
   `\(x\)` and `\[x\]`.

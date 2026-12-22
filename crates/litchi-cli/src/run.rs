@@ -287,11 +287,12 @@ fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8
     let mut export = MarkdownExport::new();
     export.on_image_limit = Some(|| {
         eprintln!(
-            "warning: the 64 MiB Markdown image budget was reached. Some pictures were omitted."
+            "warning: the 64 MiB Markdown image budget was reached. Some pictures were omitted or equations kept as pictures."
         )
     });
     export.external_images = args.output.is_some();
     export.omit_empty = !args.keep_empty;
+    export.omit_equation_previews = !args.keep_equation_previews;
     export.convert_image = (!args.no_convert_images).then_some(crate::markdown::convert_image);
     let output = crate::limits::open(&args.file)?.export_markdown(&options, &export)?;
     if let Some(path) = &args.output {
