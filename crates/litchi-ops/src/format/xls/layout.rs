@@ -470,7 +470,7 @@ impl LayoutAssignments {
     }
 }
 
-/// A dump writes outlines on a fresh sheet. Only group independent
+/// A dump writes row layout on a fresh sheet. Only group independent
 /// insertions, so each command's change status is known before commit.
 pub(super) fn new_row(
     file: &Xls,
@@ -485,7 +485,11 @@ pub(super) fn new_row(
         // Preserve ordinary path resolution and refusal precedence.
         return Ok(None);
     };
-    if assignments.level.unwrap_or(0) == 0 && !assignments.collapsed.unwrap_or(false) {
+    if assignments.size.is_none()
+        && assignments.hidden != Some(true)
+        && assignments.level.unwrap_or(0) == 0
+        && assignments.collapsed != Some(true)
+    {
         return Ok(None);
     }
     let Some((Axis::Row, targets)) = resolve_layout_targets(file, target, limits)? else {
@@ -617,8 +621,12 @@ impl super::Node<'_> {
             for row in worksheet.row_layouts() {
                 let mut props = flags(row.is_hidden(), row.outline_level(), row.is_collapsed());
                 let height = row.height_twips();
-                // Inserting a plain cell already creates a 255-twip row.
-                if (row.has_custom_height() || height != 255) && (1..=8180).contains(&height) {
+                // Populated rows carry their heights in the dump. An empty
+                // summary row needs only its outline unless it was resized.
+                let populated = row.first_cell_column() < row.last_cell_column_exclusive();
+                if (populated || row.has_custom_height() || height != 255)
+                    && (1..=8180).contains(&height)
+                {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
                 }
