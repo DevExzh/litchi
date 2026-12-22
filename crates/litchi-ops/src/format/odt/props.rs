@@ -305,10 +305,15 @@ fn styled_value<'a>(
     let slot = match (kind, index) {
         (_, 0) => return leaf.node.text().ok().map(Value::Text),
         (_, 1) => return text(leaf.common_name()),
-        (Kind::Heading, 26) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
+        (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
+            return int(leaf.node.attribute(Attribute::OutlineLevel));
+        },
         (Kind::Run, 2..=13) => index - 2,
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
-        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
+        (Kind::Paragraph | Kind::Heading, 27) => {
+            return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
+        },
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41) => {
             let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
@@ -487,9 +492,11 @@ fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Opt
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
-        11 => rgb(paragraph.shading()),
+        11 | 40 | 41 => rgb(paragraph.shading()),
         24 => paragraph.keep_lines().map(Value::Bool),
         25 => paragraph.widow_control().map(Value::Bool),
+        26 => paragraph.contextual_spacing().map(Value::Bool),
+        28..=39 => super::write::edges::value(paragraph, index),
         _ => None,
     }
 }
@@ -511,6 +518,8 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
             "/styles/{}",
             super::node::style_step(style.parent_style()?)?
         )))),
+        34 => super::write::tabs::value(style.tab_stops()?),
+        33..=46 => paragraph_value(&style.paragraph_properties(), index - 7),
         9..=15 => paragraph_value(
             &style.paragraph_properties(),
             [2, 3, 4, 8, 9, 11, 24][index - 9],

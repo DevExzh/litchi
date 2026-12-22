@@ -155,16 +155,20 @@ fn update(
     let mut change = NamedStyleUpdate::default();
     let mut formatting = Props::new();
     let mut seen = 0u64;
+    let mut paragraph_seen = 0u64;
     let mut bytes = size_of::<NamedStyleUpdate>();
     for (name, value) in props.iter() {
         let (index, property) = spec::STYLE_PROPS
             .iter()
             .enumerate()
-            .find(|(_, p)| p.name.eq_ignore_ascii_case(name.as_str()))
-            .ok_or_else(|| {
-                refusal(Code::UnsupportedProperty, "unsupported ODT style property")
-                    .with_property_wire(name.as_str().to_owned())
-            })?;
+            .find(|(_, p)| {
+                p.name
+                    .eq_ignore_ascii_case(super::paragraph::spelling(name.as_str()))
+            })
+            .ok_or_else(|| super::paragraph::unsupported(name.as_str()))?;
+        if index >= 33 {
+            super::paragraph::check(&mut paragraph_seen, index - 7, value)?;
+        }
         let key = property.name;
         let writable = if held.is_some() {
             property.access.set
@@ -188,7 +192,7 @@ fn update(
         bytes = bytes.saturating_add(value.as_text().map_or(0, str::len));
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         if let Some(current) = held.and_then(|s| style_value(s, index))
-            && value.with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))?
+            && super::paragraph::equal(value, property.ty, &current)?
         {
             continue;
         }
@@ -271,7 +275,7 @@ fn update(
             _ => formatting.push(name.clone(), value.clone()),
         }
     }
-    let staged = translate(Kind::Paragraph, &formatting, body)?;
+    let staged = translate(Kind::Paragraph, &formatting, body, None)?;
     change.text = staged.text_properties;
     change.paragraph.merge(&staged.paragraph_properties);
     Ok(change)

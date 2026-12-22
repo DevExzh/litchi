@@ -717,7 +717,7 @@ fn field_value<'a>(field: &TextField<'a>, index: usize) -> Option<Value<'a>> {
     }
 }
 
-fn tab_value(stop: &TabStop<'_>, index: usize) -> Option<Value<'static>> {
+pub(super) fn tab_value(stop: &TabStop<'_>, index: usize) -> Option<Value<'static>> {
     match index {
         0 => twips(stop.position()).map(Value::Int),
         1 => Some(Value::Token(match stop.kind() {

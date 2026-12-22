@@ -177,6 +177,10 @@ impl Run {
             return true;
         }
         let Planned { id, range, staged } = plan;
+        // An equal-value check must see the previous set on this paragraph.
+        if self.touched.contains_key(&range.start) && staged.reads_paragraph {
+            return true;
+        }
         if self.has_appends() {
             return self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
@@ -250,7 +254,7 @@ impl Run {
         self.operations = operations;
         self.staged_bytes = staged_bytes;
         self.first_index.get_or_insert(index);
-        Ok(true)
+        Ok(plan.operations() != 0)
     }
 
     /// Commit the run's edit as one leaf transaction.

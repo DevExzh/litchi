@@ -1,0 +1,139 @@
+//! Check aliases and compound assignments before comparing individual values.
+use super::{Code, Kind, PropValue, Props, Result, refusal, spec};
+
+pub(super) fn spelling(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("tabstops") {
+        "tabs"
+    } else {
+        name
+    }
+}
+
+pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>) -> Result<()> {
+    let primary = match index {
+        36..=39 => index - 8,
+        40 | 41 => 11,
+        _ => index,
+    };
+    let mut mask = 1u64 << primary;
+    if (28..32).contains(&primary) && v.as_text().is_some_and(|s| s.matches(';').count() == 3) {
+        mask |= 1 << (primary + 4);
+    }
+    if *seen & mask != 0 {
+        return Err(refusal(
+            Code::InvalidValue,
+            "duplicate or conflicting ODT paragraph properties",
+        )
+        .with_property_wire(spec::HEADING_PROPS[primary].name));
+    }
+    *seen |= mask;
+    Ok(())
+}
+
+pub(super) fn unsupported(name: &str) -> crate::Error {
+    if name.eq_ignore_ascii_case("spaceBeforeAuto") || name.eq_ignore_ascii_case("spaceAfterAuto") {
+        refusal(
+            Code::UnsupportedCapability,
+            "automatic before and after spacing have no ODF paragraph equivalent",
+        )
+    } else {
+        refusal(Code::UnsupportedProperty, "unknown ODT paragraph property")
+    }
+    .with_property_wire(name.to_owned())
+}
+
+pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
+    let mut seen = 0;
+    for (key, v) in props {
+        let name = spelling(key.as_str());
+        let index = spec::SPEC.elements[kind as usize]
+            .props
+            .iter()
+            .position(|s| s.access.add && s.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| unsupported(name))?;
+        check(&mut seen, index, v)?;
+    }
+    Ok(())
+}
+
+/// Compare typed input as well as the printed length and tab-list forms.
+pub(super) fn equal(
+    v: &PropValue<'_>,
+    ty: super::ValueType,
+    held: &crate::node::Value<'_>,
+) -> Result<bool> {
+    use super::Scalar;
+    let current = held.as_scalar();
+    v.with_coerced(ty, |value| {
+        Ok(match (value, current) {
+            (Some(Scalar::Text(text)), Scalar::List(items)) => text
+                .split(',')
+                .map(str::trim)
+                .eq(items.iter().map(String::as_str)),
+            (Some(Scalar::Length(_)), Scalar::Length(_)) if value != Some(current) => v
+                .as_text()
+                .is_some_and(|s| s == current.display(Some(ty)).to_string()),
+            _ => value == Some(current),
+        })
+    })
+}
+
+/// All comparisons use the original target. Changing the style in this
+/// assignment means even an equal inherited value needs a direct override.
+pub(super) struct Assignments<'a> {
+    current: crate::format::odt::StyledProperties<'a>,
+    seen: u64,
+    same_style: bool,
+    replacing: bool,
+}
+
+impl<'a> Assignments<'a> {
+    pub(super) fn new(props: &Props<'_>, node: Option<&super::Node<'a>>) -> Self {
+        let mut current = crate::format::odt::StyledProperties::default();
+        let style = super::find_prop(props, "style");
+        let same_style = style.and_then(PropValue::as_text).is_some_and(|name| {
+            node.and_then(|n| current.get(n, 1))
+                .is_some_and(|v| v.as_scalar() == super::Scalar::Text(name))
+        });
+        Self {
+            current,
+            seen: 0,
+            same_style,
+            replacing: style.is_some() && !same_style,
+        }
+    }
+
+    pub(super) fn stage(
+        &mut self,
+        staged: &mut super::Staged,
+        node: Option<&super::Node<'a>>,
+        index: usize,
+        value: &PropValue<'_>,
+    ) -> Result<bool> {
+        check(&mut self.seen, index, value)?;
+        if !matches!(index, 1 | 11 | 26..=41) {
+            return Ok(false);
+        }
+        staged.reads_paragraph = true;
+        if index == 1 {
+            return Ok(self.same_style);
+        }
+        let spec = &spec::HEADING_PROPS[index];
+        if !self.replacing
+            && let Some(held) = node.and_then(|n| self.current.get(n, index))
+            && equal(value, spec.ty, &held)?
+        {
+            return Ok(true);
+        }
+        let p = &mut staged.paragraph_properties;
+        let key = spec.name;
+        let coerced = || super::coerce(value, spec.ty, key);
+        match index {
+            26 => p.contextual_spacing = Some(super::bool_of(coerced()?, key)?),
+            27 => p.tab_stops = Some(super::tabs::parse(value)?),
+            28..=39 => super::edges::set(p, index, key, coerced()?)?,
+            _ => p.shading = Some(super::color_of(coerced()?, key)?.into()),
+        }
+        Ok(true)
+    }
+}
