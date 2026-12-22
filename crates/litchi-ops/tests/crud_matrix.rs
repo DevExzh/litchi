@@ -559,6 +559,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("width", "2in"), ("height", "1in"), ("text", "Caption")],
         start: false,
     },
+    Recipe {
+        format: "ppt",
+        element: "connector",
+        fixture: "ole/ppt/text_shapes.ppt",
+        parent: "/slide[1]",
+        props: &[("width", "2in"), ("height", "1in"), ("shape", "elbow")],
+        start: false,
+    },
     // A PPT comment needs its author; a hyperlink its target.
     Recipe {
         format: "ppt",
