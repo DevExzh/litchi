@@ -278,6 +278,7 @@ impl Document {
     /// # Errors
     ///
     /// Returns an error for invalid XML or a document over its input limit.
+    #[cold]
     pub fn with_style_container(&self) -> Result<Option<Self>> {
         use crate::body::xml::{Ns, Prefixes};
         let xml = self.xml();

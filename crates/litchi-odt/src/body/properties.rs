@@ -28,38 +28,18 @@ pub struct TextProperties<'a> {
     variant: Option<Cow<'a, str>>,
 }
 
-// Resolve each slot independently. A local false or transparent value
-// still overrides the same property on a parent.
-macro_rules! inherit {
-    ($child:ident, $parent:ident, $($field:ident),*) => {
-        $(if $child.$field.is_none() { $child.$field = $parent.$field; })*
-    };
-}
-
 impl<'a> TextProperties<'a> {
-    pub(super) fn inherit(&mut self, parent: Self) {
-        if self.font().is_none() {
-            self.font_name = parent.font_name;
-            self.font_family = parent.font_family;
-        }
-        inherit!(
-            self,
-            parent,
-            font_weight,
-            font_style,
-            underline,
-            line_through,
-            font_size,
-            color,
-            background,
-            position,
-            transform,
-            variant
-        );
-    }
-
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut properties = Self::default();
+        properties.inherit(tag, prefixes);
+        properties
+    }
+
+    // Read local declarations first, then only missing slots from each parent.
+    #[inline(never)]
+    pub(super) fn inherit(&mut self, tag: &'a str, prefixes: &Prefixes) {
+        let properties = self;
+        let has_font = properties.font().is_some();
         for (name, value) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
@@ -71,17 +51,18 @@ impl<'a> TextProperties<'a> {
                 (Ns::Style, b"text-line-through-style") => &mut properties.line_through,
                 (Ns::Fo, b"font-size") => &mut properties.font_size,
                 (Ns::Fo, b"color") => &mut properties.color,
-                (Ns::Style, b"font-name") => &mut properties.font_name,
-                (Ns::Fo, b"font-family") => &mut properties.font_family,
+                (Ns::Style, b"font-name") if !has_font => &mut properties.font_name,
+                (Ns::Fo, b"font-family") if !has_font => &mut properties.font_family,
                 (Ns::Fo, b"background-color") => &mut properties.background,
                 (Ns::Style, b"text-position") => &mut properties.position,
                 (Ns::Fo, b"text-transform") => &mut properties.transform,
                 (Ns::Fo, b"font-variant") => &mut properties.variant,
                 _ => continue,
             };
-            *slot = Some(xml::unescape(value));
+            if slot.is_none() {
+                *slot = Some(xml::unescape(value));
+            }
         }
-        properties
     }
 
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
@@ -215,28 +196,16 @@ pub struct ParagraphProperties<'a> {
 }
 
 impl<'a> ParagraphProperties<'a> {
-    pub(super) fn inherit(&mut self, parent: Self) {
-        inherit!(
-            self,
-            parent,
-            align,
-            margin_top,
-            margin_bottom,
-            margin_left,
-            margin_right,
-            text_indent,
-            line_height,
-            keep_with_next,
-            keep_lines,
-            widows,
-            orphans,
-            break_before,
-            background
-        );
-    }
-
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut properties = Self::default();
+        properties.inherit(tag, prefixes);
+        properties
+    }
+
+    // Read local declarations first, then only missing slots from each parent.
+    #[inline(never)]
+    pub(super) fn inherit(&mut self, tag: &'a str, prefixes: &Prefixes) {
+        let properties = self;
         for (name, value) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
@@ -250,7 +219,7 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"text-indent") => &mut properties.text_indent,
                 (Ns::Fo, b"line-height") => &mut properties.line_height,
                 (Ns::Fo, b"keep-with-next") => &mut properties.keep_with_next,
-                (Ns::Fo, b"keep-together") => {
+                (Ns::Fo, b"keep-together") if properties.keep_lines.is_none() => {
                     properties.keep_lines = match xml::unescape(value).as_ref() {
                         "always" => Some(true),
                         "auto" => Some(false),
@@ -261,9 +230,9 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"widows" | b"orphans") => {
                     let control = xml::unescape(value).parse::<u32>().ok().map(|n| n >= 2);
                     if local == b"widows" {
-                        properties.widows = control;
+                        properties.widows = properties.widows.or(control);
                     } else {
-                        properties.orphans = control;
+                        properties.orphans = properties.orphans.or(control);
                     }
                     continue;
                 },
@@ -271,9 +240,10 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"background-color") => &mut properties.background,
                 _ => continue,
             };
-            *slot = Some(xml::unescape(value));
+            if slot.is_none() {
+                *slot = Some(xml::unescape(value));
+            }
         }
-        properties
     }
 
     /// The alignment, normalized to [`TextAlign::Left`], [`TextAlign::Right`],

@@ -327,6 +327,7 @@ impl<'a> Body<'a> {
 
     /// Look up a common style by its ODF family and internal name.
     #[must_use]
+    #[inline(never)]
     pub fn common_style_in(self, family: &str, name: &str) -> Option<Style<'a>> {
         self.named(name)
             .find(|s| s.family().as_deref() == Some(family))
@@ -762,6 +763,7 @@ impl<'a> Style<'a> {
         &xml[data.start as usize..data.open_end as usize]
     }
 
+    #[inline(never)]
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (_, prefixes) = self.source();
         xml::attributes(self.start_tag()).find_map(|(name, value)| {
@@ -825,6 +827,7 @@ impl<'a> Style<'a> {
 
     /// The declared parent in the same family.
     #[must_use]
+    #[inline(never)]
     pub fn parent_style(self) -> Option<Self> {
         self.body
             .common_style_in(&self.family()?, &self.parent_name()?)
@@ -837,20 +840,26 @@ impl<'a> Style<'a> {
 
     /// Local character properties with missing values inherited from parents.
     #[must_use]
+    #[inline(never)]
     pub fn inherited_text_properties(self) -> TextProperties<'a> {
         let mut result = self.text_properties();
         for parent in self.parents() {
-            result.inherit(parent.text_properties());
+            if let Some((tag, prefixes)) = parent.property_tag(parent.data().text.as_ref()) {
+                result.inherit(tag, prefixes);
+            }
         }
         result
     }
 
     /// Local paragraph properties with missing values inherited from parents.
     #[must_use]
+    #[inline(never)]
     pub fn inherited_paragraph_properties(self) -> ParagraphProperties<'a> {
         let mut result = self.paragraph_properties();
         for parent in self.parents() {
-            result.inherit(parent.paragraph_properties());
+            if let Some((tag, prefixes)) = parent.property_tag(parent.data().paragraph.as_ref()) {
+                result.inherit(tag, prefixes);
+            }
         }
         result
     }

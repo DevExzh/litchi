@@ -10,6 +10,7 @@ use super::{
 };
 use litchi_odt::body::{Body, NamedStyleEdit, NamedStyleUpdate, Style};
 
+#[cold]
 fn resolve(body: Body<'_>, family: &str, key: &str) -> Option<String> {
     body.common_style_in(family, key)
         .or_else(|| {
@@ -43,6 +44,7 @@ pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<Stri
     Ok(name.to_owned())
 }
 
+#[cold]
 fn commit(
     file: &Odt,
     family: &str,
@@ -57,6 +59,7 @@ fn commit(
     finish(file, edit, 1, limits)
 }
 
+#[cold]
 pub(super) fn modify(
     file: &Odt,
     nodes: &[Node<'_>],
@@ -91,6 +94,7 @@ pub(super) fn modify(
     commit(file, &family, &id, action, limits)
 }
 
+#[cold]
 pub(super) fn add(
     file: &Odt,
     props: &Props<'_>,
@@ -145,6 +149,7 @@ pub(super) fn add(
     ))
 }
 
+#[cold]
 fn update(
     body: Body<'_>,
     family: &str,
@@ -193,8 +198,7 @@ fn update(
         {
             continue;
         }
-        let scalar = || coerce(value, property.ty, key);
-        let label = || required(text_of(scalar()?, key)?, key);
+        let label = || style_text(value, property.ty, key);
         match index {
             0 => change.display_name = Some(label()?),
             4 | 5 => {
@@ -229,13 +233,13 @@ fn update(
             18 => formatting.push(crate::Key::wire("underline"), label()? == "single"),
             26 => formatting.push(crate::Key::wire("font"), value.clone()),
             27 | 28 => change.fonts[index - 27] = Some(label()?),
-            29 => change.letter_spacing = Some(length_of(scalar()?, key)?),
+            29 => change.letter_spacing = Some(length_of(coerce(value, property.ty, key)?, key)?),
             30 => {
                 let position = label()?;
                 formatting.push(crate::Key::wire("superscript"), position == "superscript");
                 formatting.push(crate::Key::wire("subscript"), position == "subscript");
             },
-            31 => match scalar()? {
+            31 => match coerce(value, property.ty, key)? {
                 Some(Coerced::Int(level @ 0..=9)) => change.outline = Some(level as u8 + 1),
                 _ => {
                     return Err(
@@ -252,4 +256,13 @@ fn update(
     change.text = staged.text_properties;
     change.paragraph = staged.paragraph_properties;
     Ok(change)
+}
+
+#[inline(never)]
+fn style_text(
+    value: &super::PropValue<'_>,
+    ty: super::ValueType,
+    key: &'static str,
+) -> Result<String> {
+    required(text_of(coerce(value, ty, key)?, key)?, key)
 }

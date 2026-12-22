@@ -446,8 +446,8 @@ fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Opt
     }
 }
 
+#[inline(never)]
 pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
-    let t = || style.text_properties();
     match index {
         0 | 1 => text(style.display_name()),
         2 => text(style.family()),
@@ -467,24 +467,29 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
             &style.paragraph_properties(),
             [2, 3, 4, 8, 9, 11, 24][index - 9],
         ),
-        18 => Some(Value::Token(if t().underline()? {
-            "single"
-        } else {
-            "none"
-        })),
-        16..=23 => character(&t(), index - 16),
-        24 => t().caps().map(Value::Bool),
-        25 => t().small_caps().map(Value::Bool),
-        26 => character(&t(), 6),
+        16..=26 | 30 => {
+            let properties = style.text_properties();
+            match index {
+                18 => Some(Value::Token(if properties.underline()? {
+                    "single"
+                } else {
+                    "none"
+                })),
+                24 => properties.caps().map(Value::Bool),
+                25 => properties.small_caps().map(Value::Bool),
+                26 => character(&properties, 6),
+                30 => Some(Value::Token(if properties.superscript()? {
+                    "superscript"
+                } else if properties.subscript()? {
+                    "subscript"
+                } else {
+                    "baseline"
+                })),
+                _ => character(&properties, index - 16),
+            }
+        },
         27..=28 => text(style.script_fonts()[index - 27].take()),
         29 => typed_length(style.letter_spacing(), length),
-        30 => Some(Value::Token(if t().superscript()? {
-            "superscript"
-        } else if t().subscript()? {
-            "subscript"
-        } else {
-            "baseline"
-        })),
         31 => Some(Value::Int(i64::from(
             style.default_outline_level()?.checked_sub(1)?,
         ))),
