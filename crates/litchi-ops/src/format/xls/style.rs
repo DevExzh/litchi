@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use litchi_xls::{
     BorderStyle, Color as XlsColor, FillPattern, Font, FontEscapement, FontUnderline, Formatting,
-    HorizontalAlignment, Palette, StyleTables, VerticalAlignment,
+    HorizontalAlignment, Palette, ReadingOrder, StyleTables, TextRotation, VerticalAlignment,
 };
 
 use super::spec::CellKey;
@@ -126,6 +126,11 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
     let alignment = format.alignment();
     let borders = format.borders();
     let fill = format.fill();
+    let edge_color = |side: &litchi_xls::BorderSide| {
+        (side.style() != BorderStyle::None && side.color_index() != 0)
+            .then(|| side.color(palette).map(color))
+            .flatten()
+    };
     match key {
         CellKey::Bold => font?.is_bold().then_some(Value::Bool(true)),
         CellKey::Italic => font?.is_italic().then_some(Value::Bool(true)),
@@ -171,6 +176,25 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
         CellKey::BorderRight => border_token(borders.right().style()).map(Value::Token),
         CellKey::BorderTop => border_token(borders.top().style()).map(Value::Token),
         CellKey::BorderBottom => border_token(borders.bottom().style()).map(Value::Token),
+        CellKey::BorderLeftColor => edge_color(borders.left()),
+        CellKey::BorderRightColor => edge_color(borders.right()),
+        CellKey::BorderTopColor => edge_color(borders.top()),
+        CellKey::BorderBottomColor => edge_color(borders.bottom()),
+        CellKey::BorderDiagonalColor => edge_color(borders.diagonal()),
+        CellKey::BorderDiagonal => border_token(borders.diagonal().style()).map(Value::Token),
+        CellKey::DiagonalDown => borders.diagonal_down().then_some(Value::Bool(true)),
+        CellKey::DiagonalUp => borders.diagonal_up().then_some(Value::Bool(true)),
+        CellKey::TextRotation => Some(Value::Int(match alignment.rotation() {
+            TextRotation::None => return None,
+            TextRotation::CounterClockwise(n) => i64::from(n),
+            TextRotation::Clockwise(n) => 90 + i64::from(n),
+            TextRotation::Vertical => 255,
+        })),
+        CellKey::ReadingOrder => match alignment.reading_order() {
+            ReadingOrder::Context => None,
+            ReadingOrder::LeftToRight => Some(Value::Token("ltr")),
+            ReadingOrder::RightToLeft => Some(Value::Token("rtl")),
+        },
         CellKey::WrapText => alignment.wraps_text().then_some(Value::Bool(true)),
         CellKey::Horizontal => horizontal_token(alignment.horizontal()).map(Value::Token),
         CellKey::Vertical => vertical_token(alignment.vertical()).map(Value::Token),
@@ -247,6 +271,7 @@ pub(crate) fn border(token: Option<&str>) -> Option<BorderStyle> {
         return Some(BorderStyle::None);
     };
     Some(match token {
+        "none" => BorderStyle::None,
         "thin" => BorderStyle::Thin,
         "medium" => BorderStyle::Medium,
         "dashed" => BorderStyle::Dashed,

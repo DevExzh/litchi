@@ -732,6 +732,14 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 | CellSetter::BorderRight
                 | CellSetter::BorderTop
                 | CellSetter::BorderBottom
+                | CellSetter::BorderAll
+                | CellSetter::BorderAllColor
+                | CellSetter::BorderColor(_)
+                | CellSetter::BorderDiagonal
+                | CellSetter::DiagonalUp
+                | CellSetter::DiagonalDown
+                | CellSetter::TextRotation
+                | CellSetter::ReadingOrder
                 | CellSetter::FillPattern
                 | CellSetter::Fill
                 | CellSetter::FillBg => {
@@ -808,7 +816,7 @@ pub(super) fn stage_format(
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     use super::style;
-    use litchi_xls::{FontEscapement, FontUnderline};
+    use litchi_xls::{FontEscapement, FontUnderline, ReadingOrder};
     let change = &mut appearance.format;
     let font = &mut appearance.font;
     let invalid = |property: &'static str| {
@@ -927,6 +935,67 @@ pub(super) fn stage_format(
         },
         CellSetter::ShrinkToFit => {
             assign!(change.shrink_to_fit, "alignment.shrinkToFit", flag(&value))
+        },
+        CellSetter::TextRotation => {
+            let rotation = match value {
+                None => 0,
+                Some(Scalar::Int(n @ (0..=180 | 255))) => n as u8,
+                _ => {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "text rotation must be 0..=180 or 255",
+                    ));
+                },
+            };
+            assign!(
+                change.text_rotation,
+                "alignment.textRotation",
+                Some(rotation)
+            );
+        },
+        CellSetter::ReadingOrder => assign!(
+            change.reading_order,
+            "alignment.readingOrder",
+            Some(match token(&value) {
+                Some("ltr") => ReadingOrder::LeftToRight,
+                Some("rtl") => ReadingOrder::RightToLeft,
+                _ => ReadingOrder::Context,
+            })
+        ),
+        CellSetter::BorderAll => assign!(
+            change.border_all,
+            "border.all",
+            style::border(token(&value))
+        ),
+        CellSetter::BorderDiagonal => assign!(
+            change.border_diagonal,
+            "border.diagonal",
+            style::border(token(&value))
+        ),
+        CellSetter::DiagonalUp => assign!(
+            change.diagonal_up,
+            "border.diagonalUp",
+            Some(flag(&value).unwrap_or(false))
+        ),
+        CellSetter::DiagonalDown => assign!(
+            change.diagonal_down,
+            "border.diagonalDown",
+            Some(flag(&value).unwrap_or(false))
+        ),
+        CellSetter::BorderAllColor | CellSetter::BorderColor(_) => {
+            let field = match setter {
+                CellSetter::BorderColor(i) => &mut change.border_colors[usize::from(i)],
+                _ => &mut change.border_color,
+            };
+            assign!(
+                field,
+                "border.color",
+                if value.is_none() {
+                    Some(None)
+                } else {
+                    style::rgb(value).map(Some)
+                }
+            );
         },
         CellSetter::BorderLeft => {
             assign!(

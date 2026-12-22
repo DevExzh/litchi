@@ -1051,6 +1051,10 @@ fn add_styled_cells_round_trips_as_one_edit() {
                         .prop(Key::wire("font.bold"), true)
                         .prop(Key::wire("numberformat"), "0.0000")
                         .prop(Key::wire("fill"), "#FF0000")
+                        .prop(Key::wire("border"), "thick")
+                        .prop(Key::wire("border.all.color"), "#FF0000")
+                        .prop(Key::wire("rotation"), 255)
+                        .prop(Key::wire("dir"), "ltr")
                         .prop(Key::wire("border.bottom"), "thin")
                         .prop(Key::wire("alignment.horizontal"), "center")
                         .prop(Key::wire("locked"), false),
@@ -1098,6 +1102,10 @@ fn add_styled_cells_round_trips_as_one_edit() {
             ("numberformat", "0.0000"),
             ("fill", "#FF0000"),
             ("border.bottom", "thin"),
+            ("border.left", "thick"),
+            ("border.bottom.color", "#FF0000"),
+            ("alignment.textRotation", "255"),
+            ("alignment.readingOrder", "ltr"),
             ("alignment.horizontal", "center"),
             ("protection.locked", "false"),
         ] {
@@ -1694,4 +1702,126 @@ fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(cleared.to_bytes().unwrap() == bytes, "{name}");
     }
+}
+
+#[test]
+fn border_overrides_and_text_direction_survive_reopen_replay_and_undo() {
+    use litchi_ops::{BatchMode, Key, PropValue, create};
+    let bytes = fixture();
+    for eager in [true, false] {
+        let owner = open_owner(&bytes, eager);
+        let props = props! {
+            Key::wire("border.left") => "double",
+            Key::wire("border.top.color") => "#0000FF",
+            Key::wire("border.color") => "#FF0000",
+            Key::wire("border.all") => "thin",
+            Key::wire("border.diagonal") => "dashed",
+            Key::wire("border.diagonal.color") => "#00FF00",
+            Key::wire("border.diagonalUp") => true,
+            Key::wire("border.diagonalDown") => true,
+            Key::wire("alignment.textRotation") => 135,
+            Key::wire("alignment.readingOrder") => "rtl",
+        };
+        let commit = owner
+            .edit(|tx| {
+                tx.set("/Data/A1:A2", props.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = open_owner(&saved, !eager);
+        assert_eq!(
+            reopened
+                .set("/Data/A1", props.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let dump = reopened.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for f in [&*reopened, replay.file()] {
+            for (key, value) in [
+                ("border.left", "double"),
+                ("border.right", "thin"),
+                ("border.top.color", "#0000FF"),
+                ("border.bottom.color", "#FF0000"),
+                ("border.diagonal", "dashed"),
+                ("border.diagonal.color", "#00FF00"),
+                ("border.diagonalUp", "true"),
+                ("border.diagonalDown", "true"),
+                ("alignment.textRotation", "135"),
+                ("alignment.readingOrder", "rtl"),
+            ] {
+                assert_eq!(
+                    rendered(f, "/Data/A1", key).as_deref(),
+                    Some(value),
+                    "{key}"
+                );
+                assert_eq!(rendered(f, "/Data/A3", key), None);
+            }
+        }
+        let cleared = reopened
+            .set(
+                "/Data/A1",
+                props! {
+                    Key::wire("border") => "none",
+                    Key::wire("border.diagonalUp") => false,
+                    Key::wire("border.diagonal.color") => PropValue::Null,
+                    Key::wire("alignment.textRotation") => PropValue::Null,
+                    Key::wire("alignment.readingOrder") => "context",
+                },
+            )
+            .unwrap();
+        for key in [
+            "border.top",
+            "border.left.color",
+            "border.diagonalUp",
+            "border.diagonal.color",
+            "alignment.textRotation",
+            "alignment.readingOrder",
+        ] {
+            assert_eq!(rendered(&cleared, "/Data/A1", key), None);
+            assert!(rendered(&cleared, "/Data/A2", key).is_some());
+        }
+        assert_eq!(
+            rendered(&cleared, "/Data/A1", "border.diagonalDown").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn invalid_borders_and_rotations_leave_the_source_intact() {
+    use litchi_ops::Key;
+    let bytes = fixture();
+    let owner = open_owner(&bytes, true);
+    for props in [
+        props! {Key::wire("border.color") => "#FF0000"},
+        props! {Key::wire("border.diagonal.color") => "#0000FF"},
+        props! {Key::wire("border") => "thin", Key::wire("border.color") => "#123456"},
+        props! {Key::wire("alignment.textRotation") => 181},
+        props! {Key::wire("alignment.textRotation") => 254},
+        props! {Key::wire("alignment.readingOrder") => "unknown"},
+    ] {
+        assert_eq!(
+            owner.set("/Data/A1", props).unwrap_err().code(),
+            Code::InvalidValue
+        );
+    }
+    assert_eq!(owner.to_bytes().unwrap(), bytes);
 }

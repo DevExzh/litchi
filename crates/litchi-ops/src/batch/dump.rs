@@ -447,7 +447,7 @@ impl Out {
             #[cfg(feature = "xls")]
             if self.format == FileFormat::Xls
                 && element == ElementKind::Cell
-                && matches!(key, "font.color" | "fill" | "fillBg")
+                && (matches!(key, "font.color" | "fill" | "fillBg") || key.starts_with("border."))
                 && let Value::Color(color) = prop.value()
                 && !crate::format::xls::default_palette_color(*color)
             {
