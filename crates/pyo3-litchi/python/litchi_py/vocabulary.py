@@ -732,6 +732,7 @@ PropertyKey: TypeAlias = Literal[
     "firstSliceAngle",
     "firstSlideNum",
     "firstslidenumber",
+    "fitText",
     "fitToPage",
     "fldLock",
     "flip",
