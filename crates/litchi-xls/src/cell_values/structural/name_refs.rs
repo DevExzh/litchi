@@ -30,6 +30,11 @@ fn object_tokens(data: &[u8]) -> Result<&[u8]> {
     if tokens.is_empty() {
         return Err(unscannable());
     }
+    // In a picture link the four bytes of PtgTbl are an object-specific
+    // value, not a worksheet address with a reserved high column byte.
+    if matches!(tokens, [0x02, _, _, _, _]) {
+        return Ok(&[]);
+    }
     Ok(tokens)
 }
 
@@ -56,12 +61,14 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
                 used |= local && ordinal >= first;
             })
         };
-        if matches!(
-            kind,
-            FORMULA | SHARED_FORMULA | ARRAY | LBL | BRAI | CF | rules::CF12 | DV | OBJ
-        ) && records
+        let continued = records
             .get(i + 1)
-            .is_some_and(|r| matches!(r.kind, CONTINUE | 0x0812 | 0x0875 | 0x087f))
+            .is_some_and(|r| matches!(r.kind, CONTINUE | 0x0812 | 0x0875 | 0x087f));
+        if continued
+            && matches!(
+                kind,
+                FORMULA | SHARED_FORMULA | ARRAY | LBL | BRAI | CF | rules::CF12 | DV
+            )
         {
             return Err(unscannable());
         }
@@ -78,7 +85,13 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
                 let start = 15 + usize::from(p[3]) * (1 + usize::from(wide));
                 scan(counted(p, 4, start)?)?;
             },
-            BRAI => scan(counted(p, 6, 8)?)?,
+            BRAI => {
+                let tokens = counted(p, 6, 8)?;
+                if p.len() != 8 + tokens.len() {
+                    return Err(unscannable());
+                }
+                scan(tokens)?;
+            },
             CF | rules::CF12 | DV => {
                 for range in rules::rule_formula_ranges(kind, p)? {
                     scan(p.get(range).ok_or_else(unscannable)?)?;
@@ -86,7 +99,12 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
             },
             TXO => scan(object_tokens(counted(p, 16, 18)?)?)?,
             OBJ => {
-                for part in crate::ole_object::parse_subrecords(p)? {
+                let parts = crate::ole_object::parse_subrecords(p)?;
+                // A Continue after a complete Obj can resume the drawing.
+                if continued && !matches!(parts.last(), Some(ObjSubrecord::End)) {
+                    return Err(unscannable());
+                }
+                for part in parts {
                     match part {
                         ObjSubrecord::PictureFormula(f) => scan(object_tokens(&f.formula)?)?,
                         ObjSubrecord::ListBoxData(f) if !f.partial => {
@@ -111,7 +129,7 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
             },
             EOF => {
                 if let Some(collector) = tables.take() {
-                    for table in collector.finish()? {
+                    for table in collector.finish_counting()?.0 {
                         if table.opaque_feature().is_some() {
                             return Err(unscannable());
                         }
@@ -189,6 +207,8 @@ mod tests {
         }
         let object = record(0x14, &[5, 0, 0, 0, 0, 0, 0x23, 2, 0, 0, 0, 0]);
         assert!(references_name_from(&record(OBJ, &object), 2).unwrap());
+        let object = record(0x09, &[12, 0, 5, 0, 0, 0, 0, 0, 2, 0, 120, 66, 1, 0]);
+        assert!(!references_name_from(&record(OBJ, &object), 1).unwrap());
         // An apparent name inside PtgStr is only string data.
         let text = [0x17, 5, 0, 0x43, 2, 0, 0, 0];
         let mut body = vec![0; 8];
