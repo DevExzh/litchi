@@ -408,7 +408,11 @@ def metadata_fixture() -> dict[str, object]:
         "version": 1,
         "packages": packages,
         "workspace_members": workspace_members,
-        "workspace_default_members": workspace_members.copy(),
+        "workspace_default_members": [
+            package["id"]
+            for package in packages
+            if package["name"] not in gate.NON_DEFAULT_PACKAGES
+        ],
         "workspace_root": str(ROOT),
     }
 
@@ -2337,6 +2341,15 @@ class NonIworkGateTests(unittest.TestCase):
             gate.GateError, "package/member identity mismatch|workspace package inventory mismatch"
         ):
             gate.derive_plan(metadata)
+
+    def test_metadata_rejects_a_wrong_default_member_set(self) -> None:
+        everything = metadata_fixture()
+        everything["workspace_default_members"] = list(everything["workspace_members"])
+        one_short = metadata_fixture()
+        one_short["workspace_default_members"] = list(one_short["workspace_default_members"])[1:]
+        for metadata in (everything, one_short):
+            with self.assertRaisesRegex(gate.GateError, "workspace_default_members does not match"):
+                gate.derive_plan(metadata)
 
     def test_workspace_inventory_rejects_renamed_or_swapped_package(self) -> None:
         for replacement in ("litchi-iwa-protos-renamed", "litchi-new-unclassified"):

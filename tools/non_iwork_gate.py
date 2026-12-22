@@ -83,6 +83,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 FACADE_PACKAGE = "litchi"
 PY_FACADE_PACKAGE = "litchi-py"
+# Members that a plain `cargo build` or `cargo test` leaves out.
+NON_DEFAULT_PACKAGES = frozenset({"litchi-bench", PY_FACADE_PACKAGE})
 NON_RELEASE_PACKAGE_NAMES = frozenset({"litchi-bench"})
 IWORK_LEAF_PACKAGES = frozenset(
     {
@@ -1048,8 +1050,6 @@ def _metadata_packages(metadata: Mapping[str, Any]) -> dict[str, Package]:
         default_member_ids.append(package_id)
     if len(set(default_member_ids)) != len(default_member_ids):
         raise GateError("cargo metadata repeats a workspace default member ID")
-    if frozenset(default_member_ids) != frozenset(member_ids):
-        raise GateError("workspace_default_members does not match workspace_members")
 
     by_id: dict[str, Mapping[str, Any]] = {}
     for raw_package in raw_packages:
@@ -1070,6 +1070,16 @@ def _metadata_packages(metadata: Mapping[str, Any]) -> dict[str, Package]:
         if missing:
             details.append("missing package IDs: " + ", ".join(missing))
         raise GateError("cargo metadata package/member identity mismatch (" + "; ".join(details) + ")")
+    non_default_ids = {
+        package_id
+        for package_id, raw_package in by_id.items()
+        if raw_package.get("name") in NON_DEFAULT_PACKAGES
+    }
+    if frozenset(default_member_ids) != frozenset(member_ids) - non_default_ids:
+        raise GateError(
+            "workspace_default_members does not match workspace_members without "
+            + ", ".join(sorted(NON_DEFAULT_PACKAGES))
+        )
 
     packages: dict[str, Package] = {}
     crates_root = ROOT / "crates"

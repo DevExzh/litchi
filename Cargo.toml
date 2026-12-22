@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# A plain `cargo build` or `cargo test` leaves out the benchmarks (litchi-bench)
+# and the Python extension (pyo3-litchi). `--workspace` or `-p` selects them.
+default-members = ["crates/litchi", "crates/litchi-[!b]*", "crates/litchi-b[!e]*", "crates/soapberry-zip", "crates/xml-*"]
 # These vendored path dependencies are inputs to workspace members, not
 # validation members themselves. Keep their optional and dev-only dependency
 # graphs out of workspace-wide metadata while retaining direct path identity.
