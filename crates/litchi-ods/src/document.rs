@@ -755,7 +755,7 @@ impl Package {
             reader.has_file(DOCUMENT_SIGNATURE_PATH) || reader.has_file(MACRO_SIGNATURE_PATH);
         let encrypted = reader.manifest().has_encrypted_entries();
         Ok(SecurityCapabilities {
-            encrypt: if encrypted {
+            encrypt: if encrypted || !cfg!(feature = "encryption") {
                 SecurityCapability::RefusedUnsupported
             } else {
                 SecurityCapability::Available
@@ -868,7 +868,8 @@ impl Package {
     ///
     /// # Errors
     ///
-    /// Returns an error when package security metadata is malformed.
+    /// Returns an error when the `encryption` feature is disabled or package
+    /// security metadata is malformed.
     pub fn encryption_write_capability(
         &self,
         signatures: SignatureWritePolicy,
@@ -885,6 +886,13 @@ impl Package {
         {
             return Ok(EncryptionWriteCapability::Refused(
                 EncryptionWriteRefusal::SignedSourceRequiresStripPolicy,
+            ));
+        }
+        if !cfg!(feature = "encryption") {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                "ODS encryption",
+                "encrypting ODS packages requires the `encryption` feature",
             ));
         }
         Ok(EncryptionWriteCapability::Available)

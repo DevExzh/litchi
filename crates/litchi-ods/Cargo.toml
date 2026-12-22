@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["encryption", "sign"]
+encryption = ["litchi-odf-common/encryption"]
+sign = ["litchi-odf-common/sign"]
+
 [dependencies]
 fast-float2 = { workspace = true }
 litchi-core = { workspace = true }

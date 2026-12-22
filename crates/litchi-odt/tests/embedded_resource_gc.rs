@@ -1,7 +1,7 @@
 use litchi_odf_common::{Error as OdfError, package::raw_identical_members};
 use litchi_odt::{
     Package,
-    core::{OwnedPackage, PackageWriter, Profile},
+    core::{OwnedPackage, PackageWriter},
     package::resource_gc::{
         EmbeddedResourceGcCandidate as Candidate, EmbeddedResourceGcDecision as Decision,
         EmbeddedResourceGcRefusal as Refusal, MAX_EMBEDDED_RESOURCE_GC_PATH_BYTES,
@@ -485,12 +485,13 @@ fn nested_xml_references_are_resolved_relative_to_their_package_part() {
     assert!(plan.apply(&source).is_err());
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn encrypted_snapshot_planning_returns_a_typed_refusal_without_decryption() {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIMETYPE).unwrap();
     writer
-        .set_encryption("secret", Profile::compatible())
+        .set_encryption("secret", litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer
         .add_file(
