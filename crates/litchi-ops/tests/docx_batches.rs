@@ -4212,3 +4212,131 @@ fn cell_text_read_propagates_duplicate_run_property_containers() {
     let file = cell_with_content("<w:p><w:r><w:rPr/><w:rPr/><w:t>X</w:t></w:r></w:p>");
     assert!(file.get(CELL_PATH).unwrap().view().format().is_err());
 }
+
+#[test]
+fn cell_shortcuts_require_complete_inline_coverage() {
+    const START: &str = r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>"#;
+    const BOLD: &str = "<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r>";
+    for (wrapper, reason) in [
+        (format!(r#"<w:bdo w:val="rtl">{BOLD}</w:bdo>"#), "bdo"),
+        (format!(r#"<w:dir w:val="rtl">{BOLD}</w:dir>"#), "dir"),
+        (format!("<w:ins><w:bdo>{BOLD}</w:bdo></w:ins>"), "bdo"),
+        (
+            format!(r#"<q:thing xmlns:q="urn:q">{BOLD}</q:thing>"#),
+            "wrapper",
+        ),
+        (
+            format!(r#"<w:ins><q:thing xmlns:q="urn:q">{BOLD}</q:thing></w:ins>"#),
+            "wrapper",
+        ),
+        (
+            format!(
+                "<w:r><w:rPr><w:b/></w:rPr><w:ruby><w:rubyPr/><w:rt>{BOLD}</w:rt><w:rubyBase>{BOLD}</w:rubyBase></w:ruby></w:r>"
+            ),
+            "ruby",
+        ),
+        (
+            format!(
+                "<w:ins><w:r><w:ruby><w:rt>{BOLD}</w:rt><w:rubyBase>{BOLD}</w:rubyBase></w:ruby></w:r></w:ins>"
+            ),
+            "ruby",
+        ),
+    ] {
+        for direct in ["", BOLD] {
+            refused_cell_content(&format!("{START}{direct}{wrapper}</w:p>"), reason);
+        }
+    }
+}
+
+#[test]
+fn cell_equations_are_opaque_to_shortcuts_but_allow_layout_edits() {
+    use litchi_ops::Key;
+    let equation = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let body = format!("<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r>{equation}</w:p>");
+    refused_cell_content(&body, "equation");
+    let edited = cell_with_content(&body)
+        .set(
+            CELL_PATH,
+            props! {
+                Key::wire("valign") => "center", Key::wire("textDirection") => "tbRl",
+                Key::wire("padding.top") => 80
+            },
+        )
+        .unwrap();
+    assert!(main_document_xml(&edited).contains(&body));
+}
+
+#[test]
+fn cell_shortcuts_keep_named_range_markers() {
+    use litchi_ops::Key;
+    let start = r#"<w:bookmarkStart w:id="2" w:name="x"/><w:proofErr w:type="spellStart"/>"#;
+    let end = r#"<w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="2"/>"#;
+    let body = format!("<w:p>{start}<w:ins><w:r><w:t>A</w:t></w:r></w:ins>{end}</w:p>");
+    let file = cell_with_content(&body)
+        .set(CELL_PATH, props! {Key::wire("bold") => true})
+        .unwrap();
+    assert_eq!(
+        layout_value(&file, CELL_PATH, "bold").as_deref(),
+        Some("true")
+    );
+    let xml = main_document_xml(&file);
+    assert!(xml.contains(start) && xml.contains(end));
+}
+
+#[test]
+fn cell_text_uses_the_formatted_empty_run() {
+    use litchi_ops::Key;
+    for run in ["<w:r/>", "<w:r><w:rPr><w:i/></w:rPr></w:r>"] {
+        let file = cell_with_content(&format!(
+            r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{run}</w:p>"#
+        ));
+        let styled = file
+            .set(CELL_PATH, props! { Key::wire("bold") => true })
+            .unwrap();
+        let filled = litchi_ops::open_bytes(styled.to_bytes().unwrap())
+            .unwrap()
+            .set(CELL_PATH, props! { Key::wire("text") => "later" })
+            .unwrap();
+        assert_eq!(
+            layout_value(&filled, CELL_PATH, "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            layout_value(&filled, CELL_PATH, "align").as_deref(),
+            Some("center")
+        );
+        if run.contains("<w:i/>") {
+            assert_eq!(
+                layout_value(&filled, CELL_PATH, "italic").as_deref(),
+                Some("true")
+            );
+        }
+        assert!(main_document_xml(&filled).contains("<w:t>later</w:t>"));
+    }
+}
+
+#[test]
+fn cell_implicit_single_column_span_does_not_touch_the_grid() {
+    use litchi_ops::Key;
+    let file = cell_with_content("<w:p/>");
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    let unchanged = file.set(first, props! {Key::wire("colspan")=>1}).unwrap();
+    assert_eq!(file.to_bytes().unwrap(), unchanged.to_bytes().unwrap());
+}
+
+#[test]
+fn cell_border_extension_refusal_names_the_cell() {
+    use litchi_ops::Key;
+    let file = cell_with_content(
+        r#"<w:tcPr><w:tcBorders><w:start w:val="double"/><w:left w:val="single"><q:extra xmlns:q="urn:q"/></w:left></w:tcBorders></w:tcPr><w:p/>"#,
+    );
+    let error = file
+        .set(CELL_PATH, props! {Key::wire("border.left")=>"thick"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(
+        error.message().contains("cell border"),
+        "{}",
+        error.message()
+    );
+}

@@ -1240,7 +1240,11 @@ impl Edit {
         let current = properties::parse_cell(&before, &scope)?;
         let mut target = current.clone();
         change(&mut target);
-        let width = if target.grid_span != current.grid_span {
+        // An omitted gridSpan already occupies exactly one column.
+        if current.grid_span.is_none() && target.grid_span == Some(1) {
+            target.grid_span = None;
+        }
+        let width = if target.grid_span.unwrap_or(1) != current.grid_span.unwrap_or(1) {
             self.cell_span_width(path, &mut target)?
         } else {
             None
@@ -1552,28 +1556,46 @@ impl Edit {
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
                     {
                         let p = element_children(paragraph, b"p", &inherited)?;
-                        if p.children
-                            .iter()
-                            .any(|child| child.2.as_deref() == Some(b"r"))
-                        {
-                            self.plain_paragraph(&layout, &text)?
-                        } else if text.is_empty() {
+                        if text.is_empty() {
                             paragraph.to_vec()
                         } else {
-                            // Promote the mark's typed properties to the first
-                            // run without copying its tracked changes.
-                            let mark = properties::parse_paragraph(paragraph, &inherited)?.mark;
-                            let mut run = NewRun::new(text);
-                            if let Some(mark) = mark {
-                                run = run.with_properties(*mark);
+                            let first = p
+                                .children
+                                .iter()
+                                .find(|child| child.2.as_deref() == Some(b"r"));
+                            let (start, end) =
+                                first.map_or((p.close_start, p.close_start), |r| (r.0, r.1));
+                            let old = &paragraph[start..end];
+                            // Keep a textless run's own properties, including any
+                            // extensions and tracked changes, in their original scope.
+                            if !old.is_empty()
+                                && !old.ends_with(b"/>")
+                                && let Ok(r) = element_children(old, b"r", &inherited)
+                                && r.count(b"rPr") != 0
+                            {
+                                let bytes = super::try_run_content_fragment(
+                                    r.prefix.as_deref().unwrap_or_default(),
+                                    b"t",
+                                    &text,
+                                )?;
+                                let at = start + r.close_start;
+                                replace_range(paragraph, at, at, &bytes)?
+                            } else {
+                                // Promote the mark's typed properties to the first
+                                // run without copying its tracked changes.
+                                let mark = properties::parse_paragraph(paragraph, &inherited)?.mark;
+                                let mut run = NewRun::new(text);
+                                if let Some(mark) = mark {
+                                    run = run.with_properties(*mark);
+                                }
+                                let bytes = run_markup(
+                                    p.prefix.as_deref().unwrap_or_default(),
+                                    self.projected.conformance,
+                                    &run,
+                                )
+                                .map_err(spliced(Position::new(0)))?;
+                                replace_range(paragraph, start, end, &bytes)?
                             }
-                            let bytes = run_markup(
-                                p.prefix.as_deref().unwrap_or_default(),
-                                self.projected.conformance,
-                                &run,
-                            )
-                            .map_err(spliced(Position::new(0)))?;
-                            replace_range(paragraph, p.close_start, p.close_start, &bytes)?
                         }
                     },
                     Err(_) if is_plain_text_block(paragraph) => {
