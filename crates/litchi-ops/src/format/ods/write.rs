@@ -11,6 +11,7 @@
 
 pub(crate) mod coalesce;
 pub(crate) mod find;
+pub(super) mod formatting;
 pub(crate) mod import;
 
 use std::collections::BTreeMap;
@@ -40,7 +41,6 @@ use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
-use litchi_ods::document::{CellProperties, TextProperties};
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
@@ -492,7 +492,7 @@ pub(super) struct CellAssignments {
     clear: bool,
     formula: Option<Option<String>>,
     style: Option<Option<String>>,
-    format: Option<Box<(CellProperties, TextProperties)>>,
+    format: Option<Box<formatting::Format>>,
     merge: Option<bool>,
     bytes: usize,
 }
@@ -558,7 +558,8 @@ impl CellAssignments {
                             });
                         },
                         CellSetter::Format(key) => {
-                            let (cell, text) = out.format.get_or_insert_default().as_mut();
+                            let format = out.format.get_or_insert_default().as_mut();
+                            let (cell,text)=(&mut format.cell,&mut format.text);
                             match (key, scalar) {
                                 (FormatKey::Bold, Some(Scalar::Bool(b))) => text.bold = Some(b),
                                 (FormatKey::Italic, Some(Scalar::Bool(b))) => text.italic = Some(b),
@@ -583,12 +584,7 @@ impl CellAssignments {
                                     };
                                     if fill {cell.background=Some(color);}else{text.color=Some(color);}
                                 },
-                                _ => {
-                                    return Err(refusal(
-                                        Code::InvalidValue,
-                                        "invalid ODS cell formatting",
-                                    ));
-                                },
+                                (key, scalar) => format.admit(key,scalar,entry.spec.name)?,
                             }
                         },
                         CellSetter::Style => {
@@ -921,7 +917,8 @@ fn set_cells(
         validate_style(file, style)?;
     }
     let mut staged = None;
-    if let Some(format) = assignments.format.take() {
+    let mut splice = false;
+    if let Some(mut format) = assignments.format.take() {
         let mut base = None;
         let sheets = file.worksheets()?;
         for (sheet, coords) in cell_coordinates(targets, limits)? {
@@ -949,9 +946,22 @@ fn set_cells(
                 }
             }
         }
+        let base = base.flatten();
+        if format.extended {
+            splice = true;
+            format.resolve(
+                base.and_then(|name| file.cell_formats(name).map(|styles| (styles, name))),
+            )?;
+        }
         let mut edit = file.leaf_edit()?;
         let name = edit
-            .ensure_cell_format(base.flatten(), &format.0, &format.1)
+            .ensure_cell_format_with(
+                base,
+                &format.cell,
+                &format.text,
+                &format.attrs,
+                format.number.as_deref(),
+            )
             .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
         assignments.style = Some(Some(name));
         staged = Some(edit);
@@ -964,6 +974,28 @@ fn set_cells(
         Some(edit) => edit,
         None => file.leaf_edit()?,
     };
+    if splice
+        && assignments.value.is_none()
+        && assignments.formula.is_none()
+        && !assignments.clear
+        && assignments.merge.is_none()
+        && let Some(Some(name)) = &assignments.style
+        && let [target] = targets
+    {
+        let (sheet, rect) = match *target {
+            Target::Cell { sheet, row, column } => (sheet, (row, column, row, column)),
+            Target::Range { sheet, rect } => (sheet, rect),
+            _ => return Err(super::node::missing_sheet()),
+        };
+        let data = &file.worksheets()?[sheet as usize];
+        if data.cell(rect.2 as usize, rect.3 as usize).is_some()
+            && edit
+                .try_style_cells(&data.name, rect, name)
+                .map_err(|e| odf_leaf(e, Code::InvalidValue))?
+        {
+            return finish(file, edit, 1, limits);
+        }
+    }
     stage_cells(&mut edit, changes)?;
     finish(file, edit, 1, limits)
 }

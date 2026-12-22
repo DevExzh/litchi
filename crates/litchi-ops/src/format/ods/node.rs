@@ -578,7 +578,11 @@ impl<'a> Props<'a> {
                         Some(name) => name,
                         None => file.default_cell_style(*sheet, *r, *c).ok()??,
                     };
-                    file.cell_formats(name)?.lineage(name).find_map(|style| {
+                    let formats = file.cell_formats(name)?;
+                    if let Some(i) = index.checked_sub(16) {
+                        return super::write::formatting::value(formats, name, i);
+                    }
+                    formats.lineage(name).find_map(|style| {
                         let text = &style.text;
                         Some(match index {
                             9 => Value::Bool(text.bold?),
