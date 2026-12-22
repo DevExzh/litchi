@@ -1,8 +1,8 @@
 //! One property declaration for read projection and strict write admission.
 //!
 //! Tables retain declaration order for node views, and build sorted lookup
-//! permutations at compile time. Setter enums belong to the format handler;
-//! lookup and coercion introduce no dynamic dispatch or document model.
+//! permutations at compile time. The search reads names by index so it can
+//! be shared across formats. Setters remain specific to the format handler.
 
 // Write handlers are still landing. Read tables already use the same declarations.
 #![cfg_attr(
@@ -304,9 +304,43 @@ pub(crate) struct Alias {
 
 pub(crate) struct Table<S: 'static, const N: usize, const A: usize> {
     entries: [Entry<S>; N],
+    pub(crate) index: PropertyIndex<N, A>,
+}
+
+/// A compile-time permutation shared by full and compact property tables.
+pub(crate) struct PropertyIndex<const N: usize, const A: usize> {
     aliases: [Alias; A],
     order: [usize; N],
     alias_order: [usize; A],
+}
+
+impl<const N: usize, const A: usize> PropertyIndex<N, A> {
+    fn lookup(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Option<usize> {
+        lookup_index(key, &self.order, &self.aliases, &self.alias_order, name)
+    }
+
+    pub(crate) fn resolve(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Result<usize> {
+        self.lookup(key, name)
+            .ok_or_else(|| unknown_property(key, N, &self.aliases, name))
+    }
+}
+
+// Keep both binary searches independent of table sizes and setter types.
+#[inline(never)]
+fn lookup_index(
+    key: &str,
+    order: &[usize],
+    aliases: &[Alias],
+    alias_order: &[usize],
+    name: &dyn Fn(usize) -> &'static str,
+) -> Option<usize> {
+    if let Ok(position) = order.binary_search_by(|&i| compare(name(i), key).cmp(&0)) {
+        return Some(order[position]);
+    }
+    let position = alias_order
+        .binary_search_by(|&i| compare(aliases[i].name, key).cmp(&0))
+        .ok()?;
+    Some(aliases[alias_order[position]].entry)
 }
 
 impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
@@ -340,9 +374,11 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         let alias_order = sorted(alias_names);
         Self {
             entries,
-            aliases,
-            order,
-            alias_order,
+            index: PropertyIndex {
+                aliases,
+                order,
+                alias_order,
+            },
         }
     }
 
@@ -376,8 +412,8 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         let mut i = 0;
         while i < A {
             aliases[i] = PropAlias {
-                alias: self.aliases[i].name,
-                name: self.entries[self.aliases[i].entry].spec.name,
+                alias: self.index.aliases[i].name,
+                name: self.entries[self.index.aliases[i].entry].spec.name,
             };
             i += 1;
         }
@@ -385,29 +421,17 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) fn lookup(&self, key: &str) -> Option<(usize, &Entry<S>)> {
-        if let Ok(position) = self
-            .order
-            .binary_search_by(|&index| compare(self.entries[index].spec.name, key).cmp(&0))
-        {
-            let index = self.order[position];
-            return Some((index, &self.entries[index]));
-        }
-        let position = self
-            .alias_order
-            .binary_search_by(|&index| compare(self.aliases[index].name, key).cmp(&0))
-            .ok()?;
-        let index = self.aliases[self.alias_order[position]].entry;
-        Some((index, &self.entries[index]))
+        let i = self.index.lookup(key, &|i| self.entries[i].spec.name)?;
+        Some((i, &self.entries[i]))
     }
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, &Entry<S>)> {
-        self.lookup(key)
-            .ok_or_else(|| unknown_property(key, N, &self.aliases, &|i| self.entries[i].spec.name))
+        let i = self.index.resolve(key, &|i| self.entries[i].spec.name)?;
+        Ok((i, &self.entries[i]))
     }
 }
 
-// Erase the setter and table dimensions only on a miss. Reading names by
-// index keeps one copy of the suggestion code without a second name table.
+// Only construct the suggestion candidates on a miss.
 #[cold]
 #[inline(never)]
 fn unknown_property(

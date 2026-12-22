@@ -20,6 +20,7 @@ use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
     Body(Kind, LeafNodeRef<'a>),
+    Table(&'a super::Odt, LeafNode<'a>),
     Style(StyleRef<'a>),
     Metadata(Box<Metadata>),
     /// A part.
@@ -52,6 +53,8 @@ pub(crate) struct LeafNodeRef<'a> {
     style: Option<Option<Style<'a>>>,
 }
 
+type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
+
 /// Decoded groups live on the stack while testing one candidate, skipping
 /// absent properties in a step, or serializing a map. The public iterator
 /// only retains the much smaller resolved style between steps.
@@ -59,6 +62,7 @@ pub(crate) struct LeafNodeRef<'a> {
 pub(crate) struct Groups<'a> {
     paragraph: Option<ParagraphProperties<'a>>,
     text: Option<TextProperties<'a>>,
+    cell: Option<Option<Box<CellText>>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -141,6 +145,7 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
+                Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
             },
@@ -174,6 +179,25 @@ impl<'a> Props<'a> {
         match self {
             Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
                 styled_value(*kind, leaf, index, groups)
+            },
+            Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
+            Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
+            Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {
+                let (t, a) = groups
+                    .cell
+                    .get_or_insert_with(|| leaf.node.cell_text_format().map(Box::new))
+                    .as_deref()?;
+                match index {
+                    20 => align(*a),
+                    21 => t.bold.map(Value::Bool),
+                    22 => t.italic.map(Value::Bool),
+                    23 => t.underline.map(Value::Bool),
+                    24 => t.strike.map(Value::Bool),
+                    25 => typed_length(t.size, font_size),
+                    26 => rgb(t.color),
+                    27 => t.font.clone().map(|v| Value::Text(v.into())),
+                    _ => rgb(t.highlight),
+                }
             },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
@@ -327,6 +351,39 @@ impl<'a> StyledProperties<'a> {
     }
 }
 
+fn table_value(leaf: LeafNode<'_>, kind: Kind, index: usize) -> Option<Value<'_>> {
+    use litchi_odt::body::TableProperty as P;
+    let key = super::spec::table_key(kind, index)?;
+    let value = match key {
+        P::Width => leaf
+            .table_property(P::RelativeWidth)
+            .or_else(|| leaf.table_property(key)),
+        P::Indent
+            if matches!(
+                leaf.table_property(P::Align).as_deref(),
+                Some("center" | "right")
+            ) =>
+        {
+            None
+        },
+        P::Height if leaf.table_property(P::ExactHeight).is_some() => None,
+        _ => leaf.table_property(key),
+    }?;
+    match key {
+        P::Fill => rgb(value.parse::<ColorOrTransparent>().ok()),
+        P::Header => Some(Value::Bool(value == "true")),
+        P::KeepTogether => Some(Value::Bool(value == "always")),
+        _ if matches!(
+            super::spec::SPEC.elements[kind as usize].props[index].ty,
+            crate::value::ValueType::Length(_)
+        ) =>
+        {
+            length(Some(&value))
+        },
+        _ => Some(Value::Text(value)),
+    }
+}
+
 fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
     match kind {
         Kind::Hyperlink => match index {
@@ -353,11 +410,11 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             )),
             2 => Some(count(super::write::table_columns(leaf))),
             3 => text(leaf.style_name()),
-            _ => None,
+            _ => table_value(leaf, kind, index),
         },
         Kind::Row => match index {
             0 => Some(count(leaf.children().count())),
-            _ => None,
+            _ => table_value(leaf, kind, index),
         },
         Kind::Cell => match index {
             0 => leaf.text().ok().map(Value::Text),
@@ -365,12 +422,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             2 => int(leaf.attribute(Attribute::RowsSpanned)),
             3 => Some(Value::Bool(leaf.kind() == LeafKind::CoveredCell)),
             4 => text(leaf.attribute(Attribute::ValueType)),
-            5 => rgb(leaf.cell_properties().shading()),
-            6 => leaf
-                .cell_properties()
-                .vertical_align()
-                .map(|value| Value::Text(Cow::Borrowed(value.as_str()))),
-            _ => None,
+            _ => table_value(leaf, kind, index),
         },
         Kind::Section => match index {
             0 => text(leaf.attribute(Attribute::Name)),
