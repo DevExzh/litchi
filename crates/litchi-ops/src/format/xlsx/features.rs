@@ -533,6 +533,13 @@ impl SheetHandle {
         }
     }
 
+    fn has_sparklines(&self) -> xlsx::Result<bool> {
+        match self {
+            Self::Source { sheet } => sheet.has_sparklines(),
+            Self::Eager { sheet, .. } => sheet.has_sparklines(),
+        }
+    }
+
     fn page_breaks(&self) -> Result<xlsx::page_breaks::PageBreaks> {
         Ok(match self {
             Self::Eager { sheet, .. } => sheet.page_breaks()?,
@@ -833,7 +840,7 @@ impl<'f> Node<'f> {
     /// A dump walks rows and cells and cannot replay group membership.
     pub(crate) fn dump_omits_sparklines(&self) -> bool {
         matches!(self.item(), Item::Sheet(sheet) if sheet.handle.is_grid()
-            && sheet.handle.sparkline_groups().is_ok_and(|groups| !groups.is_empty()))
+            && sheet.handle.has_sparklines().unwrap_or(false))
     }
 
     /// A worksheet feature.
