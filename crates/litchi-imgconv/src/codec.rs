@@ -226,6 +226,10 @@ fn convert_metafile_at(
     check_encoded(data.len(), &options.limits)?;
     let (svg, source_width, source_height, bitmap_only, mut diagnostics) =
         raw_metafile_svg(data, input, &options.limits)?;
+    // EMF+ instructions live in comments. The selected playback track can
+    // consist of bitmaps even when the classic record list is inconclusive.
+    let bitmap_only = bitmap_only
+        || (output == OutputFormat::Auto && input == InputFormat::Emf && bitmap_drawing(&svg));
     let (source_width, source_height) = natural_size.unwrap_or((source_width, source_height));
     let selected = match output {
         OutputFormat::Auto if bitmap_only => ConvertedFormat::Png,
@@ -767,6 +771,20 @@ fn read_u32_at(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
+/// Only accept the converter's own PNG image and group elements. Any
+/// additional drawing element or nested vector image keeps the SVG.
+fn bitmap_drawing(svg: &str) -> bool {
+    let mut painted = false;
+    for tag in svg.split('<').skip(1) {
+        if tag.starts_with("image ") && tag.contains("href=\"data:image/png;") {
+            painted = true;
+        } else if !tag.starts_with('/') && !tag.starts_with("svg ") && !tag.starts_with("g ") {
+            return false;
+        }
+    }
+    painted
+}
+
 fn is_emf_bitmap_paint(record_type: u32) -> bool {
     matches!(record_type, 76..=81 | 114 | 116)
 }
@@ -1205,8 +1223,15 @@ fn check_dimensions(width: u32, height: u32, limits: &Limits) -> Result<()> {
 /// placeable rectangle at the origin plus the mapping records a viewer would
 /// have set before the first record. Without a usable rectangle the metafile
 /// is left bare and the converter frames it from its own records.
-fn wmf_with_header<'data>(
-    meta: &Meta<'data>,
+///
+/// Pass the decoded WMF payload as `data`. Existing placeable headers are preserved.
+///
+/// # Errors
+///
+/// Returns an error if the framed data exceeds the uncompressed byte limit
+/// or the frame would require an unsupported mapping.
+pub fn wmf_with_header<'data>(
+    meta: &Meta<'_>,
     data: Cow<'data, [u8]>,
     limits: &Limits,
 ) -> Result<Cow<'data, [u8]>> {
@@ -1274,11 +1299,12 @@ fn wmf_with_header<'data>(
         output.extend_from_slice(&data[STANDARD_HEADER_LEN..]);
         // The standard header counts the metafile in 16-bit words and states
         // its largest record; both include the records inserted above.
-        let inserted_words = u32::try_from(frame_records.len() / 2).unwrap_or(0);
-        let metafile_words = read_u32_at(&data, 6)
-            .unwrap_or(0)
-            .saturating_add(inserted_words);
-        let largest = read_u32_at(&data, 12)
+        // Some producers counted a removed placeable header in mtSize.
+        // Use the actual payload, excluding our own placeable header.
+        let metafile_words = u32::try_from((total - PLACEABLE_LEN) / 2)
+            .map_err(|_| parse("WMF size exceeds the 32-bit word count"))?;
+        let largest = largest_wmf_record(&data[STANDARD_HEADER_LEN..], limits.max_records)
+            .or_else(|| read_u32_at(&data, 12))
             .unwrap_or(0)
             .max(FRAME_RECORD_MAX_WORDS);
         let header = &mut output[PLACEABLE_LEN..PLACEABLE_LEN + STANDARD_HEADER_LEN];
@@ -1288,6 +1314,21 @@ fn wmf_with_header<'data>(
         output.extend_from_slice(&data);
     }
     Ok(Cow::Owned(output))
+}
+
+/// The stored maximum can also be stale. Preserve it if the original
+/// stream cannot be walked to its end within the record limit.
+fn largest_wmf_record(mut records: &[u8], limit: usize) -> Option<u32> {
+    let mut largest = 0;
+    for _ in 0..limit {
+        let words = read_u32_at(records, 0).filter(|&n| n >= 3)?;
+        records = records.get(usize::try_from(words).ok()?.checked_mul(2)?..)?;
+        largest = largest.max(words);
+        if records.is_empty() {
+            return Some(largest);
+        }
+    }
+    None
 }
 
 /// Size in 16-bit words of a `META_HEADER`, as stored in its `HeaderSize`.
@@ -2474,7 +2515,11 @@ mod tests {
 
     #[test]
     fn frame_records_keep_the_standard_header_consistent() {
-        let metafile = wmf_metafile(40, 20);
+        let mut metafile = wmf_metafile(40, 20);
+        // A stripped placeable header still counted by the embedding producer.
+        let stale_words = u32::try_from(metafile.len() / 2 + 11).unwrap();
+        metafile[6..10].copy_from_slice(&stale_words.to_le_bytes());
+        metafile[12..16].copy_from_slice(&stale_words.to_le_bytes());
         let bytes = wmf_blip(
             Rect {
                 left: 0,
