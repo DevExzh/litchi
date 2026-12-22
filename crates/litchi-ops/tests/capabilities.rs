@@ -1044,7 +1044,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     assert!(operations.get && operations.query && operations.set);
     assert!(!operations.add && !operations.remove);
     for property in pivot.properties() {
-        assert!(property.get() && !property.add());
+        assert_eq!(property.get(), property.name() != "defaultSubtotal");
+        assert!(!property.add());
         assert_eq!(
             property.set(),
             matches!(
@@ -1061,6 +1062,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     | "grandTotalCaption"
                     | "layout"
                     | "subtotals"
+                    | "repeatLabels"
+                    | "defaultSubtotal"
                     | "blankRows"
                     | "grandTotals"
             )

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - XLSB users can add formatted cells without overwriting values or formulas, set worksheet direction, and edit document properties at the workbook root.
+- XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOC users can format existing tables, rows and cells, including widths, row heights, header rows, shading, borders, padding and text direction.
@@ -34,6 +35,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.

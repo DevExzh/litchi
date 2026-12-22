@@ -1005,6 +1005,7 @@ fn theme_element_name_keeps_its_wire_spelling() {
     use litchi_ops::keys;
     assert_eq!(keys::theme::NAME.name(), "name");
     assert_eq!(keys::document::NAME.name(), "theme.name");
+    assert_eq!(keys::workbook::NAME.name(), "theme.name");
 }
 
 #[test]
