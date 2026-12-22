@@ -78,3 +78,73 @@ fn missing_palette_does_not_recolor_other_runs() {
         file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn one_edit_owns_the_whole_resource_batch() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let bytes = format!(r"{{\rtf1\ansi {}}}", r"\pard X\par ".repeat(80));
+    let file = open_bytes(bytes.as_bytes()).unwrap();
+    let mut items = Vec::new();
+    for n in 1..=80 {
+        let mut item = BatchItem::new("set");
+        item.path = Some(format!("/body/p[{n}]/r[1]").into());
+        item.props = Some(
+            Props::new()
+                .with(Key::wire("color"), format!("#12{n:02X}34"))
+                .with(Key::wire("font"), format!("Face {}", n % 10)),
+        );
+        items.push(item);
+    }
+    let result = file.batch(items, BatchMode::Atomic).unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    let output = result.file().to_bytes().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output).matches("Face ").count(),
+        10
+    );
+    for n in 1..=80 {
+        let path = format!("/body/p[{n}]/r[1]");
+        assert_eq!(
+            property(result.file(), &path, "color"),
+            format!("#12{n:02X}34")
+        );
+        assert_eq!(
+            property(result.file(), &path, "font"),
+            format!("Face {}", n % 10)
+        );
+    }
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes.as_bytes()
+    );
+}
+
+#[test]
+fn a_replanned_target_does_not_publish_speculative_entries() {
+    use litchi_ops::BatchMode;
+    let file = open_bytes(br"{\rtf1{\colortbl;}A}").unwrap();
+    let items = [
+        super::item(FIRST, props! {Key::wire("color")=>"auto"}),
+        super::item(
+            FIRST,
+            props! {Key::wire("color")=>"#112233", Key::wire("font")=>"Tango"},
+        ),
+        super::item(
+            FIRST,
+            props! {Key::wire("fill")=>"#335577", Key::wire("font")=>"Bravo"},
+        ),
+    ];
+    let changed = file.batch(items, BatchMode::Atomic).unwrap();
+    let bytes = String::from_utf8(changed.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(bytes.matches("Tango;").count(), 1);
+    assert_eq!(bytes.matches("Bravo;").count(), 1);
+    assert_eq!(property(changed.file(), FIRST, "font"), "Bravo");
+    assert_eq!(property(changed.file(), FIRST, "color"), "#112233");
+    assert_eq!(property(changed.file(), FIRST, "fill"), "#335577");
+}

@@ -62,7 +62,7 @@ impl Target {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Plan {
+struct Plan {
     target: Target,
     family: Family,
     text: Option<String>,
@@ -290,7 +290,7 @@ struct Item {
 
 pub(crate) struct Run {
     base: Rtf,
-    edit: litchi_rtf::edit::Edit,
+    tables: Option<Box<super::RunTables>>,
     /// Built on the first plan that reads it; admitted when the run opens.
     source: std::sync::OnceLock<SourceIndex>,
     limits: SemanticLimits,
@@ -341,10 +341,9 @@ impl Run {
             },
             Err(error) => return Err(error),
         }
-        let edit = super::native_edit(base, limits)?;
         Ok(Some(Self {
             base: base.clone(),
-            edit,
+            tables: None,
             // Index storage has its own check against the staging bound;
             // it is not authored payload/action charge (nor a heap budget).
             staged_bytes: 0,
@@ -363,44 +362,52 @@ impl Run {
         }))
     }
 
-    pub(crate) fn plan(&self, target: &TargetArg<'_>, props: &Props<'_>) -> Result<Option<Plan>> {
-        let Some(path_arg) = target.path() else {
+    /// A declined plan closes the current run. Its speculative resource
+    /// additions must not escape into the preceding publication.
+    pub(crate) fn push(
+        &mut self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        index: usize,
+    ) -> Result<Option<bool>> {
+        let Some(target) = target
+            .path()
+            .and_then(|p| text_or_body_target(p.path(), props))
+        else {
             return Ok(None);
         };
-        if path_arg.raw {
-            return Ok(None);
-        }
-        let path = path_arg.path();
-        let Some(target) = text_or_body_target(path, props) else {
-            return Ok(None);
-        };
-        if self.limits.max_expanded_targets() < 1 {
-            return Err(TransactionError::Limit {
-                kind: LimitKind::ExpandedTargets,
-                observed: 1,
-                maximum: self.limits.max_expanded_targets(),
+        let mut tables = self
+            .tables
+            .take()
+            .unwrap_or_else(|| Box::new(super::RunTables::new(&self.base.0.package)));
+        let previous = tables.staged_bytes();
+        let result = tables.try_stage(|tables| {
+            let mut plan = make_plan(
+                &self.base,
+                &SourceRef {
+                    file: &self.base,
+                    limits: &self.limits,
+                    index: &self.source,
+                },
+                target,
+                props,
+                &self.limits,
+                self.staged_bytes,
+                tables,
+            )?;
+            if self.requires_barrier(&plan) {
+                return Ok(None);
             }
-            .into());
-        }
-        let mut tables = super::RunTables::new(&self.base.0.package);
-        let plan = make_plan(
-            &self.base,
-            &SourceRef {
-                file: &self.base,
-                limits: &self.limits,
-                index: &self.source,
-            },
-            target,
-            props,
-            &self.limits,
-            self.staged_bytes,
-            &mut tables,
-        )?;
-        // The scalar transaction owns the source and table extension together.
-        Ok(tables.is_empty().then_some(plan))
+            plan.staged_bytes = plan
+                .staged_bytes
+                .saturating_add(tables.staged_bytes() - previous);
+            self.stage(plan, index).map(Some)
+        });
+        self.tables = Some(tables);
+        result
     }
 
-    pub(crate) fn requires_barrier(&self, plan: &Plan) -> bool {
+    fn requires_barrier(&self, plan: &Plan) -> bool {
         let Some(family) = self.family else {
             return false;
         };
@@ -464,7 +471,7 @@ impl Run {
         self.items.first().map(|item| item.index)
     }
 
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+    fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
         if self.items.len() >= self.limits.max_expanded_targets() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,
@@ -472,13 +479,6 @@ impl Run {
                 maximum: self.limits.max_expanded_targets(),
             }
             .into());
-        }
-        if self.requires_barrier(&plan) {
-            return Err(Error::new(
-                Code::InternalError,
-                "RTF coalescer received a plan across a required barrier",
-            )
-            .with_format(FileFormat::Rtf));
         }
         let bytes = self
             .staged_bytes
@@ -526,13 +526,19 @@ impl Run {
     pub(crate) fn commit(self) -> Result<(Rtf, Commit)> {
         let Self {
             base,
-            mut edit,
+            tables,
             items,
             limits,
             ..
         } = self;
-        let result = stage_native(&mut edit, &base, &items)
-            .and_then(|()| edit.commit().map_err(Error::from));
+        let mut edit = super::native_edit(&base, &limits)?;
+        let result = stage_native(&mut edit, &base, &items).and_then(|()| {
+            match tables {
+                Some(tables) => tables.commit(edit, litchi_rtf::edit::Edit::commit),
+                None => edit.commit(),
+            }
+            .map_err(Error::from)
+        });
         let native = match result {
             Ok(native) => native,
             Err(error) => return Err(locate_failure(&base, &items, error, &limits)),

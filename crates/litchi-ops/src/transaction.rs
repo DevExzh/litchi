@@ -2434,113 +2434,48 @@ impl Edit {
             self.flush_pending()?;
         }
         #[cfg(feature = "rtf")]
-        if let File::Rtf(handle) = self.current.clone() {
-            if _props.is_empty() {
-                // Preserve the direct adapter's exact no-op path without
-                // constructing a whole-document coalescer index.
-                if matches!(self.pending, RunState::Rtf(_)) {
-                    self.flush_pending()?;
-                }
-                return Ok(None);
-            }
-            let mut planned = if let RunState::Rtf(run) = &self.pending {
-                run.plan(_target, _props)
-            } else if crate::format::rtf::write::coalesce::direct_candidate(_target, _props)? {
-                let Some(run) =
-                    crate::format::rtf::write::coalesce::Run::new(&handle, &self.limits)?
-                else {
-                    return Ok(None);
-                };
-                let plan = run.plan(_target, _props)?;
-                self.begin(RunState::Rtf(run));
-                Ok(plan)
-            } else {
-                Ok(None)
-            };
-            if let Err(error) = &planned {
-                let error = error.clone();
-                // Resolve admission errors only after publishing an earlier
-                // deferred native failure, preserving wire attribution.
+        if matches!(self.current, File::Rtf(_)) {
+            use crate::format::rtf::write::coalesce;
+            if _props.is_empty() || !coalesce::direct_candidate(_target, _props)? {
                 self.flush_pending()?;
-                // A structural edit can create a positional target. A full
-                // coalesced staging window can also admit the next mutation
-                // after publication; an individually oversized plan still
-                // fails when retried against the fresh window.
-                if !matches!(error.code(), Code::PathNotFound | Code::LimitExceeded) {
-                    return Err(error);
-                }
-                let File::Rtf(handle) = self.current.clone() else {
-                    return Err(pending());
-                };
-                planned = if crate::format::rtf::write::coalesce::direct_candidate(_target, _props)?
-                {
-                    let Some(run) =
-                        crate::format::rtf::write::coalesce::Run::new(&handle, &self.limits)?
-                    else {
-                        return Ok(None);
-                    };
-                    let plan = run.plan(_target, _props)?;
-                    self.begin(RunState::Rtf(run));
-                    Ok(plan)
-                } else {
-                    Ok(None)
-                };
-            }
-            let Some(mut plan) = planned? else {
                 return Ok(None);
-            };
+            }
             if self.operations >= self.limits.max_operations() {
+                self.flush_pending()?;
                 return Err(Error::Limit {
                     kind: LimitKind::Operations,
-                    observed: self.operations.checked_add(1).unwrap_or(usize::MAX),
+                    observed: self.operations.saturating_add(1),
                     maximum: self.limits.max_operations(),
                 }
                 .into());
             }
-            if matches!(&self.pending, RunState::Rtf(run) if run.requires_barrier(&plan)) {
-                self.flush_pending()?;
-                let File::Rtf(handle) = self.current.clone() else {
-                    return Err(pending());
-                };
-                if !crate::format::rtf::write::coalesce::direct_candidate(_target, _props)? {
-                    return Ok(None);
+            if let RunState::Rtf(run) = &mut self.pending {
+                match run.push(_target, _props, _index) {
+                    Ok(Some(changed)) => {
+                        self.operations += 1;
+                        return Ok(Some(changed));
+                    },
+                    // Resolve errors on the preceding items first. A published
+                    // edit may create the target or free the staging budget.
+                    Ok(None) => self.flush_pending()?,
+                    Err(error) => {
+                        self.flush_pending()?;
+                        if !matches!(error.code(), Code::PathNotFound | Code::LimitExceeded) {
+                            return Err(error);
+                        }
+                    },
                 }
-                let Some(run) =
-                    crate::format::rtf::write::coalesce::Run::new(&handle, &self.limits)?
-                else {
-                    return Ok(None);
-                };
-                plan = run.plan(_target, _props)?.ok_or_else(|| {
-                    crate::Error::new(Code::InternalError, "RTF set plan disappeared")
-                })?;
-                self.begin(RunState::Rtf(run));
             }
-            let staged = match &mut self.pending {
-                RunState::Rtf(run) => run.stage(plan, _index),
-                _ => {
-                    let File::Rtf(handle) = self.current.clone() else {
-                        return Err(pending());
-                    };
-                    let Some(mut run) =
-                        crate::format::rtf::write::coalesce::Run::new(&handle, &self.limits)?
-                    else {
-                        return Ok(None);
-                    };
-                    let plan = run.plan(_target, _props)?.ok_or_else(|| {
-                        crate::Error::new(Code::InternalError, "RTF set plan disappeared")
-                    })?;
-                    let staged = run.stage(plan, _index);
-                    self.begin(RunState::Rtf(run));
-                    staged
-                },
+            let File::Rtf(handle) = &self.current else {
+                return Err(pending());
             };
-            let changed = match staged {
-                Ok(changed) => changed,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
+            let Some(mut run) = coalesce::Run::new(handle, &self.limits)? else {
+                return Ok(None);
             };
+            let Some(changed) = run.push(_target, _props, _index)? else {
+                return Ok(None);
+            };
+            self.begin(RunState::Rtf(run));
             self.operations += 1;
             return Ok(Some(changed));
         }

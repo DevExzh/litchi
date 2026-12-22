@@ -10,7 +10,7 @@ use std::num::NonZeroU16;
 pub struct RunTables {
     pub(super) source: Package,
     layout: Option<header::InfoLayout>,
-    fonts: HashMap<String, NonZeroU16>,
+    fonts: HashMap<String, Option<NonZeroU16>>,
     colors: HashMap<Value, NonZeroU16>,
     names: Vec<u8>,
     palette: Vec<u8>,
@@ -75,32 +75,57 @@ impl RunTables {
     /// # Errors
     /// Refuses ambiguous, unrepresentable or out-of-range selections.
     pub fn font(&mut self, mut patch: RunFormatPatch, name: &str) -> Result<RunFormatPatch, Error> {
-        if let Some(existing) = patch.with_font(&self.source, name) {
-            return Ok(existing);
+        // Index definitions once for the entire edit, including sparse and
+        // ambiguous entries. None denotes a name that cannot select one slot.
+        if self.fonts.is_empty() {
+            let catalog = self.source.model().font_table();
+            for (id, font) in catalog.fonts().iter().enumerate() {
+                if let Ok(id) = u16::try_from(id)
+                    && catalog.is_defined(id)
+                {
+                    self.fonts
+                        .entry(font.name.to_string())
+                        .and_modify(|v| *v = None)
+                        .or_insert(slot(id));
+                }
+            }
         }
-        if let Some(&id) = self.fonts.get(name) {
+        if let Some(&Some(id)) = self.fonts.get(name) {
             patch.font = Some(id);
             return Ok(patch);
         }
-        if !matches!(self.source.fonts().find(name), Ok(None)) || !Self::can_append_font(name) {
+        if self.fonts.contains_key(name) || !Self::can_append_font(name) {
             return Err(Error::unsupported_source(
                 "expected an unambiguous RTF font name without semicolons or control characters",
             ));
         }
-        let number = self.layout()?.next_font + self.fonts.len();
+        let layout = self.layout()?;
+        let number = layout.next_font;
         let id = index(number)?;
+        layout.next_font += 1;
         let _ = write!(self.names, "{{\\f{number}\\fnil\\uc1 ");
         super::Writer::new(&mut self.names)
             .write_text(name)
             .map_err(|error| Error::Write(error.to_string()))?;
         self.names.extend_from_slice(b";}");
-        self.fonts.insert(name.to_owned(), id);
+        self.fonts.insert(name.to_owned(), Some(id));
         patch.font = Some(id);
         Ok(patch)
     }
 
     fn color(&mut self, paint: Value) -> Result<NonZeroU16, Error> {
-        if let Some(id) = RunFormatPatch::color_slot(&self.source, paint) {
+        if self.colors.is_empty() {
+            for (i, value) in self
+                .source
+                .colors()
+                .iter()
+                .take(usize::from(u16::MAX))
+                .enumerate()
+            {
+                self.colors.entry(value).or_insert(index(i)?);
+            }
+        }
+        if let Some(&id) = self.colors.get(&paint) {
             return Ok(id);
         }
         if self.palette.is_empty() {
@@ -112,7 +137,7 @@ impl RunTables {
             let end = usize::from(self.source.model().color_table().has_unterminated_entry());
             self.palette.resize(next - n + end, b';');
             if next > n {
-                self.colors.insert(Value::Automatic, index(n)?);
+                self.colors.entry(Value::Automatic).or_insert(index(n)?);
             }
         }
         if let Some(&id) = self.colors.get(&paint) {
@@ -182,6 +207,52 @@ impl RunTables {
         Ok(patch)
     }
 
+    /// Try one assignment group. If the caller declines it or returns an
+    /// error, keep only the entries requested by previous groups.
+    ///
+    /// # Errors
+    /// Propagates the caller's admission error.
+    pub fn try_stage<T, E>(
+        &mut self,
+        assign: impl FnOnce(&mut Self) -> Result<Option<T>, E>,
+    ) -> Result<Option<T>, E> {
+        let (names, palette) = (self.names.len(), self.palette.len());
+        let next = self.layout.as_ref().map(|h| (h.next_font, h.next_color));
+        let result = assign(self);
+        if !matches!(result, Ok(Some(_)))
+            && let Some(layout) = &mut self.layout
+        {
+            if names != self.names.len() {
+                self.names.truncate(names);
+                if let Some((font, _)) = next {
+                    self.fonts
+                        .retain(|_, id| id.is_none_or(|id| usize::from(id.get()) <= font));
+                    layout.next_font = font;
+                } else {
+                    self.fonts.clear();
+                }
+            }
+            if palette != self.palette.len() {
+                self.palette.truncate(palette);
+                if let Some((_, color)) = next {
+                    let count = if palette == 0 {
+                        self.source.colors().len()
+                    } else {
+                        color
+                    };
+                    self.colors.retain(|_, id| usize::from(id.get()) <= count);
+                    layout.next_color = color;
+                } else {
+                    self.colors.clear();
+                }
+            }
+            if next.is_none() {
+                self.layout = None;
+            }
+        }
+        result
+    }
+
     pub(super) fn extend(mut self) -> Result<Package, Error> {
         self.layout()?;
         let layout = self.layout.ok_or(Error::Internal("missing RTF header"))?;
@@ -220,9 +291,11 @@ impl RunTables {
         if !super::same_source_runs(source, &next)
             || !same_resources(source, &next)
             || !self.fonts.iter().all(|(name, id)| {
-                next.fonts()
-                    .resolve(id.get() - 1)
-                    .is_some_and(|f| f.name() == name)
+                id.is_none_or(|id| {
+                    next.fonts()
+                        .resolve(id.get() - 1)
+                        .is_some_and(|f| f.name() == name)
+                })
             })
             || !self
                 .colors
