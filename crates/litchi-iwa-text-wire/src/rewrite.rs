@@ -3,7 +3,7 @@
 mod index;
 mod matches;
 
-use index::{plan_index_table, write_index_table};
+use index::index_table;
 
 use matches::{Offsets, decode_text_plan, validate_normalized_source};
 pub use matches::{prepare_storage_text_matches, rewrite_storage_text_matches};
@@ -2022,7 +2022,15 @@ fn validate_and_plan_table(
     if policy == TablePolicy::Overlapping {
         plan_overlapping_table(table, range, replacement_units, limits)
     } else {
-        plan_index_table(table, policy, range, replacement_units, limits, offsets)
+        index_table(
+            table,
+            policy,
+            range,
+            replacement_units,
+            limits,
+            offsets,
+            None,
+        )
     }
     .map_err(|error| add_table_context(error, storage_field))
 }
@@ -2849,13 +2857,14 @@ fn rewrite_root(
                 let plan = if policy == TablePolicy::Overlapping {
                     plan_overlapping_table(table, range, text.replacement_units, limits)?
                 } else {
-                    plan_index_table(
+                    index_table(
                         table,
                         policy,
                         range,
                         text.replacement_units,
                         limits,
                         offsets,
+                        None,
                     )?
                 };
                 if !plan.keep {
@@ -2875,14 +2884,14 @@ fn rewrite_root(
                         limits,
                     )?;
                 } else {
-                    write_index_table(
-                        &mut output,
+                    index_table(
                         table,
                         policy,
                         range,
                         text.replacement_units,
                         limits,
                         offsets,
+                        Some(&mut output),
                     )?;
                 }
             },
@@ -3453,10 +3462,7 @@ mod tests {
         source
     }
 
-    mod index;
     mod matches;
-
-    use index::{plan_index_table, write_index_table};
 
     /// The boundaries admit a combined splice exactly where one splice
     /// publishes what the splices publish one at a time.

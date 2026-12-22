@@ -1,4 +1,4 @@
-use super::super::super::find::{Search, record, reject_noop};
+use super::super::super::find::{Search, commit_text, record};
 use super::{
     Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Pending,
     Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal, failure,
@@ -43,12 +43,14 @@ pub(crate) fn find(
                 for (span, change) in search.storage(text, lines)? {
                     if role as usize == NOTES {
                         let error = |e| failure(LeafError::KeynoteNotes(e));
-                        let mut edit = chain.package.edit_slide_notes(selector).map_err(error)?;
-                        edit.replace(span, &change.text).map_err(error)?;
-                        let commit = edit.commit_replacements(&change.spans).map_err(error)?;
-                        reject_noop(commit.patch().is_noop())?;
-                        chain.package = commit.into_package();
-                        chain.changed = true;
+                        commit_text!(
+                            chain,
+                            change,
+                            error,
+                            chain.package.edit_slide_notes(selector),
+                            replace,
+                            span
+                        );
                     } else {
                         let error = |e| failure(LeafError::KeynoteText(e));
                         let role = if role as usize == TITLE {
@@ -56,15 +58,14 @@ pub(crate) fn find(
                         } else {
                             Role::Body
                         };
-                        let mut edit = chain
-                            .package
-                            .edit_slide_text(selector, role)
-                            .map_err(error)?;
-                        edit.replace(span, &change.text).map_err(error)?;
-                        let commit = edit.commit_replacements(&change.spans).map_err(error)?;
-                        reject_noop(commit.patch().is_noop())?;
-                        chain.package = commit.into_package();
-                        chain.changed = true;
+                        commit_text!(
+                            chain,
+                            change,
+                            error,
+                            chain.package.edit_slide_text(selector, role),
+                            replace,
+                            span
+                        );
                     }
                 }
             },

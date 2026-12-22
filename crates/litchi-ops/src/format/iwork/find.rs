@@ -68,6 +68,22 @@ pub(super) struct Change {
     pub(super) spans: Vec<Range<usize>>,
 }
 
+// The native editors have distinct error and patch types. Keep the
+// publication rule identical for each one, including whole-slot edits.
+#[cfg(any(feature = "pages", feature = "keynote"))]
+macro_rules! commit_text {
+    ($chain:ident, $change:ident, $error:expr, $open:expr, $stage:ident $(, $span:expr)?) => {{
+        let mut edit = $open.map_err($error)?;
+        edit.$stage($($span,)? &$change.text).map_err($error)?;
+        let commit = edit.commit_replacements(&$change.spans).map_err($error)?;
+        $crate::format::iwork::find::reject_noop(commit.patch().is_noop())?;
+        $chain.package = commit.into_package();
+        $chain.changed = true;
+    }};
+}
+#[cfg(any(feature = "pages", feature = "keynote"))]
+pub(super) use commit_text;
+
 /// Only changed text reaches the native editors. Check each result before
 /// releasing its intermediate archive. The unified patch already retains
 /// both immutable endpoints for exact undo and redo.

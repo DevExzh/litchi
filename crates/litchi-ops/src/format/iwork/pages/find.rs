@@ -1,4 +1,4 @@
-use super::super::find::{Search, record, reject_noop};
+use super::super::find::{Search, commit_text, record};
 use super::{
     BTreeMap, Chain, Commit, HeaderFooterSelector, HeaderKind, Iwork, LeafError, Owner, Package,
     Pages, Result, TargetArg, check_table_catalog, commit_cells, failure, resolve, template_of,
@@ -58,15 +58,14 @@ pub(in crate::format::iwork) fn find(
                         };
                         let error = |e| failure(LeafError::PagesShapeText(e));
                         for (span, change) in search.storage(text, None)? {
-                            let mut edit = chain
-                                .package
-                                .edit_body_drawable_text(selector)
-                                .map_err(error)?;
-                            edit.replace(span, &change.text).map_err(error)?;
-                            let commit = edit.commit_replacements(&change.spans).map_err(error)?;
-                            reject_noop(commit.patch().is_noop())?;
-                            chain.package = commit.into_package();
-                            chain.changed = true;
+                            commit_text!(
+                                chain,
+                                change,
+                                error,
+                                chain.package.edit_body_drawable_text(selector),
+                                replace,
+                                span
+                            );
                         }
                     }
                 } else if lines.is_none() {
@@ -81,12 +80,14 @@ pub(in crate::format::iwork) fn find(
                     let error = |e| failure(LeafError::PagesText(e));
                     let text = package.section_text(index).map_err(error)?;
                     for (span, change) in search.storage(text, lines)? {
-                        let mut edit = chain.package.edit_section_text(index).map_err(error)?;
-                        edit.replace(span, &change.text).map_err(error)?;
-                        let commit = edit.commit_replacements(&change.spans).map_err(error)?;
-                        reject_noop(commit.patch().is_noop())?;
-                        chain.package = commit.into_package();
-                        chain.changed = true;
+                        commit_text!(
+                            chain,
+                            change,
+                            error,
+                            chain.package.edit_section_text(index),
+                            replace,
+                            span
+                        );
                     }
                 }
             },
@@ -115,11 +116,7 @@ pub(in crate::format::iwork) fn find(
                 let Some(change) = search.rewrite(before)? else {
                     continue;
                 };
-                edit.set(&change.text).map_err(error)?;
-                let commit = edit.commit_replacements(&change.spans).map_err(error)?;
-                reject_noop(commit.patch().is_noop())?;
-                chain.package = commit.into_package();
-                chain.changed = true;
+                commit_text!(chain, change, error, Ok(edit), set);
             },
             "table" | "row" | "footnotes" | "endnotes" => nodes.extend(node.child_nodes()),
             "cell" => {
