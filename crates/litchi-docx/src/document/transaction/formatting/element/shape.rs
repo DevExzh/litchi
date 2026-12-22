@@ -104,7 +104,7 @@ fn story(
     w: &str,
     text: &str,
     edits: &mut Edits,
-) -> Result<()> {
+) -> Result<bool> {
     let story = only_child(tree, owner, b"txbxContent", w)?;
     let el = &tree.elements;
     let e = &el[story];
@@ -183,8 +183,9 @@ fn story(
         );
     }
     after.extend_from_slice(&xml[cursor..e.close]);
+    let changed = xml[e.tag_end..e.close] != after;
     edits.push((e.tag_end..e.close, after));
-    Ok(())
+    Ok(changed)
 }
 
 impl Edit {
@@ -446,7 +447,7 @@ impl<'a> Properties<'a> {
         let e = &self.tree.elements[self.tree.child(0, name.as_bytes())?];
         Some(&self.xml[e.start..e.end])
     }
-    fn set(&mut self, names: &[&'static str], bytes: Vec<u8>) -> Result<()> {
+    fn set(&mut self, names: &[&'static str], bytes: Vec<u8>) -> Result<bool> {
         let mut existing = self.tree.children(0).filter_map(|i| {
             names
                 .iter()
@@ -461,13 +462,13 @@ impl<'a> Properties<'a> {
                 || (matches!(names[0], "noFill" | "prstDash" | "noAutofit" | "alpha")
                     && same_property(old, &bytes)?))
         {
-            return Ok(());
+            return Ok(false);
         }
         self.changes.push(Child {
             local,
             bytes: Some(bytes),
         });
-        Ok(())
+        Ok(true)
     }
     fn finish(self, order: &[&str]) -> Result<Vec<u8>> {
         let name = std::str::from_utf8(&self.tree.elements[0].local).map_err(|_| invalid())?;
@@ -488,22 +489,31 @@ impl ShapeChange {
         }
         Ok(xml)
     }
-    fn properties(
-        &self,
+    fn properties<'a>(
+        &'a self,
         xml: &[u8],
         conformance: Conformance,
         extent: [Option<i64>; 2],
+        applied: &mut alternate::Changes<'a>,
     ) -> Result<Vec<u8>> {
         let a = picture::namespaces(conformance).1;
         let mut sp = Properties::new(xml)?;
-        if self.rotation.is_some() || (extent != [None; 2] && sp.child("xfrm").is_some()) {
+        let rotation = self.rotation.filter(|&n| {
+            let current = sp
+                .tree
+                .child(0, b"xfrm")
+                .and_then(|i| sp.tree.elements[i].attribute(b"rot"));
+            current.map_or(n != 0, |s| s.trim().parse::<i32>() != Ok(n))
+        });
+        if rotation.is_some() || (extent != [None; 2] && sp.child("xfrm").is_some()) {
             let blank = format!(r#"<a:xfrm xmlns:a="{a}"/>"#);
             let mut transform = Properties::new(sp.child("xfrm").unwrap_or(blank.as_bytes()))?;
             if let Some(ext) = transform.child("ext") {
                 transform.set(&["ext"], Self::resize(ext.to_vec(), extent)?)?;
             }
             let mut bytes = transform.finish(&["off", "ext"])?;
-            if let Some(n) = self.rotation {
+            if let Some(n) = rotation {
+                applied.unmapped = true;
                 bytes = attr(&bytes, "rot", &n.to_string())?;
             }
             sp.set(&["xfrm"], bytes)?;
@@ -515,6 +525,7 @@ impl ShapeChange {
             let blank = format!(r#"<a:prstGeom xmlns:a="{a}"/>"#);
             let mut preset = Properties::new(sp.child("prstGeom").unwrap_or(blank.as_bytes()))?;
             if preset.tree.elements[0].attribute(b"prst").map(str::trim) != Some(geom.token()) {
+                applied.unmapped = true;
                 // Adjustment guides are specific to the previous preset.
                 preset.set(
                     &["avLst"],
@@ -527,12 +538,15 @@ impl ShapeChange {
             }
         }
         if let Some(fill) = &self.fill {
-            sp.set(
+            if sp.set(
                 FILLS,
                 fill.drawing_xml(a, self.opacity)
                     .map_err(|_| invalid())?
                     .into_bytes(),
-            )?;
+            )? {
+                applied.fill = Some(fill);
+                applied.unmapped |= self.opacity.is_some();
+            }
         } else if let Some(n) = self.opacity {
             if n > 100_000 {
                 return Err(invalid());
@@ -554,22 +568,24 @@ impl ShapeChange {
             let alpha = format!(r#"<a:alpha xmlns:a="{a}" val="{value}"/>"#);
             base.set(&["alpha"], alpha.into_bytes())?;
             solid.set(&[color], base.finish(&["alpha"])?)?;
-            sp.set(FILLS, solid.finish(&[color])?)?;
+            applied.unmapped |= sp.set(FILLS, solid.finish(&[color])?)?;
         }
         if self.line.is_some() || self.line_width.is_some() || self.dash.is_some() {
             let blank = format!(r#"<a:ln xmlns:a="{a}"/>"#);
             let mut line = Properties::new(sp.child("ln").unwrap_or(blank.as_bytes()))?;
-            if let Some(color) = &self.line {
-                line.set(
+            if let Some(color) = &self.line
+                && line.set(
                     FILLS,
                     color
                         .drawing_xml(a, None)
                         .map_err(|_| invalid())?
                         .into_bytes(),
-                )?;
+                )?
+            {
+                applied.line = Some(color);
             }
             if let Some(dash) = self.dash {
-                line.set(
+                applied.unmapped |= line.set(
                     &["prstDash", "custDash"],
                     format!(r#"<a:prstDash xmlns:a="{a}" val="{}"/>"#, dash.as_str()).into_bytes(),
                 )?;
@@ -579,7 +595,11 @@ impl ShapeChange {
                 if width > 20_116_800 {
                     return Err(invalid());
                 }
-                bytes = attr(&bytes, "w", &width.to_string())?;
+                let resized = attr(&bytes, "w", &width.to_string())?;
+                if resized != bytes {
+                    applied.line_width = Some(width);
+                    bytes = resized;
+                }
             }
             sp.set(&["ln"], bytes)?;
         }
@@ -652,6 +672,7 @@ impl ShapeChange {
             }
         }
         let mut edits = Vec::new();
+        let mut applied = alternate::Changes::default();
         // Never use an extension with the same local name as a drawing property.
         for (i, e) in el
             .iter()
@@ -686,12 +707,17 @@ impl ShapeChange {
         if el[frame].parent.is_some()
             && let Some(pos) = &self.placement
         {
-            picture::placement(xml, tree, (0, frame), pos, conformance, &mut edits)?;
+            let placement =
+                picture::placement(xml, tree, (0, frame), pos, conformance, &mut edits)?;
+            if placement != crate::drawing::FloatingPosition::default() {
+                applied.placement = Some(placement);
+            }
         }
         if let Some(alt) = &self.alt {
             validate_authored_text(alt).map_err(refusal)?;
             let doc = &el[child(frame, b"docPr", wp)?];
-            if !alt.is_empty() || doc.attribute(b"descr").is_some() {
+            if doc.attribute(b"descr").unwrap_or_default() != alt {
+                applied.alt = Some(alt);
                 let r = doc.start..doc.end;
                 edits.push((r.clone(), attr(&xml[r], "descr", alt)?));
             }
@@ -699,10 +725,12 @@ impl ShapeChange {
         let mut extent = self.extent;
         if extent != [None; 2] {
             let size = &el[child(frame, b"extent", wp)?];
-            for (value, (axis, relative, pct)) in extent.iter_mut().zip([
-                (b"cx", b"sizeRelH", b"pctWidth".as_slice()),
-                (b"cy", b"sizeRelV", b"pctHeight".as_slice()),
-            ]) {
+            for ((value, actual), (axis, relative, pct)) in
+                extent.iter_mut().zip(&mut applied.extent).zip([
+                    (b"cx", b"sizeRelH", b"pctWidth".as_slice()),
+                    (b"cy", b"sizeRelV", b"pctHeight".as_slice()),
+                ])
+            {
                 let Some(n) = *value else { continue };
                 // An active percentage overrides the absolute frame extent.
                 // Switch just the edited axis to absolute sizing even if the
@@ -716,19 +744,24 @@ impl ShapeChange {
                         if tree.children(rel).count() != 1 {
                             return Err(unsupported());
                         }
+                        *actual = Some(n);
                         edits.push((el[rel].start..el[rel].end, Vec::new()));
                     }
                 }
                 if size.attribute(axis).and_then(|s| s.trim().parse().ok()) == Some(n) {
                     *value = None;
-                    continue;
+                } else {
+                    *actual = Some(n);
                 }
             }
             let r = size.start..size.end;
             edits.push((r.clone(), Self::resize(xml[r].to_vec(), extent)?));
         }
         let r = el[sp].start..el[sp].end;
-        edits.push((r.clone(), self.properties(&xml[r], conformance, extent)?));
+        edits.push((
+            r.clone(),
+            self.properties(&xml[r], conformance, extent, &mut applied)?,
+        ));
         if self.insets != [None; 4]
             || self.auto_fit.is_some()
             || self.anchor.is_some()
@@ -743,17 +776,21 @@ impl ShapeChange {
                 check(i, a)?;
             }
             let r = el[body].start..el[body].end;
-            edits.push((r.clone(), self.body(&xml[r], a)?));
+            let bytes = self.body(&xml[r.clone()], a)?;
+            applied.unmapped |= xml[r.clone()] != bytes;
+            edits.push((r, bytes));
         }
-        if let Some(text) = &self.text {
-            story(xml, tree, child(shape, b"txbx", WPS)?, w, text, &mut edits)?;
+        if let Some(text) = &self.text
+            && story(xml, tree, child(shape, b"txbx", WPS)?, w, text, &mut edits)?
+        {
+            applied.text = Some(text);
         }
         if let Some(vml) = fallback
             && edits
                 .iter()
                 .any(|(range, bytes)| xml[range.clone()] != *bytes)
         {
-            alternate::sync(self, xml, tree, vml, w, &mut edits)?;
+            alternate::sync(&applied, xml, tree, vml, sp, w, &mut edits)?;
         }
         edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
         let mut result = xml.to_vec();

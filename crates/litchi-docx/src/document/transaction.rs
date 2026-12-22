@@ -206,6 +206,8 @@ pub enum Refusal {
     DrawingInTextBox,
     /// The selected frame contains a drawing group.
     DrawingGroup,
+    /// The stored drawing position is relative to a percentage of its reference.
+    DrawingPercentagePosition,
     /// The change names a property the operation does not write (a table
     /// edit writes its style and borders, a row edit its
     /// height and flags).
@@ -279,6 +281,7 @@ impl Refusal {
             | Self::DrawingRevision
             | Self::DrawingInTextBox
             | Self::DrawingGroup
+            | Self::DrawingPercentagePosition
             | Self::AlternateContentText => RefusalKind::UnsupportedContent,
         }
     }
@@ -332,6 +335,7 @@ impl std::fmt::Display for Refusal {
             Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",
             Self::DrawingRevision => "cannot edit a drawing inside a tracked change",
             Self::DrawingInTextBox => "cannot edit a drawing nested inside a text box",
+            Self::DrawingPercentagePosition => "cannot replace a percentage position with an offset or alignment",
             Self::DrawingGroup => "cannot edit a grouped drawing",
             Self::AlternateContentText => {
                 "content holds markup-compatibility alternate content (a text box) with its own text"
