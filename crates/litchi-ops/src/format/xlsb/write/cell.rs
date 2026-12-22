@@ -439,6 +439,28 @@ fn cell_color(value: Option<Scalar<'_>>, property: &'static str) -> Result<Optio
     }
 }
 
+pub(super) fn format_error(
+    error: litchi_xlsb::package::PackageError,
+    format: &NativeFormat,
+) -> Error {
+    if let litchi_xlsb::package::PackageError::Refused(refusal) = &error
+        && refusal.operation() == "set_format"
+        && refusal.kind() == litchi_core::edit::RefusalKind::InvalidValue
+    {
+        let property = if format.diagonal_color.flatten().is_some() {
+            "border.diagonal.color"
+        } else if format.diagonal_up == Some(true) {
+            "border.diagonalUp"
+        } else if format.diagonal_down == Some(true) {
+            "border.diagonalDown"
+        } else {
+            return super::native_error(error);
+        };
+        return invalid_cell_value(property, refusal.reason());
+    }
+    super::native_error(error)
+}
+
 fn invalid_cell_value(property: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsb)

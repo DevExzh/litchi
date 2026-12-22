@@ -231,3 +231,23 @@ fn edit_a_shared_run_font_then_edit_its_inline_copy() {
         );
     }
 }
+
+#[test]
+fn diagonal_refusals_identify_the_missing_line() {
+    use litchi_ops::{Key, Props};
+    let file = workbook();
+    for key in [
+        "border.diagonalUp",
+        "border.diagonalDown",
+        "border.diagonal.color",
+    ] {
+        let props = if key.ends_with("color") {
+            Props::new().with(Key::wire(key), "FF0000")
+        } else {
+            Props::new().with(Key::wire(key), true)
+        };
+        let error = file.set("/Sheet1/A1", props).unwrap_err();
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("diagonal line"));
+    }
+}
