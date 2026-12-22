@@ -1,0 +1,316 @@
+use super::{
+    Change, Children, Edit, Kind, Node, Plan, Refusal, SpliceError, apply, border_plan,
+    bounded_add, field, scan, shading_plan, single_value, splice, splice_paragraph, splice_run,
+    toggle,
+};
+use crate::properties::{Cell, Paragraph, Run, parse_cell};
+
+const EDGES: &[&str] = &[
+    "top", "start", "left", "bottom", "end", "right", "insideH", "insideV", "tl2br", "tr2bl",
+];
+
+pub(crate) fn splice_cell(
+    xml: &[u8],
+    current: &Cell,
+    target: &Cell,
+    width: Option<String>,
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<Option<Vec<u8>>, SpliceError> {
+    if current == target {
+        return Ok(None);
+    }
+    let mut changes = Vec::new();
+    if let Some(width) = width {
+        changes.push(Change {
+            local: "tcW",
+            plan: Some(super::leaf([super::value("w", Kind::Exact, width)])),
+            holds: None,
+        });
+    }
+    field(
+        &mut changes,
+        "gridSpan",
+        &current.grid_span,
+        &target.grid_span,
+        |span| Ok(single_value(Kind::Exact, span.to_string())),
+    )?;
+    if current.borders != target.borders {
+        let old = current.borders.unwrap_or_default();
+        let new = target.borders.unwrap_or_default();
+        let mut sides = Vec::new();
+        for (local, from, to) in [
+            ("top", old.top, new.top),
+            ("start", old.start, new.start),
+            ("left", old.left, new.left),
+            ("bottom", old.bottom, new.bottom),
+            ("end", old.end, new.end),
+            ("right", old.right, new.right),
+            ("insideH", old.inside_horizontal, new.inside_horizontal),
+            ("insideV", old.inside_vertical, new.inside_vertical),
+            (
+                "tl2br",
+                old.top_left_to_bottom_right,
+                new.top_left_to_bottom_right,
+            ),
+            (
+                "tr2bl",
+                old.top_right_to_bottom_left,
+                new.top_right_to_bottom_left,
+            ),
+        ] {
+            field(&mut sides, local, &from, &to, border_plan)?;
+        }
+        for side in &mut sides {
+            side.holds = Some(&[]);
+        }
+        changes.push(Change {
+            local: "tcBorders",
+            plan: Some(Plan {
+                attributes: Default::default(),
+                children: Children::Container {
+                    order: EDGES,
+                    changes: sides,
+                },
+            }),
+            holds: None,
+        });
+    }
+    field(
+        &mut changes,
+        "shd",
+        &current.shading,
+        &target.shading,
+        |s| Ok(shading_plan(s)),
+    )?;
+    toggle(&mut changes, "noWrap", current.no_wrap, target.no_wrap);
+    toggle(&mut changes, "tcFitText", current.fit_text, target.fit_text);
+    toggle(
+        &mut changes,
+        "hideMark",
+        current.hide_mark,
+        target.hide_mark,
+    );
+    for change in &mut changes {
+        change.holds = Some(&[]);
+    }
+    let output = splice(
+        xml,
+        b"tc",
+        "tcPr",
+        super::layout::CELL_ORDER,
+        &[
+            b"tcBorders",
+            b"gridSpan",
+            b"shd",
+            b"noWrap",
+            b"tcFitText",
+            b"hideMark",
+        ],
+        &[],
+        &changes,
+        inherited,
+    )?;
+    if parse_cell(&output, inherited)? != *target {
+        return Err(Refusal::UnmodelledProperty.into());
+    }
+    Ok(Some(output))
+}
+
+// Capture declarations on the parent as well as inherited ones. Siblings can
+// use different Word prefixes or bind the same prefix to different URIs.
+fn child_scope(
+    xml: &[u8],
+    node: &Node,
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<crate::namespace::NamespaceBindings, SpliceError> {
+    let mut reader = quick_xml::reader::NsReader::from_reader(&xml[node.start..node.tag_end]);
+    super::seed_namespaces(&mut reader, inherited)?;
+    reader
+        .read_event()
+        .map_err(|_| crate::Error::Xml("invalid Word start tag".into()))?;
+    Ok(crate::namespace::resolver_bindings(reader.resolver())?)
+}
+
+pub(crate) fn cell_refusal(reason: &'static str) -> crate::Error {
+    crate::Error::refused(Refusal::ComplexContent.kind(), "cell format", reason)
+}
+
+pub(crate) enum CellText<'a> {
+    Read {
+        paragraph: &'a mut dyn FnMut(&Paragraph),
+        run: &'a mut dyn FnMut(&Run),
+    },
+    Write {
+        paragraph: &'a mut dyn FnMut(&mut Paragraph),
+        run: &'a mut dyn FnMut(&mut Run),
+        strict: bool,
+    },
+}
+
+const WRAPPERS: &[&[u8]] = &[b"hyperlink", b"ins", b"del", b"smartTag", b"customXml"];
+
+fn wrapper(node: &Node) -> bool {
+    node.word && WRAPPERS.contains(&node.local.as_slice())
+}
+
+fn marker(node: &Node) -> bool {
+    node.word
+        && !node.opaque_content
+        && (node.local.as_slice() == b"proofErr"
+            || crate::document::is_revision_range_marker(&node.local))
+}
+
+fn unsupported(node: &Node) -> &'static str {
+    match node.local.as_slice() {
+        b"AlternateContent" => "resolve AlternateContent before formatting the cell text",
+        b"oMath" | b"oMathPara" => "format the cell's text runs separately from its equation",
+        b"sdt" => "edit the cell's content control (sdt) separately",
+        b"fldSimple" => "unlink the cell's simple field (fldSimple) before formatting its text",
+        b"customXml" => "edit the cell's customXml block or nested wrapper separately",
+        b"smartTag" => "edit the cell's nested smartTag separately",
+        b"ins" | b"del" | b"moveFrom" | b"moveTo" => {
+            "resolve the cell's nested revisions before formatting its text"
+        },
+        b"hyperlink" => "edit the cell's nested hyperlink separately",
+        b"bdo" | b"dir" => "edit the cell's bidirectional text wrapper (bdo or dir) separately",
+        _ => "edit the cell's unsupported text wrapper separately",
+    }
+}
+
+// Prove coverage before visiting any properties. A nested table owns its
+// own cells. Every other text container must be covered by the walk below.
+fn coverage(tree: &Node) -> Result<bool, &'static str> {
+    let mut has_runs = false;
+    for p in &tree.children {
+        if p.is("tcPr") || p.is("tbl") || marker(p) {
+            continue;
+        }
+        if !p.is("p") {
+            return Err(unsupported(p));
+        }
+        for item in &p.children {
+            if item.is("pPr") {
+                continue;
+            }
+            for node in inline_children(item) {
+                if node.is("r") {
+                    if node.has_ruby {
+                        return Err("edit the cell's ruby text and phonetic guides separately");
+                    }
+                    has_runs = true;
+                } else if !(marker(node)
+                    || (item.is("smartTag") && node.is("smartTagPr"))
+                    || (item.is("customXml") && node.is("customXmlPr")))
+                {
+                    return Err(unsupported(node));
+                }
+            }
+        }
+    }
+    Ok(has_runs)
+}
+
+fn inline_children(node: &Node) -> &[Node] {
+    if wrapper(node) {
+        &node.children
+    } else {
+        std::slice::from_ref(node)
+    }
+}
+
+/// Reading and editing use exactly the same physical paragraphs, runs and
+/// original namespace scopes. Nested tables and revision snapshots stay opaque.
+pub(crate) fn cell_text(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    mut mode: CellText<'_>,
+) -> Result<Option<Vec<u8>>, SpliceError> {
+    let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
+    let mut use_mark = match coverage(&tree) {
+        Ok(has_runs) => !has_runs,
+        Err(_) if matches!(mode, CellText::Read { .. }) => return Ok(None),
+        Err(reason) => return Err(cell_refusal(reason).into()),
+    };
+    let mut edits = Vec::new();
+    let mut staged = xml.len();
+    for p in tree.children.iter().filter(|node| node.is("p")) {
+        let scope = child_scope(xml, p, inherited)?;
+        let mut runs = Vec::new();
+        for item in &p.children {
+            let inner = if wrapper(item) {
+                child_scope(xml, item, &scope)?
+            } else {
+                scope.clone()
+            };
+            for r in inline_children(item).iter().filter(|node| node.is("r")) {
+                let bytes = &xml[r.start..r.end];
+                let current = crate::properties::parse_run(bytes, &inner)?;
+                match &mut mode {
+                    CellText::Read { run, .. } => run(&current),
+                    CellText::Write { run, .. } => {
+                        let mut target = current.clone();
+                        run(&mut target);
+                        if let Some(bytes) = splice_run(bytes, &current, &target, &inner)? {
+                            staged = bounded_add(staged, bytes.len())?;
+                            runs.push(Edit {
+                                start: r.start - p.start,
+                                end: r.end - p.start,
+                                bytes,
+                            });
+                        }
+                    },
+                }
+            }
+        }
+        let source = &xml[p.start..p.end];
+        let edited = if runs.is_empty() {
+            None
+        } else {
+            Some(apply(source, runs)?)
+        };
+        let bytes = edited.as_deref().unwrap_or(source);
+        let current = crate::properties::parse_paragraph(bytes, &scope)?;
+        match &mut mode {
+            CellText::Read { paragraph, run } => {
+                paragraph(&current);
+                if use_mark && let Some(mark) = &current.mark {
+                    run(mark);
+                }
+            },
+            CellText::Write {
+                paragraph,
+                run,
+                strict,
+            } => {
+                let mut target = current.clone();
+                paragraph(&mut target);
+                if use_mark {
+                    let mut mark = target.mark.take().unwrap_or_default();
+                    run(&mut mark);
+                    if current.mark.is_some() || *mark != Run::default() {
+                        target.mark = Some(mark);
+                    }
+                }
+                if let Some(bytes) =
+                    splice_paragraph(bytes, &current, &target, *strict, &scope)?.or(edited)
+                {
+                    staged = bounded_add(staged, bytes.len())?;
+                    edits.push(Edit {
+                        start: p.start,
+                        end: p.end,
+                        bytes,
+                    });
+                }
+            },
+        }
+        use_mark = false;
+    }
+    if use_mark && matches!(mode, CellText::Write { .. }) {
+        return Err(cell_refusal("add a paragraph before formatting the cell text").into());
+    }
+    if edits.is_empty() {
+        Ok(None)
+    } else {
+        apply(xml, edits).map(Some)
+    }
+}

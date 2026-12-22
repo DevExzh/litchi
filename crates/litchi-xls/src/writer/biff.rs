@@ -37,6 +37,7 @@ mod vba;
 mod workbook;
 pub(crate) use workbook::write_external_supbook;
 mod worksheet;
+pub(crate) use worksheet::write_header_footer;
 
 pub(crate) use cells::write_table;
 pub(crate) use cells::{write_formula, write_formula_with_metadata};
