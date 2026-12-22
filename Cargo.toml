@@ -203,6 +203,16 @@ zerocopy-derive = "0.8.66"
 zeroize       = "1.9.2"
 zip           = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# Backtraces need only file names and lines, and only for the workspace's own
+# crates. Full debug information triples the size of the large crates and adds
+# about 40% to their compile time. For a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=full. The test profile inherits these settings.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = true
 panic = "abort"
