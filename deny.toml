@@ -21,8 +21,8 @@ allow = [
     "Zlib",
 ]
 exceptions = [
-    { crate = "dwrote@0.11.5", allow = ["MPL-2.0"] },
-    { crate = "option-ext@0.2.0", allow = ["MPL-2.0"] },
+    { crate = "dwrote", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
 ]
 
 [sources]
