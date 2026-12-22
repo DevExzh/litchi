@@ -772,6 +772,28 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
+    pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
+        let Item::Sheet(sheet) = &self.item else {
+            return Ok(false);
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(false);
+        }
+        let grid = sheet.grid()?;
+        let worksheet = grid.leaf.worksheet();
+        Ok(!worksheet.column_infos().is_empty()
+            || worksheet.row_infos().iter().any(|row| {
+                row.height.is_some()
+                    || row.hidden
+                    || row.collapsed
+                    || row.outline_level > 0
+                    || row.style_id.is_some()
+                    || row.show_phonetic
+                    || row.extra_ascender
+                    || row.extra_descender
+            }))
+    }
+
     pub(super) fn props(&self) -> Result<Format<'_>> {
         self.props_for(None)
     }

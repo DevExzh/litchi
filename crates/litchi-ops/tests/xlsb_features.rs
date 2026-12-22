@@ -1872,7 +1872,7 @@ fn single_column_edits_split_spans_and_undo_exactly() {
 }
 
 #[test]
-fn sparse_row_and_column_layout_reopens_and_rows_replay() {
+fn sparse_row_and_column_layout_reopens_but_is_omitted_from_dump() {
     use litchi_ops::{BatchMode, Key, PropValue};
     let row = "/Sheet1/row[3]";
     let col = "/Sheet1/col[XFD]";
@@ -1910,11 +1910,12 @@ fn sparse_row_and_column_layout_reopens_and_rows_replay() {
     assert_eq!(prop(&file, row, "collapsed").as_deref(), Some("true"));
     assert!(file.text().unwrap().contains("untouched"));
     let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].message().contains("/sheet[1]"));
     let replayed = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
-    assert_eq!(
-        prop(replayed.file(), row, "outlineLevel"),
-        prop(&file, row, "outlineLevel")
-    );
+    assert_eq!(prop(replayed.file(), row, "outlineLevel"), None);
+    assert_eq!(prop(replayed.file(), col, "width"), None);
+    assert_eq!(replayed.file().text().unwrap(), file.text().unwrap());
     let cleared = file
         .set(
             row,
@@ -1930,6 +1931,83 @@ fn sparse_row_and_column_layout_reopens_and_rows_replay() {
     );
     assert!(file.set(col, props! {Key::wire("outline")=>8}).is_err());
     assert!(file.set(col, props! {Key::wire("width")=>256}).is_err());
+}
+
+#[test]
+fn row_layout_does_not_break_up_a_large_cell_replay() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let build = |formatted| {
+        let mut sheet = Worksheet::new("Data");
+        for row in 0..3000 {
+            sheet.set_cell(row, 0, "value");
+            if formatted {
+                sheet.set_row_height(row, 20.0);
+            }
+        }
+        let mut book = Builder::new();
+        book.add_worksheet(sheet);
+        litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap()
+    };
+    let source = build(true);
+    let dump = source.dump().unwrap();
+    let plain = build(false).dump().unwrap();
+    assert!(plain.warnings().is_empty());
+    assert_eq!(dump.warnings().len(), 1);
+    assert_eq!(dump.items(), plain.items());
+    assert_eq!(dump.items().len(), 3002);
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), source.text().unwrap());
+}
+
+#[test]
+fn workbook_dump_restores_dates_and_calculation_in_one_item() {
+    use litchi_ops::Key;
+    let source = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsb"
+    ))
+    .unwrap()
+    .set(
+        "/",
+        props! {
+            Key::wire("calc.mode") => "manual",
+            Key::wire("calc.iterate") => true,
+            Key::wire("calc.iterateCount") => 175,
+            Key::wire("calc.iterateDelta") => 0.025,
+            Key::wire("calc.fullPrecision") => false
+        },
+    )
+    .unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item.path.as_deref() == Some("/"))
+            .count(),
+        1
+    );
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    let reopened = reopen(replay.file(), false);
+    for key in [
+        "workbook.date1904",
+        "calc.mode",
+        "calc.iterate",
+        "calc.iterateCount",
+        "calc.iterateDelta",
+        "calc.fullPrecision",
+    ] {
+        assert_eq!(prop(&reopened, "/", key), prop(&source, "/", key), "{key}");
+    }
+    for (cell, date) in [("B3", "1904-01-01 00:00:00"), ("B4", "1904-01-02 00:00:00")] {
+        assert_eq!(
+            prop(&reopened, &format!("/sheet[1]/{cell}"), "display").as_deref(),
+            Some(date)
+        );
+    }
 }
 
 #[test]
