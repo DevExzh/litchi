@@ -82,7 +82,7 @@ struct PictureProps {
     floating: Option<FloatingPosition>,
 }
 
-fn crop_percent(raw: &str) -> Result<i32> {
+pub(super) fn crop_percent(raw: &str) -> Result<i32> {
     let value = raw.trim();
     let percent;
     let value = if value.ends_with('%') {

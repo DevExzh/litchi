@@ -242,7 +242,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "equation" => (true, true, true),
             "sdt" => (true, false, true),
             "revision" => (true, false, false),
-            "section" => (true, true, false),
+            "section" | "shape" | "textbox" => (true, true, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -374,6 +374,24 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
+            } else if matches!(element.name(), "shape" | "textbox") {
+                let name = property.name();
+                let write = !matches!(
+                    name,
+                    "name"
+                        | "floating"
+                        | "hPosition"
+                        | "vPosition"
+                        | "behindText"
+                        | "behindDoc"
+                        | "relativeHeight"
+                );
+                assert_eq!(
+                    (property.add(), property.set()),
+                    (write, write && !matches!(name, "text" | "shadow")),
+                    "{} {name}",
+                    element.name()
+                );
             } else if element.name() == "picture" {
                 let name = property.name();
                 let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
@@ -443,7 +461,6 @@ fn ordinary_reports_hide_native_selection_fields() {
                     | "field"
                     | "toc"
                     | "watermark"
-                    | "textbox"
             ) {
                 // The part and mark registries declare each
                 // key.

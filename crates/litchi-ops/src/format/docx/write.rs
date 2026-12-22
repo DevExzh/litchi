@@ -417,6 +417,12 @@ impl Docx {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
         };
+        if let Some(first) = nodes.first()
+            && matches!(first.kind, Kind::Shape | Kind::TextBox)
+            && nodes.iter().all(|n| n.kind == first.kind)
+        {
+            return self.set_shapes(editor, &nodes, &props).map(O::from_commit);
+        }
         // Pictures, comments, SmartArt graphics and their nodes.
         let editor = match self.try_set_picture(editor, &nodes, &props)? {
             Ok(commit) => return Ok(O::from_commit(commit)),

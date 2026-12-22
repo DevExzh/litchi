@@ -1951,3 +1951,218 @@ fn crop_splices_preserve_the_blip_and_other_drawings() {
         after.replacen(r#"r="18000""#, r#"r="7000""#, 1)
     );
 }
+
+#[test]
+fn drawing_shape_and_textbox_edits_preserve_other_runs_and_undo() {
+    for eager in [false, true] {
+        let file = document(eager);
+        let original = file.to_bytes().unwrap();
+        let commit = file
+            .edit(|tx| {
+                let shape = tx.add(
+                    "/body/p[1]",
+                    crate::NewNode::wire("shape")
+                        .prop(Key::wire("geometry"), "ellipse")
+                        .prop(Key::wire("fill"), "red")
+                        .prop(Key::wire("line"), "dash;1pt;004488")
+                        .prop(Key::wire("alt"), "A & B"),
+                )?;
+                assert_eq!(shape.to_string(), "/body/p[1]/shape[2]");
+                tx.set(
+                    &shape,
+                    props! {
+                        Key::wire("width") => "2in",
+                        Key::wire("fill.opacity") => "45%",
+                        Key::wire("line.width") => "2pt",
+                        Key::wire("rotation") => 45,
+                        Key::wire("hAlign") => "center",
+                        Key::wire("wrap") => "tight",
+                    },
+                )?;
+                let path = tx.add(
+                    "/body",
+                    crate::NewNode::wire("textbox")
+                        .prop(Key::wire("text"), "Hi <A>")
+                        .prop(Key::wire("fill.gradient"), "FF6B6B,FFE66D")
+                        .prop(Key::wire("fill.opacity"), "75")
+                        .prop(Key::wire("vRelative"), "page")
+                        .prop(Key::wire("vAlign"), "bottom")
+                        .prop(Key::wire("shadow"), true)
+                        .prop(Key::wire("autoFit"), true),
+                )?;
+                assert_eq!(path.to_string(), "/body/textbox[3]");
+                tx.set(
+                    &path,
+                    props! {
+                        Key::wire("anchor.y") => "-1pt",
+                        Key::wire("textDirection") => "eaVert",
+                        Key::wire("textAnchor") => "center",
+                        Key::wire("inset.top") => "2pt",
+                        Key::wire("autoFit") => false,
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let result = reopened(commit.file());
+        let shape = values(&result, "/body/p[1]/shape[2]");
+        assert!(doc_xml(&result).contains(r#"descr="A &amp; B""#));
+        assert_eq!(shape["hAlign"], "center");
+        assert_eq!(shape["geometry"], "ellipse");
+        assert_eq!(
+            result
+                .get("/body/textbox[3]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Hi <A>")
+        );
+        let xml = doc_xml(&result);
+        for part in [
+            DRAWING,
+            PICTURE,
+            OLE,
+            REV,
+            r#"id="5""#,
+            r#"id="6""#,
+            r#"rot="2700000""#,
+            r#"w="25400""#,
+            r#"val="004488""#,
+            r#"val="dash""#,
+            r#"val="45000""#,
+            r#"val="75000""#,
+            r#"tIns="25400""#,
+            r#"anchor="ctr""#,
+            r#"vert="eaVert""#,
+            "<a:noAutofit",
+            "<a:outerShdw",
+            "-12700</wp:posOffset>",
+        ] {
+            assert!(xml.contains(part), "{part} in {xml}");
+        }
+        assert_eq!(xml.matches("cx=\"1828800\"").count(), 2);
+        assert!(!xml.contains("spAutoFit"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn drawing_shape_rejects_ambiguous_targets_and_invalid_changes() {
+    let alternate = format!(
+        r#"<w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps">{DRAWING}</mc:Choice><mc:Fallback><w:r><w:pict/></w:r></mc:Fallback></mc:AlternateContent></w:p>"#
+    );
+    for body in [alternate, format!("<w:p>{DRAWING}{DRAWING}</w:p>")] {
+        let file = open(&body, false);
+        let old = file.to_bytes().unwrap();
+        assert!(
+            file.set("/body/p[1]/shape[1]", props! {Key::wire("fill")=>"red"})
+                .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), old);
+    }
+    let file = document(false);
+    for (key, v) in [
+        ("geometry", "bogus"),
+        ("width", "0"),
+        ("line", "solid;2pt;badcolor"),
+        ("line.style", "invalid"),
+        ("fill.opacity", "101"),
+        ("wrap", "bogus"),
+        ("hRelative", "line"),
+    ] {
+        assert!(
+            file.set("/body/p[1]/shape[1]", props! {Key::wire(key)=>v})
+                .is_err(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn drawing_shape_strict_story_and_percentages() {
+    let xml = r#"<s:document xmlns:s="http://purl.oclc.org/ooxml/wordprocessingml/main"><s:body><s:sectPr/></s:body></s:document>"#;
+    let file = crate::open_bytes(package(xml, None)).unwrap();
+    let added = file
+        .add(
+            "/body",
+            crate::NewNode::wire("textbox")
+                .prop(Key::wire("text"), "Strict")
+                .prop(Key::wire("fill.gradient"), "FF0000,0000FF")
+                .prop(Key::wire("fill.opacity"), 50)
+                .prop(Key::wire("shadow"), true),
+        )
+        .unwrap();
+    let result = reopened(&put(&added, "/body/textbox[1]", "line.style", "dot"));
+    let xml = doc_xml(&result);
+    for expected in [
+        r#"pos="100%""#,
+        r#"val="50%""#,
+        r#"val="35%""#,
+        r#"val="dot""#,
+        "<wp:txbxContent>",
+    ] {
+        assert!(xml.contains(expected), "{expected} in {xml}");
+    }
+    assert!(!xml.contains("drawingml/2006/"));
+    assert_eq!(
+        result
+            .get("/body/textbox[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("Strict")
+    );
+}
+
+#[test]
+fn drawing_shape_inline_textbox_keeps_extensions_and_schema_order() {
+    let ext = r#"<a:extLst><a:ext uri="sample"><x:keep xmlns:x="urn:test" x:data='1'/></a:ext></a:extLst>"#;
+    let drawing = format!(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="1" cy="2"/><wp:docPr id="9" name="Sample"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"/><a:ln><a:round/>{ext}</a:ln>{ext}</wps:spPr><wps:txbx><w:txbxContent><w:p/></w:txbxContent></wps:txbx><wps:bodyPr><a:normAutofit/>{ext}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    );
+    let file = open(&drawing, false);
+    let path = "/body/textbox[1]";
+    assert!(
+        file.set(path, props! {Key::wire("wrap")=>"square"})
+            .is_err()
+    );
+    let result = file
+        .set(
+            path,
+            props! {
+                Key::wire("fill") => "none",
+                Key::wire("line.color") => "123456",
+                Key::wire("line.style") => "dot",
+                Key::wire("autoFit") => true
+            },
+        )
+        .unwrap();
+    let xml = doc_xml(&reopened(&result));
+    assert_eq!(xml.matches(ext).count(), 3);
+    assert!(!xml.contains("normAutofit"));
+    let positions = [
+        "<a:noFill",
+        "<a:ln",
+        "<a:solidFill",
+        "<a:prstDash",
+        "<a:round",
+        "<a:extLst",
+        "<wps:bodyPr",
+        "<a:spAutoFit",
+    ]
+    .map(|tag| xml.find(tag).unwrap());
+    assert!(positions.is_sorted());
+}
