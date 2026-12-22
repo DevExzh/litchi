@@ -1385,25 +1385,25 @@ mod rtf {
             metadata
                 .created
                 .and_then(litchi_core::metadata::Timestamp::unzoned),
-            chrono::NaiveDate::from_ymd_opt(2026, 7, 15)
+            litchi_core::metadata::Timestamp::parse("2026-07-15T12:34:56")
                 .unwrap()
-                .and_hms_opt(12, 34, 56)
+                .unzoned()
         );
         assert_eq!(
             metadata
                 .modified
                 .and_then(litchi_core::metadata::Timestamp::unzoned),
-            chrono::NaiveDate::from_ymd_opt(2026, 7, 16)
+            litchi_core::metadata::Timestamp::parse("2026-07-16T09:08:00")
                 .unwrap()
-                .and_hms_opt(9, 8, 0)
+                .unzoned()
         );
         assert_eq!(
             metadata
                 .last_backup
                 .and_then(litchi_core::metadata::Timestamp::unzoned),
-            chrono::NaiveDate::from_ymd_opt(2026, 7, 17)
+            litchi_core::metadata::Timestamp::parse("2026-07-17T00:00:00")
                 .unwrap()
-                .and_hms_opt(0, 0, 0)
+                .unzoned()
         );
         assert_eq!(
             metadata

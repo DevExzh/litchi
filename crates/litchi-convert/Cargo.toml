@@ -54,6 +54,7 @@ rtf = ["word", "dep:litchi-rtf"]
 # OpenDocument Spreadsheet within the sheet family.
 ods = [
     "sheet",
+    "dep:jiff",
     "dep:litchi-ods",
     "dep:litchi-odf-common",
     "dep:quick-xml",
@@ -68,6 +69,7 @@ legacy-odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 [dependencies]
 base64          = { workspace = true, optional = true }
 image           = { workspace = true, optional = true }
+jiff            = { workspace = true, optional = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }
 litchi-doc      = { workspace = true, optional = true }

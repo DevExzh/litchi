@@ -22,7 +22,6 @@ xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

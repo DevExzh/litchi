@@ -365,17 +365,22 @@ impl fmt::Debug for Rtf {
     }
 }
 
-fn timestamp_to_naive(
-    timestamp: Option<litchi_rtf::metadata::Timestamp>,
-) -> Option<chrono::NaiveDateTime> {
-    let timestamp = timestamp?;
-    let year = timestamp.year?;
-    let month = u32::try_from(timestamp.month?).ok()?;
-    let day = u32::try_from(timestamp.day?).ok()?;
-    let hour = u32::try_from(timestamp.hour.unwrap_or(0)).ok()?;
-    let minute = u32::try_from(timestamp.minute.unwrap_or(0)).ok()?;
-    let second = u32::try_from(timestamp.second.unwrap_or(0)).ok()?;
-    chrono::NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(hour, minute, second)
+fn timestamp_to_naive(timestamp: Option<litchi_rtf::metadata::Timestamp>) -> Option<CoreTimestamp> {
+    let t = timestamp?;
+    let second = t.second.unwrap_or(0);
+    if second > 59 {
+        return None;
+    }
+    litchi_core::metadata::WallTime {
+        year: t.year?,
+        month: t.month?.try_into().ok()?,
+        day: t.day?.try_into().ok()?,
+        hour: t.hour.unwrap_or(0).try_into().ok()?,
+        minute: t.minute.unwrap_or(0).try_into().ok()?,
+        second: second.try_into().ok()?,
+        nanosecond: 0,
+    }
+    .unzoned()
 }
 
 /// The facade's RTF metadata projection (`litchi::document::doc`), moved
@@ -398,8 +403,8 @@ fn metadata(document: &Tree<'_>) -> Metadata {
         template: None,
         last_modified_by: text(info.operator.as_deref()),
         revision: info.version.map(|value| value.to_string()),
-        created: timestamp_to_naive(info.creation_timestamp).map(CoreTimestamp::Unzoned),
-        modified: timestamp_to_naive(info.revision_timestamp).map(CoreTimestamp::Unzoned),
+        created: timestamp_to_naive(info.creation_timestamp),
+        modified: timestamp_to_naive(info.revision_timestamp),
         page_count: info.pages,
         word_count: info.words,
         character_count: info.characters,
@@ -414,8 +419,8 @@ fn metadata(document: &Tree<'_>) -> Metadata {
         content_status: None,
         content_type: None,
         version: info.revision.map(|value| value.to_string()),
-        last_printed: timestamp_to_naive(info.print_timestamp).map(CoreTimestamp::Unzoned),
-        last_backup: timestamp_to_naive(info.backup_timestamp).map(CoreTimestamp::Unzoned),
+        last_printed: timestamp_to_naive(info.print_timestamp),
+        last_backup: timestamp_to_naive(info.backup_timestamp),
         hyperlink_base: text(info.hyperlink_base.as_deref()),
         security: None,
         codepage: None,

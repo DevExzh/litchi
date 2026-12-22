@@ -199,24 +199,61 @@ fn date_cache(format: u8, saved: Option<litchi_core::metadata::Timestamp>) -> St
     let Some(stamp) = saved else {
         return " ".to_owned();
     };
-    let pattern = match format {
-        2 => "%A, %B %-d, %Y",
-        3 => "%-d %B %Y",
-        4 => "%B %-d, %Y",
-        5 => "%-d-%b-%y",
-        6 => "%B %Y",
-        7 => "%b-%y",
-        8 => "%m/%d/%y %H:%M",
-        9 => "%m/%d/%y %-I:%M %p",
-        10 => "%H:%M",
-        11 => "%H:%M:%S",
-        12 => "%-I:%M %p",
-        13 => "%-I:%M:%S %p",
-        _ => "%m/%d/%y",
+    // These fields cache the saved FILETIME in UTC. PowerPoint's
+    // predefined formats use English month and weekday names.
+    let Some(dt) = stamp.naive() else {
+        return " ".to_owned();
     };
-    // PowerPoint shows local time, but the saved FILETIME is UTC and the file
-    // records no zone, so the cache keeps the UTC reading.
-    stamp.naive().format(pattern).to_string()
+    let (year, m, d, h, min, sec) = (
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+    );
+    let month = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ][(m - 1) as usize];
+    let weekday = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ][dt.weekday().to_monday_zero_offset() as usize];
+    let short = &month[..3];
+    let yy = year.rem_euclid(100);
+    let hour = (h - 1).rem_euclid(12) + 1;
+    let period = if h < 12 { "AM" } else { "PM" };
+    match format {
+        2 => format!("{weekday}, {month} {d}, {year:04}"),
+        3 => format!("{d} {month} {year:04}"),
+        4 => format!("{month} {d}, {year:04}"),
+        5 => format!("{d}-{short}-{yy:02}"),
+        6 => format!("{month} {year:04}"),
+        7 => format!("{short}-{yy:02}"),
+        8 => format!("{m:02}/{d:02}/{yy:02} {h:02}:{min:02}"),
+        9 => format!("{m:02}/{d:02}/{yy:02} {hour}:{min:02} {period}"),
+        10 => format!("{h:02}:{min:02}"),
+        11 => format!("{h:02}:{min:02}:{sec:02}"),
+        12 => format!("{hour}:{min:02} {period}"),
+        13 => format!("{hour}:{min:02}:{sec:02} {period}"),
+        _ => format!("{m:02}/{d:02}/{yy:02}"),
+    }
 }
 
 pub(super) enum Page<'a> {
@@ -296,5 +333,27 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
             shape.text = Some(TextBody::plain(text));
             shapes.push(shape);
         }
+    }
+}
+
+#[test]
+fn automatic_fields_use_the_saved_utc_clock() {
+    let saved = Some("2024-03-01T01:02:03+02:00".parse().unwrap());
+    for (format, expected) in [
+        (1, "02/29/24"),
+        (2, "Thursday, February 29, 2024"),
+        (3, "29 February 2024"),
+        (4, "February 29, 2024"),
+        (5, "29-Feb-24"),
+        (6, "February 2024"),
+        (7, "Feb-24"),
+        (8, "02/29/24 23:02"),
+        (9, "02/29/24 11:02 PM"),
+        (10, "23:02"),
+        (11, "23:02:03"),
+        (12, "11:02 PM"),
+        (13, "11:02:03 PM"),
+    ] {
+        assert_eq!(date_cache(format, saved), expected);
     }
 }

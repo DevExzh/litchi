@@ -2,7 +2,6 @@ use super::super::model::NamespaceDeclaration;
 use super::extensions::OpaqueXml;
 use super::monikers::List as Monikers;
 use crate::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::custom_xml::valid_guid;
 
 const MAX_CHANGES: usize = 100_000;
@@ -20,9 +19,7 @@ fn guid(value: &str, label: &str) -> Result<()> {
 }
 
 fn date_time(value: &str, label: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid {label} XML dateTime '{value}'")))
