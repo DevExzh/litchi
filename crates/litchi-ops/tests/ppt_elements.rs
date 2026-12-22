@@ -1923,7 +1923,7 @@ fn a_shared_line_cannot_override_a_neighbours_outline() {
         .set(cell, wire_entries(&["border.right=none"][..]))
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert!(error.to_string().contains("outline"), "{error}");
+    assert!(error.message().contains("outline"), "{error}");
     file.set(cell, wire_entries(&["border.left=none"][..]))
         .unwrap();
     let error = file
@@ -1931,9 +1931,9 @@ fn a_shared_line_cannot_override_a_neighbours_outline() {
         .unwrap_err();
     assert!(
         error
-            .to_string()
+            .message()
             .contains("no separate line covers exactly this edge"),
         "{error}"
     );
-    assert!(error.to_string().contains("border.horizontal"));
+    assert!(error.message().contains("border.horizontal"));
 }
