@@ -41,7 +41,7 @@ impl Diagnostics {
     pub const fn operations(self) -> usize {
         self.operations
     }
-    /// Number of retained native commits. Compatible formatting calls can
+    /// Number of native commits. Compatible formatting calls can
     /// share one commit without changing their operation count.
     #[must_use]
     pub const fn commits(self) -> usize {
@@ -52,7 +52,7 @@ impl Diagnostics {
     pub const fn leaf_operations(self) -> usize {
         self.leaf_operations
     }
-    /// Conservative retained native snapshot charge, including repeated shared snapshots.
+    /// Cumulative native snapshot charge, including shared snapshots.
     #[must_use]
     pub const fn snapshot_bytes(self) -> usize {
         self.snapshot_bytes
@@ -855,8 +855,6 @@ impl Edit {
     }
     /// Set properties atomically within this transaction.
     /// Consecutive direct paragraph/run formatting sets share a native edit.
-    /// XLS assignments use one isolated native edit per call and retain its
-    /// exact reversible patch in the transaction history.
     /// Distinct direct XLSX cell payload assignments also share a native edit.
     /// Distinct direct XLSB cell scalar assignments also share a native edit.
     /// Distinct direct XLS scalar sets, clears and removals share one native
@@ -1068,6 +1066,23 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "odt")]
+        if matches!(self.current, File::Odt(_))
+            && self.supports_coalesced_add()
+            && self.operations < self.limits.max_operations()
+        {
+            self.check()?;
+            let index = self.operations;
+            return (|| {
+                let parent = self.admit_argument(_parent.into_path())?;
+                let node = self.admit_argument(_node.into_node())?;
+                match self.append_odt(&parent, &node, index)? {
+                    Some(path) => Ok(path),
+                    None => self.add_command(parent, node),
+                }
+            })()
+            .map_err(|error| self.poison(error, index));
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             return self.add_docx(_parent, _node, false, self.operations);
@@ -1416,24 +1431,7 @@ impl Edit {
         {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
-            let path = if let RunState::Odt(run) = &mut self.pending
-                && run.has_appends()
-            {
-                run.append(&parent, &node, _item)?
-            } else {
-                self.flush_pending()?;
-                let File::Odt(handle) = &self.current else {
-                    return Err(pending());
-                };
-                let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
-                let path = run.append(&parent, &node, _item)?;
-                if path.is_some() {
-                    self.begin(RunState::Odt(run));
-                }
-                path
-            };
-            self.operations += usize::from(path.is_some());
-            return Ok(path);
+            return self.append_odt(&parent, &node, _item);
         }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
@@ -1498,8 +1496,38 @@ impl Edit {
     }
 
     #[cfg(feature = "odt")]
+    fn append_odt(
+        &mut self,
+        parent: &crate::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        let path = if let RunState::Odt(run) = &mut self.pending
+            && run.has_appends()
+        {
+            run.append(parent, node, index)?
+        } else {
+            self.flush_pending()?;
+            let File::Odt(handle) = &self.current else {
+                return Err(pending());
+            };
+            let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
+            let path = run.append(parent, node, index)?;
+            if path.is_some() {
+                self.begin(RunState::Odt(run));
+            }
+            path
+        };
+        self.operations += usize::from(path.is_some());
+        Ok(path)
+    }
+
     pub(crate) fn appending_odt(&self) -> bool {
-        matches!(&self.pending, RunState::Odt(run) if run.has_appends())
+        #[cfg(feature = "odt")]
+        if let RunState::Odt(run) = &self.pending {
+            return run.has_appends();
+        }
+        false
     }
 
     /// Whether this edit currently owns a format with an add coalescer.
@@ -2625,6 +2653,12 @@ impl Edit {
             }
             self.operations += 1;
             return Ok(Some(true));
+        }
+        // Closure edits cannot look ahead to distinguish a single
+        // paragraph format from a group of sets sharing one style.
+        #[cfg(feature = "odt")]
+        if _spelling.is_none() && self.appending_odt() {
+            self.flush_pending()?;
         }
         #[cfg(feature = "odt")]
         if let Some(handle) = self.current.odt_family().cloned() {
@@ -3781,7 +3815,7 @@ impl Edit {
     fn check(&self) -> Result<()> {
         self.failure.clone().map_or(Ok(()), Err)
     }
-    /// Retain a successful native step and its immutable candidate.
+    /// Advance the candidate and fold a successful native commit into the comparison.
     fn retain_step(&mut self, step: Step) {
         #[cfg(feature = "docx")]
         if let File::Docx(file) = &step.after

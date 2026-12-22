@@ -365,7 +365,6 @@ impl File {
                 let verb = Verb::for_file(self, &item);
                 // Consecutive sets share style allocation. Keep such groups
                 // together even when an earlier run appended children.
-                #[cfg(feature = "odt")]
                 if verb == Verb::Set
                     && edit.appending_odt()
                     && items

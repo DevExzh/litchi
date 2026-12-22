@@ -1218,3 +1218,28 @@ fn appends_publish_before_addressing_new_content_and_report_the_failed_item() {
         original
     );
 }
+
+#[test]
+fn closure_appends_publish_on_read_and_poison_on_failure() {
+    let file = litchi_ops::create(FileFormat::Odt).unwrap();
+    let add = NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "one");
+    let commit = file
+        .edit(|edit| {
+            edit.add("/body", &add)?;
+            let path = edit.add("/body", &add)?;
+            assert_eq!(edit.get(&path)?.view().text()?.as_deref(), Some("one"));
+            edit.add("/body", &add)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(commit.diagnostics().commits(), 2);
+    assert_eq!(commit.diagnostics().operations(), 3);
+    let error = file
+        .edit(|edit| {
+            edit.add("/body", &add)?;
+            let _ = edit.add("/body/p[99]", NewNode::wire("run"));
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+}
