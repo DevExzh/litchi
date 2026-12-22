@@ -1151,9 +1151,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     properties.drawing.validate()?;
     if let Some(style) = properties.style
         && ((properties.shape_fill.is_some()
-            && (style.gradient.is_some() || style.pattern.is_some()))
-            || (style.gradient.is_some() && style.pattern.is_some())
-            || (properties.drawing.line_fill.is_some() && style.line_gradient.is_some()))
+            && (matches!(style.gradient, Some(Some(_))) || matches!(style.pattern, Some(Some(_)))))
+            || (matches!(style.gradient, Some(Some(_))) && matches!(style.pattern, Some(Some(_))))
+            || (properties.drawing.line_fill.is_some()
+                && matches!(style.line_gradient, Some(Some(_)))))
     {
         return Err(invalid_property_value(
             "choose one fill per shape or outline",

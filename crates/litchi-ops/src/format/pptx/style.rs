@@ -17,32 +17,40 @@ pub(super) struct Assignments {
     assigned: u16,
 }
 
-fn invalid() -> Error {
-    Error::new(Code::InvalidValue, "invalid shape fill or effect")
+fn invalid(key: Key) -> Error {
+    let message = match key {
+        Key::Opacity | Key::LineOpacity => {
+            "use an opacity from 0 to 1 with a colored fill or outline"
+        },
+        Key::Gradient | Key::LineGradient => {
+            "use 2 to 256 colors such as FF0000-0000FF-45 or color@percent stops and angle=Ndeg"
+        },
+        Key::Pattern => "use a DrawingML preset or preset:foreground:background",
+        Key::Reflection => "use true, tight, half, full or none for reflection",
+        Key::SoftEdge => "use a nonnegative soft edge radius in points",
+        Key::Glow => "use true, a color or color-radiusPt-opacityPct",
+        _ => "use true, a color or color-blurPt-angleDeg-distancePt-opacityPct",
+    };
+    Error::new(Code::InvalidValue, message)
 }
 
-fn scaled(text: &str, scale: f64, max: f64) -> Result<u32> {
-    let n = text.trim().parse::<f64>().map_err(|_| invalid())?;
-    if !(0.0..=max).contains(&n) {
-        return Err(invalid());
-    }
-    Ok((n * scale).round() as u32)
+fn scaled(text: &str, scale: f64, max: f64) -> Option<u32> {
+    let n = text.trim().parse::<f64>().ok()?;
+    (0.0..=max).contains(&n).then(|| (n * scale).round() as u32)
 }
 
-fn points(text: &str) -> Result<u32> {
-    scaled(text.trim_end_matches("pt"), 12_700., 1584.)
+fn points(text: &str) -> Option<u32> {
+    scaled(
+        text.strip_suffix("pt").unwrap_or(text),
+        12_700.,
+        f64::from(u32::MAX) / 12_700.,
+    )
 }
-fn percent(text: &str) -> Result<u32> {
-    scaled(text.trim_end_matches('%'), 1000., 100.)
+fn percent(text: &str) -> Option<u32> {
+    scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-fn gradient(text: &str) -> Result<LinearGradient> {
-    if text.starts_with("radial:") || text.starts_with("path:") {
-        return Err(Error::new(
-            Code::UnsupportedProperty,
-            "only linear shape gradients are supported",
-        ));
-    }
+fn gradient(text: &str) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -61,14 +69,14 @@ fn gradient(text: &str) -> Result<LinearGradient> {
             .trim_end_matches("deg");
         if linear
             || last.starts_with("angle=")
-            || (last.len() < 4 && degrees.parse::<u16>().is_ok())
+            || (last.len() < 3 && degrees.parse::<u16>().is_ok())
         {
-            angle = degrees.parse::<u16>().map_err(|_| invalid())? % 360;
+            angle = degrees.parse::<u16>().ok()? % 360;
             parts.pop();
         }
     }
     if !(2..=256).contains(&parts.len()) {
-        return Err(invalid());
+        return None;
     }
     let mut colors = Vec::with_capacity(parts.len());
     let mut positions = Vec::new();
@@ -79,10 +87,10 @@ fn gradient(text: &str) -> Result<LinearGradient> {
         } else {
             stop
         };
-        colors.push(color(name).ok_or_else(invalid)?);
+        colors.push(color(name)?);
     }
-    if (!positions.is_empty() && positions.len() != colors.len()) || !positions.is_sorted() {
-        return Err(invalid());
+    if !positions.is_empty() && positions.len() != colors.len() {
+        return None;
     }
     if positions
         .iter()
@@ -91,7 +99,7 @@ fn gradient(text: &str) -> Result<LinearGradient> {
     {
         positions.clear();
     }
-    Ok((colors, positions, angle))
+    Some((colors, positions, angle))
 }
 
 impl Assignments {
@@ -99,8 +107,20 @@ impl Assignments {
         self.assigned & (1 << (k as usize - Key::Opacity as usize)) != 0
     }
     pub(super) fn stage(&mut self, key: Key, v: Option<Scalar<'_>>) -> Result<()> {
+        if matches!(key, Key::Gradient | Key::LineGradient)
+            && matches!(v,Some(Scalar::Text(s)) if s.starts_with("radial:")||s.starts_with("path:"))
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "only linear shape gradients are supported",
+            ));
+        }
+        self.parse(key, v).ok_or_else(|| invalid(key))
+    }
+
+    fn parse(&mut self, key: Key, v: Option<Scalar<'_>>) -> Option<()> {
         if self.has(key) {
-            return Err(invalid());
+            return None;
         }
         self.assigned |= 1 << (key as usize - Key::Opacity as usize);
         let style = &mut self.value;
@@ -108,24 +128,27 @@ impl Assignments {
             let opacity = match v {
                 Some(Scalar::Number(n)) => Some((n * 100_000.).round() as u32),
                 None => None,
-                _ => return Err(invalid()),
+                _ => return None,
             };
             if key == Key::Opacity {
                 style.opacity = Some(opacity);
             } else {
                 style.line_opacity = Some(opacity);
             }
-            return Ok(());
+            return Some(());
         }
         let text = match v {
             None => None,
             Some(Scalar::Text(s)) if s.eq_ignore_ascii_case("none") => None,
             Some(Scalar::Text(s)) => Some(s.trim()),
-            _ => return Err(invalid()),
+            _ => return None,
         };
         match key {
             Key::Gradient | Key::LineGradient => {
-                let g = text.map(gradient).transpose()?;
+                let g = match text {
+                    Some(t) => Some(gradient(t)?),
+                    None => None,
+                };
                 self.bytes += text.map_or(0, str::len);
                 if key == Key::Gradient {
                     style.gradient = Some(g);
@@ -134,17 +157,18 @@ impl Assignments {
                 }
             },
             Key::Pattern => {
-                style.pattern = Some(
-                    text.map(|s| {
-                        let mut p = s.split(':');
-                        let preset = PatternType::from_token(p.next()?)?;
-                        let fg = color(p.next().unwrap_or("000000"))?;
-                        let bg = color(p.next().unwrap_or("FFFFFF"))?;
-                        p.next().is_none().then_some((preset, fg, bg))
-                    })
-                    .map(|p| p.ok_or_else(invalid))
-                    .transpose()?,
-                )
+                style.pattern = Some(if let Some(s) = text {
+                    let mut p = s.split(':');
+                    let kind = PatternType::from_token(p.next()?)?;
+                    let fg = color(p.next().unwrap_or("000000"))?;
+                    let bg = color(p.next().unwrap_or("FFFFFF"))?;
+                    if p.next().is_some() {
+                        return None;
+                    }
+                    Some((kind, fg, bg))
+                } else {
+                    None
+                });
             },
             Key::Reflection => {
                 style.reflection = Some(match text {
@@ -152,53 +176,52 @@ impl Assignments {
                     Some("tight" | "true") => Some(50_000),
                     Some("half") => Some(75_000),
                     Some("full") => Some(100_000),
-                    _ => return Err(invalid()),
+                    _ => return None,
                 })
             },
-            Key::SoftEdge => style.soft_edge = Some(text.map(points).transpose()?),
+            Key::SoftEdge => {
+                style.soft_edge = Some(if let Some(v) = text {
+                    Some(points(v)?)
+                } else {
+                    None
+                })
+            },
             Key::Shadow | Key::InnerShadow | Key::Glow => {
                 let glow = key == Key::Glow;
                 let mut fields = text.unwrap_or("true").split('-');
-                let raw = fields.next().ok_or_else(invalid)?;
+                let raw = fields.next()?;
                 let default = if glow { "4472C4" } else { "000000" };
                 let name = if raw.eq_ignore_ascii_case("true") {
                     default
                 } else {
                     raw.trim_start_matches('#')
                 };
-                let (name, alpha) = if name.len() == 8
-                    && name.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    (
-                        &name[..6],
-                        Some(
-                            (u32::from_str_radix(&name[6..], 16).map_err(|_| invalid())? * 100_000
-                                + 127)
-                                / 255,
-                        ),
-                    )
-                } else {
-                    (name, None)
-                };
-                let c = color(name).ok_or_else(invalid)?;
+                let (name, alpha) =
+                    if name.len() == 8 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        (
+                            &name[..6],
+                            Some((u32::from_str_radix(&name[6..], 16).ok()? * 100_000 + 127) / 255),
+                        )
+                    } else {
+                        (name, None)
+                    };
+                let c = color(name)?;
                 let radius = points(fields.next().unwrap_or(if glow { "8" } else { "4" }))?;
+                let (angle, dist) = if glow {
+                    (0, 0)
+                } else {
+                    (
+                        scaled(fields.next().unwrap_or("45"), 60_000., 359.99999)?,
+                        points(fields.next().unwrap_or("3"))?,
+                    )
+                };
+                let opacity = match fields.next() {
+                    Some(n) => percent(n)?,
+                    None => alpha.unwrap_or(if glow { 75_000 } else { 40_000 }),
+                };
                 if glow {
-                    let opacity = fields
-                        .next()
-                        .map(percent)
-                        .transpose()?
-                        .or(alpha)
-                        .unwrap_or(75_000);
                     style.glow = Some(text.map(|_| (c, radius, opacity)));
                 } else {
-                    let angle = scaled(fields.next().unwrap_or("45"), 60_000., 359.99999)?;
-                    let dist = points(fields.next().unwrap_or("3"))?;
-                    let opacity = fields
-                        .next()
-                        .map(percent)
-                        .transpose()?
-                        .or(alpha)
-                        .unwrap_or(40_000);
                     let shadow = Some(text.map(|_| (c, radius, dist, angle, opacity)));
                     if key == Key::Shadow {
                         style.shadow = shadow;
@@ -207,12 +230,12 @@ impl Assignments {
                     }
                 }
                 if fields.next().is_some() {
-                    return Err(invalid());
+                    return None;
                 }
             },
-            _ => return Err(invalid()),
+            _ => return None,
         }
-        Ok(())
+        Some(())
     }
 }
 

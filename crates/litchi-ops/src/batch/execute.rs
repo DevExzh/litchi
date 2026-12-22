@@ -211,8 +211,15 @@ impl File {
         let unsupported = options.unsupported;
         self.edit_group(options.edit, false, |edit| {
             let item = item.into();
-            apply_item(edit, Verb::for_file(self, &item), &item, unsupported, 0)
-                .map_err(|error| error.with_item(0))
+            apply_item(
+                self.format(),
+                edit,
+                Verb::for_file(self, &item),
+                &item,
+                unsupported,
+                0,
+            )
+            .map_err(|error| error.with_item(0))
         })
     }
 
@@ -440,7 +447,9 @@ impl File {
                             // staged: retry it alone, skipping what is refused.
                             Err(error)
                                 if unsupported == Unsupported::Warn
-                                    && error.code() == Code::UnsupportedProperty =>
+                                    && (error.code() == Code::UnsupportedProperty
+                                        || style_warning(&item, self.format(), &error)
+                                            .is_some()) =>
                             {
                                 None
                             },
@@ -492,7 +501,7 @@ impl File {
                 {
                     edit.wire_item = Some(index);
                 }
-                match apply_item(edit, verb, &item, unsupported, index)
+                match apply_item(self.format(), edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
@@ -702,6 +711,7 @@ impl Edit {
 }
 
 fn apply_item(
+    format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
     verb: Verb,
     item: &BatchItem<'_>,
@@ -714,7 +724,7 @@ fn apply_item(
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
     if warn {
-        return apply_skipping(edit, verb, item, index);
+        return apply_skipping(format, edit, verb, item, index);
     }
     let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
     Ok(Applied {
@@ -734,6 +744,7 @@ fn apply_item(
 /// for another reason, its error carries the skipped properties
 /// ([`Error::warnings`]).
 fn apply_skipping(
+    format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
     verb: Verb,
     item: &BatchItem<'_>,
@@ -765,6 +776,13 @@ fn apply_skipping(
             },
             Err(error) => error,
         };
+        let error = if let Some(key) = style_warning(attempt, format, &error) {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_format(litchi_core::FileFormat::Pptx)
+                .with_property_wire(key)
+        } else {
+            error
+        };
         let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
@@ -783,6 +801,36 @@ fn apply_skipping(
         next.props = Some(rest);
         current = Some(next);
     }
+}
+
+// Keep strict scalar errors for ordinary callers. In warning mode a
+// partially supported shape style must not prevent the rest of the edit.
+fn style_warning<'a>(
+    _item: &'a BatchItem<'_>,
+    _format: Option<litchi_core::FileFormat>,
+    _error: &Error,
+) -> Option<&'a str> {
+    #[cfg(feature = "pptx")]
+    if _format == Some(litchi_core::FileFormat::Pptx)
+        && matches!(
+            _error.code(),
+            Code::InvalidValue | Code::UnsupportedProperty
+        )
+    {
+        let key = _error.property_wire()?;
+        if crate::format::pptx::write::style_warning(_item, key) {
+            return _item
+                .props
+                .as_ref()?
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .find(|k| {
+                    k.eq_ignore_ascii_case(key)
+                        || (key == "lineGradient" && k.eq_ignore_ascii_case("line.gradient"))
+                });
+        }
+    }
+    None
 }
 
 /// `props` without the property `error` refused, when `error` is an

@@ -148,7 +148,6 @@ impl Pptx {
             self.slide_scene(slide)?
                 .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
         }
-        format.check_new_paint()?;
         let preset = format.take_geometry();
         let assignment = |shape| {
             [litchi_pptx::opened::TextAssignment::new(
@@ -176,7 +175,8 @@ impl Pptx {
                 let (scene_index, ordinal) =
                     edit.inserted_shape_location(Position::new(slide), id)?;
                 if !format.is_empty() {
-                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
+                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))
+                        .map_err(super::write::shape_error)?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
@@ -209,7 +209,8 @@ impl Pptx {
                     litchi_pptx::opened::InsertedKind::Shape,
                 )?;
                 if !format.is_empty() {
-                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
+                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))
+                        .map_err(super::write::shape_error)?;
                 }
                 if let Some(name) = &name {
                     edit.set_shape_name(slide, scene_index.get(), name)?;

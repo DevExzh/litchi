@@ -29,6 +29,8 @@ enum Rule {
     Alone(&'static str),
     /// Different input representations for one source.
     Exclusive(&'static [&'static str]),
+    /// Only a nonempty paint replaces another fill choice.
+    Paint(&'static str, &'static str),
     /// Shorthand writing a set of individual properties.
     Covers(&'static str, &'static [&'static str], Code),
     /// Script-specific fonts may repeat the general assignment.
@@ -229,9 +231,15 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
-            Rule::Covers("gradient", &["fill", "pattern"], Code::InvalidValue),
-            Rule::Covers("pattern", &["fill"], Code::InvalidValue),
-            Rule::Covers("lineGradient", &["line"], Code::InvalidValue),
+            Rule::Paint("gradient", "fill"),
+            Rule::Paint("gradient", "pattern"),
+            Rule::Paint("pattern", "fill"),
+            Rule::Paint("lineGradient", "line"),
+            Rule::Retain("fill", "opacity"),
+            Rule::Retain("gradient", "opacity"),
+            Rule::Retain("pattern", "opacity"),
+            Rule::Retain("line", "lineOpacity"),
+            Rule::Retain("lineGradient", "lineOpacity"),
             Rule::Retain("geometry", "adj"),
             Rule::Compound("line", &["lineWidth", "lineDash"]),
             Rule::Requires(&["fontScale", "lnSpcReduction"], "autoFit", "normal"),
@@ -466,6 +474,18 @@ impl Request {
                 if at(key).is_some() && parts.iter().any(|k| at(k).is_some()) =>
             {
                 return Err(conflict(key, code));
+            },
+            Rule::Paint(key, other) => {
+                if let (Some(a), Some(b)) = (get(key), get(other)) {
+                    let clears = |field: &Field<'_>| {
+                        field.with_text(|v| {
+                            Ok(v.is_none_or(|s| s.trim().eq_ignore_ascii_case("none")))
+                        })
+                    };
+                    if !clears(a)? && (other != "pattern" || !clears(b)?) {
+                        return Err(conflict(key, Code::UnsupportedProperty));
+                    }
+                }
             },
             Rule::Same(key, parts) => {
                 if let Some(all) = get(key) {

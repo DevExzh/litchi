@@ -623,7 +623,9 @@ impl Pptx {
                     for chunk in
                         edits.chunks(litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS)
                     {
-                        operations += edit.set_text_properties(*slide, chunk)?;
+                        operations += edit
+                            .set_text_properties(*slide, chunk)
+                            .map_err(shape_error)?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -657,7 +659,9 @@ impl Pptx {
                     for chunk in
                         edits.chunks(litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS)
                     {
-                        operations += edit.set_text_properties(*slide, chunk)?;
+                        operations += edit
+                            .set_text_properties(*slide, chunk)
+                            .map_err(shape_error)?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -908,6 +912,47 @@ fn allocation(source: std::collections::TryReserveError) -> Error {
 }
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
+}
+
+pub(crate) fn is_style(key: &str) -> bool {
+    use super::spec::ShapeKey;
+    SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
+        (ShapeKey::Opacity as usize..=ShapeKey::Reflection as usize).contains(&i)
+    })
+}
+
+/// In warning mode a shape style whose value isn't supported can be
+/// skipped without discarding the other fields of the shape.
+pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str) -> bool {
+    if !is_style(key) {
+        return false;
+    }
+    if let Some(kind) = item.kind.as_deref() {
+        return ["shape", "textbox", "title"]
+            .iter()
+            .any(|s| kind.eq_ignore_ascii_case(s));
+    }
+    matches!(
+        item.path
+            .as_deref()
+            .and_then(|s| TargetArg::parse(s).ok())
+            .as_ref()
+            .and_then(request::target_kind),
+        Some(Kind::Shape | Kind::Placeholder)
+    )
+}
+
+// Shape-specific refusals identify the assignment that warning mode can remove.
+pub(super) fn shape_error(source: litchi_pptx::Error) -> Error {
+    let key = source.refusal().map(|r| r.operation());
+    let err = native_error(source);
+    if let Some(k) = key
+        && is_style(k)
+    {
+        err.with_property_wire(k)
+    } else {
+        err
+    }
 }
 
 pub(super) fn native_error(error: litchi_pptx::Error) -> Error {
