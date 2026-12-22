@@ -393,6 +393,8 @@ pub enum CharacterValue<'a> {
     Position(crate::parts::chp::CharacterPosition),
     /// Script font registered in the document's font table.
     ScriptFont(ScriptFont, &'a str),
+    /// Background shading with a clear pattern and an explicit RGB fill.
+    Fill([u8; 3]),
     /// Extra space between characters in signed twips.
     Spacing(i16),
     /// Underlining pattern (sprmCKul, codes 0 through 4).
@@ -442,6 +444,7 @@ impl CharacterValue<'_> {
             Self::Kerning(_) => CharacterValueProperty::Kerning,
             Self::Position(_) => CharacterValueProperty::Position,
             Self::ScriptFont(slot, _) => CharacterValueProperty::ScriptFont(*slot),
+            Self::Fill(_) => CharacterValueProperty::Fill,
             Self::Spacing(_) => CharacterValueProperty::Spacing,
             Self::Underline(_) => CharacterValueProperty::Underline,
             Self::Baseline | Self::Superscript | Self::Subscript => {
@@ -479,6 +482,8 @@ pub enum CharacterValueProperty {
     Position,
     /// An independent script font assignment.
     ScriptFont(ScriptFont),
+    /// Character shading.
+    Fill,
     /// Extra character spacing.
     Spacing,
     /// Underlining pattern.
@@ -518,6 +523,7 @@ impl CharacterValueProperty {
             Self::ScriptFont(ScriptFont::Latin) => "font.latin",
             Self::ScriptFont(ScriptFont::EastAsian) => "font.ea",
             Self::ScriptFont(ScriptFont::Complex) => "font.cs",
+            Self::Fill => "fill",
             Self::Spacing => "charSpacing",
             Self::Effect(effect) => effect.wire_name(),
             Self::Highlight => "highlight",
@@ -533,6 +539,10 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Fill => &[
+                crate::sprm_operations::SPRM_C_SHD80,
+                crate::sprm_operations::SPRM_C_SHD,
+            ],
             Self::RightToLeft => &[crate::sprm_operations::SPRM_C_F_BI_DI],
             Self::ComplexBold => &[crate::sprm_operations::SPRM_C_F_BOLD_BI],
             Self::ComplexItalic => &[crate::sprm_operations::SPRM_C_F_ITALIC_BI],
@@ -591,6 +601,26 @@ const ICO_PALETTE: [[u8; 3]; 16] = [
     [128, 128, 128],
     [192, 192, 192],
 ];
+
+// [MS-DOC] 2.9.247–248. Word 97 reads a palette background in bits 5–9.
+// Later versions use the following full COLORREF. Both use ipatClear.
+fn append_fill(out: &mut Vec<u8>, opcodes: &[u16], rgb: [u8; 3]) {
+    let nearest = ICO_PALETTE
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, candidate)| {
+            candidate
+                .iter()
+                .zip(rgb)
+                .map(|(&a, b)| u32::from(a.abs_diff(b)).pow(2))
+                .sum::<u32>()
+        })
+        .map_or(0, |(i, _)| u16::try_from(i + 1).unwrap_or(0));
+    out.extend_from_slice(&opcodes[0].to_le_bytes());
+    out.extend_from_slice(&(nearest << 5).to_le_bytes());
+    out.extend_from_slice(&opcodes[1].to_le_bytes());
+    out.extend_from_slice(&[10, 0, 0, 0, 0xff, rgb[0], rgb[1], rgb[2], 0, 0, 0]);
+}
 
 /// Non-destructive tracked-mark disposition supported by the root transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -2875,6 +2905,9 @@ impl Edit {
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         match value {
+            CharacterValue::Fill(rgb) => {
+                append_fill(&mut fragment, value.property().opcodes(), rgb)
+            },
             CharacterValue::RightToLeft(on)
             | CharacterValue::ComplexBold(on)
             | CharacterValue::ComplexItalic(on)
@@ -3120,6 +3153,7 @@ impl Edit {
                 | CharacterValueProperty::ComplexSize
                 | CharacterValueProperty::Kerning
                 | CharacterValueProperty::Position
+                | CharacterValueProperty::Fill
                 | CharacterValueProperty::ScriptFont(_)
         ) {
             self.checked_run_papx(&span)?;

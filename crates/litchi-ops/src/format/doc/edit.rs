@@ -50,6 +50,7 @@ enum Format {
     Kerning(u16),
     Position(CharacterPosition),
     ScriptFont(ScriptFont, String),
+    Fill([u8; 3]),
     Spacing(i16),
     Size(u16),
     Color(Option<[u8; 3]>),
@@ -119,6 +120,7 @@ impl Format {
             Self::Kerning(value) => run.properties().kerning == Some(*value),
             Self::Position(value) => run.properties().position == *value,
             Self::ScriptFont(..) => false,
+            Self::Fill(rgb) => super::node::run_fill(run) == Some(*rgb),
             Self::Spacing(value) => run.properties().char_spacing == Some(*value),
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
@@ -189,6 +191,7 @@ impl Format {
             Self::Kerning(v) => set_value(CharacterValue::Kerning(*v)),
             Self::Position(v) => set_value(CharacterValue::Position(*v)),
             Self::ScriptFont(slot, name) => set_value(CharacterValue::ScriptFont(*slot, name)),
+            Self::Fill(rgb) => set_value(CharacterValue::Fill(*rgb)),
             Self::Spacing(value) => set_value(CharacterValue::Spacing(*value)),
             Self::Underline(value) => {
                 // Retain the Boolean path for existing assignments. A non-Boolean
@@ -363,11 +366,14 @@ impl Assignment {
         Ok(assignment)
     }
 
-    // Both scopes accept rtl and direction. A paragraph owns its layout,
-    // independently of the direction of its runs.
-    fn paragraph_direction(&mut self) {
+    // Paragraph direction and background belong to the PAPX. The same
+    // keys on runs change only their character properties.
+    fn paragraph_overrides(&mut self) {
         self.formats.retain(|format| {
-            if let Format::RightToLeft(rtl) = format {
+            if let Format::Fill(rgb) = format {
+                self.layout.push(ParagraphValue::Fill(*rgb));
+                false
+            } else if let Format::RightToLeft(rtl) = format {
                 self.layout.push(ParagraphValue::Flag(
                     litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
                     *rtl,
@@ -489,6 +495,8 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
                 "direction",
             )? == "rtl",
         )
+    } else if name.eq_ignore_ascii_case("fill") {
+        ParagraphValue::Fill(fill(value)?)
     } else if name.eq_ignore_ascii_case("lineRule") {
         use litchi_doc::parts::pap::LineSpacingType;
         ParagraphValue::LineRule(match value.as_text() {
@@ -790,20 +798,25 @@ impl AppendedRun {
         self.formats.iter().flat_map(Format::font_names)
     }
 
-    pub(super) fn verify_underline(&self, doc: &Doc) -> Result<()> {
-        if let Some(Format::Underline(style)) = self
+    pub(super) fn verify_overrides(&self, doc: &Doc) -> Result<()> {
+        let mut selected = self
             .formats
             .iter()
-            .find(|f| matches!(f, Format::Underline(_)))
-        {
+            .filter(|format| {
+                matches!(format, Format::Underline(_)) || format.run_only() && !format.is_effect()
+            })
+            .peekable();
+        if selected.peek().is_some() {
             let node = Node::paragraph(doc, Position::new(self.position));
             let paragraph = node.native_paragraph()?.ok_or_else(effect_target_error)?;
-            if paragraph
+            let run = paragraph
                 .iter_runs()
                 .next()
-                .is_none_or(|run| run.underline_style() != *style)
-            {
-                return Err(effect_target_error());
+                .ok_or_else(effect_target_error)?;
+            for format in selected {
+                if !format.matches_saved(doc.reader()?, run)? {
+                    return Err(effect_target_error());
+                }
             }
         }
         Ok(())
@@ -870,6 +883,12 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
+fn fill(value: &PropValue<'_>) -> Result<[u8; 3]> {
+    color(value)
+        .map_err(|e| e.with_property_wire("fill"))?
+        .ok_or_else(|| invalid("DOC fill requires opaque RGB", "fill"))
+}
+
 fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
     use super::spec::{RUN_PROPS, RUN_SCRIPT};
     let Some((index, spec)) = RUN_PROPS[RUN_SCRIPT..]
@@ -917,6 +936,7 @@ fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
                 .ok_or_else(|| invalid("DOC requires a registered font name", key))?;
             Format::ScriptFont(slot, name.to_owned())
         },
+        11 | 12 => Format::Fill(fill(value)?),
         10 => Format::RightToLeft(super::marks_write::token(value, spec.ty, key)? == "rtl"),
         _ => return Ok(None),
     }))
@@ -1464,7 +1484,13 @@ impl Doc {
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
             )?;
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
-                assignment.paragraph_direction();
+                if props
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("shading"))
+                {
+                    return Err(effect_target_error());
+                }
+                assignment.paragraph_overrides();
             }
             let effects = assignment.formats.iter().any(Format::run_only);
             if effects && assignment.text.is_some() {
@@ -1572,6 +1598,17 @@ impl Doc {
                         format.stage(&mut edit, leaf, replay)?;
                         operations += usize::from(edit.changes()?.len() != before);
                         continue;
+                    }
+                    if let (Format::Fill(_), Target::Run { run, .. }) = (format, target)
+                        && run.properties().shading.is_some()
+                        && super::node::run_fill(run).is_none()
+                    {
+                        return Err(Error::new(
+                            Code::UnsupportedCapability,
+                            "DOC plain fills cannot replace patterned shading",
+                        )
+                        .with_property_wire("fill")
+                        .with_format(FileFormat::Doc));
                     }
                     if let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
                         && format.matches_saved(self.reader()?, run)?
@@ -1866,7 +1903,7 @@ impl Doc {
             }
         }
         let mut assignment = Assignment::parse(props, false)?;
-        assignment.paragraph_direction();
+        assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
         if text.is_empty() && !assignment.formats.is_empty() {

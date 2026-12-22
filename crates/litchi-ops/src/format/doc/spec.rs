@@ -377,6 +377,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("suppressOverlap", ValueType::Bool, READ_SET_ADD),
     prop("rtl", ValueType::Bool, READ_SET_ADD),
     prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
+    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
     prop("charSpacing", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
     prop("superscript", ValueType::Bool, ADD_ONLY),
     prop("subscript", ValueType::Bool, ADD_ONLY),
@@ -477,6 +478,12 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop("font.ea", ValueType::Text, READ_SET_ADD),
     prop("font.cs", ValueType::Text, READ_SET_ADD),
     prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
+    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop(
+        "shading",
+        ValueType::Color(ColorContext::Word),
+        SET_ADD_ONLY,
+    ),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.

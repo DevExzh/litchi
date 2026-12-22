@@ -28,6 +28,8 @@ pub enum ParagraphValue {
     /// Change the spacing rule, keeping the magnitude of the existing LSPD
     /// (default 240). The multiple-line types all select automatic spacing.
     LineRule(LineSpacingType),
+    /// Clear background shading with an explicit RGB fill.
+    Fill([u8; 3]),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -55,6 +57,10 @@ impl ParagraphValue {
         match self {
             Self::Flag(flag, _) => flag.opcodes(),
             Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
+            Self::Fill(_) => &[
+                crate::sprm_operations::SPRM_P_SHD80,
+                crate::sprm_operations::SPRM_P_SHD,
+            ],
             Self::LineRule(_) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
@@ -87,6 +93,10 @@ impl ParagraphValue {
     }
 
     fn encode(self, output: &mut Vec<u8>, line: Option<i16>) -> Result<()> {
+        if let Self::Fill(rgb) = self {
+            crate::body_text::append_fill(output, self.opcodes(), rgb);
+            return Ok(());
+        }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
             Self::LineRule(rule) => {
@@ -148,6 +158,13 @@ impl ParagraphValue {
             && p.legacy_autonumbering.is_none();
         match self {
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
+            Self::Fill([r, g, b]) => match p.shading {
+                None => Ok(false),
+                Some(shade) if shade.pattern == crate::parts::pap::ShadingPattern::Auto => {
+                    Ok(shade.background_color == Some((r, g, b)))
+                },
+                Some(_) => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+            },
             Self::LineRule(rule) => {
                 let mode = |r| match r {
                     LineSpacingType::Exactly | LineSpacingType::AtLeast => r,

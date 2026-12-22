@@ -1187,12 +1187,14 @@ fn effects_on_ansi_unicode_and_complex_pieces_leave_text_intact() {
                     target,
                     props! {
                         Key::wire("outline") => true,
+                        Key::wire("kern") => 20,
                         Key::wire("highlight") => "yellow",
                     },
                 )
                 .unwrap(),
         );
         assert_eq!(body_texts(&source), body_texts(&result));
+        assert_eq!(prop(&result, target, "kern").as_deref(), Some("20"));
         assert_eq!(prop(&result, target, "outline").as_deref(), Some("true"));
         assert_eq!(
             prop(&result, target, "highlight").as_deref(),
@@ -1495,6 +1497,7 @@ fn script_slots_and_offsets_are_local_reversible_and_validated() {
         ("font.cs", "Arial"),
         ("position", "-1.5pt"),
         ("kern", "24"),
+        ("fill", "#30B090"),
         ("noproof", "true"),
     ];
     let props = || {
@@ -1565,7 +1568,7 @@ fn paragraph_direction_and_line_rule_are_independent_of_run_formatting() {
     let a = file
         .set(
             path,
-            props! {Key::wire("direction")=>"rtl",Key::wire("lineRule")=>"exact"},
+            props! {Key::wire("direction")=>"rtl",Key::wire("lineRule")=>"exact",Key::wire("fill")=>"#AA5533"},
         )
         .unwrap();
     let edited = reopen(
@@ -1574,12 +1577,15 @@ fn paragraph_direction_and_line_rule_are_independent_of_run_formatting() {
             props! {
                 Key::wire("direction") => "ltr",
                 Key::wire("size.cs") => "14pt",
+                Key::wire("shading") => "FFFF00",
                 Key::wire("noproof") => true,
             },
         )
         .unwrap(),
     );
     assert_eq!(prop(&edited, path, "lineSpacing").as_deref(), Some("18pt"));
+    assert_eq!(prop(&edited, path, "fill").as_deref(), Some("#AA5533"));
+    assert_eq!(prop(&edited, run, "fill").as_deref(), Some("#FFFF00"));
     assert_eq!(prop(&edited, path, "rtl").as_deref(), Some("true"));
     assert_eq!(prop(&edited, run, "rtl").as_deref(), Some("false"));
     assert_eq!(
@@ -1590,7 +1596,7 @@ fn paragraph_direction_and_line_rule_are_independent_of_run_formatting() {
         edited
             .set(
                 path,
-                props! {Key::wire("rtl")=>true,Key::wire("lineRule")=>"exact"}
+                props! {Key::wire("rtl")=>true,Key::wire("lineRule")=>"exact",Key::wire("fill")=>"#AA5533"}
             )
             .unwrap()
             .to_bytes()
@@ -1607,6 +1613,8 @@ fn paragraph_direction_and_line_rule_are_independent_of_run_formatting() {
     for (target, key) in [
         (path, "direction"),
         (path, "lineRule"),
+        (path, "fill"),
+        (run, "fill"),
         (run, "direction"),
         (run, "size.cs"),
         (run, "noproof"),

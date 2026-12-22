@@ -498,7 +498,7 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 match self.native_paragraph()? {
                     Some(paragraph) => (
-                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 1],
+                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 2],
                         NodeProps::Paragraph {
                             paragraph,
                             doc,
@@ -643,6 +643,15 @@ const fn kind_step(kind: Kind) -> &'static str {
     }
 }
 
+pub(super) fn run_fill(run: &litchi_doc::Run) -> Option<[u8; 3]> {
+    use litchi_doc::parts::chp::{CharacterColor, CharacterShadingPattern};
+    let shade = run.properties().shading?;
+    match (shade.pattern, shade.background_color) {
+        (CharacterShadingPattern::Clear, CharacterColor::Rgb(r, g, b)) => Some([r, g, b]),
+        _ => None,
+    }
+}
+
 /// Most runs carry only font, size, emphasis, color and underline. Stop
 /// iteration there when the remaining optional CHPX properties are absent.
 /// Indexed lookups past the slice also return None.
@@ -661,6 +670,7 @@ fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::PropSpec] {
         && p.is_shadow.is_none()
         && p.is_emboss.is_none()
         && p.is_imprint.is_none()
+        && p.shading.is_none()
         && p.char_spacing.is_none()
         && p.is_bidi.is_none()
         && p.is_bold_bidi.is_none()
@@ -794,6 +804,12 @@ impl<'a> NodeProps<'a> {
                             properties,
                         )
                         .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
+                    i if i == spec::FLAG_START + spec::FLAGS.len() + 1 => {
+                        let shade = properties.shading?;
+                        let (r, g, b) = shade.background_color?;
+                        (shade.pattern == litchi_doc::parts::pap::ShadingPattern::Auto)
+                            .then_some(Value::Color(Color::rgb(r, g, b)))
+                    },
                     spec::FLAG_START.. => flags
                         .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
                         .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
@@ -832,6 +848,7 @@ impl<'a> NodeProps<'a> {
                             let name = doc.reader().ok()?.font_name(slot.index(p)?).ok()??;
                             Some(Value::Text(Cow::Borrowed(name)))
                         },
+                        11 => run_fill(run).map(|[r, g, b]| Value::Color(Color::rgb(r, g, b))),
                         10 => p
                             .is_bidi
                             .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),

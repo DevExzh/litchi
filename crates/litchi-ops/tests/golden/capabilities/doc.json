@@ -653,6 +653,12 @@
           "set": true,
           "get": true
         },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "charSpacing": {
           "type": "length",
           "add": true,
@@ -1033,6 +1039,18 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

@@ -711,7 +711,7 @@ impl Appends {
         self.base.check_source_for_write()?;
         let result = result?;
         for run in self.runs {
-            run.verify_underline(&result.after)
+            run.verify_overrides(&result.after)
                 .map_err(|error| error.with_item(run.item))?;
         }
         Ok((result, reported))

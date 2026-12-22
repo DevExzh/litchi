@@ -880,6 +880,7 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "fill"
     )
 }
 

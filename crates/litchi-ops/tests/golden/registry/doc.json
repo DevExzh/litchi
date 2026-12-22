@@ -529,6 +529,13 @@
           "set": true,
           "get": true
         },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "charSpacing": {
           "type": "length",
           "unit": "emu",
@@ -923,6 +930,20 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
