@@ -1847,3 +1847,107 @@ fn document_settings_are_ordered_and_round_trip() {
         );
     }
 }
+
+#[test]
+fn floating_picture_placement_and_crop_round_trip() {
+    const PATH: &str = "/body/p[1]/picture[1]";
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+    let picture = || crate::NewNode::wire("picture").prop(Key::wire("src"), png);
+    for eager in [false, true] {
+        let file = open("<w:p/><w:sectPr/>", eager);
+        assert!(
+            file.add("/body/p[1]", picture().prop(Key::wire("wrap"), "square"))
+                .is_err()
+        );
+        let picture = picture()
+            .prop(Key::wire("anchor"), true)
+            .prop(Key::wire("hRelative"), "margin")
+            .prop(Key::wire("hAlign"), "right")
+            .prop(Key::wire("hPosition"), "2cm")
+            .prop(Key::wire("vAlign"), "top")
+            .prop(Key::wire("relativeHeight"), u32::MAX)
+            .prop(Key::wire("wrap"), "tight")
+            .prop(Key::wire("behindText"), false)
+            .prop(Key::wire("crop"), "1.234,2,3,4");
+        let file = file.add("/body/p[1]", picture).unwrap().into_file();
+        let initial = values(&reopened(&file), PATH);
+        assert_eq!(initial["anchor"], "true");
+        assert_eq!(initial["relativeHeight"], "4294967295");
+        assert_eq!(initial["hAlign"], "right");
+        assert!(!initial.contains_key("hPosition"));
+        assert_eq!(initial["hRelative"], "margin");
+        assert_eq!(initial["vAlign"], "top");
+        assert_eq!(initial["wrap"], "tight");
+        assert_eq!(initial["crop"], "1.234,2,3,4");
+        let edited = file
+            .set(
+                PATH,
+                props! {
+                    Key::wire("cropLeft") => "10.5%",
+                    Key::wire("cropBottom") => 20,
+                    Key::wire("hPosition") => "-5pt",
+                    Key::wire("vPosition") => "10pt",
+                    Key::wire("vRelative") => "page",
+                    Key::wire("behindText") => true,
+                    Key::wire("wrap") => "none",
+                },
+            )
+            .unwrap();
+        let result = values(&reopened(&edited), PATH);
+        assert_eq!(result["crop"], "10.5,2,3,20");
+        assert_eq!(result["hPosition"], "-5pt");
+        assert_eq!(result["vPosition"], "10pt");
+        assert_eq!(result["vRelative"], "page");
+        assert_eq!(result["behindText"], "true");
+        assert_eq!(result["wrap"], "none");
+        assert!(!result.contains_key("vAlign"));
+        assert_eq!(result["relId"], initial["relId"]);
+        assert_eq!(
+            put(&edited, PATH, "crop", "10.5,2,3,20")
+                .to_bytes()
+                .unwrap(),
+            edited.to_bytes().unwrap()
+        );
+        for (key, bad) in [
+            ("crop", "1,2"),
+            ("cropLeft", "-0.1"),
+            ("cropRight", "100.1"),
+            ("cropTop", "NaN"),
+            ("wrap", "bad"),
+            ("hRelative", "paragraph"),
+            ("vPosition", "2147483648"),
+        ] {
+            assert!(
+                edited.set(PATH, props! {Key::wire(key) => bad}).is_err(),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn crop_splices_preserve_the_blip_and_other_drawings() {
+    let inline = PICTURE.replace("wp:anchor", "wp:inline").replace(
+        r#"<a:blip r:embed="image"/><a:srcRect l="12500" t="6000" r="18000" b="9000"/>"#,
+        r#"<a:blip r:embed="image"><a:extLst/></a:blip><a:stretch/>"#,
+    );
+    let file = open(&format!("<w:p>{PICTURE}{inline}</w:p><w:sectPr/>"), true);
+    let path = "/body/p[1]/picture[2]";
+    let before = doc_xml(&file);
+    assert!(
+        file.set(path, props! { Key::wire("behindText") => true })
+            .is_err()
+    );
+    let file = put(&file, path, "crop", "5");
+    let after = doc_xml(&file);
+    assert!(after.contains("</a:blip><a:srcRect"));
+    assert_eq!(values(&reopened(&file), path)["crop"], "5,5,5,5");
+    let start = after.rfind("<a:srcRect").unwrap();
+    let end = start + after[start..].find("/>").unwrap() + 2;
+    assert_eq!(after[..start].to_owned() + &after[end..], before);
+    let edited = put(&file, "/body/p[1]/picture[1]", "cropRight", "7");
+    assert_eq!(
+        doc_xml(&edited),
+        after.replacen(r#"r="18000""#, r#"r="7000""#, 1)
+    );
+}
