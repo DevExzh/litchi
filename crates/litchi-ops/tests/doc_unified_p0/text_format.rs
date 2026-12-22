@@ -412,3 +412,131 @@ fn paragraph_and_mark_direction_have_distinct_keys() {
     assert_eq!(paragraph::RTL.name(), "markRPr.rtl");
     assert_eq!(paragraph::LAYOUT_RTL.name(), "rtl");
 }
+
+fn directional_styles(rtl: bool, physical: bool) -> File {
+    use litchi_doc::parts::pap::PhysicalJustification;
+    let mut builder = Builder::new();
+    for (name, bidi) in [("RtlRight", true), ("LtrRight", false)] {
+        let pap = vec![
+            0x41,
+            0x24,
+            u8::from(bidi),
+            0x61,
+            0x24,
+            2,
+            0x5e,
+            0x84,
+            120,
+            0,
+        ];
+        builder
+            .add_style(
+                StyleDefinition::new(StyleKind::Paragraph, name)
+                    .with_base_style(0)
+                    .with_property_sets(vec![pap, vec![]]),
+            )
+            .unwrap();
+    }
+    builder
+        .add_paragraph_with_format(
+            "Sample",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                physical_justification: physical.then_some(PhysicalJustification::Right),
+                left_indent: physical.then_some(1440),
+                right_indent: physical.then_some(432),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = built(builder).to_bytes().unwrap();
+    if physical {
+        // Replace the builder's logical companions with Word 97 physical indents.
+        for (logical, old, value) in [(0x5e, 0x0f, 1440u16), (0x5d, 0x0e, 432)] {
+            let [lo, hi] = value.to_le_bytes();
+            let i = bytes
+                .windows(4)
+                .position(|x| x == [logical, 0x84, lo, hi])
+                .unwrap();
+            bytes[i] = old;
+        }
+    }
+    let name = if rtl { "RtlRight" } else { "LtrRight" };
+    open_bytes(bytes)
+        .unwrap()
+        .set("/body/p[1]", props! {Key::wire("style")=>name})
+        .unwrap()
+}
+
+#[test]
+fn paragraph_style_changes_preserve_direct_physical_layout_in_both_orders() {
+    let p = "/body/p[1]";
+    for rtl in [false, true] {
+        let file = directional_styles(rtl, true);
+        let (style, align, start, end, same, opposite) = if rtl {
+            ("LtrRight", "left", "21.6pt", "72pt", "true", "false")
+        } else {
+            ("RtlRight", "right", "72pt", "21.6pt", "false", "true")
+        };
+        let layout =
+            |doc: &File| ["align", "indent", "rightIndent"].map(|key| prop(doc, p, key).unwrap());
+        let before = layout(&file);
+        assert_eq!(before, [align, start, end]);
+        for mut keys in [
+            vec![("style", style), ("rtl", same)],
+            vec![("style", style), ("align", align), ("rtl", same)],
+            vec![
+                ("style", style),
+                ("rtl", opposite),
+                ("align", align),
+                ("indent", start),
+            ],
+            vec![("style", style), ("align", align)],
+            vec![("style", style), ("keepNext", "true")],
+        ] {
+            for _ in 0..2 {
+                let props: Props<'_> = keys.iter().map(|&(k, v)| (Key::wire(k), v)).collect();
+                let saved = reopen(
+                    &file
+                        .set(p, props.clone())
+                        .unwrap_or_else(|e| panic!("{keys:?} {e}")),
+                );
+                assert_eq!(layout(&saved), before, "{keys:?}");
+                assert_eq!(prop(&saved, p, "styleName").as_deref(), Some(style));
+                let direction = keys
+                    .iter()
+                    .find(|(k, _)| *k == "rtl")
+                    .map_or(opposite, |&(_, v)| v);
+                assert_eq!(prop(&saved, p, "rtl").as_deref(), Some(direction));
+                assert_eq!(
+                    saved.to_bytes().unwrap(),
+                    saved.set(p, props).unwrap().to_bytes().unwrap()
+                );
+                keys.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn paragraph_style_direction_makes_inherited_alignment_explicit() {
+    for rtl in [false, true] {
+        let file = directional_styles(rtl, false);
+        let saved = file
+            .set("/body/p[1]", props! {Key::wire("rtl")=>!rtl})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&saved), "/body/p[1]", "align").as_deref(),
+            Some("right")
+        );
+        // The stylesheet already contains this sprmPJc. The PAPX also needs it.
+        let count = |file: &File| {
+            file.to_bytes()
+                .unwrap()
+                .windows(3)
+                .filter(|b| *b == [0x61, 0x24, 2])
+                .count()
+        };
+        assert!(count(&saved) > count(&file));
+    }
+}

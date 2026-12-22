@@ -263,7 +263,8 @@ impl Edit {
         }
         let (start, mark, before) = self.untracked_paragraph(position)?;
         let body = &before[2..];
-        if papx_body_sprms(body)?.iter().any(|s| {
+        let modifiers = papx_body_sprms(body)?;
+        if modifiers.iter().any(|s| {
             matches!(
                 s.opcode,
                 SPRM_P_HUGE_PAPX | SPRM_P_TABLE_PROPS | SPRM_P_WALL
@@ -298,9 +299,9 @@ impl Edit {
         // Keep that representation, including its original header.
         let current = resolve(original_style, &direct)?;
         let (style, properties) = if style == original_style || current.style_index == Some(style) {
-            (original_style, current)
+            (original_style, &current)
         } else {
-            (style, resolve(style, &direct)?)
+            (style, &resolve(style, &direct)?)
         };
         // Direct sprmPIstd and sprmPIstdPermute can override the PAPX
         // header. Preserve them and refuse an ineffective style change.
@@ -314,24 +315,39 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
-        // Preserve the logical layout across a direction change. Otherwise
-        // an old physical modifier would stay on the same page edge, while
-        // a dump would replay its value on the opposite edge.
-        let switching = values.contains(&ParagraphValue::Flag(
-            ParagraphFlag::RightToLeft,
-            !properties.bi_directional,
-        ));
-        let editing_rtl_indents = properties.bi_directional
-            && (remove.contains(&SPRM_P_DXA_LEFT) || remove.contains(&SPRM_P_DXA_RIGHT));
+        // The new style can change direction before the explicit flags are
+        // applied. Interpret the paragraph's own Word 97 operands only in
+        // their original direction, never in that intermediate state.
+        let rtl = values
+            .iter()
+            .find_map(|v| match v {
+                ParagraphValue::Flag(ParagraphFlag::RightToLeft, rtl) => Some(*rtl),
+                _ => None,
+            })
+            .unwrap_or(properties.bi_directional);
+        let switching = current.bi_directional != rtl;
+        let editing_rtl_indents =
+            rtl && (remove.contains(&SPRM_P_DXA_LEFT) || remove.contains(&SPRM_P_DXA_RIGHT));
+        let direct_has = |op| modifiers.iter().any(|s| s.opcode == op);
+        let inherited_alignment = !direct_has(SPRM_P_JC) && !direct_has(SPRM_P_JC_LOGICAL);
+        // LibreOffice keeps inherited alignment on the old page edge unless
+        // the logical alignment accompanies the direction in the PAPX.
+        let pin_alignment = inherited_alignment && rtl != properties.bi_directional;
         let mut expanded;
-        let values = if switching || editing_rtl_indents {
+        let values = if switching || editing_rtl_indents || pin_alignment {
             expanded = values.to_vec();
-            if switching && !properties.logical_justification && !remove.contains(&SPRM_P_JC) {
-                expanded.push(ParagraphValue::Alignment(
-                    properties.alignment_in_text_direction(),
-                ));
+            if !remove.contains(&SPRM_P_JC) {
+                if pin_alignment {
+                    expanded.push(ParagraphValue::Alignment(
+                        properties.alignment_in_text_direction(),
+                    ));
+                } else if switching && !inherited_alignment && !current.logical_justification {
+                    expanded.push(ParagraphValue::Alignment(
+                        current.alignment_in_text_direction(),
+                    ));
+                }
             }
-            let [start, end] = properties.indents_in_text_direction();
+            let [start, end] = current.indents_in_text_direction();
             let mut preserve =
                 |opcode, value: Option<i32>, setting: fn(i16) -> ParagraphValue| -> Result<()> {
                     if !remove.contains(&opcode)
@@ -343,24 +359,36 @@ impl Edit {
                     }
                     Ok(())
                 };
-            if !properties.logical_left_indent && properties.indent_left.is_some()
-                || !properties.logical_right_indent && properties.indent_right.is_some()
-            {
+            let left = !current.logical_left_indent
+                && current.indent_left.is_some()
+                && (style == original_style || direct_has(SPRM_P_DXA_LEFT));
+            let right = !current.logical_right_indent
+                && current.indent_right.is_some()
+                && (style == original_style || direct_has(SPRM_P_DXA_RIGHT));
+            if left || right {
+                let (leading, trailing) = if current.bi_directional {
+                    (right, left)
+                } else {
+                    (left, right)
+                };
                 preserve(
                     SPRM_P_DXA_LEFT,
-                    start.or(properties.indent_left.map(|_| 0)),
+                    if leading { start } else { None }.or(left.then_some(0)),
                     ParagraphValue::LeftIndent,
                 )?;
                 preserve(
                     SPRM_P_DXA_RIGHT,
-                    end.or(properties.indent_right.map(|_| 0)),
+                    if trailing { end } else { None }.or(right.then_some(0)),
                     ParagraphValue::RightIndent,
                 )?;
             }
-            if switching && !properties.logical_first_line_indent {
+            if switching
+                && !current.logical_first_line_indent
+                && (style == original_style || direct_has(SPRM_P_DXA_LEFT1))
+            {
                 preserve(
                     SPRM_P_DXA_LEFT1,
-                    properties.indent_first_line,
+                    current.indent_first_line,
                     ParagraphValue::FirstLineIndent,
                 )?;
             }
@@ -382,8 +410,9 @@ impl Edit {
         for &value in values {
             // A stored off must override Word's default even if the legacy
             // Boolean projection already reads false for an omitted setting.
-            if !value.holds(&properties, values)?
-                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
+            if !value.holds(properties, values)?
+                || (pin_alignment && matches!(value, ParagraphValue::Alignment(_)))
+                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, properties).is_none())
             {
                 value.encode(&mut encoded, properties.line_spacing)?;
                 remove.extend_from_slice(value.opcodes());
