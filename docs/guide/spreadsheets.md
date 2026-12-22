@@ -222,7 +222,8 @@ When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
 and horizontal edges, or four in left, top, right, bottom order. For example,
 `10,0,5,0` crops 10% from the left and 5% from the right. To keep the other
-edges, set `crop.l`, `crop.t`, `crop.r` or `crop.b` individually. These are
+edges, use a named list such as `srcRect=l=10,r=5` or set `crop.l`, `crop.t`,
+`crop.r` or `crop.b` individually. These are
 aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
 must leave some of the picture visible.
 

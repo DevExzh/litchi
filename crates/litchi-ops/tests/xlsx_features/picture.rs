@@ -29,6 +29,10 @@ fn picture_crop_opacity_and_shared_clicks() {
     for eager in [false, true] {
         let file = reopen(&file, eager);
         let before = file.to_bytes().unwrap();
+        let cropped = file
+            .set(path, props! {Key::wire("srcRect") => "b=1.25%,l=4"})
+            .unwrap();
+        assert_eq!(prop(&cropped, path, "crop").as_deref(), Some("4,2,3,1.25"));
         for (key, value) in [
             ("crop", "12.5,2,3,0"),
             ("cropLeft", "12.5"),
@@ -68,6 +72,10 @@ fn picture_crop_opacity_and_shared_clicks() {
             props! {Key::wire("cropLeft") => "5", Key::wire("crop.l") => "6"},
             props! {Key::wire("crop.b") => "0", Key::wire("crop") => "1"},
             props! {Key::wire("srcRect") => "1", Key::wire("crop.t") => "5"},
+            props! {Key::wire("srcRect") => "r=1", Key::wire("crop.t") => "5"},
+            props! {Key::wire("srcRect") => "t=3,T=4", Key::wire("opacity") => "1"},
+            props! {Key::wire("opacity") => "0.5", Key::wire("opacity") => "0.5"},
+            props! {Key::wire("hyperlink") => link, Key::wire("hyperlink") => "none"},
             props! {Key::wire("alt") => "new", Key::wire("crop") => "1,2,3"},
             props! {Key::wire("crop.l") => "97", Key::wire("decorative") => false},
             props! {Key::wire("alt") => "new", Key::wire("opacity") => "1.1"},

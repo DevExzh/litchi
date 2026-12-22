@@ -1773,7 +1773,7 @@ impl Xlsx {
             );
         }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
+            picture::admit(Operation::Set, props)?
                 .into_iter()
                 .map(|(key, name, arg)| (Some(key), None, name, arg))
                 .collect()

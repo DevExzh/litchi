@@ -6,10 +6,18 @@ use super::{
     write_only,
 };
 
-static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
-static PICTURE_GLOW_GAP: GapSpec = effect_gap("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = effect_gap("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = effect_gap("picture", "softEdge");
+const fn picture_effect(key: &'static str) -> GapSpec {
+    GapSpec {
+        follow_up: "worksheet picture effects",
+        reason: "worksheet pictures do not support writing this effect",
+        ..effect_gap("picture", key)
+    }
+}
+
+static PICTURE_SHADOW_GAP: GapSpec = picture_effect("shadow");
+static PICTURE_GLOW_GAP: GapSpec = picture_effect("glow");
+static PICTURE_REFLECTION_GAP: GapSpec = picture_effect("reflection");
+static PICTURE_SOFT_EDGE_GAP: GapSpec = picture_effect("softEdge");
 
 /// Picture keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

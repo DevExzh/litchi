@@ -4,9 +4,22 @@ use litchi_xlsx::drawing::edit::PictureSpec;
 
 use super::{
     Arg, Code, Commit, Geometry, Kind, Operation, Parent, Path, PictureFormat, PictureKey, Props,
-    Result, SemanticLimits, Xlsx, admit, authored, classify, error, feature_path, features,
-    flip_value, invalid, link_target, measure, part_edit_options, read_source,
+    Result, SemanticLimits, Xlsx, authored, classify, error, feature_path, features, flip_value,
+    invalid, link_target, measure, part_edit_options, read_source,
 };
+
+pub(super) fn admit(
+    operation: Operation,
+    props: &Props<'_>,
+) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
+    let values = super::admit(&features::PICTURE_TABLE, operation, props)?;
+    if values.iter().any(|(k, ..)| *k == PictureKey::Crop)
+        && values.iter().any(|(k, ..)| k.side().is_some())
+    {
+        return Err(invalid("crop", "use crop or individual edges separately"));
+    }
+    Ok(values)
+}
 
 pub(super) fn picture_property(
     format: &mut PictureFormat,
@@ -54,7 +67,19 @@ pub(super) fn picture_property(
                 (fraction * 100_000.0).round() as i32
             });
         },
-        PictureKey::Crop if format.crop == [None; 4] => {
+        PictureKey::Crop if value.contains('=') => {
+            for assignment in value.split(',') {
+                let (label, amount) = assignment.split_once('=').ok_or_else(bad)?;
+                let index = ["l", "t", "r", "b"]
+                    .iter()
+                    .position(|key| label.trim().eq_ignore_ascii_case(key))
+                    .ok_or_else(bad)?;
+                if format.crop[index].replace(edge(amount)?).is_some() {
+                    return Err(invalid(name, "a crop edge was assigned more than once"));
+                }
+            }
+        },
+        PictureKey::Crop => {
             let mut parts = value.split(',');
             let left = edge(parts.next().ok_or_else(bad)?)?;
             format.crop = match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -72,9 +97,7 @@ pub(super) fn picture_property(
             let Some(i) = key.side() else {
                 return Err(bad());
             };
-            if format.crop[i].replace(edge(value)?).is_some() {
-                return Err(invalid(name, "use crop or individual edges separately"));
-            }
+            format.crop[i] = Some(edge(value)?);
         },
     }
     Ok(())
@@ -95,7 +118,7 @@ impl Xlsx {
         let (mut flip_h, mut flip_v) = (false, false);
         let mut geometry = Geometry::default();
         let mut format = PictureFormat::default();
-        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
+        for (key, name_key, arg) in admit(Operation::Add, props)? {
             match key {
                 PictureKey::Src => src = arg.text(),
                 PictureKey::Name => name = arg.text(),

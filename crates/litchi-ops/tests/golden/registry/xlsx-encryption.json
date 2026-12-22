@@ -5745,8 +5745,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
+            "followUp": "worksheet picture effects",
+            "reason": "worksheet pictures do not support writing this effect"
           }
         },
         "glow": {
@@ -5756,8 +5756,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
+            "followUp": "worksheet picture effects",
+            "reason": "worksheet pictures do not support writing this effect"
           }
         },
         "reflection": {
@@ -5767,8 +5767,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
+            "followUp": "worksheet picture effects",
+            "reason": "worksheet pictures do not support writing this effect"
           }
         },
         "softEdge": {
@@ -5778,8 +5778,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
+            "followUp": "worksheet picture effects",
+            "reason": "worksheet pictures do not support writing this effect"
           }
         }
       },
