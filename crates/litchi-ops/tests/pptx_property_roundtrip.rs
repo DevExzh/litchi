@@ -2286,6 +2286,346 @@ fn unnamed_shapes_replay_with_a_generated_name() {
 }
 
 #[test]
+fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            replace(
+                xml,
+                "</p:spTree>",
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Extra"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree>"#,
+            )
+        },
+    );
+    for file in owners(&bytes) {
+        let first = "/slide[1]/connector[1]";
+        let retargeted = file
+            .set(
+                first,
+                props! { Key::wire("from") => "4", Key::wire("fromIdx") => 1 },
+            )
+            .unwrap();
+        // Compare the complete slide element, excluding the XML declaration.
+        let root = |xml: String| xml[xml.find("<p:sld ").unwrap()..].to_owned();
+        assert_eq!(
+            root(slide_xml(&retargeted)),
+            replace(
+                &root(slide_xml(&file)),
+                r#"<a:stCxn id="8" idx="0"/>"#,
+                r#"<a:stCxn id="10" idx="1"/>"#
+            )
+        );
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("from"), SHAPE)
+                    .prop(Key::wire("to"), "/slide[1]/shape[@id=9]")
+                    .prop(Key::wire("fromIdx"), 3)
+                    .prop(Key::wire("toIdx"), 1)
+                    .prop(Key::wire("shape"), "elbow")
+                    .prop(Key::wire("tailEnd"), "triangle"),
+            )
+            .unwrap();
+        let path = "/slide[1]/connector[2]";
+        let saved = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        for (key, expected) in [
+            ("startShape", "8"),
+            ("startIdx", "3"),
+            ("endShape", "9"),
+            ("endIdx", "1"),
+        ] {
+            assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+        }
+        let changed = saved
+            .set(
+                path,
+                props! { Key::wire("toIdx") => 2, Key::wire("shape") => "curved" },
+            )
+            .unwrap();
+        let after = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        for (key, expected) in [
+            ("startShape", "8"),
+            ("startIdx", "3"),
+            ("endShape", "9"),
+            ("endIdx", "2"),
+            ("shape", "curvedConnector3"),
+            ("tailEnd", "triangle"),
+        ] {
+            assert_eq!(value(&after, path, key).as_deref(), Some(expected), "{key}");
+        }
+        for bad in [path, "/slide[1]", "/slide[2]/shape[1]", "0"] {
+            assert!(after.set(path, props! {Key::wire("from") => bad}).is_err());
+        }
+        assert!(
+            after
+                .set(path, props! {Key::wire("fromIdx") => -1})
+                .is_err()
+        );
+    }
+}
+
+fn connector_with_group() -> Vec<u8> {
+    edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            // Position four names the group, while ID four names its first child.
+            let group = concat!(
+                r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="15" name="Boxes"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+                r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>"#,
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Left"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#,
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="50" name="Right"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#,
+                "</p:grpSp></p:spTree>"
+            );
+            replace(xml, "</p:spTree>", group)
+        },
+    )
+}
+
+#[test]
+fn a_grouped_id_never_falls_back_to_a_top_level_position() {
+    let path = "/slide[1]/connector[1]";
+    for file in owners(&connector_with_group()) {
+        for target in ["4", "/slide[1]/group[1]/shape[1]"] {
+            let set = file
+                .set(path, props! {Key::wire("from") => target})
+                .unwrap_err();
+            let add = file
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("connector")
+                        .prop(Key::wire("from"), target)
+                        .prop(Key::wire("to"), 9),
+                )
+                .unwrap_err();
+            for err in [set, add] {
+                assert_eq!(err.code(), Code::InvalidValue);
+                assert_eq!(err.property_wire(), Some("from"));
+                assert!(err.message().contains("top-level"));
+            }
+        }
+    }
+}
+
+#[test]
+fn existing_grouped_and_dangling_connector_ids_round_trip_verbatim() {
+    let path = "/slide[1]/connector[1]";
+    for start in [4, 2] {
+        // No drawing has ID two, but position two exists.
+        let bytes = edit_part(&connector_with_group(), SLIDE, |xml| {
+            xml.replace(
+                r#"stCxn id="8" idx="0""#,
+                &format!(r#"stCxn id="{start}" idx="1""#),
+            )
+            .replace(r#"endCxn id="9""#, r#"endCxn id="50""#)
+        });
+        for file in owners(&bytes) {
+            let from = value(&file, path, "startShape").unwrap();
+            let to = value(&file, path, "endShape").unwrap();
+            assert_eq!(from, start.to_string());
+            assert_eq!(to, "50");
+            let before = file.to_bytes().unwrap();
+            let same = file
+                .set(
+                    path,
+                    props! {Key::wire("from") => from.as_str(), Key::wire("to") => to.as_str()},
+                )
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == before);
+            let changed = file.set(path, props!{Key::wire("from") => from.as_str(), Key::wire("fromIdx") => 1, Key::wire("to") => to.as_str(), Key::wire("toIdx") => 3}).unwrap();
+            assert_eq!(value(&changed, path, "startShape"), Some(from));
+            assert_eq!(value(&changed, path, "startIdx").as_deref(), Some("1"));
+            assert_eq!(value(&changed, path, "endShape"), Some(to));
+            assert_eq!(value(&changed, path, "endIdx").as_deref(), Some("3"));
+        }
+    }
+}
+
+#[test]
+fn connector_ids_take_priority_over_positions_and_reapply_exactly() {
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            // The connector comes first, then IDs 3 and 2 in positions 2 and 3.
+            xml.replace(r#"id="8""#, r#"id="3""#)
+                .replace(r#"id="9""#, r#"id="2""#)
+        },
+    );
+    let path = "/slide[1]/connector[1]";
+    for file in owners(&bytes) {
+        let start = value(&file, path, "startShape").unwrap();
+        let end = value(&file, path, "endShape").unwrap();
+        assert_eq!((&*start, &*end), ("3", "2"));
+        let before = file.to_bytes().unwrap();
+        let again = file
+            .set(
+                path,
+                props! {Key::wire("from") => start.as_str(), Key::wire("to") => end.as_str()},
+            )
+            .unwrap();
+        assert!(again.to_bytes().unwrap() == before);
+        let changed = file
+            .set(path, props! {Key::wire("from") => 2, Key::wire("to") => 3})
+            .unwrap();
+        assert_eq!(value(&changed, path, "startShape").as_deref(), Some("2"));
+        assert_eq!(value(&changed, path, "endShape").as_deref(), Some("3"));
+        let err = file
+            .set(path, props! { Key::wire("from") => 2 })
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("from"));
+        assert!(err.message().contains("same drawing"));
+        let err = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("from"), 3)
+                    .prop(Key::wire("to"), SHAPE),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("to"));
+        assert!(err.message().contains("same drawing"));
+        let added = file.add("/slide[1]", NewNode::wire("connector")).unwrap();
+        for key in ["fromIdx", "toIdx"] {
+            let err = added
+                .file
+                .set("/slide[1]/connector[2]", props! {Key::wire(key) => 0})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.message().contains("not attached"));
+        }
+    }
+}
+
+#[test]
+fn connector_add_draws_between_sites_or_facing_edges() {
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            xml.replace(
+                r#"<a:off x="3391270" y="2095130"/>"#,
+                r#"<a:off x="100" y="100"/>"#,
+            )
+            .replace(
+                r#"<a:off x="7176119" y="3289176"/>"#,
+                r#"<a:off x="900" y="300"/>"#,
+            )
+            .replace(
+                r#"<a:ext cx="1189608" cy="985421"/>"#,
+                r#"<a:ext cx="200" cy="100"/>"#,
+            )
+        },
+    );
+    let path = "/slide[1]/connector[2]";
+    let add = |file: &File, node| {
+        let added = file.add("/slide[1]", node).unwrap();
+        open_bytes(added.file.to_bytes().unwrap()).unwrap()
+    };
+    let connector = || NewNode::wire("connector");
+    for file in owners(&bytes) {
+        // From the bottom of the second rectangle to the top of the first.
+        let reverse = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 9)
+                .prop(Key::wire("to"), 8)
+                .prop(Key::wire("fromIdx"), 2)
+                .prop(Key::wire("toIdx"), 0),
+        );
+        assert!(
+            slide_xml(&reverse).contains(r#"<a:off x="200" y="100"/><a:ext cx="800" cy="300"/>"#)
+        );
+        for key in ["flipH", "flipV"] {
+            assert_eq!(value(&reverse, path, key).as_deref(), Some("true"));
+        }
+        // Unknown site indices use the same facing-edge fallback as omitted ones.
+        let forward = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("to"), 9)
+                .prop(Key::wire("toIdx"), 99),
+        );
+        assert!(
+            slide_xml(&forward).contains(r#"<a:off x="300" y="150"/><a:ext cx="600" cy="200"/>"#)
+        );
+        assert_eq!(value(&forward, path, "startIdx").as_deref(), Some("3"));
+        assert_eq!(value(&forward, path, "endIdx").as_deref(), Some("99"));
+        let partial = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 9)
+                .prop(Key::wire("to"), 8)
+                .prop(Key::wire("x"), "7emu"),
+        );
+        assert!(
+            slide_xml(&partial).contains(r#"<a:off x="7" y="150"/><a:ext cx="600" cy="200"/>"#)
+        );
+        for (key, expected) in [
+            ("startIdx", "1"),
+            ("endIdx", "3"),
+            ("flipH", "true"),
+            ("flipV", "true"),
+        ] {
+            assert_eq!(
+                value(&partial, path, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        // Rotating the first rectangle makes its top site face right.
+        // The flipped second rectangle presents its right site on the left.
+        let transformed = file
+            .set(SHAPE, props! {Key::wire("rotation") => 90})
+            .unwrap()
+            .set("/slide[1]/shape[2]", props! {Key::wire("flipH") => true})
+            .unwrap();
+        let automatic = add(
+            &transformed,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("to"), 9),
+        );
+        assert!(
+            slide_xml(&automatic).contains(r#"<a:off x="250" y="150"/><a:ext cx="650" cy="200"/>"#)
+        );
+        assert_eq!(value(&automatic, path, "startIdx").as_deref(), Some("0"));
+        assert_eq!(value(&automatic, path, "endIdx").as_deref(), Some("3"));
+        let err = file
+            .add(
+                "/slide[1]",
+                connector()
+                    .prop(Key::wire("to"), 8)
+                    .prop(Key::wire("x"), "7emu"),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("to"));
+        assert!(err.message().contains("explicit bounds"));
+        for key in ["from", "to"] {
+            let err = file
+                .add("/slide[1]", connector().prop(Key::wire(key), 8))
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.message().contains("explicit bounds"));
+        }
+        let fixed = add(
+            &file,
+            connector()
+                .prop(Key::wire("from"), 8)
+                .prop(Key::wire("x"), "10emu")
+                .prop(Key::wire("y"), "20emu")
+                .prop(Key::wire("width"), "80emu")
+                .prop(Key::wire("height"), "0emu"),
+        );
+        assert!(slide_xml(&fixed).contains(r#"<a:off x="10" y="20"/><a:ext cx="80" cy="0"/>"#));
+    }
+}
+
+#[test]
 fn shape_paints_and_effects_round_trip_and_undo() {
     use litchi_ops::PropValue::Null;
     let properties = [

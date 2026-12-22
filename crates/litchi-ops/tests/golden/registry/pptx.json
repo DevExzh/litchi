@@ -2624,37 +2624,37 @@
         },
         "firstRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2720,7 +2720,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2731,26 +2731,40 @@
             "minEmu": 1,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.horizontal": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.vertical": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "data": {
           "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "headerFill": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "bodyFill": {
+          "type": "color",
+          "colorContext": "drawing",
           "add": true,
           "set": false,
           "get": false
@@ -3046,14 +3060,22 @@
         },
         "colspan": {
           "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 65535
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rowspan": {
           "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 65535
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hmerge": {
@@ -3081,8 +3103,9 @@
         },
         "wrap": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineSpacing": {
@@ -3156,14 +3179,16 @@
         },
         "border.tl2br": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "border.tr2bl": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "textDirection": {
@@ -3353,6 +3378,26 @@
             "maxEmu": 2147483647
           },
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge.right": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 65534
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge.down": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 65535
+          },
           "add": false,
           "set": true,
           "get": false
@@ -5213,6 +5258,7 @@
           "valueAliases": {
             "bentconnector2": "bentConnector3",
             "curve": "curvedConnector3",
+            "curved": "curvedConnector3",
             "curvedconnector2": "curvedConnector3",
             "elbow": "bentConnector3",
             "straight": "straightConnector1"
@@ -5244,6 +5290,44 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "to": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromIdx": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toIdx": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
