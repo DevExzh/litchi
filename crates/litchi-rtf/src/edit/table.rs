@@ -646,8 +646,11 @@ impl Rewrite<'_> {
         if remaining != 0 {
             return Err(ambiguous());
         }
-        self.edits
-            .sort_unstable_by_key(|(span, _)| (span.start, span.end));
+        // With no existing controls between trowd and cellx, both insertions
+        // have the same offset. Order the row before the first cell.
+        self.edits.sort_unstable_by_key(|(span, insert)| {
+            (span.start, span.end, insert.starts_with(br"\cl"))
+        });
         Ok(())
     }
 }
