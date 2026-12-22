@@ -8,27 +8,39 @@ use litchi_core::Position;
 use litchi_core::patch::{PatchLimits, PatchOperation, ReversibleOperation};
 use std::collections::BTreeMap;
 
-fn row_state_json(state: layout::RowState) -> serde_json::Value {
-    serde_json::json!({
+fn row_state_json(state: layout::RowState, outline: bool) -> serde_json::Value {
+    let mut value = serde_json::json!({
         "present": state.present,
         "height": state.height,
         "custom": state.custom,
         "hidden": state.hidden,
-        "level": state.outline.level,
-        "collapsed": state.outline.collapsed,
-    })
+    });
+    if outline {
+        value["level"] = state.outline.level.into();
+        value["collapsed"] = state.outline.collapsed.into();
+    }
+    value
 }
 
-fn column_state_json(state: layout::ColumnState) -> serde_json::Value {
-    serde_json::json!({
+fn column_state_json(
+    state: layout::ColumnState,
+    outline: bool,
+    best_fit: bool,
+) -> serde_json::Value {
+    let mut value = serde_json::json!({
         "present": state.present,
         "width": state.width,
         "user_set": state.user_set,
-        "best_fit": state.best_fit,
         "hidden": state.hidden,
-        "level": state.outline.level,
-        "collapsed": state.outline.collapsed,
-    })
+    });
+    if outline {
+        value["level"] = state.outline.level.into();
+        value["collapsed"] = state.outline.collapsed.into();
+    }
+    if best_fit {
+        value["best_fit"] = state.best_fit.into();
+    }
+    value
 }
 
 fn json_bool(value: &serde_json::Value, key: &str) -> Result<bool> {
@@ -98,14 +110,17 @@ pub(in crate::cell_values) fn append_layout_semantic(
     operations: &mut Vec<ReversibleOperation>,
 ) -> Result<()> {
     let sheet_data = &snapshot.inner.sheets[change.sheet()];
+    // Omitted fields keep their current value on replay. A plain resize
+    // retains only the original layout fields in both patch directions.
+    let outline = change.changes_outline();
     let (op, target, before, after) = match change {
         layout::LayoutChange::Row {
             row, before, after, ..
         } => (
             "row.layout",
             format!("sheet/{}/row/{row}", sheet_data.workbook_index),
-            row_state_json(*before),
-            row_state_json(*after),
+            row_state_json(*before, outline),
+            row_state_json(*after, outline),
         ),
         layout::LayoutChange::Column {
             column,
@@ -115,8 +130,8 @@ pub(in crate::cell_values) fn append_layout_semantic(
         } => (
             "column.layout",
             format!("sheet/{}/column/{column}", sheet_data.workbook_index),
-            column_state_json(*before),
-            column_state_json(*after),
+            column_state_json(*before, outline, before.best_fit != after.best_fit),
+            column_state_json(*after, outline, before.best_fit != after.best_fit),
         ),
     };
     let preconditions = |state: serde_json::Value| {
@@ -241,8 +256,7 @@ pub(in crate::cell_values) fn verify_layout_readback(
                         },
                         _ => 0,
                     };
-                    let (actual, end) = layout::find_row(stream, offset, *row)?
-                        .ok_or(Error::Internal("published row layout is missing"))?;
+                    let (actual, end) = layout::find_row(stream, offset, *row)?;
                     cursor = Some((workbook_index, *row, end));
                     actual == *after
                 } else {

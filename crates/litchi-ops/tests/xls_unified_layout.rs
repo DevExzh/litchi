@@ -468,3 +468,46 @@ fn protected_sheet_refuses_outline_and_autofit_writes() {
     assert_eq!(column.code(), Code::DocumentProtected, "{column}");
     assert_eq!(book.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn named_and_positional_rows_share_a_run_and_report_changes_per_row() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, Props};
+    for eager in [false, true] {
+        let bytes = fixture();
+        let owner = open_owner(&bytes, eager);
+        let items = [
+            ("/Data/row[3]", "30pt"),
+            ("/sheet[1]/row[1]", "22pt"),
+            ("/Data/row[4]", "20pt"),
+        ]
+        .map(|(path, height)| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::new().with(Key::wire("height"), height));
+            item
+        });
+        let commit = owner.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        let changes: Vec<_> = commit
+            .value()
+            .iter()
+            .map(|item| match item {
+                ItemResult::Applied(applied) => applied.changed,
+                other => panic!("unexpected result: {other:?}"),
+            })
+            .collect();
+        assert_eq!(changes, [false, true, true]);
+        let repeated = commit.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert!(!repeated.diagnostics().changed());
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

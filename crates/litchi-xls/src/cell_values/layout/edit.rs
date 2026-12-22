@@ -37,16 +37,8 @@ impl Edit {
         row: u16,
         twips: u16,
     ) -> Result<()> {
-        if twips == 0 || twips > layout::MAX_ROW_TWIPS {
-            return Err(Error::InvalidData(
-                "row height must be 1 through 8,180 twips (409 pt)".into(),
-            ));
-        }
-        self.stage_row_layout(selector, row, |state| {
-            state.present = true;
-            state.height = twips;
-            state.custom = true;
-        })
+        self.set_row_layout(selector, row, Some(twips), None, None, None)
+            .map(|_| ())
     }
 
     /// Hides or shows one row, keeping its height.
@@ -61,12 +53,8 @@ impl Edit {
         row: u16,
         hidden: bool,
     ) -> Result<()> {
-        self.stage_row_layout(selector, row, |state| {
-            if state.present || hidden {
-                state.present = true;
-                state.hidden = hidden;
-            }
-        })
+        self.set_row_layout(selector, row, None, Some(hidden), None, None)
+            .map(|_| ())
     }
 
     /// Sets one column's width in 1/256 of a character and marks it user-set.
@@ -156,12 +144,42 @@ impl Edit {
         level: Option<u8>,
         collapsed: Option<bool>,
     ) -> Result<()> {
-        layout::Outline::validate(level)?;
-        self.require_editable_outline()?;
+        self.set_row_layout(selector, row, None, None, level, collapsed)
+            .map(|_| ())
+    }
+
+    pub(crate) fn set_row_layout(
+        &mut self,
+        selector: Selector<'_>,
+        row: u16,
+        height: Option<u16>,
+        hidden: Option<bool>,
+        level: Option<u8>,
+        collapsed: Option<bool>,
+    ) -> Result<bool> {
+        if level.is_some() || collapsed.is_some() {
+            layout::Outline::validate(level)?;
+            self.require_editable_outline()?;
+        }
+        if height.is_some_and(|twips| twips == 0 || twips > layout::MAX_ROW_TWIPS) {
+            return Err(Error::InvalidData(
+                "row height must be 1 through 8,180 twips (409 pt)".into(),
+            ));
+        }
+        let mut changed = false;
         self.stage_row_layout(selector, row, |state| {
+            let before = *state;
             state.outline.update(level, collapsed);
-            state.present |= state.outline != layout::Outline::default();
-        })
+            if let Some(twips) = height {
+                state.height = twips;
+                state.custom = true;
+            }
+            state.hidden = hidden.unwrap_or(state.hidden);
+            state.present |=
+                state.custom || state.hidden || state.outline != layout::Outline::default();
+            changed = *state != before;
+        })?;
+        Ok(changed)
     }
 
     pub(crate) fn set_column_outline(

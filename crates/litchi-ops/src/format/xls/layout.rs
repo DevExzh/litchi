@@ -452,26 +452,21 @@ impl LayoutAssignments {
         edit: &mut litchi_xls::Edit,
         sheet: usize,
         row: u16,
-    ) -> Result<()> {
-        let selector = Selector::Position(Position::new(sheet));
-        if self.level.is_some() || self.collapsed.is_some() {
-            edit.set_row_outline(selector, row, self.level, self.collapsed)
-                .map_err(native_edit_error)?;
-        }
-        if let Some(twips) = self.size {
-            edit.set_row_height(selector, row, twips)
-                .map_err(native_edit_error)?;
-        }
-        if let Some(hidden) = self.hidden {
-            edit.set_row_hidden(selector, row, hidden)
-                .map_err(native_edit_error)?;
-        }
-        Ok(())
+    ) -> Result<bool> {
+        edit.set_row_layout(
+            Selector::Position(Position::new(sheet)),
+            row,
+            self.size,
+            self.hidden,
+            self.level,
+            self.collapsed,
+        )
+        .map_err(native_edit_error)
     }
 }
 
-/// A dump writes row layout on a fresh sheet. Only group independent
-/// insertions, so each command's change status is known before commit.
+/// Admit a row command without reading its grid. The native edit reads
+/// the ROW record once at staging and returns the actual change status.
 pub(super) fn new_row(
     file: &Xls,
     target: &TargetArg<'_>,
@@ -498,12 +493,6 @@ pub(super) fn new_row(
     let [LayoutTarget::Row { sheet, row }] = targets.as_slice() else {
         return Ok(None);
     };
-    let Some(handle) = super::owner::SheetHandle::at(file, *sheet)? else {
-        return Ok(None);
-    };
-    if !handle.is_grid() || handle.row_layout(u32::from(*row))?.is_some() {
-        return Ok(None);
-    }
     Ok(Some((*sheet, *row, assignments)))
 }
 
@@ -548,7 +537,9 @@ pub(crate) fn set_layout(
     let mut fitted = None;
     for target in &targets {
         match *target {
-            LayoutTarget::Row { sheet, row } => assignments.apply_row(&mut edit, sheet, row)?,
+            LayoutTarget::Row { sheet, row } => {
+                assignments.apply_row(&mut edit, sheet, row)?;
+            },
             LayoutTarget::Column { sheet, column } => {
                 let selector = Selector::Position(Position::new(sheet));
                 let mut width = assignments.size;
