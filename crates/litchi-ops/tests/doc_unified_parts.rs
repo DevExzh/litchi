@@ -193,6 +193,33 @@ fn numbering_and_paragraph_lists_answer_the_docx_keys() {
 }
 
 #[test]
+fn added_run_uses_a_character_style_and_direct_overrides() {
+    use litchi_ops::Key;
+    let base = open("ole/doc/Lists.doc");
+    let added = base
+        .add(
+            "/body/p[2]",
+            NewNode::wire("r")
+                .prop(Key::wire("text"), " styled")
+                .prop(Key::wire("size"), "23pt")
+                .prop(Key::wire("rStyle"), "Heading1Char"),
+        )
+        .unwrap();
+    let saved = reopen(&added);
+    let path = added.path.to_string();
+    assert_eq!(text(&saved, &path), " styled");
+    assert_eq!(
+        prop(&saved, &path, "rStyle").as_deref(),
+        Some("Heading1Char")
+    );
+    assert_eq!(prop(&saved, &path, "size").as_deref(), Some("23pt"));
+    assert_eq!(
+        prop(&saved, "/body/p[2]", "styleId"),
+        prop(&base, "/body/p[2]", "styleId")
+    );
+}
+
+#[test]
 fn paragraph_and_run_styles_are_set_by_id_or_name() {
     let file = open("ole/doc/Lists.doc");
     let by_name = file

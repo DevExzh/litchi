@@ -109,7 +109,14 @@ fn automatic_style_replace_remove_and_package_resolution_are_durable() -> Result
     let security = snapshot.security_capabilities()?;
     assert_eq!(security.decrypt, SecurityCapability::NotApplicable);
     assert_eq!(security.reencrypt, SecurityCapability::NotApplicable);
-    assert_eq!(security.encrypt, SecurityCapability::Available);
+    assert_eq!(
+        security.encrypt,
+        if cfg!(feature = "encryption") {
+            SecurityCapability::Available
+        } else {
+            SecurityCapability::RefusedUnsupported
+        }
+    );
     assert_eq!(security.sign, SecurityCapability::RefusedUnsupported);
     let mut create = snapshot.edit()?;
     create.put_style_graph(&deep_style_graph())?;
@@ -227,6 +234,16 @@ fn package_style_resolution_crosses_common_and_automatic_parts() -> Result<()> {
 fn terminal_encryption_is_bounded_machine_readable_and_password_reopenable() -> Result<()> {
     let source = compact_source()?;
     let snapshot = Package::from_bytes(&source)?;
+    if !cfg!(feature = "encryption") {
+        let error = snapshot
+            .encrypt_to_bytes("password", EncryptionProfile::Compatible)
+            .unwrap_err();
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedOperation
+        );
+        return Ok(());
+    }
     assert_eq!(
         snapshot.encryption_write_capability(SignatureWritePolicy::Refuse)?,
         EncryptionWriteCapability::Available
@@ -843,13 +860,17 @@ fn explicit_signature_policy_strips_stale_signatures_for_commit_and_apply() -> R
         signed.encryption_write_capability(SignatureWritePolicy::Refuse)?,
         EncryptionWriteCapability::Refused(EncryptionWriteRefusal::SignedSourceRequiresStripPolicy)
     );
-    let encrypted = signed.encrypt_to_bytes_with_signatures(
-        "strip-signature",
-        EncryptionProfile::Compatible,
-        SignatureWritePolicy::StripInvalidated,
-    )?;
-    let encrypted_package = OwnedPackage::from_bytes_with_password(encrypted, "strip-signature")?;
-    assert!(!encrypted_package.has_file("META-INF/documentsignatures.xml")?);
+    #[cfg(feature = "encryption")]
+    {
+        let encrypted = signed.encrypt_to_bytes_with_signatures(
+            "strip-signature",
+            EncryptionProfile::Compatible,
+            SignatureWritePolicy::StripInvalidated,
+        )?;
+        let encrypted_package =
+            OwnedPackage::from_bytes_with_password(encrypted, "strip-signature")?;
+        assert!(!encrypted_package.has_file("META-INF/documentsignatures.xml")?);
+    }
     let mut refused = signed.edit()?;
     refused.set_cell_formula("Data", 0, 0, "of:=6*7")?;
     assert!(refused.commit().is_err());

@@ -178,6 +178,9 @@ pub struct ParagraphProperties<'a> {
     text_indent: Option<Cow<'a, str>>,
     line_height: Option<Cow<'a, str>>,
     keep_with_next: Option<Cow<'a, str>>,
+    keep_lines: Option<bool>,
+    widows: Option<bool>,
+    orphans: Option<bool>,
     break_before: Option<Cow<'a, str>>,
     background: Option<Cow<'a, str>>,
 }
@@ -198,6 +201,23 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"text-indent") => &mut properties.text_indent,
                 (Ns::Fo, b"line-height") => &mut properties.line_height,
                 (Ns::Fo, b"keep-with-next") => &mut properties.keep_with_next,
+                (Ns::Fo, b"keep-together") => {
+                    properties.keep_lines = match xml::unescape(value).as_ref() {
+                        "always" => Some(true),
+                        "auto" => Some(false),
+                        _ => None,
+                    };
+                    continue;
+                },
+                (Ns::Fo, b"widows" | b"orphans") => {
+                    let control = xml::unescape(value).parse::<u32>().ok().map(|n| n >= 2);
+                    if local == b"widows" {
+                        properties.widows = control;
+                    } else {
+                        properties.orphans = control;
+                    }
+                    continue;
+                },
                 (Ns::Fo, b"break-before") => &mut properties.break_before,
                 (Ns::Fo, b"background-color") => &mut properties.background,
                 _ => continue,
@@ -266,6 +286,19 @@ impl<'a> ParagraphProperties<'a> {
         self.keep_with_next
             .as_deref()
             .map(|value| value == "always")
+    }
+
+    /// Whether the lines stay together across page breaks (`fo:keep-together`).
+    #[must_use]
+    pub const fn keep_lines(&self) -> Option<bool> {
+        self.keep_lines
+    }
+
+    /// Whether both `fo:widows` and `fo:orphans` require at least two lines.
+    /// Absent or conflicting settings have no single boolean value.
+    #[must_use]
+    pub fn widow_control(&self) -> Option<bool> {
+        self.widows.filter(|&widows| self.orphans == Some(widows))
     }
 
     /// Whether a page break precedes the paragraph (`fo:break-before`
@@ -499,6 +532,10 @@ pub struct ParagraphPropertyUpdate {
     pub line_height: Option<LineHeight>,
     /// Keep with the next paragraph.
     pub keep_next: Option<bool>,
+    /// Keep the lines of this paragraph together across page breaks.
+    pub keep_lines: Option<bool>,
+    /// Require two lines on either side of a break, or zero to disable the constraint.
+    pub widow_control: Option<bool>,
     /// Start on a new page.
     pub page_break_before: Option<bool>,
     /// Background colour, or transparent.
@@ -613,6 +650,8 @@ impl ParagraphPropertyUpdate {
             first_line_indent,
             line_height,
             keep_next,
+            keep_lines,
+            widow_control,
             page_break_before,
             shading,
             tab_stops
@@ -702,9 +741,19 @@ impl ParagraphPropertyUpdate {
         if let Some(height) = self.line_height {
             out.push((Ns::Fo, "line-height", height.to_string()));
         }
-        if let Some(keep) = self.keep_next {
-            let value = if keep { "always" } else { "auto" };
-            out.push((Ns::Fo, "keep-with-next", value.to_string()));
+        for (keep, local) in [
+            (self.keep_next, "keep-with-next"),
+            (self.keep_lines, "keep-together"),
+        ] {
+            if let Some(keep) = keep {
+                let value = if keep { "always" } else { "auto" };
+                out.push((Ns::Fo, local, value.to_string()));
+            }
+        }
+        if let Some(control) = self.widow_control {
+            let count = if control { "2" } else { "0" };
+            out.push((Ns::Fo, "widows", count.to_owned()));
+            out.push((Ns::Fo, "orphans", count.to_owned()));
         }
         if let Some(page) = self.page_break_before {
             let value = if page { "page" } else { "auto" };
