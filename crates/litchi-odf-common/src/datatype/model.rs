@@ -13,24 +13,24 @@ pub struct Boolean;
 
 /// Date data type conversion utilities.
 ///
-/// Converts between `ODF` date format (`YYYY-MM-DD`) and `chrono::NaiveDate`.
+/// Converts between `ODF` date format (`YYYY-MM-DD`) and `jiff::civil::Date`.
 pub struct Date;
 
 /// `DateTime` data type conversion utilities.
 ///
-/// Converts between `ODF` datetime format and `chrono::DateTime` values.
+/// Converts between `ODF` datetime format and `litchi_core::metadata::OffsetDateTime` values.
 pub struct DateTime;
 
 /// Duration data type conversion utilities.
 ///
-/// Converts between `ODF` duration format and `chrono::Duration`, with
+/// Converts between `ODF` duration format and `jiff::SignedDuration`, with
 /// [`DurationValue`] available when the complete XML Schema duration must be
 /// retained.
 pub struct Duration;
 
 /// Exact XML Schema duration value used by `ODF`.
 ///
-/// Calendar years and months cannot be represented by [`chrono::Duration`]
+/// Calendar years and months cannot be represented by [`jiff::SignedDuration`]
 /// without a reference date. This type retains every component and its exact
 /// lexical representation, including arbitrary-width integers and fractional
 /// seconds.

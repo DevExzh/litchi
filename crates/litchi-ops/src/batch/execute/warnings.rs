@@ -1,0 +1,163 @@
+//! Apply individual commands and retry the remaining assignments in warning mode.
+use super::{
+    Applied, BatchItem, Code, Edit, Error, Props, Result, TransactionError, Unsupported, Verb,
+    dispatch,
+};
+
+pub(super) fn apply_item(
+    format: Option<litchi_core::FileFormat>,
+    edit: &mut Edit,
+    verb: Verb,
+    item: &BatchItem<'_>,
+    unsupported: Unsupported,
+    index: usize,
+) -> Result<Applied> {
+    let warn = unsupported == Unsupported::Warn
+        && item.props.as_ref().is_some_and(|props| !props.is_empty())
+        && matches!(verb, Verb::Set | Verb::Add);
+    // A failed earlier find must not lend its count to this command.
+    let _ = edit.take_matched();
+    let result = if warn {
+        apply_skipping(format, edit, verb, item, index)?
+    } else {
+        let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
+        Applied {
+            path: path.map(Box::new),
+            changed,
+            warnings: Box::default(),
+            found: 0,
+        }
+        .with_matched(edit.take_matched())
+    };
+    #[cfg(feature = "ppt")]
+    if result.changed && edit.changed_graph_storage() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(Error::new(Code::UnsupportedCapability,
+            "The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
+            .with_format(litchi_core::FileFormat::Ppt).with_item(index));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
+    Ok(result)
+}
+
+/// [`Unsupported::Warn`]: run the item; while its target refuses one of its
+/// properties with `unsupported_property`, drop that property (every
+/// assignment of it) and run again. Each attempt is isolated, so only the
+/// final, successful attempt leaves changes. The loop ends because every
+/// retry removes at least one assignment. When the reduced command fails
+/// for another reason, its error carries the skipped properties
+/// ([`Error::warnings`]).
+fn apply_skipping(
+    format: Option<litchi_core::FileFormat>,
+    edit: &mut Edit,
+    verb: Verb,
+    item: &BatchItem<'_>,
+    index: usize,
+) -> Result<Applied> {
+    let mut warnings = Vec::new();
+    let mut current: Option<BatchItem<'_>> = None;
+    loop {
+        let attempt = current.as_ref().unwrap_or(item);
+        let props = attempt.props.as_ref();
+        if verb == Verb::Set && props.is_none_or(Props::is_empty) {
+            // OfficeCLI applies nothing and reports the skipped properties.
+            return Ok(Applied {
+                path: None,
+                changed: false,
+                warnings: warnings.into_boxed_slice(),
+                found: 0,
+            });
+        }
+        let error = match edit.isolated(|edit| dispatch(edit, verb, attempt)) {
+            Ok((path, changed)) => {
+                return Ok(Applied {
+                    path: path.map(Box::new),
+                    changed,
+                    warnings: warnings.into_boxed_slice(),
+                    found: 0,
+                }
+                .with_matched(edit.take_matched()));
+            },
+            Err(error) => error,
+        };
+        let error = if let Some(key) = style_warning(attempt, format, &error) {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_format(litchi_core::FileFormat::Pptx)
+                .with_property_wire(key)
+        } else {
+            error
+        };
+        let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
+            // The command failed for another reason after skipping: the
+            // error is that of the reduced command, so it carries what was
+            // skipped (`Error::warnings`) rather than hiding the cause.
+            return Err(if warnings.is_empty() {
+                error
+            } else {
+                error.with_warnings(warnings.into_boxed_slice())
+            });
+        };
+        warnings.try_reserve(1).map_err(|source| {
+            Error::from(TransactionError::Allocation { source }).with_item(index)
+        })?;
+        warnings.push(error.with_item(index));
+        let mut next = attempt.clone();
+        next.props = Some(rest);
+        current = Some(next);
+    }
+}
+
+// Keep strict scalar errors for ordinary callers. In warning mode a
+// partially supported shape style must not prevent the rest of the edit.
+pub(super) fn style_warning<'a>(
+    _item: &'a BatchItem<'_>,
+    _format: Option<litchi_core::FileFormat>,
+    _error: &Error,
+) -> Option<&'a str> {
+    #[cfg(feature = "pptx")]
+    if _format == Some(litchi_core::FileFormat::Pptx)
+        && matches!(
+            _error.code(),
+            Code::InvalidValue | Code::UnsupportedProperty
+        )
+    {
+        let key = _error.property_wire()?;
+        if crate::format::pptx::write::style_warning(_item, key) {
+            return _item
+                .props
+                .as_ref()?
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .find(|k| {
+                    k.eq_ignore_ascii_case(key)
+                        || (key == "lineGradient" && k.eq_ignore_ascii_case("line.gradient"))
+                });
+        }
+    }
+    None
+}
+
+/// `props` without the property `error` refused, when `error` is an
+/// `unsupported_property` refusal naming one of them.
+fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
+    if error.code() != Code::UnsupportedProperty {
+        return None;
+    }
+    let refused = error.property_wire()?;
+    let skipped = |key: &crate::Key<'_>| key.as_str().eq_ignore_ascii_case(refused);
+    if !props.iter().any(|(key, _)| skipped(key)) {
+        // The refusal names a canonical property the caller spelled with an
+        // alias, or something that is not one of the props: never guess.
+        return None;
+    }
+    Some(
+        props
+            .iter()
+            .filter(|(key, _)| !skipped(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}

@@ -131,8 +131,10 @@ use its module on its own.
 
 ## System requirements
 
-- **iWork formats** (`pages`, `keynote`, `numbers`, `iwork`) compile Protocol
-  Buffer schemas at build time and need the `protoc` compiler:
+- **iWork formats** (`pages`, `keynote`, `numbers`, `iwork`) need the `protoc`
+  compiler only when you build from the repository, for example from a clone
+  or a git dependency. The packages on crates.io contain the generated sources
+  and build without it. To install `protoc`:
   - Debian/Ubuntu: `protobuf-compiler`
   - macOS: `protobuf` (for example from Homebrew)
   - Windows: `protobuf` (for example from Winget)

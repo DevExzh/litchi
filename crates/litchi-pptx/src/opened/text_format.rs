@@ -39,6 +39,9 @@ use property_compare::same_property_element;
 #[path = "drawing_format.rs"]
 mod drawing_format;
 pub use drawing_format::DrawingFormat;
+#[path = "shape_style.rs"]
+mod shape_style;
+pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
 pub use body_format::TextFrameFormat;
@@ -242,6 +245,7 @@ pub struct TextProperties<'a> {
     paragraph: ParagraphFormat,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
+    style: Option<&'a ShapeStyle>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -443,7 +447,8 @@ impl<'a> TextProperties<'a> {
             || self.strike.is_some()
     }
     fn has_shape_properties(&self) -> bool {
-        self.shape_fill.is_some()
+        self.style.is_some()
+            || self.shape_fill.is_some()
             || self.geometry.is_some()
             || self.adjustments.is_some()
             || self.drawing != DrawingFormat::default()
@@ -474,7 +479,7 @@ impl<'a> TextProperties<'a> {
             },
             _ => false,
         };
-        if supported {
+        if supported && (self.style.is_none() || matches!(shape, Shape::Auto(_))) {
             Ok(())
         } else {
             Err(Error::refused(
@@ -1105,6 +1110,7 @@ fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
         && (properties.character != CharacterFormat::default()
             || properties.paragraph != ParagraphFormat::default()
             || properties.frame != TextFrameFormat::default()
+            || properties.style.is_some()
             || properties.drawing != DrawingFormat::default()
             || !properties.borders.is_empty())
     {
@@ -1136,6 +1142,7 @@ fn run_body(target: TextTarget) -> Option<(usize, Option<(usize, usize)>)> {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
+    properties.validate_paint()?;
     if properties.keep_markup
         && !matches!(
             edit.target,
@@ -3342,11 +3349,15 @@ fn rewrite_sppr(
                 .transpose()?,
         });
     }
-    if changes.is_empty() {
+    if changes.is_empty() && properties.style.is_none() {
         return Ok(());
     }
     let element = &shape[sppr.span.clone()];
-    let rewritten = rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
+    let mut rewritten =
+        rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
+    if let Some(style) = properties.style {
+        rewritten = style.apply(&rewritten, inherited, properties.strict)?;
+    }
     if rewritten != element {
         splices.replace(sppr.span.clone(), rewritten);
     }
@@ -3392,6 +3403,7 @@ fn rewrite_shape(
     if properties.geometry.is_some()
         || properties.adjustments.is_some()
         || properties.shape_fill.is_some()
+        || properties.style.is_some()
         || drawing.has_shape_properties()
     {
         rewrite_sppr(shape, &kids, properties, &mut splices, &scope)?;

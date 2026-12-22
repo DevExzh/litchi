@@ -1,7 +1,7 @@
 //! Typed SpreadsheetML timeline cache and worksheet timeline values.
 
 use crate::package::error::{Error, Result};
-use chrono::{DateTime, NaiveDateTime, Utc};
+use litchi_core::metadata::Timestamp;
 use std::collections::HashSet;
 
 pub(crate) const MAX_CACHES: usize = 4096;
@@ -387,12 +387,7 @@ fn bounded(value: &str, field: &'static str, allow_empty: bool) -> Result<()> {
 }
 
 fn parse_datetime(value: &str) -> Option<i64> {
-    if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
-        return Some(parsed.timestamp());
-    }
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
-        .ok()
-        .map(|parsed| DateTime::<Utc>::from_naive_utc_and_offset(parsed, Utc).timestamp())
+    Timestamp::parse_exact(value)?.clock().unix_seconds()
 }
 
 pub(crate) fn validate_range(value: &Range) -> Result<()> {

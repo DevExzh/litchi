@@ -121,12 +121,13 @@ doc     = [
     "dep:litchi-sign",
     "dep:litchi-vba",
 ]
-sign    = ["odf-sign", "dep:litchi-sign", "litchi-ppt?/sign"]
+sign    = ["odf-sign", "litchi-ppt?/sign"]
 docx    = [
     "dep:base64",
     "dep:litchi-docx",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
+    "dep:quick-xml",
     "opc",
 ]
 ppt     = [
@@ -141,10 +142,10 @@ ppt     = [
 ]
 pptx    = [
     "dep:base64",
-    "dep:chrono",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
     "dep:litchi-pptx",
+    "dep:quick-xml",
     "opc",
 ]
 xls     = [
@@ -164,6 +165,7 @@ xlsx    = [
     "dep:litchi-ooxml-common",
     "dep:litchi-sheet",
     "dep:litchi-xlsx",
+    "dep:quick-xml",
     "opc",
 ]
 xlsb    = [
@@ -172,12 +174,13 @@ xlsb    = [
     "dep:litchi-ooxml-common",
     "dep:litchi-sheet",
     "dep:litchi-xlsb",
+    "dep:quick-xml",
     "opc",
 ]
-rtf     = ["dep:litchi-rtf", "dep:chrono"]
-odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:soapberry-zip"]
-ods     = ["litchi-convert?/ods", "dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:soapberry-zip"]
-odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:soapberry-zip"]
+rtf     = ["dep:litchi-rtf"]
+odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:quick-xml", "dep:soapberry-zip"]
+ods     = ["litchi-convert?/ods", "dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:quick-xml", "dep:soapberry-zip"]
+odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:quick-xml", "dep:soapberry-zip"]
 # The ODF text-family formats read and write through the ODT body machinery:
 # `File::Oth`/`File::Odm` hold the ODT handle; the leaf crate supplies the
 # minimal package `create` starts from.
@@ -201,7 +204,6 @@ iwork-adapter = ["dep:litchi-iwa-archive", "dep:litchi-iwa-detect", "dep:soapber
 encryption = [
     "odf-encryption",
     "dep:litchi-cfb",
-    "dep:litchi-crypto",
     "litchi-crypto/ooxml",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",
@@ -253,7 +255,6 @@ test-support = []
 [dependencies]
 base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODS and Keynote picture image data URIs; PPT equation MTEF
 caseless = { workspace = true }
-chrono              = { workspace = true, optional = true } # RTF metadata timestamps; PPTX comment dates
 flate2              = { workspace = true, optional = true } # Markdown: deflated DOC metafile pictures
 litchi-biff         = { workspace = true, optional = true } # Typed Graph framing errors
 litchi-cfb          = { workspace = true, optional = true }
@@ -298,7 +299,7 @@ litchi-xls          = { workspace = true, optional = true }
 litchi-xlsb         = { workspace = true, optional = true }
 litchi-xlsx         = { workspace = true, optional = true }
 memchr              = { workspace = true } # Markdown HTML escaping; find/replace literal search
-quick-xml           = { workspace = true } # Raw layer: part addressing and `raw_set` splices
+quick-xml           = { workspace = true, optional = true }
 serde = { workspace = true }
 serde-saphyr        = { workspace = true, optional = true } # Markdown YAML front matter
 serde_json = { workspace = true }
@@ -310,7 +311,8 @@ unicode-normalization = { workspace = true }
 # Native signature-policy tests author disposable signatures through OPC.
 litchi-opc = { workspace = true, features = ["sign"] }
 p256 = { workspace = true }
-proptest = "1.12.0" # PathArg display fixed point
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+quick-xml = { workspace = true }
 tempfile = { workspace = true }
 zip      = { workspace = true }
 

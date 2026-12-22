@@ -64,6 +64,8 @@ pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FR
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
     "presentation",
+    "theme",
+    "slideMaster",
     "table",
     "group",
     "connector",
@@ -89,6 +91,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "connector",
     "slide",
     "shape",
     "comment",
@@ -313,7 +316,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT theme writes",
-        reason: "the theme is an OPC package inside each master's RoundTripThemeAtom; re-encoding it (and the masters' legacy color schemes that PowerPoint 97-2003 reads) is not modeled",
+        reason: "editing legacy colors requires a deck without embedded round-trip themes or color mappings",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -481,6 +484,7 @@ pub(crate) use write::WriteCommit;
 pub struct Ppt(Arc<Opened<PptState>>);
 
 struct PptState {
+    theme: std::sync::OnceLock<Result<Option<Arc<litchi_ppt::theme::Theme>>>>,
     styles: node::visual::SlideStyles,
     /// The reader every read goes through, built at open exactly as the
     /// facade builds it.
@@ -617,6 +621,7 @@ impl Ppt {
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         Ok(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1044,6 +1049,7 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1062,6 +1068,7 @@ impl Ppt {
         source_limits: SourceLimits,
     ) -> Result<Self> {
         Ok(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::PowerPoint95(presentation),
             metadata: Ok(None),
@@ -1166,6 +1173,7 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(LegacyOpen::Opened(Self(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1724,6 +1732,7 @@ mod tests {
         let package = Package::from_read_at(source.clone()).unwrap();
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
+            theme: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(package.presentation().unwrap()),
             metadata: Ok(None),

@@ -126,14 +126,14 @@ impl<'f> Nav<'f> {
                 })
             },
             (Item::Presentation, Kind::Theme) => {
-                let theme = self.file.reader()?.theme()?;
+                let theme = self.file.theme()?;
                 Ok(match ordinal(step.select, usize::from(theme.is_some())) {
                     Some(Some(_)) => match theme {
                         Some(theme) => Lookup::Found(Node::element_node(
                             self.file,
                             parent.steps(),
                             PathStep::new(Kind::Theme.name()),
-                            super::elements::Element::Theme(std::sync::Arc::new(theme)),
+                            super::elements::Element::Theme(std::sync::Arc::clone(theme)),
                         )),
                         None => Lookup::Missing,
                     },
