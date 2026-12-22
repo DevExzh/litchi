@@ -1,8 +1,4 @@
 #![expect(
-    clippy::match_same_arms,
-    reason = "separate arms document distinct OOXML grammar cases"
-)]
-#![expect(
     clippy::shadow_reuse,
     reason = "parser bindings are intentionally refined after validation"
 )]
