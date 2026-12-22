@@ -114,52 +114,97 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
             )
             .with_property_wire(entry.spec.name));
         }
-        entry.prepare(operation,input,|key,scalar|{
-            let old=current.and_then(|run| if key==K::Text {Some(Value::Text(run.text.as_ref().into()))}else{value(run,i)});
-            if old.as_ref().map(Value::as_scalar)==scalar && scalar.is_some(){return Ok(())}
-            let flag=|yes:&str,no:&str| match scalar {
-                Some(Scalar::Bool(b))=>Some(if b {yes.to_owned()}else{no.to_owned()}),
-                _=>None,
-            };
-            let attrs=&mut change.properties;
-            let pair=match key {
-                K::Text=>{
-                    if let Some(Scalar::Text(s))=scalar {change.text=Some(s.to_owned())}
-                    return Ok(())
-                },
-                K::Bold=>(P::Weight,flag("bold","normal")),
-                K::Italic=>(P::Slant,flag("italic","normal")),
-                K::Strike=>(P::Strike,flag("solid","none")),
-                K::Superscript|K::Subscript=>(P::Position,flag(if key==K::Subscript {"sub 58%"}else{"super 58%"},"0% 100%")),
-                K::Underline=>{
-                    let token=match scalar {
-                        Some(Scalar::Token(s @ ("single"|"double"|"none")))=>Some(s),
-                        None=>None,
-                        _=>return Err(Error::new(Code::UnsupportedCapability,"ODF does not support accounting underlines")),
-                    };
-                    attrs.push((P::UnderlineType,token.map(str::to_owned)));
-                    (P::Underline,token.map(|s|if s=="none" {"none"}else{"solid"}.to_owned()))
-                },
-                K::Size=>(P::Size,match scalar {
-                    Some(Scalar::Length(l)) if l>Length::ZERO=>Some(format!("{}pt",l.points())),
-                    None=>None,
-                    _=>return Err(Error::new(Code::InvalidValue,"run size must be positive")),
-                }),
-                K::Color=>(P::Color,match scalar {
-                    Some(Scalar::Color(c)) if matches!(c.base(),Base::Rgb(v) if v.alpha()==255)=>Some(feature_write::rgb("color",&c)?),
-                    None=>None,
-                    _=>return Err(Error::new(Code::InvalidValue,"run color needs an opaque RGB color")),
-                }),
-                K::Font=>{
-                    attrs.push((P::FontName,None));
-                    (P::Family,match scalar {Some(Scalar::Text(s))=>Some(s.to_owned()),_=>None})
-                }
-            };
-            attrs.push(pair);
-            Ok(())
+        entry.prepare(operation, input, |key, scalar| {
+            let previous = current.and_then(|run| match key {
+                K::Text => Some(Value::Text(run.text.as_ref().into())),
+                _ => value(run, i),
+            });
+            if scalar.is_some() && previous.as_ref().map(Value::as_scalar) == scalar {
+                return Ok(());
+            }
+            assign(&mut change, key, scalar)
         })?;
     }
     Ok(change)
+}
+
+fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()> {
+    let flag = |yes: &str, no: &str| match scalar {
+        Some(Scalar::Bool(b)) => Some(if b { yes } else { no }.to_owned()),
+        _ => None,
+    };
+    let attrs = &mut change.properties;
+    let pair = match key {
+        K::Text => {
+            if let Some(Scalar::Text(s)) = scalar {
+                change.text = Some(s.to_owned());
+            }
+            return Ok(());
+        },
+        K::Bold => (P::Weight, flag("bold", "normal")),
+        K::Italic => (P::Slant, flag("italic", "normal")),
+        K::Strike => (P::Strike, flag("solid", "none")),
+        K::Superscript | K::Subscript => {
+            let shift = if key == K::Subscript {
+                "sub 58%"
+            } else {
+                "super 58%"
+            };
+            (P::Position, flag(shift, "0% 100%"))
+        },
+        K::Underline => {
+            let token = match scalar {
+                Some(Scalar::Token(s @ ("single" | "double" | "none"))) => Some(s),
+                None => None,
+                _ => {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        "ODF does not support accounting underlines",
+                    ));
+                },
+            };
+            attrs.push((P::UnderlineType, token.map(str::to_owned)));
+            (
+                P::Underline,
+                token.map(|s| if s == "none" { "none" } else { "solid" }.to_owned()),
+            )
+        },
+        K::Size => (
+            P::Size,
+            match scalar {
+                Some(Scalar::Length(l)) if l > Length::ZERO => Some(format!("{}pt", l.points())),
+                None => None,
+                _ => return Err(Error::new(Code::InvalidValue, "run size must be positive")),
+            },
+        ),
+        K::Color => (
+            P::Color,
+            match scalar {
+                Some(Scalar::Color(c)) if matches!(c.base(), Base::Rgb(v) if v.is_opaque()) => {
+                    Some(feature_write::rgb("color", &c)?)
+                },
+                None => None,
+                _ => {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "run color needs an opaque RGB color",
+                    ));
+                },
+            },
+        ),
+        K::Font => {
+            attrs.push((P::FontName, None));
+            (
+                P::Family,
+                match scalar {
+                    Some(Scalar::Text(s)) => Some(s.to_owned()),
+                    _ => None,
+                },
+            )
+        },
+    };
+    attrs.push(pair);
+    Ok(())
 }
 
 fn apply(
@@ -183,6 +228,11 @@ fn apply(
             .text
             .as_deref()
             .is_some_and(|t| t != run.text.as_ref())
+            || change.properties.iter().any(|(property, value)| {
+                value
+                    .as_deref()
+                    .is_some_and(|v| run.property(*property) != Some(v))
+            })
     }) {
         return Err(Error::new(
             Code::UnsupportedCapability,

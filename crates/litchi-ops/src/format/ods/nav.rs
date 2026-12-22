@@ -352,7 +352,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
         Ok(match node.item() {
             Item::Cell(_) => node.cell_text(),
-            Item::Run { run, .. } => Some(Cow::Borrowed(&run.text)),
+            Item::Run { run, .. } => Some(Cow::Borrowed(run.text.as_ref())),
             Item::Row(row) => Some(Cow::Owned(super::node::joined_text(
                 node,
                 (row.index, 0, row.index, u32::MAX),

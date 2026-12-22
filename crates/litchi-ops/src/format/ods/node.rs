@@ -860,7 +860,7 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             Ok(match &self.item {
                 Item::Cell(_) => self.cell_text(),
-                Item::Run { run, .. } => Some(Cow::Borrowed(&run.text)),
+                Item::Run { run, .. } => Some(Cow::Borrowed(run.text.as_ref())),
                 Item::Row(row) => Some(Cow::Owned(joined_text(
                     self,
                     (row.index, 0, row.index, u32::MAX),
@@ -896,7 +896,7 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::NamedRange(_) => self
                     .named_range_text()?
                     .map(|text| Preview::Text(Cow::Borrowed(text))),
-                Item::Run { run, .. } => Some(Preview::Text(Cow::Borrowed(&run.text))),
+                Item::Run { run, .. } => Some(Preview::Text(Cow::Borrowed(run.text.as_ref()))),
                 Item::Feature(feature) => feature.preview(),
             })
         })

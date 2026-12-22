@@ -1,8 +1,8 @@
 //! Copy-on-write automatic text styles for spreadsheet spans.
 
 use super::super::{STYLE, Splice, append_automatic_styles, render_tag, tag_parts};
-use super::{Arc, Result, Span, attribute, descendants, invalid, invalid_error, is_element};
-use crate::advanced::{scan_part, validate_token, write_style_open};
+use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
+use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
 
 /// Character attributes of an ODF text style.
@@ -60,13 +60,13 @@ impl Styles {
     pub(super) fn read(xml: &str, spans: &[Span], common: Option<&str>) -> Result<Self> {
         let mut styles = Self::default();
         if let Some(part) = common {
-            styles.collect(part, &scan_part(part, true)?)?;
+            styles.collect(part, &scan_part(part, true)?, false)?;
         }
-        styles.collect(xml, spans)?;
+        styles.collect(xml, spans, true)?;
         Ok(styles)
     }
 
-    fn collect(&mut self, xml: &str, spans: &[Span]) -> Result<()> {
+    fn collect(&mut self, xml: &str, spans: &[Span], content: bool) -> Result<()> {
         for (i, s) in spans.iter().enumerate() {
             if !is_element(s, STYLE, "style")
                 || attribute(xml, s, b"style:family")?.as_deref() != Some("text")
@@ -76,7 +76,7 @@ impl Styles {
             let Some(owner) = s.parent.map(|p| &spans[p]) else {
                 continue;
             };
-            let automatic = is_element(owner, super::OFFICE, "automatic-styles");
+            let automatic = content && is_element(owner, super::OFFICE, "automatic-styles");
             if !automatic && !is_element(owner, super::OFFICE, "styles") {
                 continue;
             }

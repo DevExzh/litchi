@@ -4,10 +4,9 @@ use super::super::{
     Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, escape_xml, row_markup,
     row_runs, run_markup, select_sheet, set_attr, splice_part, tag_parts,
 };
-use super::{
-    Change, Result, Span, Styles, TEXT, attribute, invalid, invalid_error, paragraphs, parse, scan,
-};
-use crate::worksheet::validation::validate_text;
+use super::{Change, Result, Styles, TEXT, attribute, paragraphs, parse, scan};
+use crate::advanced::{invalid, start_qname};
+use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
 pub(crate) fn edit(
     source: &[u8],
@@ -42,8 +41,9 @@ pub(crate) fn edit(
         .find(|c| c.first <= col)
         .filter(|c| col - c.first < c.repeat);
     let styles = Styles::read(xml, &spans, common)?;
+    let mut expansion = MAX_TEXT_BYTES;
     let runs = match c {
-        Some(c) => parse(xml, &spans, c.span, &styles)?,
+        Some(c) => parse(xml, &spans, c.span, &styles, &mut expansion)?,
         None => Vec::new(),
     };
     let index = change.index.unwrap_or(runs.len());
@@ -157,18 +157,20 @@ pub(crate) fn edit(
     };
     if let Some(r) = r {
         let s = &spans[r.span];
-        if s.tag_end == s.end {
-            return invalid("cannot add a run to a self-closing ODS row");
-        }
-        if r.repeat == 1 {
+        if r.repeat == 1 && s.tag_end != s.end {
             edits.push((range, cell.into_bytes()));
         } else {
+            let mut tag = xml[s.start..s.tag_end].to_owned();
             let mut body = xml[s.tag_end..s.end].to_owned();
+            if let Some(open) = tag.strip_suffix("/>") {
+                tag = format!("{open}>");
+                body = format!("</{}>", start_qname(xml, s)?);
+            }
             body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &cell);
             let part = Group {
                 first: row,
                 length: 1,
-                tag: xml[s.start..s.tag_end].to_owned(),
+                tag,
                 body,
             };
             let markup = run_markup(
@@ -190,10 +192,17 @@ pub(crate) fn edit(
             String::new()
         };
         markup.push_str(&format!("<table:table-row>{cell}</table:table-row>"));
-        if at == spans[table].end {
-            return Err(invalid_error("cannot extend a self-closing ODS sheet"));
+        let sheet = &spans[table];
+        if let Some(start) = xml[sheet.start..sheet.end].strip_suffix("/>") {
+            let name = start_qname(xml, sheet)?;
+            let replacement = format!(
+                r#"{start}><table:table-column table:number-columns-repeated="{}"/>{markup}</{name}>"#,
+                col + 1
+            );
+            edits.push((sheet.start..sheet.end, replacement.into_bytes()));
+        } else {
+            edits.push((at..at, markup.into_bytes()));
         }
-        edits.push((at..at, markup.into_bytes()));
     }
     Ok((splice_part(source, "content.xml", edits, limit)?, index))
 }

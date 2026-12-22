@@ -7,9 +7,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{
-    OFFICE, Span, TABLE, TEXT, attribute, cell_runs, children, invalid, invalid_error, is_element,
-    row_runs, scan, spreadsheet,
+    OFFICE, Span, TABLE, TEXT, attribute, cell_runs, children, invalid_error, is_element, row_runs,
+    scan, spreadsheet,
 };
+use crate::worksheet::validation::{MAX_CONTENT_XML_BYTES, MAX_TEXT_BYTES};
 use litchi_core::Result;
 pub use styles::Property;
 use styles::Styles;
@@ -52,6 +53,7 @@ impl Index {
         let spans = scan(xml)?;
         let styles = Styles::read(xml, &spans, common)?;
         let mut sheets = Vec::new();
+        let mut expansion = MAX_CONTENT_XML_BYTES;
         for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
             let mut cells = Vec::new();
             for row in row_runs(xml, &spans, table)? {
@@ -59,7 +61,7 @@ impl Index {
                     if !descendants(&spans, cell.span).any(|(_, s)| is_element(s, TEXT, "span")) {
                         continue;
                     }
-                    let runs = parse(xml, &spans, cell.span, &styles)?;
+                    let runs = parse(xml, &spans, cell.span, &styles, &mut expansion)?;
                     if runs.iter().any(|r| r.span.is_some()) {
                         cells.push(Cell {
                             rows: row.first..row.first.saturating_add(row.repeat),
@@ -102,14 +104,22 @@ fn paragraphs(spans: &[Span], cell: usize) -> impl Iterator<Item = usize> {
         .filter_map(move |(i, s)| (s.parent == Some(cell) && is_element(s, TEXT, "p")).then_some(i))
 }
 
-fn parse(xml: &str, spans: &[Span], cell: usize, styles: &Styles) -> Result<Vec<Run>> {
+fn parse(
+    xml: &str,
+    spans: &[Span],
+    cell: usize,
+    styles: &Styles,
+    expansion: &mut usize,
+) -> Result<Vec<Run>> {
     let mut runs = Vec::new();
+    let mut budget = MAX_TEXT_BYTES.min(*expansion);
+    let initial = budget;
     for p in paragraphs(spans, cell) {
         let paragraph = &spans[p];
         let mut start = paragraph.tag_end;
-        let plain = |range: Range<usize>, runs: &mut Vec<Run>| -> Result<()> {
+        let plain = |range: Range<usize>, runs: &mut Vec<Run>, budget: &mut usize| -> Result<()> {
             if !range.is_empty() {
-                let text = characters(&xml[range.clone()])?;
+                let text = characters(&xml[range.clone()], budget)?;
                 if !text.is_empty() {
                     runs.push(Run {
                         text,
@@ -124,23 +134,24 @@ fn parse(xml: &str, spans: &[Span], cell: usize, styles: &Styles) -> Result<Vec<
         for (i, s) in descendants(spans, p)
             .filter(|(_, s)| s.parent == Some(p) && is_element(s, TEXT, "span"))
         {
-            plain(start..s.start, &mut runs)?;
+            plain(start..s.start, &mut runs, &mut budget)?;
             let name = attribute(xml, s, b"text:style-name")?;
             runs.push(Run {
-                text: characters(&xml[s.tag_end..s.close_start])?,
+                text: characters(&xml[s.tag_end..s.close_start], &mut budget)?,
                 style: name.and_then(|n| styles.get(&n)),
                 range: s.start..s.end,
                 span: Some(i),
             });
             start = s.end;
         }
-        plain(start..paragraph.close_start, &mut runs)?;
+        plain(start..paragraph.close_start, &mut runs, &mut budget)?;
     }
+    *expansion -= initial - budget;
     Ok(runs)
 }
 
-fn characters(raw: &str) -> Result<Arc<str>> {
-    if !raw.contains('<') {
+fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
+    if !raw.contains(['<', '\r']) {
         return quick_xml::escape::unescape(raw)
             .map(|s| Arc::from(s.as_ref()))
             .map_err(|_| invalid_error("invalid ODS character reference"));
@@ -176,9 +187,11 @@ fn characters(raw: &str) -> Result<Arc<str>> {
                         .flatten()
                         .and_then(|a| std::str::from_utf8(&a.value).ok()?.parse::<usize>().ok())
                         .unwrap_or(1);
-                    if text.len().saturating_add(n) > crate::worksheet::validation::MAX_TEXT_BYTES {
-                        return invalid("ODS run text exceeds the cell limit");
-                    }
+                    // Character data is already bounded by the XML owner, but
+                    // text:c may expand a few bytes to many megabytes.
+                    *budget = budget
+                        .checked_sub(n)
+                        .ok_or_else(|| invalid_error("ODS run spaces exceed the text limit"))?;
                     text.extend(std::iter::repeat_n(' ', n));
                 },
                 _ => {},
