@@ -367,8 +367,6 @@ fn drawing_shape_refusals_name_the_wrapper_and_target() {
 #[test]
 fn drawing_shape_markdown_keeps_text_and_warns_about_graphics() {
     use crate::markdown::{MarkdownExport, MarkdownOptions, ToMarkdown};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static WARNINGS: AtomicUsize = AtomicUsize::new(0);
     let file = crate::create(litchi_core::FileFormat::Docx)
         .unwrap()
         .add("/body", crate::NewNode::wire("shape"))
@@ -381,15 +379,12 @@ fn drawing_shape_markdown_keeps_text_and_warns_about_graphics() {
         .unwrap()
         .into_file();
     assert!(doc_xml(&file).contains("<a:ln>"));
-    let mut opts = MarkdownExport::new();
-    opts.warning = Some(|w| {
-        assert_eq!(w.code(), crate::Code::UnsupportedElement);
-        WARNINGS.fetch_add(1, Ordering::Relaxed);
-    });
-    let output = file
-        .export_markdown(&MarkdownOptions::new(), &opts)
+    let (output, warnings) = file
+        .export_markdown_with_warnings(&MarkdownOptions::new(), &MarkdownExport::new())
         .unwrap();
-    assert_eq!(WARNINGS.load(Ordering::Relaxed), 1);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code(), crate::Code::UnsupportedElement);
+    assert!(warnings[0].message().contains("1 DOCX drawing shape"));
     assert_eq!(output.text.trim(), r"A \& B");
     assert_eq!(file.to_markdown().unwrap(), output.text);
 }

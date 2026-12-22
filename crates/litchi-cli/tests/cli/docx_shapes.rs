@@ -82,3 +82,35 @@ fn complex_stories_do_not_become_empty_or_partial_text() {
         assert!(result.stderr.contains("unsupported_element"));
     }
 }
+
+#[test]
+fn omissions_are_counted_once_in_text_and_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let boxes = format!("{}{}", drawing(1, ""), drawing(2, ""));
+    let path = markdown_docx(dir.path(), &paragraph(&boxes), "png", &[]);
+    let run = expect(0, ["markdown", arg(&path)]);
+    let message = "skipped 2 DOCX drawing shapes without text";
+    assert!(run.stdout.is_empty());
+    assert_eq!(run.stderr.lines().count(), 1);
+    assert!(run.stderr.contains(message));
+
+    let report = expect(0, ["markdown", arg(&path), "--json"]).json();
+    assert_eq!(report["text"], "");
+    assert_eq!(report["warnings"][0]["error"], message);
+    assert_eq!(report["warnings"][0]["code"], "unsupported_element");
+    let output = dir.path().join("out.md");
+    let saved = expect(
+        0,
+        ["markdown", arg(&path), "--json", "--output", arg(&output)],
+    )
+    .json();
+    assert_eq!(saved["warnings"], report["warnings"]);
+    assert!(saved["path"].is_string());
+
+    let path = markdown_docx(dir.path(), &paragraph(&drawing(1, TEXT)), "png", &[]);
+    assert!(
+        expect(0, ["markdown", arg(&path), "--json"])
+            .json()
+            .is_string()
+    );
+}

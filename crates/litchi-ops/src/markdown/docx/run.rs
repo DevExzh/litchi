@@ -152,11 +152,8 @@ pub(super) fn project_run<'p>(
                         needs_pieces = true;
                         if text.is_empty() {
                             *omitted = true;
-                            if let Some(warn) = package.images.export.and_then(|e| e.warning) {
-                                warn(&unrepresentable(
-                                    "skipped a DOCX drawing shape without text",
-                                ));
-                            }
+                            let count = &package.images.warnings.skipped_shapes;
+                            count.set(count.get() + 1);
                         } else {
                             has_visible_text = true;
                             pieces.push(RunPiece::ParagraphBreak);
