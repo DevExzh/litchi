@@ -113,3 +113,31 @@ fn equal_values_are_per_target_and_per_batch_item() {
         prop(&file, P, "padding.left")
     );
 }
+
+#[test]
+fn packaged_layout_preserves_manifest_and_auxiliary_parts() {
+    use std::io::{Cursor, Read};
+    let before = super::fixture("corpus/writer-paragraph-styles.odt");
+    let file = open_bytes(before.clone()).unwrap();
+    let modified = file
+        .set(
+            "/body/p[2]",
+            props! {Key::wire("border.right")=>"1pt single 224466", Key::wire("tabstops")=>"1440"},
+        )
+        .unwrap();
+    let after = modified.to_bytes().unwrap();
+    let mut old = zip::ZipArchive::new(Cursor::new(before)).unwrap();
+    let mut new = zip::ZipArchive::new(Cursor::new(after)).unwrap();
+    for i in 0..old.len() {
+        let mut part = old.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        if part.is_dir() || name == "content.xml" {
+            continue;
+        }
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        part.read_to_end(&mut a).unwrap();
+        new.by_name(&name).unwrap().read_to_end(&mut b).unwrap();
+        assert_eq!(a, b, "{name}");
+    }
+}

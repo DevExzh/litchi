@@ -13,6 +13,7 @@
 
 mod cell;
 mod edges;
+mod layout;
 pub(super) mod named;
 pub(super) mod ruby;
 pub(super) mod table;
@@ -2106,10 +2107,29 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut publication = XmlSplicePublication::new(part.clone());
+        let candidate = if edits.regions.is_empty()
+            && edits.metadata.is_empty()
+            && node_edits.values().any(layout::changes_layout)
+        {
+            layout::candidate(content, &splices)
+        } else {
+            None
+        };
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
             let proof = part.checked_range(splice.range.clone(), source)?;
             publication.replace(proof, classify(splice.bytes, splice.start_tag)?)?;
+        }
+        if let Some(candidate) = candidate {
+            let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(
+                package,
+                &candidate,
+                publication,
+            )?;
+            if bytes.len() > MAX_PACKAGE_BYTES {
+                return Err(invalid("paragraph layout exceeds the package limit"));
+            }
+            return Ok(Some(bytes));
         }
         publications.push(publication);
     }
