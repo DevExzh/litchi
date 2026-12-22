@@ -64,7 +64,7 @@ properties are absent and a theme write returns `path_not_found`. Setting
 an East Asian font requires the corresponding `a:ea` element, which may
 have an empty typeface.
 
-One root `set` can change the title, [document defaults](#docx-document-defaults)
+One root `set` can change the title, [defaults and settings](#docx-document-defaults-and-settings)
 and theme together. If any assignment fails, the entire edit is discarded.
 
 ```rust
@@ -75,6 +75,7 @@ fn main() -> litchi::Result<()> {
     let _updated = file.set("/", props! {
         document::TITLE => "Quarterly results",
         doc_defaults::BOLD => true,
+        document::UPDATE_FIELDS => true,
         theme::color::ACCENT1 => Color::rgb(17, 119, 170),
         theme::font::major::LATIN => "Georgia",
     })?;
@@ -105,6 +106,16 @@ fn main() -> litchi::Result<()> {
 `capabilities()` lists the properties of paragraphs, runs, tables, cells,
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
+
+On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
+keys format the paragraph mark independently of the text runs. Use `tabs` to
+replace the direct tab stops. It accepts comma-separated positions in twips
+(`720,1440`) or a list of strings. The readback list keeps the alignment and
+leader when present, for example `["720", "1440:decimal:dot"]`. Bare positions
+use `start` alignment. Stops are written in ascending position order. Duplicate
+positions are rejected. An empty list clears the direct stops. Set a property
+to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
+0 through 1638 half-points.
 
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
@@ -170,6 +181,20 @@ one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
 Setting `underline` to `single` replaces an inherited double underline.
 
+In a binary DOC, setting `bold`, `italic`, `underline`, `size`, `color` or
+`font` on a paragraph formats its existing text runs. The paragraph mark
+keeps its own formatting, so later insertions can inherit different values.
+OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
+When adding a DOC paragraph, supply non-empty `text` for character formatting.
+Layout settings alone also work on an empty paragraph.
+
+To add a run to a DOC body paragraph, use `add` at `/body/p[N]` with a
+`run` node and non-empty `text`. The default placement appends the text.
+Use `rStyle` to select an existing character style and supply direct
+formatting such as `bold`, `size` or `highlight` on the same node.
+Adjacent runs with identical formatting can merge. The returned path
+identifies the saved run containing the inserted text.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
@@ -201,6 +226,18 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## DOCX section breaks
+
+Adding a `section` under `/body` or `/` appends a break after the existing
+content. The new break copies the final section’s layout, headers and footers.
+Properties supplied with the break apply to the content **before** it.
+The final section keeps its original settings for content added later.
+
+The default `nextPage` break can leave a blank last page until you add more
+content. Use `type=continuous` to continue on the same page when the layout
+allows it. To change the existing layout without adding a break, set properties
+on `/section[N]`, where `N` is the one-based section number.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
@@ -225,28 +262,36 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-## DOCX document defaults
+## DOCX document defaults and settings
 
-Set `docDefaults.*` on `/` to change the formatting inherited by unstyled
-text. Named styles such as Normal and direct formatting can override these
-values. Reading `/` returns the explicit defaults, including false flags.
+Set metadata, formatting defaults and document settings together on `/`.
+If a value is invalid, the whole edit fails and the original file stays unchanged.
 
 ```rust
-use litchi::{FileFormat, keys::doc_defaults, props, value::Length};
+use litchi::{FileFormat, keys::{doc_defaults, document}, props, value::Length};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?.set("/", props! {
+        document::TITLE => "Quarterly results",
         doc_defaults::FONT => "Georgia",
         doc_defaults::FONT_SIZE => Length::from_points(12),
         doc_defaults::SPACE_AFTER => Length::from_points(8),
         doc_defaults::LINE_SPACING => "1.15x",
+        document::EVEN_AND_ODD_HEADERS => true,
+        document::UPDATE_FIELDS => true,
+        document::DEFAULT_TAB_STOP => "0.5in",
     })?;
     let root = file.get("/")?;
     let mut format = root.view().format()?;
     assert!(format.any(|p| p.key() == "docDefaults.spaceAfter" && p.to_string() == "8pt"));
+    assert!(root.view().format()?.any(|p| p.key() == "updateFields"));
     Ok(())
 }
 ```
+
+Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
+formatting can override these values. Reading `/` returns the explicit defaults,
+including false flags.
 
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override
@@ -259,6 +304,25 @@ slot, so a font change can appear in readback without changing the rendered
 text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
 size unchanged. `docDefaults.rtl` controls paragraph direction. Writing it
 also removes any legacy direction flag from the default run properties.
+
+`defaultTabStop` accepts twips or a length such as `1cm`. The document keys
+`autoSpaceDE`, `autoSpaceDN`, `kinsoku` and `overflowPunct` change the default
+paragraph properties. Set `charSpacingControl` to `doNotCompress`,
+`compressPunctuation` or `compressPunctuationAndJapaneseKana`.
+
+Set `compatibility.mode` to `11`, `12`, `14` or `15`. You can still read other
+values stored by the document producer.
+
+`recalcFields=seq` updates supported SEQ results in the main story. If a
+sequence has an invalid reset, that field and later fields in the same
+sequence keep their cached values. Heading-relative sequences and fields
+that need page layout stay unchanged.
+`removePersonalInformation` and `removeDateAndTime` set instructions for Word.
+Litchi leaves the existing personal information and dates in the file.
+
+Read `protection` and `protectionEnforced` on `/`. To turn tracking off,
+set `trackRevisions` to false in a separate operation. Enforced protection
+still applies.
 
 ## Legacy DOCX form fields
 

@@ -311,7 +311,7 @@ pub(crate) fn geometry_skeleton_with_limits(
     emit_replacements(xml, &edits, usize::MAX)
 }
 
-fn validate_bounds_domain(
+pub(super) fn validate_bounds_domain(
     (x, y, width, height): (i64, i64, i64, i64),
     positive_extents: bool,
 ) -> Result<()> {

@@ -1,8 +1,4 @@
 #![expect(
-    clippy::match_same_arms,
-    reason = "separate arms document distinct OOXML grammar cases"
-)]
-#![expect(
     clippy::shadow_reuse,
     reason = "parser bindings are intentionally refined after validation"
 )]
@@ -170,6 +166,7 @@ impl Hyperlink {
     fn extract_from_xml(xml: &[u8], rels: &Relationships) -> Result<Vec<Hyperlink>> {
         let mut reader = Reader::from_reader(xml);
         reader.config_mut().trim_text(false);
+        reader.config_mut().expand_empty_elements = true;
 
         let mut hyperlinks = Vec::new();
         // Keep opening order. Each run belongs to the innermost hyperlink
@@ -256,14 +253,6 @@ impl Hyperlink {
                     b"t" => {
                         in_text = false;
                     },
-                    _ => {},
-                },
-                Ok(Event::Empty(e)) if in_hyperlink => match e.local_name().as_ref() {
-                    b"t" => {},
-                    b"tab" => current_text.push('\t'),
-                    b"br" | b"cr" => current_text.push('\n'),
-                    b"noBreakHyphen" => current_text.push('\u{2011}'),
-                    b"softHyphen" => current_text.push('\u{00ad}'),
                     _ => {},
                 },
                 Ok(Event::Eof) => break,

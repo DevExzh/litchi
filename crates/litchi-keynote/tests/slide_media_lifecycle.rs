@@ -14,6 +14,7 @@ use std::{
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::append_length_delimited_field;
 use litchi_iwa_core::{Archive, FieldInfo, FieldType, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{
     keynote_media_lifecycle_codec as lifecycle_codec, kn, tsa, tsd, tsp, tswp,
 };
@@ -22,7 +23,6 @@ use litchi_keynote::{
     slide::media::data::MediaPart, slide::media::lifecycle::Error as SlideMediaLifecycleError,
     slide::media::lifecycle::LimitKind as SlideMediaLifecycleLimitKind,
 };
-use prost::Message as _;
 
 #[path = "support/slide_media_fixture.rs"]
 #[allow(
@@ -108,7 +108,8 @@ fn with_repeated_content_owner(source: &[u8], repeats: usize) -> TestResult<Vec<
     info.data_references = data_references;
     let source = fixture::replace_document_archive(source, archive)?;
 
-    let mut metadata = tsp::PackageMetadata::decode(fixture::metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(fixture::metadata_stream(&source)?.as_slice())?;
     let component = metadata
         .components
         .iter_mut()
@@ -480,7 +481,7 @@ fn native_text_object_semantics(
 ) -> TestResult<NativeTextObjectSemantics> {
     let (_, archive) = native_component_containing_object(source, identifier)?;
     let payload = native_object_message(&archive, identifier, NATIVE_CAPTION_INFO_MESSAGE_TYPE)?;
-    let mut caption = tsa::CaptionInfoArchive::decode(payload)?;
+    let mut caption = tsa::CaptionInfoArchive::decode_from_slice(payload)?;
     let storage_identifier = caption
         .super_
         .owned_storage
@@ -491,7 +492,7 @@ fn native_text_object_semantics(
         let (_, archive) = native_component_containing_object(source, storage_identifier)?;
         let payload =
             native_object_message(&archive, storage_identifier, NATIVE_STORAGE_MESSAGE_TYPE)?;
-        let mut storage = tswp::StorageArchive::decode(payload)?;
+        let mut storage = tswp::StorageArchive::decode_from_slice(payload)?;
         let text = storage.text.clone();
         canonical_native_storage(&mut storage);
         (Some(storage.encode_to_vec()), Some(text))
@@ -508,7 +509,7 @@ fn native_text_object_semantics(
 
 fn native_slide_archive(source: &[u8]) -> TestResult<kn::SlideArchive> {
     let (_, archive) = native_component_containing_object(source, NATIVE_SLIDE_COMPONENT)?;
-    Ok(kn::SlideArchive::decode(native_object_message(
+    Ok(kn::SlideArchive::decode_from_slice(native_object_message(
         &archive,
         NATIVE_SLIDE_COMPONENT,
         NATIVE_SLIDE_MESSAGE_TYPE,
@@ -517,11 +518,9 @@ fn native_slide_archive(source: &[u8]) -> TestResult<kn::SlideArchive> {
 
 fn native_movie_archive(source: &[u8], identifier: u64) -> TestResult<tsd::MovieArchive> {
     let (_, archive) = native_component_containing_object(source, identifier)?;
-    Ok(tsd::MovieArchive::decode(native_object_message(
-        &archive,
-        identifier,
-        NATIVE_MOVIE_MESSAGE_TYPE,
-    )?)?)
+    Ok(tsd::MovieArchive::decode_from_slice(
+        native_object_message(&archive, identifier, NATIVE_MOVIE_MESSAGE_TYPE)?,
+    )?)
 }
 
 fn native_movie_graph(source: &[u8], identifier: u64) -> TestResult<NativeMovieGraph> {
@@ -581,7 +580,7 @@ fn native_caption_text(source: &[u8], movie_identifier: u64) -> TestResult<Optio
             return Ok(None);
         }
     }
-    let caption = tsa::CaptionInfoArchive::decode(native_object_message(
+    let caption = tsa::CaptionInfoArchive::decode_from_slice(native_object_message(
         &archive,
         caption_identifier,
         NATIVE_CAPTION_INFO_MESSAGE_TYPE,
@@ -594,14 +593,16 @@ fn native_caption_text(source: &[u8], movie_identifier: u64) -> TestResult<Optio
         .map(|reference| reference.identifier)
         .ok_or_else(|| io::Error::other("native caption has no text storage"))?;
     let (_, archive) = native_component_containing_object(source, storage_identifier)?;
-    Ok(tswp::StorageArchive::decode(native_object_message(
-        &archive,
-        storage_identifier,
-        NATIVE_STORAGE_MESSAGE_TYPE,
-    )?)?
-    .text
-    .into_iter()
-    .next())
+    Ok(
+        tswp::StorageArchive::decode_from_slice(native_object_message(
+            &archive,
+            storage_identifier,
+            NATIVE_STORAGE_MESSAGE_TYPE,
+        )?)?
+        .text
+        .into_iter()
+        .next(),
+    )
 }
 
 fn native_metadata_payload(source: &[u8]) -> TestResult<Vec<u8>> {
@@ -624,7 +625,7 @@ fn native_metadata_payload(source: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 fn native_metadata(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         native_metadata_payload(source)?.as_slice(),
     )?)
 }
@@ -1490,7 +1491,8 @@ fn remove_reclaims_repeated_owner_counts_without_premature_shared_data_gc() -> T
     assert_member_unchanged(&source, &candidate, "Data/poster.png")?;
     assert_member_unchanged(&source, &candidate, "Data/audio.m4a")?;
 
-    let metadata = tsp::PackageMetadata::decode(fixture::metadata_stream(&candidate)?.as_slice())?;
+    let metadata =
+        tsp::PackageMetadata::decode_from_slice(fixture::metadata_stream(&candidate)?.as_slice())?;
     let component = metadata
         .components
         .iter()
@@ -2103,7 +2105,7 @@ fn native_saved_candidates_are_read_back_without_rewriting_them() -> TestResult 
 fn lifecycle_preserves_selector_order_with_unsupported_media_siblings() -> TestResult {
     for live_video in [false, true] {
         let original = lifecycle_source()?;
-        let mut movie = tsd::MovieArchive::decode(
+        let mut movie = tsd::MovieArchive::decode_from_slice(
             fixture::movie_payload_from_package(&original, fixture::MOVIES[0])?.as_slice(),
         )?;
         movie.is_live_video = live_video.then_some(true);
@@ -2152,7 +2154,8 @@ fn lifecycle_preserves_selector_order_with_unsupported_media_siblings() -> TestR
 #[test]
 fn typed_lifecycle_kind_mismatch_precedes_metadata_rewrite() -> TestResult {
     let source = lifecycle_source()?;
-    let mut metadata = tsp::PackageMetadata::decode(fixture::metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(fixture::metadata_stream(&source)?.as_slice())?;
     metadata.last_object_identifier = 0;
     let source = fixture::replace_metadata_payload(&source, metadata.encode_to_vec())?;
     let package = Package::from_bytes(&source)?;
@@ -2197,8 +2200,11 @@ fn typed_lifecycle_kind_mismatch_precedes_metadata_rewrite() -> TestResult {
 #[allow(deprecated)]
 fn lifecycle_invalidates_materialized_node_cache_and_restores_exact_source() -> TestResult {
     let (_, archive) = native_component_containing_object(NATIVE_SOURCE, NATIVE_SLIDE_NODE)?;
-    let mut node =
-        kn::SlideNodeArchive::decode(native_object_message(&archive, NATIVE_SLIDE_NODE, 4)?)?;
+    let mut node = kn::SlideNodeArchive::decode_from_slice(native_object_message(
+        &archive,
+        NATIVE_SLIDE_NODE,
+        4,
+    )?)?;
     node.build_event_count = Some(99);
     node.build_event_count_cache_version = Some(2);
     node.build_event_count_is_up_to_date = Some(true);
@@ -2230,7 +2236,7 @@ fn lifecycle_invalidates_materialized_node_cache_and_restores_exact_source() -> 
         let candidate = exact_bytes(commit.package())?;
         let (_, archive) = native_component_containing_object(&candidate, NATIVE_SLIDE_NODE)?;
         let payload = native_object_message(&archive, NATIVE_SLIDE_NODE, 4)?;
-        let cache = kn::SlideNodeArchive::decode(payload)?;
+        let cache = kn::SlideNodeArchive::decode_from_slice(payload)?;
         assert_eq!(cache.build_event_count, None);
         assert_eq!(cache.has_explicit_builds, None);
         assert_eq!(cache.build_event_count_cache_version, Some(u32::MAX));
@@ -2293,8 +2299,11 @@ fn native_saved_materialized_cache_candidate_has_strict_readback() -> TestResult
         &[NATIVE_MOVIE_DATA, NATIVE_POSTER_DATA],
     )?;
     let (_, archive) = native_component_containing_object(&saved, NATIVE_SLIDE_NODE)?;
-    let node =
-        kn::SlideNodeArchive::decode(native_object_message(&archive, NATIVE_SLIDE_NODE, 4)?)?;
+    let node = kn::SlideNodeArchive::decode_from_slice(native_object_message(
+        &archive,
+        NATIVE_SLIDE_NODE,
+        4,
+    )?)?;
     assert_eq!(node.build_event_count, None);
     // Keynote recomputes the explicit-builds cache while saving this changed
     // candidate. The focused transaction's invalidated state is checked

@@ -22,7 +22,9 @@ use quick_xml::{
 
 use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
+mod cell_formats;
 pub mod sheet_features;
+pub use cell_formats::CellFormats;
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
@@ -3834,7 +3836,7 @@ pub(crate) fn put_style_graph(
     if markup.is_empty() {
         return Ok(source.to_vec());
     }
-    insert_automatic_styles(source, &markup, max_output)
+    insert_automatic_styles(source, &markup, &style_names(&markup)?, max_output)
 }
 
 /// Add the additive ODF data-style vocabulary to the mutable automatic-style
@@ -4561,7 +4563,7 @@ fn style_graph_nodes(graph: &StyleGraph) -> Result<Vec<(String, StyleNodeKind, S
         nodes.push((
             style.name.clone(),
             StyleNodeKind::Cell,
-            cell_style_node_markup(style)?,
+            cell_style_node_markup(style, "")?,
         ));
     }
     Ok(nodes)
@@ -4700,7 +4702,7 @@ fn style_graph_markup(graph: &StyleGraph) -> Result<String> {
         output.push_str(&text_style_markup(style)?);
     }
     for style in &graph.cell_styles {
-        output.push_str(&cell_style_node_markup(style)?);
+        output.push_str(&cell_style_node_markup(style, "")?);
     }
     Ok(output)
 }
@@ -4788,7 +4790,7 @@ fn text_style_markup(style: &TextStyleNode) -> Result<String> {
     Ok(output)
 }
 
-fn cell_style_node_markup(style: &CellStyleNode) -> Result<String> {
+fn cell_style_node_markup(style: &CellStyleNode, padding: &str) -> Result<String> {
     let mut output = String::new();
     write_style_open(
         &mut output,
@@ -4797,7 +4799,7 @@ fn cell_style_node_markup(style: &CellStyleNode) -> Result<String> {
         style.parent.as_deref(),
         style.data_style.as_deref(),
     )?;
-    write_cell_properties(&mut output, &style.cell)?;
+    write_cell_properties(&mut output, &style.cell, padding)?;
     write_text_properties(&mut output, &style.text)?;
     output.push_str("</style:style>");
     Ok(output)
@@ -4865,30 +4867,13 @@ fn merge_text_properties(target: &mut TextProperties, source: &TextProperties) {
     }
 }
 
-pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<EffectiveCellStyle> {
-    validate_token(name, "effective cell style name")?;
-    let package = Archive::from_bytes(source.to_vec())?;
-    let mut styles = std::collections::BTreeMap::new();
-    if let Some(xml) = package.styles_xml() {
-        collect_package_cell_styles(xml, &mut styles)?;
-    }
-    collect_package_cell_styles(package.content_xml(), &mut styles)?;
-    let mut lineage = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
-    let mut current = Some(name);
-    while let Some(selected) = current {
-        if !visited.insert(selected.to_string()) {
-            return invalid("ODS package cell style inheritance is cyclic");
-        }
-        let style = styles.get(selected).ok_or_else(|| {
-            invalid_error(format!("ODS package cell style '{selected}' was not found"))
-        })?;
-        lineage.push(style);
-        current = style.parent.as_deref();
-    }
-    lineage.reverse();
+pub(crate) fn resolve_package_cell_style(
+    styles: &CellFormats,
+    name: &str,
+) -> Result<EffectiveCellStyle> {
+    let lineage = styles.checked_lineage(name)?;
     let mut effective = EffectiveCellStyle::default();
-    for style in lineage {
+    for style in lineage.into_iter().rev() {
         effective.lineage.push(style.name.clone());
         if style.data_style.is_some() {
             effective.data_style.clone_from(&style.data_style);
@@ -4899,87 +4884,12 @@ pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<Ef
     Ok(effective)
 }
 
-fn collect_package_cell_styles(
-    xml: &str,
-    styles: &mut std::collections::BTreeMap<String, CellStyleNode>,
-) -> Result<()> {
-    let spans = scan(xml)?;
-    let mut part_names = std::collections::BTreeSet::new();
-    for (index, span) in spans.iter().enumerate() {
-        if !is_element(span, STYLE, "style")
-            || attribute(xml, span, b"style:family")?.as_deref() != Some("table-cell")
-        {
-            continue;
-        }
-        let Some(name) = attribute(xml, span, b"style:name")? else {
-            return invalid("ODS package table-cell style has no name");
-        };
-        if !part_names.insert(name.clone()) {
-            return invalid(format!(
-                "ODS package table-cell style '{name}' is duplicated in one XML part"
-            ));
-        }
-        let mut cell = CellProperties::default();
-        let mut text = TextProperties::default();
-        for child in descendants(&spans, index, STYLE, "table-cell-properties") {
-            cell.background = attribute(xml, &spans[child], b"fo:background-color")?;
-            cell.horizontal_align = attribute(xml, &spans[child], b"fo:text-align")?;
-            cell.vertical_align = attribute(xml, &spans[child], b"style:vertical-align")?;
-            cell.border = attribute(xml, &spans[child], b"fo:border")?;
-            cell.wrap = attribute(xml, &spans[child], b"fo:wrap-option")?.and_then(|value| {
-                match value.as_str() {
-                    "wrap" => Some(true),
-                    "no-wrap" => Some(false),
-                    _ => None,
-                }
-            });
-        }
-        for child in descendants(&spans, index, STYLE, "text-properties") {
-            text.color = attribute(xml, &spans[child], b"fo:color")?;
-            text.font_family = attribute(xml, &spans[child], b"fo:font-family")?;
-            text.font_size_pt = attribute(xml, &spans[child], b"fo:font-size")?
-                .and_then(|value| value.strip_suffix("pt")?.parse::<f64>().ok())
-                .filter(|value| value.is_finite() && *value > 0.0);
-            text.bold = parse_style_switch(
-                attribute(xml, &spans[child], b"fo:font-weight")?.as_deref(),
-                "bold",
-                "normal",
-            );
-            text.italic = parse_style_switch(
-                attribute(xml, &spans[child], b"fo:font-style")?.as_deref(),
-                "italic",
-                "normal",
-            );
-            text.underline = parse_style_switch(
-                attribute(xml, &spans[child], b"style:text-underline-style")?.as_deref(),
-                "solid",
-                "none",
-            );
-        }
-        styles.insert(
-            name.clone(),
-            CellStyleNode {
-                name,
-                parent: attribute(xml, span, b"style:parent-style-name")?,
-                data_style: attribute(xml, span, b"style:data-style-name")?,
-                cell,
-                text,
-            },
-        );
-    }
-    Ok(())
-}
-
 fn parse_style_switch(value: Option<&str>, enabled: &str, disabled: &str) -> Option<bool> {
     value.and_then(|value| match value {
         value if value == enabled => Some(true),
         value if value == disabled => Some(false),
         _ => None,
     })
-}
-
-fn insert_automatic_styles(source: &[u8], markup: &str, max_output: usize) -> Result<Vec<u8>> {
-    insert_automatic_styles_with_name_check(source, markup, max_output, true)
 }
 
 fn insert_extended_automatic_styles(
@@ -5205,11 +5115,11 @@ fn verify_extended_graph_visible(
     Ok(())
 }
 
-fn insert_automatic_styles_with_name_check(
+pub(crate) fn insert_automatic_styles(
     source: &[u8],
     markup: &str,
+    names: &[String],
     max_output: usize,
-    check_names: bool,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let automatic = spans
@@ -5229,15 +5139,12 @@ fn insert_automatic_styles_with_name_check(
             max_output,
         );
     };
-    if check_names {
-        for name in style_names(markup)? {
-            for (index, span) in spans.iter().enumerate() {
-                if span.parent == Some(automatic)
-                    && attribute(&xml, &spans[index], b"style:name")?.as_deref()
-                        == Some(name.as_str())
-                {
-                    return invalid("ODS automatic style name already exists");
-                }
+    for name in names {
+        for span in &spans {
+            if span.parent == Some(automatic)
+                && attribute(&xml, span, b"style:name")?.as_deref() == Some(name.as_str())
+            {
+                return invalid("ODS automatic style name already exists");
             }
         }
     }
@@ -5903,7 +5810,9 @@ fn validate_text_properties(value: &TextProperties) -> Result<()> {
 }
 
 fn validate_cell_properties(value: &CellProperties) -> Result<()> {
-    validate_color(value.background.as_deref())?;
+    if value.background.as_deref() != Some("transparent") {
+        validate_color(value.background.as_deref())?;
+    }
     if value
         .horizontal_align
         .as_deref()
@@ -5956,8 +5865,8 @@ fn write_text_properties(output: &mut String, value: &TextProperties) -> Result<
     Ok(())
 }
 
-fn write_cell_properties(output: &mut String, value: &CellProperties) -> Result<()> {
-    if value == &CellProperties::default() {
+fn write_cell_properties(output: &mut String, value: &CellProperties, padding: &str) -> Result<()> {
+    if padding.is_empty() && value == &CellProperties::default() {
         return Ok(());
     }
     output.push_str("<style:table-cell-properties");
@@ -5974,6 +5883,7 @@ fn write_cell_properties(output: &mut String, value: &CellProperties) -> Result<
         "fo:wrap-option",
         value.wrap.map(|set| if set { "wrap" } else { "no-wrap" }),
     );
+    output.push_str(padding);
     output.push_str("/>");
     Ok(())
 }

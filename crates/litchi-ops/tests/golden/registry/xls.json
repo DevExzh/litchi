@@ -243,6 +243,38 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "zoom": {
+          "type": "int",
+          "constraint": {
+            "min": 10,
+            "max": 400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -261,7 +293,7 @@
         "range"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -297,7 +329,7 @@
         },
         "formula": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -315,19 +347,31 @@
         },
         "font.bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
           "set": true,
           "get": true
         },
@@ -340,14 +384,14 @@
             "doubleAccounting"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -358,20 +402,20 @@
             "minEmu": 12700,
             "maxEmu": 5201285
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "fill": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -403,14 +447,14 @@
             "gray50": "mediumGray",
             "gray75": "darkGray"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "fillBg": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -432,7 +476,7 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -454,7 +498,7 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -476,7 +520,7 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -498,13 +542,13 @@
             "slantDashDot"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.wrapText": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -523,7 +567,7 @@
           "valueAliases": {
             "centeracrossselection": "centerContinuous"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -536,7 +580,7 @@
             "justify",
             "distributed"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -546,32 +590,32 @@
             "min": 0,
             "max": 15
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alignment.shrinkToFit": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "protection.locked": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "protection.hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "numberformat": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -601,14 +645,29 @@
             "text"
           ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "locked": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "ref": {
+          "type": "string",
+          "aliases": [
+            "address"
+          ],
+          "add": true,
+          "set": false,
           "get": false
         }
       },

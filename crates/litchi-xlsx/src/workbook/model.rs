@@ -1045,18 +1045,23 @@ impl Workbook {
             return Ok(false);
         }
 
-        for metadata in left_package.iter_parts() {
-            let left = left_package.get_part(metadata.partname())?;
-            let right = match right_package.get_part(metadata.partname()) {
-                Ok(part) => part,
-                Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(false),
-                Err(error) => return Err(error.into()),
+        for left in left_package.iter_parts() {
+            let Some(right) = right_package.part_metadata(left.partname()) else {
+                return Ok(false);
             };
-            if right.partname() != metadata.partname()
-                || right.content_type() != metadata.content_type()
-                || right.blob() != left.blob()
-                || !same_relationships(metadata.rels(), right.rels())
+            if right.partname() != left.partname()
+                || right.content_type() != left.content_type()
+                || !same_relationships(left.rels(), right.rels())
             {
+                return Ok(false);
+            }
+        }
+
+        // Decoding a payload increases the next edit's snapshot charge.
+        // Shared allocations already prove equality. Compare the remaining
+        // payloads in the stable part-name order supplied by OPC.
+        for name in left_package.changed_parts(right_package) {
+            if left_package.get_part(&name)?.blob() != right_package.get_part(&name)?.blob() {
                 return Ok(false);
             }
         }
@@ -1637,6 +1642,11 @@ impl Worksheet {
         worksheet::calculation_properties(self)
     }
 
+    /// Read active sheet protection and its original verifier text.
+    pub fn protection_details(&self) -> Result<crate::sheet_protection::ProtectionDetails> {
+        crate::sheet_protection::details(worksheet::xml(self)?)
+    }
+
     /// Parse the complete worksheet protection projection.
     pub fn protection(&self) -> Result<crate::sheet_protection::Metadata> {
         worksheet::protection(self)
@@ -1645,6 +1655,15 @@ impl Worksheet {
     /// Parse the worksheet's ordinary sheet-view collection.
     pub fn views(&self) -> Result<Option<crate::sheet_view::Collection>> {
         worksheet::views(self)
+    }
+
+    /// PivotTable reports with layout, style and cache field names, in relationship order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a package, XML or limit error if a report cannot be read.
+    pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
+        crate::pivot::reader::reports::eager(&self.owner.package, &self.data.part_uri, self.name())
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.

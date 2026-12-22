@@ -19,7 +19,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
-fn optional_xstring(
+pub(super) fn optional_xstring(
     element: &BytesStart<'_>,
     name: &[u8],
     decoder: Decoder,
@@ -78,11 +78,7 @@ impl PivotTableParser {
         })
     }
 
-    fn parse(
-        xml: &str,
-        sheet_name: &str,
-        cache_fields: Option<&[Field]>,
-    ) -> SheetResult<Option<PivotTable>> {
+    pub(super) fn parse(xml: &str, sheet_name: &str) -> SheetResult<Option<Self>> {
         let mut reader = NsReader::from_reader(xml.as_bytes());
         let mut parser: Option<Self> = None;
         let mut stack = Vec::new();
@@ -113,7 +109,7 @@ impl PivotTableParser {
                     }
                     let root = Self::from_root(&element, decoder, sheet_name)?;
                     root.finish(TableContext::Root)?;
-                    return Ok(Some(root.build()?));
+                    return Ok(Some(root));
                 },
                 Event::Start(element) => {
                     let parent = *stack
@@ -169,14 +165,7 @@ impl PivotTableParser {
             }
         }
 
-        parser
-            .map(|mut parser| {
-                if let Some(cache_fields) = cache_fields {
-                    parser.apply_cache_fields(cache_fields)?;
-                }
-                parser.build()
-            })
-            .transpose()
+        Ok(parser)
     }
 
     fn start(
@@ -362,7 +351,7 @@ impl PivotTableParser {
         Ok(())
     }
 
-    fn build(self) -> SheetResult<PivotTable> {
+    pub(super) fn build(self) -> SheetResult<PivotTable> {
         if !self.field_names.is_empty() {
             for index in self
                 .row_indexes
@@ -427,7 +416,15 @@ pub(super) fn parse_pivot_table_definition_with_cache(
     sheet_name: &str,
     cache_fields: Option<&[Field]>,
 ) -> SheetResult<Option<PivotTable>> {
-    PivotTableParser::parse(xml, sheet_name, cache_fields)
+    let parser = PivotTableParser::parse(xml, sheet_name)?;
+    parser
+        .map(|mut parser| {
+            if let Some(cache_fields) = cache_fields {
+                parser.apply_cache_fields(cache_fields)?;
+            }
+            parser.build()
+        })
+        .transpose()
 }
 
 pub fn read_pivot_table_definition(xml: &str) -> SheetResult<Option<PivotTable>> {

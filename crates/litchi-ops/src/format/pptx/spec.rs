@@ -695,6 +695,7 @@ props! {
         Line = "line": ValueType::Text,
         LineWidth = "lineWidth": EXTENT,
         Geometry = "geometry": ValueType::Text,
+        Adjustments = "adj": ValueType::Text,
         Lang = "lang": ValueType::Text,
         Kern = "kern": ValueType::Int,
         BodyAnchor = "valign": ValueType::Token(&VALIGN),
@@ -761,27 +762,9 @@ props! {
     }
 }
 
-props! {
-    /// A chart series (`chart-series`): its name, values, categories and
-    /// fill color.
-    SERIES_PROPS, SeriesKey {
-        Name = "name": ValueType::Text,
-        Values = "values": ValueType::Text,
-        Categories = "categories": ValueType::Text,
-        Color = "color": ValueType::Text,
-    }
-}
+pub(super) const SERIES_PROPS: &[PropSpec] = crate::format::chart::SERIES_PROPS;
 
-props! {
-    /// A chart axis (`chart-axis`): its role, title and the range of a
-    /// value axis.
-    AXIS_PROPS, AxisKey {
-        Role = "role": ValueType::Text,
-        Title = "title": ValueType::Text,
-        Min = "min": ValueType::Number,
-        Max = "max": ValueType::Number,
-    }
-}
+pub(crate) use crate::format::chart::axis::PROPS as AXIS_PROPS;
 
 const _: () = assert!(ChartKey::Zorder as usize + 1 == FRAME_PROPS.len());
 
@@ -1840,6 +1823,7 @@ check_format_spec!(SPEC);
 
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Name,
     Text,
     X,
     Y,
@@ -1922,6 +1906,7 @@ pub(super) enum TextSetter {
     Drawing(DrawingKey),
     /// A shape's own fill (`p:spPr`), `none` or a colour.
     ShapeFill,
+    Adjustments,
     /// A shape's preset geometry (`a:prstGeom`).
     Geometry,
     /// A run's click action, written through the hyperlink
@@ -2479,6 +2464,18 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
         constraint: Constraint::NotEmpty,
         clear: true,
     };
+    entries[ShapeKey::Name as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Name as usize],
+        access: Access::Add(ShapeSetter::Name),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    };
+    entries[ShapeKey::Adjustments as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Adjustments as usize],
+        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Adjustments)),
+        constraint: Constraint::NotEmpty,
+        clear: true,
+    };
     entries[ShapeKey::Geometry as usize] = Entry {
         spec: SHAPE_PROPS[ShapeKey::Geometry as usize],
         access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Geometry)),
@@ -2871,8 +2868,29 @@ pub(super) enum PictureSetter {
     /// The click action.
     Click(ClickKey),
 }
-pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
-    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 7];
+static CONNECTOR_PRESETS: Tokens = Tokens::new(
+    "connector preset",
+    &[
+        "straightConnector1",
+        "bentConnector3",
+        "curvedConnector3",
+        "bentConnector4",
+        "bentConnector5",
+        "curvedConnector4",
+        "curvedConnector5",
+        "line",
+    ],
+    &[
+        ("bentconnector2", 1),
+        ("curve", 2),
+        ("curvedconnector2", 2),
+        ("elbow", 1),
+        ("straight", 0),
+    ],
+);
+
+pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 12];
     let mut i = 0;
     while i < FRAME_PROPS.len() {
         out[i] = FRAME_PROPS[i];
@@ -2893,6 +2911,12 @@ pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
         j += 1;
     }
     out[i].name = "color";
+    i += outline.len();
+    out[i] = PropSpec::new("shape", ValueType::Token(&CONNECTOR_PRESETS));
+    out[i + 1] = PropSpec::new("startShape", ValueType::Int);
+    out[i + 2] = PropSpec::new("startIdx", ValueType::Int);
+    out[i + 3] = PropSpec::new("endShape", ValueType::Int);
+    out[i + 4] = PropSpec::new("endIdx", ValueType::Int);
     out
 };
 
@@ -3213,7 +3237,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     while number < crate::format::chart::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = Entry {
             spec: crate::format::chart::NUMBERED_SERIES_PROPS[number],
-            access: Access::Add(ChartSetter::Numbered(number as u8)),
+            access: Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             constraint: Constraint::NotEmpty,
             clear: false,
         };
@@ -3241,98 +3265,38 @@ const _: () = assert!(
 );
 /// The first formatting key of [`CHART_WRITE_TABLE`].
 pub(super) const CHART_FORMAT_INDEX: usize = CHART_FORMAT_START;
-pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 3> =
-    crate::registry::Table::new(
-        chart_write_entries(),
-        [
-            crate::registry::Alias {
-                name: "type",
-                entry: ChartKey::ChartType as usize,
-            },
-            crate::registry::Alias {
-                name: "htitle",
-                entry: ChartKey::CatTitle as usize,
-            },
-            crate::registry::Alias {
-                name: "vtitle",
-                entry: CHART_PROPS.len() + 1,
-            },
-        ],
-    );
-pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
+pub(super) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
+    ChartSetter,
+    CHART_WRITE_COUNT,
+    10,
+> = {
+    let mut table =
+        crate::format::chart::chart_table(chart_write_entries(), &[], CHART_FORMAT_START);
+    // Fold the two frame properties into the chart table at compile time.
+    table.props = super::frame::properties(Chart, &table.props);
+    table
+};
+pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
-/// Chart-series assignments.
-#[derive(Clone, Copy)]
-pub(super) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
+/// Frame edits own name and alt. Keep the original chart-only admission
+/// for those keys (name on add, neither on set).
+pub(super) fn chart_assignment(
+    key: &str,
+) -> crate::Result<(usize, crate::registry::Entry<ChartSetter>)> {
+    let (i, entry) = CHART_WRITE_TABLE.resolve(key)?;
+    let entry = if i == ChartKey::Name as usize {
+        const { chart_write_entries()[ChartKey::Name as usize] }
+    } else if i == ChartKey::Alt as usize {
+        const { chart_write_entries()[ChartKey::Alt as usize] }
+    } else {
+        entry
+    };
+    Ok((i, entry))
 }
-const fn series_write_entries() -> [crate::registry::Entry<SeriesSetter>; SERIES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(SERIES_PROPS[0]); SERIES_PROPS.len()];
-    entries[SeriesKey::Name as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Name as usize],
-        access: Access::Set(SeriesSetter::Name),
-        constraint: Constraint::None,
-        clear: false,
-    };
-    entries[SeriesKey::Values as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Values as usize],
-        access: Access::Set(SeriesSetter::Values),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    };
-    entries[SeriesKey::Categories as usize] =
-        Entry::read(SERIES_PROPS[SeriesKey::Categories as usize]);
-    entries[SeriesKey::Color as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Color as usize],
-        access: Access::Set(SeriesSetter::Color),
-        constraint: Constraint::NotEmpty,
-        clear: true,
-    };
-    entries
-}
-pub(super) const SERIES_WRITE_TABLE: crate::registry::Table<
-    SeriesSetter,
-    { SERIES_PROPS.len() },
-    0,
-> = crate::registry::Table::new(series_write_entries(), []);
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
 
-/// Chart-axis assignments.
-#[derive(Clone, Copy)]
-pub(super) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-const fn axis_write_entries() -> [crate::registry::Entry<AxisSetter>; AXIS_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(AXIS_PROPS[0]); AXIS_PROPS.len()];
-    entries[AxisKey::Title as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Title as usize],
-        access: Access::Set(AxisSetter::Title),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries[AxisKey::Min as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Min as usize],
-        access: Access::Set(AxisSetter::Min),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries[AxisKey::Max as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Max as usize],
-        access: Access::Set(AxisSetter::Max),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries
-}
-pub(super) const AXIS_WRITE_TABLE: crate::registry::Table<AxisSetter, { AXIS_PROPS.len() }, 0> =
-    crate::registry::Table::new(axis_write_entries(), []);
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] = &AXIS_WRITE_TABLE.readable();
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
+
+pub(crate) use crate::format::chart::axis::PROPS as AXIS_CAPABILITY_PROPS;
 
 /// SmartArt assignments: `add` authors a graphic from a text
 /// outline with a layout; `set` rebuilds it with another layout or outline.

@@ -528,7 +528,7 @@ fn field_path_to_buffa(value: &FieldPath) -> buffa_tsp::FieldPath {
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::{
         ArchiveInfo, DecodeOptions, FieldInfo, FieldPath, MessageInfo, decode_archive_info,
@@ -643,7 +643,7 @@ mod tests {
     fn assert_message_info_parity(
         source: &[u8],
     ) -> Result<MessageInfo, Box<dyn std::error::Error>> {
-        let expected = tsp::MessageInfo::decode(source)?;
+        let expected = tsp::MessageInfo::decode_from_slice(source)?;
         let actual = decode_message_info(source, options(source.len()))?;
         assert_eq!(actual, neutral_message_info(expected));
         Ok(actual)
@@ -652,15 +652,15 @@ mod tests {
     fn assert_archive_info_parity(
         source: &[u8],
     ) -> Result<ArchiveInfo, Box<dyn std::error::Error>> {
-        let expected = tsp::ArchiveInfo::decode(source)?;
+        let expected = tsp::ArchiveInfo::decode_from_slice(source)?;
         let actual = decode_archive_info(source, options(source.len()))?;
         assert_eq!(actual, neutral_archive_info(expected));
         Ok(actual)
     }
 
     #[test]
-    fn hostile_noncanonical_headers_match_prost_semantics() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn hostile_noncanonical_headers_match_native_semantics()
+    -> Result<(), Box<dyn std::error::Error>> {
         let message = [
             0x08, 0x87, 0x00, 0x98, 0x06, 0x96, 0x01, 0x18, 0x8b, 0x00, 0xa2, 0x06, 0x81, 0x00,
             0xff,
@@ -673,17 +673,17 @@ mod tests {
 
         assert_eq!(
             decode_message_info(&message, options(message.len()))?,
-            neutral_message_info(tsp::MessageInfo::decode(message.as_slice())?)
+            neutral_message_info(tsp::MessageInfo::decode_from_slice(message.as_slice())?)
         );
         assert_eq!(
             decode_archive_info(&archive, options(archive.len()))?,
-            neutral_archive_info(tsp::ArchiveInfo::decode(archive.as_slice())?)
+            neutral_archive_info(tsp::ArchiveInfo::decode_from_slice(archive.as_slice())?)
         );
         Ok(())
     }
 
     #[test]
-    fn duplicate_nested_fields_and_all_unknown_wire_types_match_prost_merge_semantics()
+    fn duplicate_nested_fields_and_all_unknown_wire_types_match_native_merge_semantics()
     -> Result<(), Box<dyn std::error::Error>> {
         // A singular message field merges all of its occurrences. Exercise
         // that rule for both FieldInfo.path and MessageInfo.diff_field_path,
@@ -750,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn overlong_keys_lengths_and_values_match_prost_semantics()
+    fn overlong_keys_lengths_and_values_match_native_semantics()
     -> Result<(), Box<dyn std::error::Error>> {
         // Every known key, the packed length, and the scalar values below use
         // a valid but non-minimal varint representation.
@@ -785,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn buffa_canonical_encoding_matches_prost() -> Result<(), Box<dyn std::error::Error>> {
+    fn buffa_canonical_encoding_matches_native() -> Result<(), Box<dyn std::error::Error>> {
         let compatibility = tsp::ArchiveInfo {
             identifier: Some(42),
             message_infos: vec![tsp::MessageInfo {
@@ -842,8 +842,8 @@ mod tests {
             let mut message = vec![0x08, 0x01, 0x18, 0x00];
             message.extend_from_slice(child);
             assert!(
-                tsp::MessageInfo::decode(message.as_slice()).is_err(),
-                "Prost unexpectedly accepted malformed {context}"
+                tsp::MessageInfo::decode_from_slice(message.as_slice()).is_err(),
+                "Buffa unexpectedly accepted malformed {context}"
             );
             assert!(
                 decode_message_info(&message, options(message.len())).is_err(),
@@ -853,8 +853,8 @@ mod tests {
             let mut archive = vec![0x08, 0x01];
             append_length_delimited(&mut archive, 0x12, &message);
             assert!(
-                tsp::ArchiveInfo::decode(archive.as_slice()).is_err(),
-                "Prost unexpectedly accepted malformed {context} through ArchiveInfo"
+                tsp::ArchiveInfo::decode_from_slice(archive.as_slice()).is_err(),
+                "Buffa unexpectedly accepted malformed {context} through ArchiveInfo"
             );
             assert!(
                 decode_archive_info(&archive, options(archive.len())).is_err(),
@@ -939,13 +939,13 @@ mod tests {
         ];
         assert_eq!(
             decode_message_info(&source, options(source.len()))?,
-            neutral_message_info(tsp::MessageInfo::decode(source.as_slice())?)
+            neutral_message_info(tsp::MessageInfo::decode_from_slice(source.as_slice())?)
         );
         Ok(())
     }
 
     #[test]
-    fn closed_enum_projection_matches_prost_int32_wire_semantics()
+    fn closed_enum_projection_matches_native_int32_wire_semantics()
     -> Result<(), Box<dyn std::error::Error>> {
         let cases: &[&[u8]] = &[
             &[0x03],
@@ -962,7 +962,7 @@ mod tests {
             source.extend_from_slice(encoded_enum);
             assert_eq!(
                 decode_message_info(&source, options(source.len()))?,
-                neutral_message_info(tsp::MessageInfo::decode(source.as_slice())?)
+                neutral_message_info(tsp::MessageInfo::decode_from_slice(source.as_slice())?)
             );
         }
 
@@ -989,7 +989,7 @@ mod tests {
             }
             assert_eq!(
                 decode_message_info(&source, options(source.len()))?,
-                neutral_message_info(tsp::MessageInfo::decode(source.as_slice())?)
+                neutral_message_info(tsp::MessageInfo::decode_from_slice(source.as_slice())?)
             );
         }
         Ok(())

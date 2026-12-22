@@ -43,7 +43,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
-| `markdown FILE [--hard-breaks]` | Write Markdown to standard output. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
+| `markdown FILE [-o PATH] [--hard-breaks]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
@@ -82,6 +82,38 @@ have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
 
+## Markdown
+
+`litchi markdown report.docx` writes Markdown to standard output with embedded
+images as `data:` URIs. Add `--json` to get the Markdown as a JSON string.
+
+`litchi markdown report.docx -o notes.md` writes `notes.md` if the document
+needs no image files. Otherwise it writes `notes.zip` containing `notes.md`
+and the images it references, such as `assets/image1.png`. Repeated images
+share a file. Both `-o` and `--output` replace the supplied extension and
+print the resulting path. With `--json` the result looks like
+`{"path":"notes.zip","format":"zip","assets":1}`.
+
+Use `--no-pack` with `--output` to write the Markdown file and any `assets/`
+directory side by side. Supply a filename, including when the parent
+directory already exists. By default, an existing output file or loose
+`assets/` directory stops the export. With `--force`, the CLI replaces the
+output file and only the images it writes in `assets/`. It refuses symbolic
+links at the directory or file destinations.
+
+- DOC and DOCX supply image bytes. The CLI converts PICT, WMF and EMF
+  (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.
+  Failed conversions keep the original image. Use `--no-convert-images`
+  to keep all original formats. Exported DOC WMF files include their
+  original picture frame so standalone viewers can place the drawing.
+- Empty links and images without data or a label are omitted. A link without
+  a destination keeps its label. Descriptive image labels and informational
+  markers such as `![Chart inventory unavailable]` remain visible. Use
+  `--keep-empty` to retain empty links and unlabeled image placeholders.
+- `--math dollar` is the default. It writes inline math as `$x$` and puts
+  display math between lines containing `$$`. Use `--math latex` for
+  `\(x\)` and `\[x\]`.
+
 ## Writes
 
 A write saves the file in place, atomically, unless `--out FILE` names
@@ -94,6 +126,22 @@ exits 9.
 
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
+
+For an existing XLSX pivot such as `/Sheet2/pivottable[1]`, `get` lists the
+source, row and column fields, page filters and `Field:aggregate` values.
+`dataFieldNumberFormats` lists stored number format IDs in value order,
+with an empty entry for an unspecified format. Use `set` to change the name,
+style, headers, stripes, totals, grand total caption, blank rows or layout.
+Renaming requires a workbook without charts, slicers or timelines.
+`blankRows` applies only to the outermost row field and requires a row axis.
+Choosing `compact`, `outline` or `tabular` turns off classic in-grid drop zones.
+
+Changes to totals, captions, blank rows or layout require a refreshable
+local worksheet range. They set `refreshOnLoad` on the shared cache.
+Field subtotal items change immediately. Saved cells, row and column items,
+and cache records stay unchanged until the spreadsheet application refreshes
+the report. Creating or removing pivots and changing their source
+or field assignments are unsupported.
 
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
 or Boolean, use a JSON batch with an unquoted value. This keeps the cell

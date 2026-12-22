@@ -134,6 +134,7 @@ impl Pptx {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(value.to_owned());
                     },
+                    (PictureSetter::Alt, None) => {},
                     (setter, Some(Scalar::Length(value))) => {
                         let index = match setter {
                             PictureSetter::X => 0,

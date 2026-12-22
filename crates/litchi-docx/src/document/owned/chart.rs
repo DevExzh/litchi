@@ -46,6 +46,7 @@ const STRICT_PACKAGE: &str = "http://purl.oclc.org/ooxml/officeDocument/relation
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewChart {
     spec: Spec,
+    axes: Vec<(u32, litchi_drawingml::chart::edit::AxisChange)>,
     width: Option<i64>,
     height: Option<i64>,
     name: Option<String>,
@@ -58,11 +59,22 @@ impl NewChart {
     pub const fn new(spec: Spec) -> Self {
         Self {
             spec,
+            axes: Vec::new(),
             width: None,
             height: None,
             name: None,
             description: String::new(),
         }
+    }
+
+    /// Format individual axes of the finished chart part by ID.
+    #[must_use]
+    pub fn with_axis_changes(
+        mut self,
+        axes: Vec<(u32, litchi_drawingml::chart::edit::AxisChange)>,
+    ) -> Self {
+        self.axes = axes;
+        self
     }
 
     /// The extent in EMUs; a dimension left `None` keeps its default.
@@ -172,6 +184,20 @@ impl Edit<Package> {
         at: Option<Position>,
         chart: &NewChart,
     ) -> Result<Position> {
+        self.insert_formatted_chart_at(paragraph, at, chart, None)
+    }
+
+    /// Insert a chart and optionally format the new chart part before publication.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::insert_chart_at`] and rejects invalid formatting.
+    pub fn insert_formatted_chart_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        chart: &NewChart,
+        formatting: Option<&litchi_drawingml::chart::edit::formatting::Formatting>,
+    ) -> Result<Position> {
         let (width, height) = chart.size();
         if !(1..=MAX_EXTENT).contains(&width) || !(1..=MAX_EXTENT).contains(&height) {
             return Err(invalid());
@@ -264,6 +290,11 @@ impl Edit<Package> {
             }
         }
         let xml = spec.to_xml(Some("rId1")).map_err(|_| invalid())?;
+        let mut xml = litchi_drawingml::chart::edit::apply_axis_changes(xml, &chart.axes)
+            .map_err(drawing_error)?;
+        if let Some(change) = formatting {
+            xml = change.apply(&xml).map_err(drawing_error)?;
+        }
         let (content_type, relationship_type) = if extended {
             (chartex::CONTENT_TYPE, chartex::RELATIONSHIP_TYPE)
         } else {

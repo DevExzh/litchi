@@ -8,9 +8,9 @@ use std::io;
 
 use litchi_iwa_archive::{Limits, package::Catalog, package::EntryEdit};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsp};
 use litchi_keynote::{MovieKind, Package, ReadError};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -132,7 +132,7 @@ fn with_movie_role_alias(source: &[u8], role: PlaceholderRole) -> TestResult<Vec
             .iter()
             .find(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing native slide message"))?;
-        let slide_archive = kn::SlideArchive::decode(slide_message.data.as_slice())?;
+        let slide_archive = kn::SlideArchive::decode_from_slice(slide_message.data.as_slice())?;
         let movie_identifier = first_movie_identifier(archive, &slide_archive)?;
 
         let slide = slide_object_mut(archive)?;
@@ -142,7 +142,7 @@ fn with_movie_role_alias(source: &[u8], role: PlaceholderRole) -> TestResult<Vec
             .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing native slide message"))?;
         let mut replacement =
-            kn::SlideArchive::decode(slide.messages[message_index].data.as_slice())?;
+            kn::SlideArchive::decode_from_slice(slide.messages[message_index].data.as_slice())?;
         let previous_identifier = match role {
             PlaceholderRole::Title => replacement
                 .title_placeholder

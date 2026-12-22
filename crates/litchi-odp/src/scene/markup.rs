@@ -263,3 +263,47 @@ pub(super) fn open_tag(raw: &str) -> Result<String> {
 pub(super) fn template(raw: &str) -> Result<String> {
     Ok(StartTag::parse(raw)?.write(&[], false, true))
 }
+
+/// Drop indentation between children of a copied automatic style. The
+/// original style stays untouched. Keep whitespace in extension text and
+/// leave styles with explicit whitespace rules to the normal XML audit.
+pub(super) fn compact_style(xml: String) -> Result<String> {
+    use quick_xml::events::Event;
+    if !xml.contains(['\r', '\n']) || xml.contains("xml:space") {
+        return Ok(xml);
+    }
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    let mut structural = Vec::new();
+    let mut out = String::with_capacity(xml.len());
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader
+            .read_event()
+            .map_err(|err| invalid(err.to_string()))?
+        {
+            Event::Start(tag) => {
+                let local = tag.local_name();
+                let name = local.as_ref();
+                structural.push(
+                    name == b"style"
+                        || name.ends_with(b"-properties")
+                        || name == b"tab-stops"
+                        || name.ends_with(b"-complex-color"),
+                );
+            },
+            Event::End(_) => {
+                structural.pop();
+            },
+            Event::Text(text)
+                if structural.last() == Some(&true)
+                    && text.as_ref().iter().all(u8::is_ascii_whitespace) =>
+            {
+                continue;
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+        out.push_str(&xml[start..reader.buffer_position() as usize]);
+    }
+    Ok(out)
+}

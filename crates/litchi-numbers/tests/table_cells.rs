@@ -4,6 +4,7 @@ use std::{fmt::Debug, path::PathBuf};
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::{
     Package, SheetSelector, TableSelector,
@@ -16,7 +17,6 @@ use litchi_numbers::{
         },
     },
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -93,7 +93,7 @@ fn string_lists(package: &[u8]) -> TestResult<Vec<tst::TableDataList>> {
             .flat_map(|object| object.messages.iter())
             .filter(|message| matches!(message.type_, 6_005 | 6_201))
         {
-            let Ok(list) = tst::TableDataList::decode(message.data.as_slice()) else {
+            let Ok(list) = tst::TableDataList::decode_from_slice(message.data.as_slice()) else {
                 continue;
             };
             if list.list_type == tst::table_data_list::ListType::String as i32 {

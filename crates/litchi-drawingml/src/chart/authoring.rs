@@ -40,7 +40,7 @@
 //! ```
 
 use crate::chart::axis::{Axis, CategoryAxis, SeriesAxis, ValueAxis};
-use crate::chart::data::{NumericData, StringData, TitleText};
+use crate::chart::data::{DataSourceRef, NumericData, StringData, TitleText};
 use crate::chart::legend::Legend;
 use crate::chart::model::{Chart, View3D};
 use crate::chart::plot_area::{
@@ -71,9 +71,11 @@ pub const MAX_TOTAL_POINTS: usize = 256_000;
 /// The longest title, series name or category label, in bytes.
 pub const MAX_TEXT_BYTES: usize = 32_767;
 
-const CATEGORY_AXIS_ID: u32 = 500_000_001;
-const VALUE_AXIS_ID: u32 = 500_000_002;
+pub(crate) const CATEGORY_AXIS_ID: u32 = 500_000_001;
+pub(crate) const VALUE_AXIS_ID: u32 = 500_000_002;
 const SERIES_AXIS_ID: u32 = 500_000_003;
+pub(crate) const SECONDARY_CATEGORY_ID: u32 = 500_000_004;
+pub(crate) const SECONDARY_VALUE_ID: u32 = 500_000_005;
 
 /// A chart family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -212,10 +214,24 @@ impl Variant {
     /// spec can produce.
     #[must_use]
     pub fn of(chart: &Chart) -> Option<Self> {
-        if chart.plot_area.type_groups.len() > 1 {
+        let groups = &chart.plot_area.type_groups;
+        let group = groups.first()?;
+        // A secondary axis is a second plot of the same family, not a combo.
+        if groups.len() > 1
+            && !groups[1..].iter().all(|other| {
+                other.common().axis_ids != group.common().axis_ids
+                    && match (group, other) {
+                        (TypeGroup::Bar(a), TypeGroup::Bar(b)) => {
+                            a.direction == b.direction && a.grouping == b.grouping
+                        },
+                        (TypeGroup::Line(a), TypeGroup::Line(b)) => a.grouping == b.grouping,
+                        (TypeGroup::Area(a), TypeGroup::Area(b)) => a.grouping == b.grouping,
+                        _ => false,
+                    }
+            })
+        {
             return Some(Self::new(Kind::Combo));
         }
-        let group = chart.plot_area.type_groups.first()?;
         let grouping = |value: BarGrouping| match value {
             BarGrouping::Stacked => Grouping::Stacked,
             BarGrouping::PercentStacked => Grouping::PercentStacked,
@@ -489,6 +505,10 @@ pub struct Spec {
     binding: Binding,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
+    formats: Vec<crate::chart::edit::SeriesFormat>,
+    secondary: Vec<usize>,
+    sizes: Vec<(usize, Vec<f64>, Option<String>)>,
+    labels: Vec<(usize, Vec<String>, Option<String>)>,
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
     series_references: Vec<(usize, String, Option<String>)>,
@@ -547,8 +567,62 @@ impl Spec {
             binding: Binding::Literal,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
+            formats: Vec::new(),
+            secondary: Vec::new(),
+            sizes: Vec::new(),
+            labels: Vec::new(),
             series_references: Vec::new(),
         }
+    }
+
+    /// Apply presentation changes to all applicable series in order.
+    #[must_use]
+    pub fn with_series_formats(mut self, formats: Vec<crate::chart::edit::SeriesFormat>) -> Self {
+        self.formats = formats;
+        self
+    }
+
+    /// The category and value IDs of the secondary pair, when authored.
+    #[must_use]
+    pub fn secondary_axis_ids(&self) -> Option<(u32, u32)> {
+        (!self.secondary.is_empty()).then_some((SECONDARY_CATEGORY_ID, SECONDARY_VALUE_ID))
+    }
+
+    /// Plot the selected zero-based series on a secondary axis pair.
+    #[must_use]
+    pub fn with_secondary_axis(mut self, indices: Vec<usize>) -> Self {
+        self.secondary = indices;
+        self
+    }
+
+    /// Give one series its own category cache and optional worksheet formula.
+    #[must_use]
+    pub fn with_series_categories(
+        mut self,
+        index: usize,
+        labels: Vec<String>,
+        reference: Option<String>,
+    ) -> Self {
+        self.labels.retain(|(i, _, _)| *i != index);
+        self.labels.push((index, labels, reference));
+        self
+    }
+
+    /// Supply bubble sizes and an optional worksheet formula with those cached values.
+    #[must_use]
+    pub fn with_bubble_sizes(
+        mut self,
+        index: usize,
+        sizes: Vec<f64>,
+        reference: Option<String>,
+    ) -> Self {
+        self.sizes.retain(|(i, _, _)| *i != index);
+        self.sizes.push((index, sizes, reference));
+        self
+    }
+
+    fn sizes(&self, index: usize) -> Option<&(usize, Vec<f64>, Option<String>)> {
+        self.sizes.iter().find(|(i, _, _)| *i == index)
     }
 
     /// Set the family of each series of a combo chart, in order; series
@@ -773,6 +847,59 @@ impl Spec {
             return Err(Error::Invalid(
                 "the chart family does not admit this grouping or 3D form".into(),
             ));
+        }
+        if self.variant.kind.is_extended() && !self.formats.is_empty() {
+            return Err(Error::Invalid(
+                "classic series formatting requires a classic chart".into(),
+            ));
+        }
+        if !self.secondary.is_empty()
+            && (self.variant.three_d
+                || !matches!(
+                    self.variant.kind,
+                    Kind::Column | Kind::Bar | Kind::Area | Kind::Line | Kind::Combo
+                )
+                || self.secondary.iter().any(|&i| i >= self.series.len())
+                || (0..self.series.len()).all(|i| self.secondary.contains(&i)))
+        {
+            return Err(Error::Invalid(
+                "a secondary axis needs primary and secondary series in a 2D category chart".into(),
+            ));
+        }
+        for (i, labels, reference) in &self.labels {
+            if self.variant.kind.is_extended()
+                || self
+                    .series
+                    .get(*i)
+                    .is_none_or(|s| s.values.len() != labels.len())
+                || reference
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > MAX_TEXT_BYTES)
+                || labels.iter().any(|v| {
+                    v.len() > MAX_TEXT_BYTES
+                        || self.is_xy() && !v.parse::<f64>().is_ok_and(|n| n.is_finite())
+                })
+            {
+                return Err(Error::Invalid(
+                    "category labels must match the series points".into(),
+                ));
+            }
+        }
+        for (i, sizes, reference) in &self.sizes {
+            if self.variant.kind != Kind::Bubble
+                || self
+                    .series
+                    .get(*i)
+                    .is_none_or(|s| s.values.len() != sizes.len())
+                || sizes.iter().any(|n| !n.is_finite())
+                || reference
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > MAX_TEXT_BYTES)
+            {
+                return Err(Error::Invalid(
+                    "bubble sizes must match the series points".into(),
+                ));
+            }
         }
         if self.series.is_empty() {
             return Err(Error::Invalid("a chart needs at least one series".into()));
@@ -1079,7 +1206,7 @@ impl Spec {
     /// series `n` in column `n + 1` with its name in row 1. Scatter charts
     /// give series `n` the X column `2n` and the Y column `2n + 1`; bubble
     /// charts add the size column `3n + 2` (with X `3n` and Y `3n + 1`),
-    /// the sizes being the Y values.
+    /// sizes defaulting to the Y values.
     #[must_use]
     pub fn sheet_layout(&self) -> Vec<(usize, usize, Cell<'_>)> {
         let mut cells = Vec::new();
@@ -1128,7 +1255,12 @@ impl Spec {
                     }
                     cells.push((row + 1, first + 1, Cell::Number(value)));
                     if self.variant.kind == Kind::Bubble {
-                        cells.push((row + 1, first + 2, Cell::Number(value)));
+                        let size = self
+                            .sizes(index)
+                            .and_then(|(_, sizes, _)| sizes.get(row))
+                            .copied()
+                            .unwrap_or(value);
+                        cells.push((row + 1, first + 2, Cell::Number(size)));
                     }
                 } else {
                     cells.push((row + 1, index + 1, Cell::Number(value)));
@@ -1170,18 +1302,14 @@ impl Spec {
         let last = values.len();
         let mut data = NumericData::from_values(values);
         data.format_code = Some("General".into());
-        data.source_ref = self
-            .reference(column, 1, last)
-            .map(crate::chart::data::DataSourceRef::new);
+        data.source_ref = self.reference(column, 1, last).map(DataSourceRef::new);
         data
     }
 
     fn labels(&self, values: Vec<String>) -> StringData {
         let last = values.len();
         let mut data = StringData::from_values(values);
-        data.source_ref = self
-            .reference(0, 1, last)
-            .map(crate::chart::data::DataSourceRef::new);
+        data.source_ref = self.reference(0, 1, last).map(DataSourceRef::new);
         data
     }
 
@@ -1289,7 +1417,13 @@ impl Spec {
                     built.x_values = Some(self.numbers(first, x));
                     built.y_values = Some(self.numbers(first + 1, series.values.clone()));
                     if self.variant.kind == Kind::Bubble {
-                        built.bubble_sizes = Some(self.numbers(first + 2, series.values.clone()));
+                        let data = self.sizes(index);
+                        let points = data.map_or(&series.values, |(_, sizes, _)| sizes);
+                        let mut sizes = self.numbers(first + 2, points.clone());
+                        if let Some((_, _, Some(reference))) = data {
+                            sizes.source_ref = Some(DataSourceRef::new(reference.clone()));
+                        }
+                        built.bubble_sizes = Some(sizes);
                     }
                 } else {
                     let reference = self
@@ -1300,16 +1434,31 @@ impl Spec {
                         let mut labels = self.labels(self.categories.clone());
                         if let Some((_, _, Some(categories))) = reference {
                             labels.source_ref =
-                                Some(crate::chart::data::DataSourceRef::new(categories.clone()));
+                                Some(DataSourceRef::new(categories.clone()));
                         }
                         built.categories = Some(labels);
                     }
                     let mut values = self.numbers(index + 1, series.values.clone());
                     if let Some((_, reference, _)) = reference {
                         values.source_ref =
-                            Some(crate::chart::data::DataSourceRef::new(reference.clone()));
+                            Some(DataSourceRef::new(reference.clone()));
                     }
                     built.values = Some(values);
+                }
+                if let Some((_, labels, reference)) =
+                    self.labels.iter().find(|(i, _, _)| *i == index)
+                {
+                    let source = reference.clone().map(DataSourceRef::new);
+                    if self.is_xy() {
+                        let points = labels.iter().filter_map(|n| n.parse().ok()).collect();
+                        let mut x = NumericData::from_values(points);
+                        x.source_ref = source;
+                        built.x_values = Some(x);
+                    } else {
+                        let mut cat = StringData::from_values(labels.clone());
+                        cat.source_ref = source;
+                        built.categories = Some(cat);
+                    }
                 }
                 built
             })
@@ -1334,27 +1483,34 @@ impl Spec {
         common
     }
 
-    /// The chart groups: one, or for a combo chart one per run of series
-    /// of the same family.
+    /// Group series of each family together, including non-adjacent series.
     fn type_groups(&self) -> Vec<TypeGroup> {
         if self.variant.kind != Kind::Combo {
             return vec![self.type_group()];
         }
-        let series = self.build_series();
+        let source = self.common(false);
+        // Areas draw behind columns, columns behind lines.
+        let mut families: [Vec<ChartSeries>; 3] = Default::default();
+        for series in source.series {
+            let slot = match self.series_kind(series.index as usize) {
+                Kind::Area => 0,
+                Kind::Line => 2,
+                _ => 1,
+            };
+            families[slot].push(series);
+        }
         let mut groups = Vec::new();
-        let mut start = 0;
-        while start < series.len() {
-            let family = self.series_kind(start);
-            let mut end = start + 1;
-            while end < series.len() && self.series_kind(end) == family {
-                end += 1;
+        for (family, series) in [Kind::Area, Kind::Column, Kind::Line]
+            .into_iter()
+            .zip(families)
+        {
+            if series.is_empty() {
+                continue;
             }
             let mut common = TypeGroupCommon::new();
-            common.series = series[start..end].to_vec();
+            common.series = series;
             common.axis_ids = vec![CATEGORY_AXIS_ID, VALUE_AXIS_ID];
-            if let Some(labels) = self.common(false).data_labels {
-                common.data_labels = Some(labels);
-            }
+            common.data_labels = source.data_labels.clone();
             groups.push(match family {
                 Kind::Line => {
                     let mut group = LineTypeGroup::new(BarGrouping::Standard);
@@ -1375,14 +1531,7 @@ impl Spec {
                     TypeGroup::Bar(group)
                 },
             });
-            start = end;
         }
-        // Areas draw behind columns, columns behind lines.
-        groups.sort_by_key(|group| match group {
-            TypeGroup::Area(_) => 0,
-            TypeGroup::Bar(_) => 1,
-            _ => 2,
-        });
         groups
     }
 
@@ -1574,6 +1723,16 @@ impl Spec {
     ///
     /// Returns the errors of [`Self::validate`].
     pub fn to_chart(&self) -> Result<Chart> {
+        if !self.formats.is_empty() && !self.variant.kind.is_extended() {
+            return crate::chart::reader::read(
+                self.to_xml(None)?.as_slice(),
+                &crate::chart::Limits::DEFAULT,
+            );
+        }
+        self.base_chart()
+    }
+
+    fn base_chart(&self) -> Result<Chart> {
         self.validate()?;
         if self.variant.kind.is_extended() {
             return Err(Error::Invalid(
@@ -1585,8 +1744,54 @@ impl Spec {
         for axis in self.axes(&groups) {
             plot_area = plot_area.add_axis(axis);
         }
-        for group in groups {
-            plot_area = plot_area.add_type_group(group);
+        if self.secondary.is_empty() {
+            plot_area.type_groups = groups;
+        } else {
+            let x = SECONDARY_CATEGORY_ID;
+            let y = SECONDARY_VALUE_ID;
+            let horizontal = self.variant.kind == Kind::Bar;
+            let mut category = CategoryAxis::new(
+                x,
+                if horizontal {
+                    AxisPosition::Right
+                } else {
+                    AxisPosition::Top
+                },
+                y,
+            );
+            category.common.deleted = true;
+            let mut value = ValueAxis::new(
+                y,
+                if horizontal {
+                    AxisPosition::Top
+                } else {
+                    AxisPosition::Right
+                },
+                x,
+            );
+            value.common.cross_mode = crate::chart::axis::AxisCrossMode::Max;
+            value.common.show_major_gridlines = false;
+            plot_area
+                .axes
+                .extend([Axis::Category(category), Axis::Value(value)]);
+            let mut secondary = Vec::new();
+            for mut group in groups {
+                let (right, left): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut group.common_mut().series)
+                        .into_iter()
+                        .partition(|s| self.secondary.contains(&(s.index as usize)));
+                if !right.is_empty() {
+                    let mut other = group.clone();
+                    other.common_mut().series = right;
+                    other.common_mut().axis_ids = vec![x, y];
+                    secondary.push(other);
+                }
+                if !left.is_empty() {
+                    group.common_mut().series = left;
+                    plot_area.type_groups.push(group);
+                }
+            }
+            plot_area.type_groups.extend(secondary);
         }
         let mut chart = Chart::new().with_plot_area(plot_area);
         chart.title = self.title.as_ref().map(TitleText::from_string);
@@ -1644,13 +1849,23 @@ impl Spec {
         if self.variant.kind.is_extended() {
             return crate::chart::chartex::write_with_limits(self, external_data, &limits);
         }
-        let mut chart = self.to_chart()?;
+        let mut chart = self.base_chart()?;
         if external_data.is_some() {
             chart.external_data = Some(crate::chart::model::ExternalData::pending());
         }
         limits.validate_chart(&chart)?;
         let mut xml = Vec::with_capacity(4096.min(limits.max_output_bytes));
         crate::chart::writer::write_with_rels(&mut xml, &chart, &limits, external_data, None)?;
+        for &change in &self.formats {
+            xml = crate::chart::edit::codec::series::apply(&xml, None, change)?;
+            if xml.len() > limits.max_output_bytes {
+                return Err(Error::limit(
+                    crate::LimitKind::XmlBytes,
+                    xml.len(),
+                    limits.max_output_bytes,
+                ));
+            }
+        }
         Ok(xml)
     }
 }

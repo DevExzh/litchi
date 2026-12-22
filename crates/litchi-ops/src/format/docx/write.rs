@@ -242,7 +242,7 @@ impl Docx {
         // makes a source revision win over every failure path too: target
         // resolution, property admission, leaf staging, and commit errors
         // cannot leak a stale leaf error after the input changed.
-        let result = self.set_inner(target, props, false, limits.max_snapshot_bytes());
+        let result = self.set_inner(target, props, false, limits);
         self.owner().finish(result)
     }
 
@@ -264,7 +264,7 @@ impl Docx {
             Some(position) => {
                 self.set_paragraph_text(position, &props, limits.max_snapshot_bytes())
             },
-            None => self.set_inner(target, props, false, limits.max_snapshot_bytes()),
+            None => self.set_inner(target, props, false, limits),
         };
         self.owner().finish(result)
     }
@@ -339,7 +339,7 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         self.owner()
-            .finish(self.set_inner(target, props, true, limits.max_snapshot_bytes()))
+            .finish(self.set_inner(target, props, true, limits))
     }
 
     fn set_inner<'p, 'v, O: Publish>(
@@ -347,8 +347,9 @@ impl Docx {
         target: &TargetArg<'p>,
         props: impl IntoProps<'v>,
         command_text: bool,
-        snapshot_budget: usize,
+        limits: &SemanticLimits,
     ) -> Result<O> {
+        let snapshot_budget = limits.max_snapshot_bytes();
         // Build the editor first. Besides preserving the signed exact-no-op
         // exception and refusing read-only handles, this makes an empty
         // property list honor the same security policy as a non-empty write.
@@ -360,7 +361,7 @@ impl Docx {
                 return O::metadata(self, &props, snapshot_budget);
             }
             if !props.is_empty() {
-                return self.set_root(props, snapshot_budget);
+                return self.set_root(props, limits);
             }
             Ok(props)
         } else {
@@ -1676,7 +1677,18 @@ fn table_layout(
 
 fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<Assignment<'a>>> {
     match kind {
-        TargetKind::Paragraph => admit_table(&PARAGRAPH_REGISTRY, kind, props),
+        TargetKind::Paragraph => {
+            if props.len() > 1
+                && props.get(Key::wire("tabs")).is_some()
+                && props.get(Key::wire("tabstops")).is_some()
+            {
+                return Err(
+                    Error::new(Code::InvalidValue, "use only one of tabs and tabstops")
+                        .with_property_wire("tabs"),
+                );
+            }
+            admit_table(&PARAGRAPH_REGISTRY, kind, props)
+        },
         TargetKind::Run => admit_table(&RUN_REGISTRY, kind, props),
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
         TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),

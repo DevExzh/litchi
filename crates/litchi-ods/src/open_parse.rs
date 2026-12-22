@@ -81,6 +81,7 @@ pub(crate) struct OpenOutputs {
     pub(crate) definitions: Vec<Definition>,
     /// The typed worksheets in document order (pass 4).
     pub(crate) sheets: Vec<Sheet>,
+    pub(crate) columns: crate::worksheet::codec::ColumnDefaults,
     /// The content repairs applied while parsing,
     /// for the opening document handle to carry after its package report.
     pub(crate) tolerance: litchi_odf_common::leniency::ToleranceReport,
@@ -444,7 +445,7 @@ impl<'a> OpenParse<'a> {
         // title/desc elements need the additional metadata checks. Look for
         // them even inside ignored subtrees so misplaced metadata still fails.
         let has_metadata = self.worksheet.has_table_metadata();
-        let (mut sheets, worksheet_tolerance) = self.worksheet.finish()?;
+        let (mut sheets, worksheet_tolerance, columns) = self.worksheet.finish()?;
         if has_metadata {
             crate::worksheet::codec::apply_table_metadata(
                 self.content_xml,
@@ -462,6 +463,7 @@ impl<'a> OpenParse<'a> {
                 location,
                 definitions,
                 sheets,
+                columns,
                 tolerance,
             },
         ))

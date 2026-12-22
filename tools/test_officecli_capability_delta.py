@@ -132,6 +132,20 @@ class Comparison(unittest.TestCase):
     def oc(self, name: str, properties: dict, aliases: list[str] | None = None) -> delta.OcElement:
         return delta.OcElement(name, name, aliases or [], ["sheet"], {}, properties)
 
+    def test_xlsx_cell_setter_alias_does_not_claim_a_read(self) -> None:
+        write_only = dict(READ, add=True, set=True, get=False)
+        schemas = [self.oc("cell", {"locked": write_only, "protection.locked": READ})]
+        properties = {"protection.locked": dict(write_only, get=True, aliases=["locked"])}
+        rows = delta.compare("xlsx", schemas, report([element("cell", properties)])).properties
+        self.assertEqual(rows[0][4:], ("write-only", "", "as-", "supported"))
+        self.assertEqual(rows[1][4], "supported")
+
+    def test_write_only_alias_counts_only_registered_verbs(self) -> None:
+        schemas = [self.oc("cell", {"border": dict(READ, add=True, set=True, get=False)})]
+        properties = {"border.all": dict(READ, set=True, aliases=["border"])}
+        rows = delta.compare("xlsb", schemas, report([element("cell", properties)])).properties
+        self.assertEqual(rows[0][4:], ("write-only", "", "-s-", "partial"))
+
     def test_xlsb_uses_spreadsheet_property_aliases_and_raw_policy(self) -> None:
         schemas = self.schemas(self.oc("table", {"showFirstColumn": READ}), self.oc("cell", {"numFmtId": READ}))
         capability = report([element("table", {"firstCol": {"get": True}}), element("cell", {})])
@@ -364,6 +378,12 @@ class Comparison(unittest.TestCase):
         self.assertEqual(status[("cell", "note")], ("write-only", "-s-", "supported"))
         self.assertEqual(status[("cell", "hidden")], ("litchi-only", "-sg", "litchi-only"))
         self.assertEqual(status[("gadget", "size")], ("write-only", "", "gap"))
+
+    def test_numbered_chart_series_keys(self) -> None:
+        schemas = self.schemas(self.oc("chart", {"series{N}": {"type": "string", "set": True}}))
+        for key, expected in [("series1", "supported"), ("series20", "supported"), ("series1.name", "gap")]:
+            litchi = report([element("chart", {key: {"type": "string", "set": True}})])
+            self.assertEqual(delta.compare("xlsx", schemas, litchi).properties[0][7], expected)
 
     def test_a_litchi_write_only_property_is_not_read(self) -> None:
         officecli = self.schemas(self.oc("cell", {"style": {"type": "string", "set": True, "get": True}}))

@@ -228,7 +228,7 @@ fn slide_creation_works_on_a_fresh_package() -> TestResult {
 
 #[test]
 fn builder_writes_language_and_locale() -> Result<(), Box<dyn std::error::Error>> {
-    use prost::Message as _;
+    use litchi_iwa_protos::Message as _;
     let package = Builder::new()
         .identity(Identity::BLANK)
         .language("fr")
@@ -250,7 +250,8 @@ fn builder_writes_language_and_locale() -> Result<(), Box<dyn std::error::Error>
         .find(|message| message.type_ == 1)
         .ok_or("document archive")?;
     {
-        let decoded = litchi_iwa_protos::kn::DocumentArchive::decode(root.data.as_slice())?;
+        let decoded =
+            litchi_iwa_protos::kn::DocumentArchive::decode_from_slice(root.data.as_slice())?;
         assert_eq!(decoded.super_.document_language.as_deref(), Some("fr"));
         assert_eq!(
             decoded.super_.super_.locale_identifier.as_deref(),

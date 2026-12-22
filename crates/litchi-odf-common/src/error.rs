@@ -15,6 +15,12 @@ use litchi_core::{Resource, ResourceLimit};
 
 use crate::limits::{LimitKind, RawXmlLimitKind, SourceLimitKind};
 
+pub(crate) const ENCRYPTED_OPEN: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
+    litchi_core::edit::RefusalKind::UnsupportedOperation,
+    "ODF open",
+    "encrypted ODF packages require the `encryption` feature",
+);
+
 /// An ODF package ingress, egress or publication failure.
 ///
 /// Messages and `Debug` output carry dimension names, sizes and structural
@@ -45,7 +51,7 @@ pub enum Error {
     /// A well-formed request that this route refuses, classified by its
     /// [`litchi_core::edit::RefusalKind`]. The refusal carries static
     /// operation and reason strings only.
-    #[error("ODF edit refused: {0}")]
+    #[error("{prefix}{0}", prefix = if *.0 == ENCRYPTED_OPEN { "" } else { "ODF edit refused: " })]
     Refused(litchi_core::edit::Refusal),
     /// A patch or staged plan was made against another package base.
     #[error("ODF patch conflict in {operation}: {reason}")]

@@ -10,12 +10,12 @@ use std::error::Error as StdError;
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::EntryEdit};
 use litchi_iwa_core::{Archive, FieldInfo, Limits as CoreArchiveLimits, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tst};
 use litchi_pages::{
     BodyTableSelector, Package, table::catalog::Error as BodyTableCatalogError,
     table::catalog::LimitKind as BodyTableCatalogLimitKind,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -145,7 +145,7 @@ fn remove_root_body_payload_keep_data_reference(source: &[u8]) -> TestResult<Vec
             continue;
         };
         roots = roots.saturating_add(1);
-        let root = tp::DocumentArchive::decode(
+        let root = tp::DocumentArchive::decode_from_slice(
             archive.objects[object_index].messages[message_index]
                 .data
                 .as_slice(),
@@ -241,7 +241,7 @@ fn rewrite_table_models(
                 }
                 if model_index == 1 {
                     if let Some(name) = rename_second_to {
-                        let mut model = tst::TableModelArchive::decode(data.as_slice())?;
+                        let mut model = tst::TableModelArchive::decode_from_slice(data.as_slice())?;
                         model.table_name = name.to_owned();
                         data = model.encode_to_vec();
                     }
@@ -295,7 +295,9 @@ fn add_root_body_data_reference(source: &[u8]) -> TestResult<Vec<u8>> {
                 continue;
             };
             roots = roots.saturating_add(1);
-            let root = tp::DocumentArchive::decode(object.messages[message_index].data.as_slice())?;
+            let root = tp::DocumentArchive::decode_from_slice(
+                object.messages[message_index].data.as_slice(),
+            )?;
             let body_identifier = root
                 .body_storage
                 .as_ref()
@@ -559,7 +561,7 @@ fn an_image_with_a_foreign_parent_is_not_ignored_as_a_non_table() -> TestResult 
         ) else {
             continue;
         };
-        let mut image = tsd::ImageArchive::decode(object.messages[0].data.as_slice())?;
+        let mut image = tsd::ImageArchive::decode_from_slice(object.messages[0].data.as_slice())?;
         image.super_.parent = Some(tsp::Reference {
             identifier: u64::MAX,
             ..Default::default()

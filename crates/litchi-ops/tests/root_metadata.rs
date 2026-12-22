@@ -499,8 +499,18 @@ fn docx_restoring_a_theme_rgb_is_a_byte_noop() {
 fn docx_root_groups_share_one_commit_and_roll_back_together() {
     use litchi_ops::{OpenOptions, SourceMode};
     let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
-    let keys = ["title", "docDefaults.bold", "theme.color.accent1"];
-    let values = [PropValue::from("Hello"), true.into(), "112233".into()];
+    let keys = [
+        "title",
+        "docDefaults.bold",
+        "updateFields",
+        "theme.color.accent1",
+    ];
+    let values = [
+        PropValue::from("Hello"),
+        true.into(),
+        true.into(),
+        "112233".into(),
+    ];
     let mixed = |items| Props::from_wire(keys.into_iter().zip(items));
     for mode in [SourceMode::Auto, SourceMode::Eager] {
         let file =
@@ -510,10 +520,10 @@ fn docx_root_groups_share_one_commit_and_roll_back_together() {
             .edit(|edit| edit.set("/", mixed(values.clone())))
             .unwrap();
         assert_eq!(commit.diagnostics().commits(), 1);
-        assert_eq!(commit.diagnostics().leaf_operations(), 2);
+        assert_eq!(commit.diagnostics().leaf_operations(), 3);
         let edited = commit.patch().apply(&file).unwrap();
         let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
-        for (key, expected) in keys.into_iter().zip(["Hello", "true", "#112233"]) {
+        for (key, expected) in keys.into_iter().zip(["Hello", "true", "true", "#112233"]) {
             assert_eq!(
                 root_value(&reopened, key).as_deref(),
                 Some(expected),
@@ -536,9 +546,14 @@ fn docx_root_groups_share_one_commit_and_roll_back_together() {
         assert!(noop.patch().is_noop());
         assert_eq!(noop.diagnostics().leaf_operations(), 0);
 
-        for (i, replacement) in [PropValue::from("Updated"), false.into(), "445566".into()]
-            .into_iter()
-            .enumerate()
+        for (i, replacement) in [
+            PropValue::from("Updated"),
+            false.into(),
+            false.into(),
+            "445566".into(),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut items = values.clone();
             items[i] = replacement.clone();
@@ -557,9 +572,14 @@ fn docx_root_groups_share_one_commit_and_roll_back_together() {
                 one.file().to_bytes().unwrap()
             );
         }
-        for (i, bad) in [PropValue::Bool(false), "sideways".into(), "auto".into()]
-            .into_iter()
-            .enumerate()
+        for (i, bad) in [
+            PropValue::Bool(false),
+            "sideways".into(),
+            "invalid".into(),
+            "auto".into(),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut items = values.clone();
             items[i] = bad;

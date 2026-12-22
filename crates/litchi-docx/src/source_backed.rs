@@ -1154,6 +1154,21 @@ impl Package {
         }
     }
 
+    /// Read the document preferences from the related settings part alone.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable relationships or invalid settings.
+    pub fn preferences(&self) -> Result<crate::document::Preferences> {
+        let Some(target) = self.with_main_relationships(crate::document::Preferences::target)?
+        else {
+            return Ok(Default::default());
+        };
+        self.effective_part_xml(&target)?.map_or_else(
+            || Ok(Default::default()),
+            |xml| crate::document::Preferences::read(&xml),
+        )
+    }
+
     /// The payload of the first internal part the main part relates by a
     /// relationship type ending in `suffix`.
     fn related_xml(&self, suffix: &str) -> Result<Option<Arc<Vec<u8>>>> {

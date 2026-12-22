@@ -39,7 +39,7 @@ use crate::node::spec::PropSpec;
 use crate::path::navigate::KindSet;
 use crate::placement::Placement;
 use crate::props::Props;
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::value::{LengthSpec, Scalar, ValueType};
 
 fn error(code: Code, message: &'static str) -> Error {
@@ -194,7 +194,7 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     while number < shared::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = entry(
             shared::NUMBERED_SERIES_PROPS[number],
-            Access::Add(ChartSetter::Numbered(number as u8)),
+            Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             Constraint::NotEmpty,
             false,
         );
@@ -214,104 +214,23 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 4> = Table::new(
+pub(crate) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
+    ChartSetter,
+    CHART_WRITE_COUNT,
+    11,
+> = shared::chart_table(
     chart_entries(),
-    [
-        Alias {
-            name: "type",
-            entry: 0,
-        },
-        Alias {
-            name: "htitle",
-            entry: 4,
-        },
-        Alias {
-            name: "vtitle",
-            entry: 11,
-        },
-        Alias {
-            name: "description",
-            entry: 7,
-        },
-    ],
+    &[("description", "alt")],
+    CHART_FORMAT_START,
 );
 
 /// The chart element's properties: the write table, readable where `get`
 /// is set.
-pub(crate) const CHART_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
+pub(crate) const CHART_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
-#[derive(Clone, Copy)]
-pub(crate) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
+pub(crate) const SERIES_PROPS: &[PropSpec] = shared::SERIES_PROPS;
 
-/// A chart series (`/body/p[N]/chart[M]/series[K]`): the
-/// PPTX and XLSX series vocabulary.
-pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
-    [
-        entry(
-            PropSpec::new("name", ValueType::Text),
-            Access::Set(SeriesSetter::Name),
-            Constraint::None,
-            false,
-        ),
-        entry(
-            PropSpec::new("values", ValueType::Text),
-            Access::Set(SeriesSetter::Values),
-            Constraint::NotEmpty,
-            false,
-        ),
-        Entry::read(PropSpec::new("categories", ValueType::Text)),
-        entry(
-            PropSpec::new("color", ValueType::Text),
-            Access::Set(SeriesSetter::Color),
-            Constraint::NotEmpty,
-            true,
-        ),
-    ],
-    [],
-);
-
-/// The series element's properties.
-pub(crate) const SERIES_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
-
-#[derive(Clone, Copy)]
-pub(crate) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-
-/// A chart axis (`/body/p[N]/chart[M]/axis[@role=ROLE]`).
-pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
-    [
-        Entry::read(PropSpec::new("role", ValueType::Text)),
-        entry(
-            PropSpec::new("title", ValueType::Text),
-            Access::Set(AxisSetter::Title),
-            Constraint::None,
-            true,
-        ),
-        entry(
-            PropSpec::new("min", ValueType::Number),
-            Access::Set(AxisSetter::Min),
-            Constraint::None,
-            true,
-        ),
-        entry(
-            PropSpec::new("max", ValueType::Number),
-            Access::Set(AxisSetter::Max),
-            Constraint::None,
-            true,
-        ),
-    ],
-    [],
-);
-
-/// The axis element's properties.
-pub(crate) const AXIS_PROPS: &[PropSpec] = &AXIS_WRITE_TABLE.readable();
+pub(crate) use shared::axis::PROPS as AXIS_PROPS;
 
 /// One chart of a paragraph, as a node carries it.
 pub(crate) struct ChartValue {
@@ -529,15 +448,7 @@ pub(super) fn series_value(
     index: usize,
 ) -> Option<NodeValue<'static>> {
     let summary = chart.summary(docx).ok()??;
-    let series = summary.series.get(child as usize)?;
-    let text = |text: &str| NodeValue::Text(Cow::Owned(text.to_owned()));
-    match index {
-        0 => series.name.as_deref().map(text),
-        1 => Some(text(&shared::join_values(&series.values))),
-        2 => (!series.categories.is_empty()).then(|| text(&series.categories.join(","))),
-        3 => series.color.as_deref().map(text),
-        _ => None,
-    }
+    summary.series_value(child as usize, SERIES_PROPS.get(index)?.name)
 }
 
 /// The value of an axis node's entry at `index` (`role`, `title`, `min`,
@@ -550,16 +461,7 @@ pub(super) fn axis_value(
 ) -> Option<NodeValue<'static>> {
     let summary = chart.summary(docx).ok()??;
     let axis = summary.axes.get(child as usize)?;
-    match index {
-        0 => Some(NodeValue::Text(Cow::Borrowed(axis.role.name()))),
-        1 => axis
-            .title
-            .as_deref()
-            .map(|title| NodeValue::Text(Cow::Owned(title.to_owned()))),
-        2 => axis.min.and_then(NodeValue::number),
-        3 => axis.max.and_then(NodeValue::number),
-        _ => None,
-    }
+    summary.axis_value(axis, index)
 }
 
 /// The number of a chart's series and axes.
@@ -620,14 +522,6 @@ fn text(value: Option<Scalar<'_>>) -> Option<String> {
     }
 }
 
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(number)) => Some(number),
-        Some(Scalar::Int(number)) => Some(number as f64),
-        _ => None,
-    }
-}
-
 fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
     match value {
         Some(Scalar::Length(length)) => Some(length.emu()),
@@ -636,6 +530,13 @@ fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
 }
 
 impl Docx {
+    fn chart_has_theme(&self) -> Result<bool> {
+        Ok(match self.owner() {
+            DocxOwner::Eager(p) => shared::has_theme(p.opc_package()),
+            DocxOwner::Source(p) => shared::has_theme(self.promoted(p)?.opc_package()),
+        })
+    }
+
     /// Add a chart to a paragraph: `/body/p[N]` (or a paragraph in a cell or
     /// a content control).
     pub(super) fn add_chart(
@@ -662,6 +563,7 @@ impl Docx {
                 )
                 .with_property_wire(entry.spec.name));
             }
+            let entry = shared::axis::input(&entry);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
@@ -707,10 +609,13 @@ impl Docx {
                 return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
             }
         }
-        let spec = props.into_spec()?;
+        props.resolve_theme(|| self.chart_has_theme())?;
+        let (spec, axes, formatting) = props.into_chart()?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
-        let mut chart = NewChart::new(spec).with_size(size.0, size.1);
+        let mut chart = NewChart::new(spec)
+            .with_axis_changes(axes)
+            .with_size(size.0, size.1);
         if let Some(name) = name {
             chart = chart.with_name(name);
         }
@@ -723,10 +628,41 @@ impl Docx {
             return Err(refusal("charts need the owning package editor"));
         };
         let ordinal = eager
-            .insert_chart_at(&paragraph, direct, &chart)
+            .insert_formatted_chart_at(
+                &paragraph,
+                direct,
+                &chart,
+                formatting.as_ref().map(|f| &f.format),
+            )
             .map_err(Error::from)?;
         let commit = edit.commit(self)?;
         Ok((commit, path_with(parent, Some((Kind::Chart, ordinal)))))
+    }
+
+    pub(super) fn add_series(
+        &self,
+        editor: DocxEditor,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+    ) -> Result<(Commit, Path<'static>)> {
+        let Value::Chart(chart) = &parent.value else {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        };
+        let summary = chart
+            .summary(self)?
+            .ok_or_else(|| error(Code::CorruptFile, "chart part missing"))?;
+        let edit = ChartEdit::append(&summary, node, None)?;
+        let commit = self.commit_chart_edit(editor, chart, edit, (None, None))?;
+        Ok((
+            commit,
+            path_with(
+                parent,
+                Some((Kind::Series, Position::new(summary.series.len()))),
+            ),
+        ))
     }
 
     /// A `set` whose targets are charts; `None` for other targets.
@@ -772,6 +708,7 @@ impl Docx {
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let name = entry.spec.name;
+            let entry = shared::axis::input(&entry);
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match setter {
                     ChartSetter::Title => edit.title = Some(text(scalar)),
@@ -798,6 +735,9 @@ impl Docx {
                         })?;
                         edit.axis_titles.push((axis.id, text(scalar)));
                     },
+                    ChartSetter::Numbered(n) => {
+                        edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?
+                    },
                     ChartSetter::Dotted(number, field) => edit.dotted_series(
                         &*summary()?,
                         usize::from(number) + 1,
@@ -813,7 +753,7 @@ impl Docx {
                     ChartSetter::Format(key) => edit.format(&*summary()?, key, name, scalar)?,
                     ChartSetter::Width => size.0 = emu(scalar),
                     ChartSetter::Height => size.1 = emu(scalar),
-                    ChartSetter::Name | ChartSetter::Alt | ChartSetter::Numbered(_) => {
+                    ChartSetter::Name | ChartSetter::Alt => {
                         unreachable!("chart set admission")
                     },
                 }
@@ -842,43 +782,15 @@ impl Docx {
                     .get(child as usize)
                     .map(|series| series.index)
                     .ok_or_else(|| error(Code::PathNotFound, "the series is missing"))?;
-                let (_, entry) = SERIES_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    match setter {
-                        SeriesSetter::Name => edit.series_names.push((index, text(scalar))),
-                        SeriesSetter::Values => edit.series_values.push((
-                            index,
-                            shared::parse_values(&text(scalar).unwrap_or_default(), "values")?,
-                        )),
-                        SeriesSetter::Color => edit.series_colors.push((
-                            index,
-                            text(scalar)
-                                .map(|color| shared::parse_color(&color, "color"))
-                                .transpose()?,
-                        )),
-                    }
-                    Ok(())
-                })?;
+                edit.set_series(Some(index), key.as_str(), value)?;
             } else {
                 let axis = summary
                     .axes
                     .get(child as usize)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                let (_, entry) = AXIS_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                let entry = shared::axis::resolve(key.as_str())?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
-                    match setter {
-                        AxisSetter::Title => edit.axis_titles.push((axis.id, text(scalar))),
-                        AxisSetter::Min | AxisSetter::Max => edit.axis_bound(
-                            axis,
-                            matches!(setter, AxisSetter::Max),
-                            number(scalar),
-                        )?,
-                    }
-                    Ok(())
+                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                 })?;
             }
         }
@@ -890,7 +802,7 @@ impl Docx {
         &self,
         editor: DocxEditor,
         chart: &ChartValue,
-        edit: ChartEdit,
+        mut edit: ChartEdit,
         size: (Option<i64>, Option<i64>),
     ) -> Result<Commit> {
         let paragraph = element_path(&chart.paragraph_node(self))?;
@@ -914,6 +826,7 @@ impl Docx {
             .chart_parts(id)
             .map_err(Error::from)?
             .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))?;
+        edit.resolve_theme(|| self.chart_has_theme())?;
         if let Some(edited) = edit.apply(xml, true)? {
             let workbook = match workbook {
                 Some(_) if edited.data_changed || edited.names_changed => {

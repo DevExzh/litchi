@@ -10,14 +10,32 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
+- `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
+- RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
+- XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
+- XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
+- DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
+- DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
+- DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
+- DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
+- DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX users can read theme and scheme names and change theme colours and Latin and East Asian fonts. Cached text colours remain unchanged.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
 - DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
+- Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
+- XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
+- XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
 - In XLSX, XLSB and XLS, `table` finds declared tables and read-only blocks inferred from headers. `table[N]`, `table[last()]` and `listobject` select only declared tables. Use `detectedtable` for inferred blocks only.
+- DOCX, PPTX and XLSX charts support appending series, setting bubble sizes and assigning secondary axes. Series formatting also works in XLSB.
+- DOCX, PPTX, XLSX and XLSB charts support editing axis scales, ticks, labels, gridlines, visibility and crossings. Select the second value axis with `axis[@role=value2]`.
+- DOCX, XLSX, PPTX and XLSB charts support editing title, legend and label fonts, fills, gradients, borders, built-in styles, rounded corners and 3D views.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
@@ -44,6 +62,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Numbers formula cells expose the typed saved result through `cachedValue`. Selectors that match `text` keep using the stored expression or numeric seconds.
 - Insert or remove rows and columns in unrotated binary PowerPoint tables while retaining compatible merges, borders and gradient fills. New cells accept initial text and custom dimensions.
 - In binary PowerPoint (PPT) files, the `name` property now renames top-level slide placeholders, tables and media frames. LibreOffice may drop or replace these names on import.
+- In OpenDocument presentations, you can style text boxes, change fills and outline colors, move rotated shapes, read connector endpoints, and edit slide-show settings.
 - OpenDocument Text supports editing body ruby at `/ruby[N]`, including pronunciation, inherited styles, position and alignment. Base replacements preserve embedded content by refusing edits that would remove it.
 - XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
   Changing a restriction preserves the sheet’s protection state, and sheet renames rewrite print titles like other defined names. Dumps do not include these settings yet.
@@ -404,6 +423,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
+- **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
+- The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
+- Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
 - The release `litchi` CLI strips symbols. `cargo build-cli-small` builds for the host by default and drops unwind tables on x86-64 and AArch64 Linux with glibc or musl and a compatible linker. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
@@ -735,6 +758,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
 - DOCX Markdown keeps unnumbered paragraph styles and literal labels, supplies decimal numbers for undefined list levels and renders Heading 7–9 as level-six headings.
@@ -766,6 +790,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX text streaming includes text boxes in their anchor paragraphs. XLSX and XLSB plain text shows saved formula errors in both eager and source-backed reads.
 - Converting XLS and XLSB files to XLSX preserves literal escape sequences in text cells and saved formula results.
 - Conversions between XLS, XLSB and XLSX preserve explicit page numbers and multiline headers and footers. Missing print images produce a loss warning. Literal ampersands in text and font names no longer trigger a picture warning.
+- XLS cell formulas follow Excel operator precedence and preserve intersections and unions. Formatting edits retain untouched theme colors, and worksheet view and palette errors are clearer.
 - XLS conversion preserves array formulas that return references and avoids orphaned cells when a formula exceeds the XLS grid. Converting a workbook with hidden sheets keeps its initial visible tab.
 - Excel conversions preserve manual calculation and the leftmost tab independently of the active sheet. Conflicting XLS worksheet modes produce a loss finding.
 - Direct exports from Excel 4.0 and 5.0/95 report omitted charts, defined names and formulas reduced to cached results. Strict conversion refuses these losses.
@@ -1172,6 +1197,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
+- Updated `serde_json` and the Calamine benchmark reader to fix vulnerabilities in JSON and spreadsheet parsing, and reduced unused dependency features.
 - Passwords never pass through `OpenOptions`: an encrypted file stays
   `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.

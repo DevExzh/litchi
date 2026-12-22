@@ -524,16 +524,16 @@ impl<'a> PropValue<'a> {
     /// Maps the closed underline token to the boolean wire domain used by
     /// ODP's automatic-style bridge. Other tokens remain uncoerced so an
     /// unsupported underline style is rejected by the boolean parser.
-    pub(crate) fn underline_bool_alias(&self) -> Option<PropValue<'static>> {
+    pub(crate) fn underline_bool_alias(&self) -> Option<bool> {
         let spelling = match self {
             Self::Token(token) => token.as_str(),
             Self::Text(text) => text.as_ref(),
             _ => return None,
         };
         if spelling.eq_ignore_ascii_case("single") {
-            Some(PropValue::Bool(true))
+            Some(true)
         } else if spelling.eq_ignore_ascii_case("none") {
-            Some(PropValue::Bool(false))
+            Some(false)
         } else {
             None
         }
@@ -647,13 +647,23 @@ impl<'a> PropValue<'a> {
         }
     }
 
-    /// Runs a registry callback with this value coerced to `ty`.
+    /// Runs a format adapter's callback with this value coerced to `ty`.
     ///
     /// This keeps the fixed scratch buffer and the borrowed scalar inside the
-    /// call, preventing a registry setter from accidentally retaining a
-    /// reference to temporary canonical text.  `Null` is passed as `None` so
-    /// the registry can apply its clearability policy before invoking a
-    /// setter.
+    /// call, preventing the adapter from retaining a reference to temporary
+    /// canonical text. `Null` is passed as `None`.
+    #[cfg(any(
+        test,
+        document_view,
+        feature = "ppt",
+        feature = "pptx",
+        feature = "xlsb",
+        feature = "xlsx",
+        feature = "odp",
+        feature = "xlsb",
+        iwork_adapter,
+        odf_objects
+    ))]
     pub(crate) fn with_coerced<T>(
         &self,
         ty: ValueType,
@@ -669,7 +679,7 @@ impl<'a> PropValue<'a> {
 /// authored input into its message.  Registry callers add the property name
 /// after this point.  Suggestions are generated from the static vocabulary,
 /// so they remain useful without echoing the rejected text.
-fn safe_coerce_error(error: PropCoercionError<'_>) -> Error {
+pub(crate) fn safe_coerce_error(error: PropCoercionError<'_>) -> Error {
     match error {
         PropCoercionError::Value(error) => {
             let mut result = Error::new(Code::InvalidValue, "the property value is invalid");

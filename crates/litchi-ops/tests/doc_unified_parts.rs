@@ -103,6 +103,7 @@ fn styles_answer_the_docx_style_keys() {
         ("name", "Heading 1"),
         ("type", "paragraph"),
         ("basedOn", "Normal"),
+        ("basedOn.path", "/styles/Normal"),
         ("next", "Normal"),
         ("linked", "Heading1Char"),
         ("qFormat", "true"),
@@ -189,6 +190,33 @@ fn numbering_and_paragraph_lists_answer_the_docx_keys() {
     // A Normal paragraph has no style key, as DOCX has no `w:pStyle` there.
     assert_eq!(prop(&file, "/body/p[2]", "styleId"), None);
     assert_eq!(prop(&file, "/body/p[2]", "numFmt"), None);
+}
+
+#[test]
+fn added_run_uses_a_character_style_and_direct_overrides() {
+    use litchi_ops::Key;
+    let base = open("ole/doc/Lists.doc");
+    let added = base
+        .add(
+            "/body/p[2]",
+            NewNode::wire("r")
+                .prop(Key::wire("text"), " styled")
+                .prop(Key::wire("size"), "23pt")
+                .prop(Key::wire("rStyle"), "Heading1Char"),
+        )
+        .unwrap();
+    let saved = reopen(&added);
+    let path = added.path.to_string();
+    assert_eq!(text(&saved, &path), " styled");
+    assert_eq!(
+        prop(&saved, &path, "rStyle").as_deref(),
+        Some("Heading1Char")
+    );
+    assert_eq!(prop(&saved, &path, "size").as_deref(), Some("23pt"));
+    assert_eq!(
+        prop(&saved, "/body/p[2]", "styleId"),
+        prop(&base, "/body/p[2]", "styleId")
+    );
 }
 
 #[test]

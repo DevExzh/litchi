@@ -40,8 +40,8 @@ fn limit(kind: LimitKind, observed: usize, maximum: usize) -> Error {
     .with_format(FileFormat::Xls)
 }
 
-/// Admit one tab-structure operation against the caller's semantic budget.
-fn admit(targets: usize, staged: usize, limits: &SemanticLimits) -> Result<()> {
+/// Admit one structural operation against the caller's semantic budget.
+pub(super) fn admit(targets: usize, staged: usize, limits: &SemanticLimits) -> Result<()> {
     if limits.max_operations() < 1 {
         return Err(limit(LimitKind::Operations, 1, limits.max_operations()));
     }
@@ -113,9 +113,12 @@ pub(crate) fn add_sheet(
         let entry = *entry;
         entry
             .prepare(Operation::Add, value, |setter, value| match setter {
-                SheetSetter::Hidden | SheetSetter::Visibility => Err(refusal(
+                SheetSetter::Hidden
+                | SheetSetter::Visibility
+                | SheetSetter::Zoom
+                | SheetSetter::Direction => Err(refusal(
                     Code::UnsupportedCapability,
-                    "set tab visibility after adding a sheet",
+                    "set tab visibility and view settings after adding a sheet",
                 )),
                 SheetSetter::Name => {
                     if name.is_some() {
@@ -374,7 +377,7 @@ fn reorder(
 }
 
 impl Xls {
-    /// Add a worksheet tab under the workbook root.
+    /// Add a tab, cell, axis or worksheet feature.
     pub(crate) fn add_with_limits<'p, 'n>(
         &self,
         parent: PathArg<'p>,
@@ -382,6 +385,9 @@ impl Xls {
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
         self.finish(|| {
+            if node.kind_name().eq_ignore_ascii_case("cell") {
+                return super::write::add_cell(self, &parent, &node, limits);
+            }
             if node.kind_name().eq_ignore_ascii_case("namedrange")
                 || node.kind_name().eq_ignore_ascii_case("definedname")
             {

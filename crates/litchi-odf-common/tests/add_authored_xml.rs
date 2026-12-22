@@ -1,7 +1,8 @@
 //! Typed authored-XML publication, preflight, and transport failure contracts.
 
 use litchi_core::Error;
-use litchi_odf_common::core::{PackageWriter, PackageWriterError, Profile, StreamingArchiveLimits};
+use litchi_odf_common::core::{PackageWriter, PackageWriterError, StreamingArchiveLimits};
+#[cfg(feature = "sign")]
 use litchi_odf_common::signature::{DocumentSigner, SignatureAlgorithm};
 use soapberry_zip::office::ArchiveReader;
 use std::cell::RefCell;
@@ -13,7 +14,9 @@ const MIME: &str = "application/vnd.oasis.opendocument.text";
 const XML_MEDIA_TYPE: &str = "text/xml";
 const AUTHORED_XML: &[u8] = b"<root><child>payload</child></root>";
 
+#[cfg(feature = "sign")]
 const RSA_KEY: &[u8] = include_bytes!("fixtures/signatures/rsa-key.pk8");
+#[cfg(feature = "sign")]
 const RSA_CERT: &[u8] = include_bytes!("fixtures/signatures/rsa-cert.der");
 
 #[derive(Debug, Clone)]
@@ -37,6 +40,7 @@ fn shared_writer(bytes: &Rc<RefCell<Vec<u8>>>) -> PackageWriter<SharedSink> {
     )
 }
 
+#[cfg(feature = "sign")]
 fn signer() -> DocumentSigner {
     DocumentSigner::from_pkcs8_der(
         SignatureAlgorithm::RsaSha256,
@@ -139,13 +143,14 @@ fn authored_xml_refuses_non_xml_reserved_and_duplicate_members_atomically() {
     let _ = writer.finish_to_writer().unwrap();
 }
 
+#[cfg(feature = "encryption")]
 #[test]
-fn authored_xml_refuses_encryption_and_signing_before_member_output() {
+fn authored_xml_refuses_encryption_before_member_output() {
     let encrypted_bytes = Rc::new(RefCell::new(Vec::new()));
     let mut encrypted = shared_writer(&encrypted_bytes);
     encrypted.set_mimetype_streaming(MIME).unwrap();
     encrypted
-        .set_encryption("secret", Profile::compatible())
+        .set_encryption("secret", litchi_odf_common::core::Profile::compatible())
         .unwrap();
     let encrypted_before = encrypted_bytes.borrow().len();
     let encrypted_error = encrypted
@@ -153,7 +158,11 @@ fn authored_xml_refuses_encryption_and_signing_before_member_output() {
         .unwrap_err();
     assert_core_invalid_format(encrypted_error);
     assert_eq!(encrypted_bytes.borrow().len(), encrypted_before);
+}
 
+#[cfg(feature = "sign")]
+#[test]
+fn signing_is_refused_before_member_output() {
     let signed_bytes = Rc::new(RefCell::new(Vec::new()));
     let mut signed = shared_writer(&signed_bytes);
     signed.set_mimetype_streaming(MIME).unwrap();

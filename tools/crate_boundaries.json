@@ -3,7 +3,6 @@
   "packages": {
     "litchi": [
       "litchi-cfb",
-      "litchi-convert",
       "litchi-core",
       "litchi-crypto",
       "litchi-doc",
@@ -56,7 +55,9 @@
     ],
     "litchi-cli": [
       "litchi-core",
-      "litchi-ops"
+      "litchi-imgconv",
+      "litchi-ops",
+      "soapberry-zip"
     ],
     "litchi-codepage": [],
     "litchi-convert": [
@@ -78,7 +79,6 @@
       "litchi-pptx",
       "litchi-rtf",
       "litchi-sheet",
-      "litchi-slide",
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx",
@@ -329,6 +329,7 @@
       "litchi-drawingml",
       "litchi-equation",
       "litchi-eval",
+      "litchi-imgconv",
       "litchi-iwa-archive",
       "litchi-iwa-detect",
       "litchi-keynote",
@@ -492,6 +493,22 @@
     "xml-minifier-macros": []
   },
   "dev_only_edges": [
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-core"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-docx"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-simd"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "xml-minifier"
+    },
     {
       "dependent": "litchi-convert",
       "dependency": "litchi-eval"

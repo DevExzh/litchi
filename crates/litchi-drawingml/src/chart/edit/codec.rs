@@ -5,6 +5,10 @@
 //! leaf/container; every other byte, including unknown extensions, prefixes,
 //! attribute order, whitespace, and cached values, remains untouched.
 
+pub(crate) mod axis;
+mod order;
+mod paint;
+pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
 use crate::chart::data::TitleText;
@@ -13,6 +17,7 @@ use crate::chart::types::{AxisPosition, DisplayBlanks, LegendPosition};
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::{escape_xml, unescape_xml};
+use order::Update;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::io::Cursor;
@@ -56,12 +61,19 @@ impl Node {
 #[derive(Debug, Clone)]
 pub(crate) struct Document {
     nodes: Vec<Node>,
+    count: usize,
     root: usize,
     namespaces: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Document {
     pub(crate) fn parse(xml: &[u8]) -> Result<Self> {
+        Self::index(xml, false)
+    }
+
+    // Keep counting all XML nodes and checking nesting, but do not allocate
+    // offsets or copy names for series caches when only axes can be edited.
+    fn index(xml: &[u8], axes_only: bool) -> Result<Self> {
         if xml.len() > validation::MAX_XML_BYTES {
             return Err(validation::limit(
                 crate::LimitKind::XmlBytes,
@@ -78,6 +90,8 @@ impl Document {
         let mut buffer = Vec::new();
         let mut stack = Vec::new();
         let mut nodes = Vec::new();
+        let mut count = 0;
+        let mut skipped = 0;
 
         loop {
             let event = reader
@@ -86,21 +100,33 @@ impl Document {
             let end = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| Error::Invalid("chart XML position exceeds usize".into()))?;
+            if matches!(event, Event::Start(_) | Event::Empty(_)) {
+                count += 1;
+                if count > validation::MAX_XML_NODES {
+                    return Err(validation::limit(
+                        crate::LimitKind::XmlNodes,
+                        count,
+                        validation::MAX_XML_NODES,
+                    ));
+                }
+            }
             match event {
                 Event::Start(element) => {
-                    if nodes.len() >= validation::MAX_XML_NODES {
-                        return Err(validation::limit(
-                            crate::LimitKind::XmlNodes,
-                            nodes.len() + 1,
-                            validation::MAX_XML_NODES,
-                        ));
-                    }
-                    if stack.len() >= validation::MAX_XML_DEPTH {
+                    if stack.len() + skipped >= validation::MAX_XML_DEPTH {
                         return Err(validation::limit(
                             crate::LimitKind::XmlDepth,
-                            stack.len() + 1,
+                            stack.len() + skipped + 1,
                             validation::MAX_XML_DEPTH,
                         ));
+                    }
+                    if skipped > 0
+                        || (axes_only
+                            && stack.len() >= 4
+                            && element.local_name().as_ref() == b"ser")
+                    {
+                        skipped += 1;
+                        buffer.clear();
+                        continue;
                     }
                     let start = tag_start(xml, end)?;
                     let index = nodes.len();
@@ -115,14 +141,9 @@ impl Document {
                     });
                     stack.push(index);
                 },
+                Event::Empty(_) if skipped > 0 => {},
+                Event::End(_) if skipped > 0 => skipped -= 1,
                 Event::Empty(element) => {
-                    if nodes.len() >= validation::MAX_XML_NODES {
-                        return Err(validation::limit(
-                            crate::LimitKind::XmlNodes,
-                            nodes.len() + 1,
-                            validation::MAX_XML_NODES,
-                        ));
-                    }
                     let start = tag_start(xml, end)?;
                     nodes.push(Node {
                         qname: element.name().as_ref().to_vec(),
@@ -164,7 +185,7 @@ impl Document {
             buffer.clear();
         }
 
-        if !stack.is_empty() {
+        if !stack.is_empty() || skipped != 0 {
             return Err(Error::Invalid("chart editor XML is not closed".into()));
         }
         let roots: Vec<_> = nodes
@@ -182,6 +203,7 @@ impl Document {
         let namespaces = parse_namespace_attributes(xml, &nodes[root])?;
         Ok(Self {
             nodes,
+            count,
             root,
             namespaces,
         })
@@ -341,7 +363,7 @@ impl Document {
                 node.local.as_slice(),
                 b"catAx" | b"dateAx" | b"serAx" | b"valAx"
             ) || !self.matches_namespace(node, NamespaceKind::Chart)
-                || !self.is_descendant(candidate, plot_area)
+                || node.parent != Some(plot_area)
             {
                 continue;
             }
@@ -397,6 +419,11 @@ pub(crate) fn set_style(xml: &[u8], style: Option<u32>) -> Result<Vec<u8>> {
     validation::validate_style(style)?;
     let document = Document::parse(xml)?;
     let node = document.child(document.root(), b"style", NamespaceKind::Chart)?;
+    if node.is_none()
+        && let Some(updated) = paint::alternate_style(xml, &document, style)?
+    {
+        return Ok(updated);
+    }
     match (node, style) {
         (Some(node), Some(style)) => {
             replace_attribute_if_changed(xml, &document, node, b"val", &style.to_string())
@@ -405,7 +432,12 @@ pub(crate) fn set_style(xml: &[u8], style: Option<u32>) -> Result<Vec<u8>> {
         (None, Some(style)) => {
             let prefix = document.prefix(document.root());
             let fragment = element(&prefix, "style", &format!(r#" val="{style}""#), "");
-            insert_before_child(xml, &document, document.root(), b"chart", &fragment)
+            Update {
+                xml,
+                doc: &document,
+                worksheet: false,
+            }
+            .insert(document.root(), "style", NamespaceKind::Chart, fragment)
         },
         (None, None) => Ok(xml.to_vec()),
     }
@@ -462,8 +494,9 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
             if matches!(title, TitleText::Literal(_))
                 && document.namespace_prefix(NamespaceKind::Drawing).is_none()
             {
-                source = ensure_namespace(&source, &document, b"a", DRAWING_TRANSITIONAL)?;
-                document = Document::parse(&source)?;
+                if let Some(amended) = order::drawing_prefix(&mut document, &source)?.1 {
+                    source = amended;
+                }
             }
             let prefix = document.prefix(chart);
             let drawing = document
@@ -612,7 +645,12 @@ pub(crate) fn set_axis_position(
     } else {
         let prefix = document.prefix(axis);
         let fragment = element(&prefix, "axPos", &format!(r#" val="{value}""#), "");
-        insert_after_child(xml, &document, axis, b"scaling", &fragment)
+        Update {
+            xml,
+            doc: &document,
+            worksheet: false,
+        }
+        .insert(axis, "axPos", NamespaceKind::Chart, fragment)
     }
 }
 
@@ -623,24 +661,81 @@ pub(crate) fn set_axis_range(
     max: Option<f64>,
 ) -> Result<Vec<u8>> {
     validation::validate_axis_range(min, max)?;
-    let document = Document::parse(xml)?;
+    let document = Document::index(xml, true)?;
     let axis = document.axis(xml, axis_id)?;
-    document
+    let scaling = document
         .child(axis, b"scaling", NamespaceKind::Chart)?
         .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
 
-    let mut source = xml.to_vec();
-    if let Some(max) = max {
-        source = set_scaling_value(&source, axis_id, b"max", max)?;
-    } else {
-        source = remove_scaling_value(&source, axis_id, b"max")?;
+    let update = Update {
+        xml,
+        doc: &document,
+        worksheet: false,
+    };
+    let prefix = document.prefix(scaling);
+    let mut patches = Vec::new();
+    let mut missing = String::new();
+    for (name, value) in [("max", max), ("min", min)] {
+        let child = document.child(scaling, name.as_bytes(), NamespaceKind::Chart)?;
+        match (child, value) {
+            (Some(i), Some(n)) => {
+                if document
+                    .attribute_from(xml, i, b"val")?
+                    .and_then(|v| parse_f64(&v).ok())
+                    != Some(n)
+                {
+                    patches.push(update.attribute(i, "val", &n.to_string(), false)?);
+                }
+            },
+            (Some(i), None) => {
+                let node = document.node(i);
+                patches.push((node.start..node.end, String::new()));
+            },
+            (None, Some(n)) => {
+                let leaf = element(&prefix, name, &format!(r#" val="{n}""#), "");
+                if document.node(scaling).is_empty() {
+                    missing.push_str(&leaf);
+                } else {
+                    patches.push(update.insert_ordered(
+                        scaling,
+                        name,
+                        NamespaceKind::Chart,
+                        leaf,
+                    )?);
+                }
+            },
+            (None, None) => {},
+        }
     }
-    if let Some(min) = min {
-        source = set_scaling_value(&source, axis_id, b"min", min)?;
-    } else {
-        source = remove_scaling_value(&source, axis_id, b"min")?;
+    if !missing.is_empty() {
+        return update.insert(scaling, "max", NamespaceKind::Chart, missing);
     }
-    Ok(source)
+    apply_ranges(xml, patches)
+}
+
+/// Apply disjoint edits at offsets in the original document. Stable ordering
+/// keeps adjacent insertions in schema order, including before a removed node.
+fn apply_ranges(xml: &[u8], mut patches: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+    patches.sort_by_key(|(range, _)| (range.start, range.end));
+    let size = patches.iter().fold(xml.len(), |size, (range, text)| {
+        size + text.len() - range.len()
+    });
+    if size > validation::MAX_XML_BYTES {
+        return Err(validation::limit(
+            crate::LimitKind::XmlBytes,
+            size,
+            validation::MAX_XML_BYTES,
+        ));
+    }
+    let mut out = Vec::with_capacity(size);
+    let mut cursor = 0;
+    for (range, text) in patches {
+        out.extend_from_slice(&xml[cursor..range.start]);
+        out.extend_from_slice(text.as_bytes());
+        cursor = range.end;
+    }
+    out.extend_from_slice(&xml[cursor..]);
+    Ok(out)
 }
 
 pub(crate) fn set_legend(xml: &[u8], position: Option<LegendPosition>) -> Result<Vec<u8>> {
@@ -695,8 +790,9 @@ pub(crate) fn set_axis_title(
             if matches!(title, TitleText::Literal(_))
                 && document.namespace_prefix(NamespaceKind::Drawing).is_none()
             {
-                source = ensure_namespace(&source, &document, b"a", DRAWING_TRANSITIONAL)?;
-                document = Document::parse(&source)?;
+                if let Some(amended) = order::drawing_prefix(&mut document, &source)?.1 {
+                    source = amended;
+                }
             }
             let axis = document.axis(&source, axis_id)?;
             let prefix = document.prefix(axis);
@@ -704,21 +800,12 @@ pub(crate) fn set_axis_title(
                 .namespace_prefix(NamespaceKind::Drawing)
                 .unwrap_or_else(|| b"a".to_vec());
             let fragment = title_fragment(&prefix, &drawing, title);
-            // CT_*Ax: axId, scaling, delete, axPos, majorGridlines,
-            // minorGridlines, title, ...
-            for anchor in [
-                &b"minorGridlines"[..],
-                b"majorGridlines",
-                b"axPos",
-                b"delete",
-                b"scaling",
-                b"axId",
-            ] {
-                if let Some(node) = document.child(axis, anchor, NamespaceKind::Chart)? {
-                    return insert_at(&source, document.node(node).end, fragment.as_bytes());
-                }
+            Update {
+                xml: &source,
+                doc: &document,
+                worksheet: false,
             }
-            Err(Error::Invalid("chart axis has no identifier".into()))
+            .insert(axis, "title", NamespaceKind::Chart, fragment)
         },
     }
 }
@@ -746,37 +833,6 @@ fn fill_child(document: &Document, parent: usize) -> Result<Option<usize>> {
     Ok(found)
 }
 
-/// Replace, insert or remove the fill of `parent` (an `spPr` or `a:ln`).
-/// `before` lists the children a new fill precedes, in schema order.
-fn set_fill_in(
-    xml: &[u8],
-    document: &Document,
-    parent: usize,
-    fill: Option<&str>,
-    before: &[&[u8]],
-) -> Result<Vec<u8>> {
-    let current = fill_child(document, parent)?;
-    match (current, fill) {
-        (Some(node), Some(fill)) => {
-            let node = document.node(node);
-            if &xml[node.start..node.end] == fill.as_bytes() {
-                return Ok(xml.to_vec());
-            }
-            replace_range(xml, node.start..node.end, fill.as_bytes())
-        },
-        (Some(node), None) => remove_node(xml, document, node),
-        (None, None) => Ok(xml.to_vec()),
-        (None, Some(fill)) => {
-            for name in before {
-                if let Some(child) = document.child(parent, name, NamespaceKind::Drawing)? {
-                    return insert_at(xml, document.node(child).start, fill.as_bytes());
-                }
-            }
-            append_to_parent(xml, document, parent, fill)
-        },
-    }
-}
-
 /// Set or clear the fill color of a series: its area fill, or for a
 /// line, scatter, radar or stock series its line color.
 pub(crate) fn set_series_color(
@@ -786,27 +842,21 @@ pub(crate) fn set_series_color(
 ) -> Result<Vec<u8>> {
     let mut source = xml.to_vec();
     let mut document = Document::parse(&source)?;
-    if color.is_some() && document.namespace_prefix(NamespaceKind::Drawing).is_none() {
-        source = ensure_namespace(&source, &document, b"a", DRAWING_TRANSITIONAL)?;
-        document = Document::parse(&source)?;
-    }
-    let drawing = document
-        .namespace_prefix(NamespaceKind::Drawing)
-        .unwrap_or_else(|| b"a".to_vec());
-    let a = |local: &str| qname(&drawing, local);
-    let fill = color.map(|color| {
-        let inner = match color.alpha() {
-            Some(alpha) => format!(
-                r#"<{clr} val="{}"><{alpha_name} val="{}"/></{clr}>"#,
-                color.rgb(),
-                u32::from(alpha) * 100_000 / 255,
-                clr = a("srgbClr"),
-                alpha_name = a("alpha"),
-            ),
-            None => format!(r#"<{} val="{}"/>"#, a("srgbClr"), color.rgb()),
-        };
-        format!("<{fill}>{inner}</{fill}>", fill = a("solidFill"))
-    });
+    let drawing = if color.is_some() {
+        let (prefix, amended) = order::drawing_prefix(&mut document, &source)?;
+        if let Some(xml) = amended {
+            source = xml;
+        }
+        prefix
+    } else {
+        Vec::new()
+    };
+    let update = Update {
+        xml: &source,
+        doc: &document,
+        worksheet: false,
+    };
+    let fill = color.map(|c| update.solid_fill(&drawing, c));
     let series = document.series(&source, index)?;
     let lined = document.node(series).parent.is_some_and(|parent| {
         matches!(
@@ -826,70 +876,33 @@ pub(crate) fn set_series_color(
                 .is_none_or(|style| style != b"filled"))
     });
     let shape = document.child(series, b"spPr", NamespaceKind::Chart)?;
-    let after_shape: &[&[u8]] = &[
-        b"ln",
-        b"effectLst",
-        b"effectDag",
-        b"scene3d",
-        b"sp3d",
-        b"extLst",
-    ];
-    match (shape, &fill) {
-        (None, None) => Ok(source),
-        (None, Some(fill)) => {
-            let prefix = document.prefix(series);
+    match shape {
+        None => {
+            let Some(fill) = fill else { return Ok(source) };
             let body = if lined {
-                format!("<{ln}>{fill}</{ln}>", ln = a("ln"))
+                element(&drawing, "ln", "", &fill)
             } else {
-                fill.clone()
+                fill
             };
-            let fragment = element(&prefix, "spPr", "", &body);
-            for anchor in [&b"tx"[..], b"order"] {
-                if let Some(node) = document.child(series, anchor, NamespaceKind::Chart)? {
-                    return insert_at(&source, document.node(node).end, fragment.as_bytes());
+            let fragment = element(&document.prefix(series), "spPr", "", &body);
+            update.insert(series, "spPr", NamespaceKind::Chart, fragment)
+        },
+        Some(shape) if lined => match document.child(shape, b"ln", NamespaceKind::Drawing)? {
+            Some(ln) => update.fill(ln, fill),
+            None => {
+                if let Some(fill) = fill {
+                    update.insert(
+                        shape,
+                        "ln",
+                        NamespaceKind::Drawing,
+                        element(&drawing, "ln", "", &fill),
+                    )
+                } else {
+                    Ok(source)
                 }
-            }
-            Err(Error::Invalid("chart series has no order".into()))
+            },
         },
-        (Some(shape), fill) if lined => {
-            match document.child(shape, b"ln", NamespaceKind::Drawing)? {
-                Some(line) => set_fill_in(
-                    &source,
-                    &document,
-                    line,
-                    fill.as_deref(),
-                    &[
-                        b"prstDash",
-                        b"custDash",
-                        b"round",
-                        b"bevel",
-                        b"miter",
-                        b"headEnd",
-                        b"tailEnd",
-                        b"extLst",
-                    ],
-                ),
-                None => match fill {
-                    Some(fill) => {
-                        let fragment = format!("<{ln}>{fill}</{ln}>", ln = a("ln"));
-                        for name in &after_shape[1..] {
-                            if let Some(node) =
-                                document.child(shape, name, NamespaceKind::Drawing)?
-                            {
-                                return insert_at(
-                                    &source,
-                                    document.node(node).start,
-                                    fragment.as_bytes(),
-                                );
-                            }
-                        }
-                        append_to_parent(&source, &document, shape, &fragment)
-                    },
-                    None => Ok(source.clone()),
-                },
-            }
-        },
-        (Some(shape), fill) => set_fill_in(&source, &document, shape, fill.as_deref(), after_shape),
+        Some(shape) => update.fill(shape, fill),
     }
 }
 
@@ -980,20 +993,30 @@ fn literal(prefix: &[u8], points: &[String], kind: Kind) -> String {
     let local = if numeric { "numLit" } else { "strLit" };
     format!(
         "<{name}>{}</{name}>",
-        cache_body(prefix, points, numeric, None),
+        cache_body(prefix, points, numeric, None, None),
         name = qname(prefix, local)
     )
 }
 
-fn cache_body(prefix: &[u8], points: &[String], numeric: bool, format: Option<&str>) -> String {
+fn cache_body(
+    prefix: &[u8],
+    points: &[String],
+    numeric: bool,
+    format: Option<&str>,
+    formats: Option<&[String]>,
+) -> String {
+    let code = |index| {
+        formats
+            .and_then(|codes| codes.get(index))
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("General")
+    };
+    let default =
+        format.unwrap_or_else(|| code(points.iter().position(|p| !p.is_empty()).unwrap_or(0)));
     let mut body = String::new();
     if numeric {
-        body.push_str(&element(
-            prefix,
-            "formatCode",
-            "",
-            &escape_xml(format.unwrap_or("General")),
-        ));
+        body.push_str(&element(prefix, "formatCode", "", &escape_xml(default)));
     }
     body.push_str(&element(
         prefix,
@@ -1002,13 +1025,24 @@ fn cache_body(prefix: &[u8], points: &[String], numeric: bool, format: Option<&s
         "",
     ));
     for (index, point) in points.iter().enumerate() {
+        if formats.is_some() && point.is_empty() {
+            continue;
+        }
         let value = if numeric {
             point.trim().to_owned()
         } else {
             escape_xml(point)
         };
+        let extra = if numeric && formats.is_some() && code(index) != default {
+            format!(
+                r#" formatCode="{}""#,
+                crate::lexical::escape_attribute(code(index))
+            )
+        } else {
+            String::new()
+        };
         body.push_str(&format!(
-            "<{pt} idx=\"{index}\"><{v}>{value}</{v}></{pt}>",
+            "<{pt} idx=\"{index}\"{extra}><{v}>{value}</{v}></{pt}>",
             pt = qname(prefix, "pt"),
             v = qname(prefix, "v"),
         ));
@@ -1062,7 +1096,7 @@ fn rewrite_data(
             &prefix,
             cache_local,
             "",
-            &cache_body(&prefix, points, numeric, format.as_deref()),
+            &cache_body(&prefix, points, numeric, format.as_deref(), None),
         );
         let formula = document
             .child(reference, b"f", NamespaceKind::Chart)?
@@ -1184,46 +1218,6 @@ fn resize_range(formula: &str, points: usize) -> Option<String> {
     } else {
         format!("{sheet}!${first_column}${first_row}:${first_column}${last_row}")
     })
-}
-
-fn set_scaling_value(xml: &[u8], axis_id: u32, name: &[u8], value: f64) -> Result<Vec<u8>> {
-    let document = Document::parse(xml)?;
-    let axis = document.axis(xml, axis_id)?;
-    let scaling = document
-        .child(axis, b"scaling", NamespaceKind::Chart)?
-        .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
-    if let Some(node) = document.child(scaling, name, NamespaceKind::Chart)? {
-        if document
-            .attribute_from(xml, node, b"val")?
-            .and_then(|value| parse_f64(&value).ok())
-            == Some(value)
-        {
-            return Ok(xml.to_vec());
-        }
-        return replace_attribute_if_changed(xml, &document, node, b"val", &value.to_string());
-    }
-    let prefix = document.prefix(scaling);
-    let local =
-        std::str::from_utf8(name).map_err(|_error| Error::Invalid("invalid axis field".into()))?;
-    let fragment = element(&prefix, local, &format!(r#" val="{value}""#), "");
-    if name == b"max"
-        && let Some(min) = document.child(scaling, b"min", NamespaceKind::Chart)?
-    {
-        return insert_at(xml, document.node(min).start, fragment.as_bytes());
-    }
-    append_to_parent(xml, &document, scaling, &fragment)
-}
-
-fn remove_scaling_value(xml: &[u8], axis_id: u32, name: &[u8]) -> Result<Vec<u8>> {
-    let document = Document::parse(xml)?;
-    let axis = document.axis(xml, axis_id)?;
-    let scaling = document
-        .child(axis, b"scaling", NamespaceKind::Chart)?
-        .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
-    match document.child(scaling, name, NamespaceKind::Chart)? {
-        Some(node) => remove_node(xml, &document, node),
-        None => Ok(xml.to_vec()),
-    }
 }
 
 fn set_title_in_node(
@@ -1652,4 +1646,111 @@ fn replace_range(xml: &[u8], range: Range<usize>, replacement: &[u8]) -> Result<
     output.extend_from_slice(replacement);
     output.extend_from_slice(&xml[range.end..]);
     Ok(output)
+}
+
+pub(crate) fn series_data(
+    xml: &[u8],
+    index: u32,
+    target: super::SeriesData,
+    points: &[String],
+    reference: Option<&str>,
+    formats: &[String],
+) -> Result<Vec<u8>> {
+    if points.is_empty() {
+        return Err(Error::Invalid("chart data cannot be empty".into()));
+    }
+    let doc = Document::parse(xml)?;
+    let ser = doc.series(xml, index)?;
+    let prefix = doc.prefix(ser);
+    let xy = doc.child(ser, b"yVal", NamespaceKind::Chart)?.is_some();
+    use super::SeriesData;
+    let name = match (xy, target) {
+        (true, SeriesData::Values) => "yVal",
+        (true, SeriesData::Categories) => "xVal",
+        (false, SeriesData::Values) => "val",
+        (false, SeriesData::Categories) => "cat",
+        (_, SeriesData::BubbleSize) => "bubbleSize",
+    };
+    if !formats.is_empty() && formats.len() != points.len() {
+        return Err(Error::Invalid(
+            "series cache needs one number format per cell".into(),
+        ));
+    }
+    for format in formats {
+        validation::validate_text(format, "number format")?;
+    }
+    let numeric = xy || target != SeriesData::Categories || !formats.is_empty();
+    for point in points {
+        validation::validate_text(point, "series point")?;
+        if numeric
+            && !(point.is_empty() && reference.is_some())
+            && !point.parse::<f64>().is_ok_and(|x| x.is_finite())
+        {
+            return Err(Error::Invalid("series data requires finite numbers".into()));
+        }
+    }
+    let data = if let Some(formula) = reference {
+        validation::validate_text(formula, "series reference")?;
+        if range_points(formula) != Some(points.len()) {
+            return Err(Error::Invalid(
+                "series cache does not match the range".into(),
+            ));
+        }
+        let f = element(&prefix, "f", "", &escape_xml(formula));
+        let cache = element(
+            &prefix,
+            if numeric { "numCache" } else { "strCache" },
+            "",
+            &cache_body(&prefix, points, numeric, None, Some(formats)),
+        );
+        element(
+            &prefix,
+            if numeric { "numRef" } else { "strRef" },
+            "",
+            &(f + &cache),
+        )
+    } else {
+        literal(
+            &prefix,
+            points,
+            if numeric { Kind::Number } else { Kind::Text },
+        )
+    };
+    let fragment = element(&prefix, name, "", &data);
+    if let Some(existing) = doc.child(ser, name.as_bytes(), NamespaceKind::Chart)? {
+        let node = doc.node(existing);
+        if doc.nodes[existing + 1..]
+            .iter()
+            .take_while(|n| n.start < node.end)
+            .any(|n| {
+                !doc.matches_namespace(n, NamespaceKind::Chart)
+                    || !matches!(
+                        n.local.as_slice(),
+                        b"strRef"
+                            | b"strCache"
+                            | b"strLit"
+                            | b"numRef"
+                            | b"numCache"
+                            | b"numLit"
+                            | b"ptCount"
+                            | b"pt"
+                            | b"v"
+                            | b"f"
+                            | b"formatCode"
+                    )
+            })
+        {
+            return Err(Error::Invalid(
+                "series data contains unsupported extensions".into(),
+            ));
+        }
+        replace_range(xml, node.start..node.end, fragment.as_bytes())
+    } else if target != SeriesData::Categories {
+        Err(Error::Invalid(
+            "the series has no matching data source".into(),
+        ))
+    } else {
+        let anchor = series_values_node(&doc, ser)?;
+        insert_at(xml, doc.node(anchor).start, fragment.as_bytes())
+    }
 }

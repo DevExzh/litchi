@@ -168,6 +168,7 @@ static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec;
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "shape",
+    "connector",
     "chart",
     "smartart",
     "node",
@@ -264,14 +265,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
                 )
             }
         },
-        "chart" => {
-            const {
-                &frame::properties::<{ CHART_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Chart,
-                    CHART_CAPABILITY_PROPS,
-                )
-            }
-        },
+        "chart" => CHART_CAPABILITY_PROPS,
         "series" => SERIES_CAPABILITY_PROPS,
         "axis" => AXIS_CAPABILITY_PROPS,
         "smartart" => {

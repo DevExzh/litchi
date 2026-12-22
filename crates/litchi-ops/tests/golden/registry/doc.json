@@ -195,72 +195,72 @@
             "lowKashida",
             "thaiDistribute"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "twip",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "twip",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rightIndent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstLineIndent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "keepNext": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "keepLines": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageBreakBefore": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -278,45 +278,45 @@
             "dotDash",
             "dotDotDash"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "style": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "styleId": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "styleName": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -415,6 +415,216 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "hangingIndent": {
+          "type": "length",
+          "unit": "twip",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "outlineLvl": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "widowControl": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceBeforeAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceAfterAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressLineNumbers": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressAutoHyphens": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "wordWrap": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "topLinePunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDN": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mirrorIndents": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressOverlap": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "highlight": {
+          "type": "enum",
+          "values": [
+            "none",
+            "black",
+            "blue",
+            "cyan",
+            "green",
+            "magenta",
+            "red",
+            "yellow",
+            "white",
+            "darkBlue",
+            "darkCyan",
+            "darkGreen",
+            "darkMagenta",
+            "darkRed",
+            "darkYellow",
+            "darkGray",
+            "lightGray"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "strike": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "caps": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "smallcaps": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "dstrike": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "vanish": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "outline": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "shadow": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "emboss": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -433,7 +643,7 @@
         "r"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -447,39 +657,39 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -497,43 +707,43 @@
             "dotDash",
             "dotDotDash"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "smallcaps": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rStyle": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -558,13 +768,13 @@
             "darkGray",
             "lightGray"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -576,33 +786,55 @@
         },
         "dstrike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "outline": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "shadow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "emboss": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "imprint": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1447,6 +1679,12 @@
           "set": false,
           "get": true
         },
+        "basedOn.path": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "widowControl": {
           "type": "bool",
           "add": false,
@@ -1454,6 +1692,66 @@
           "get": true
         },
         "contextualSpacing": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "spaceBeforeAuto": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "spaceAfterAuto": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "suppressLineNumbers": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "suppressAutoHyphens": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "wordWrap": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "topLinePunct": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "autoSpaceDN": {
           "type": "bool",
           "add": false,
           "set": false,

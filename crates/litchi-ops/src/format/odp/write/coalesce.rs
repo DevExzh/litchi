@@ -28,6 +28,7 @@ enum Footprint {
     Paragraph(StoryRef, usize),
     Run(StoryRef, usize, usize),
     Attribute(ObjectRef, Attribute),
+    Graphic(ObjectRef),
     PageName(usize),
     /// Character formatting of a paragraph or run of the story: it reads
     /// the story's runs, so it never shares a run with a text write of
@@ -51,6 +52,7 @@ impl Footprint {
             Change::SetAttribute {
                 object, attribute, ..
             } => Self::Attribute(object.clone(), *attribute),
+            Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
             Change::SetPageName { page, .. } => Self::PageName(*page),
             Change::SetTextProperties { story, .. } => Self::Format(story.clone()),
             _ => return None,
@@ -76,8 +78,8 @@ struct Index {
     pages: HashSet<usize>,
     /// Stories with pending character formatting.
     formats: HashSet<StoryRef>,
-    /// The position in `Run::changes` of each text footprint.
-    text: HashMap<Footprint, usize>,
+    /// Positions of replaceable text and derived graphic styles.
+    positions: HashMap<Footprint, usize>,
 }
 
 impl Index {
@@ -104,6 +106,8 @@ impl Index {
                 .get(story)
                 .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph)),
             Footprint::Attribute(..) => false,
+            // A second edit of the same object reads its new graphic style.
+            Footprint::Graphic(_) => self.positions.contains_key(footprint),
             Footprint::PageName(page) => self.pages.contains(page),
             Footprint::Format(story) => self.stories.get(story).is_some_and(|writes| {
                 writes.whole || !writes.paragraphs.is_empty() || !writes.runs.is_empty()
@@ -130,7 +134,7 @@ impl Index {
                     .entry(*paragraph)
                     .or_default() += 1;
             },
-            Footprint::Attribute(..) => {},
+            Footprint::Attribute(..) | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
@@ -176,11 +180,13 @@ impl Odp {
             return Ok(None);
         }
         let nodes = resolve_nodes(self, target, limits)?;
-        // Hyperlink sets take the ordinary route.
-        if nodes
-            .iter()
-            .any(|node| node.element() == crate::format::odp::Kind::Hyperlink)
-        {
+        // Hyperlinks and presentation settings have their own write handlers.
+        if nodes.iter().any(|node| {
+            matches!(
+                node.element(),
+                crate::format::odp::Kind::Hyperlink | crate::format::odp::Kind::Presentation
+            )
+        }) {
             return Ok(None);
         }
         plan_set(&nodes, props, limits).map(Some)
@@ -230,17 +236,20 @@ impl Run {
             let Some(footprint) = Footprint::of(&change) else {
                 continue;
             };
-            let text = matches!(
+            let indexed = matches!(
                 footprint,
-                Footprint::Story(_) | Footprint::Paragraph(..) | Footprint::Run(..)
+                Footprint::Story(_)
+                    | Footprint::Paragraph(..)
+                    | Footprint::Run(..)
+                    | Footprint::Graphic(_)
             );
-            if text {
-                if let Some(&position) = self.index.text.get(&footprint) {
+            if indexed {
+                if let Some(&position) = self.index.positions.get(&footprint) {
                     self.changes[position] = change;
                     continue;
                 }
                 self.index
-                    .text
+                    .positions
                     .insert(footprint.clone(), self.changes.len());
             }
             self.index.record(&footprint);

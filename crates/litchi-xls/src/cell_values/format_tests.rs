@@ -421,3 +421,73 @@ fn absent_cell_protection_resolves_normal_row_column_and_cell_xfs() {
         }
     }
 }
+
+#[test]
+fn fill_keeps_the_cells_theme_extension_and_replays_it() {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let source = Snapshot::from_bytes(bytes.to_vec(), Limits::default()).unwrap();
+    let original = reader(&source);
+    let extensions = original.formatting().xf_extensions();
+    let base = extensions.iter().find(|ext| ext.xf_index() == 15).unwrap();
+    let mut edit = source.edit();
+    for column in [2, 3] {
+        edit.set_cell_format(
+            Selector::Position(Position::new(0)),
+            Reference::new(2, column).unwrap(),
+            &FormatChange {
+                fill_pattern: Some(FillPattern::Solid),
+                fill_foreground: Some(Color::new(255, 0, 0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    let reopened = reader(&target);
+    let (new, old) = reopened.formatting().xf_extensions().split_last().unwrap();
+    assert_eq!(old, extensions);
+    assert_eq!(new.properties(), base.properties());
+    for column in [2, 3] {
+        let xf = reopened
+            .xls_worksheet(0)
+            .unwrap()
+            .format_for_cell(2, column)
+            .unwrap();
+        assert_eq!(xf.index(), new.xf_index());
+        assert!(xf.has_xf_extension());
+        assert_eq!(
+            xf.fill().foreground_color(reopened.palette()),
+            Some(Color::new(255, 0, 0))
+        );
+    }
+    let json = patch.semantic().to_deterministic_json().unwrap();
+    let semantic = SemanticPatch::from_deterministic_json(&json).unwrap();
+    let replay = semantic.apply(&source).unwrap().into_parts().0;
+    assert_eq!(replay.bytes(), target.bytes());
+    let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+    assert_eq!(reader(&restored).formatting().xf_extensions(), extensions);
+    assert_eq!(patch.inverse().apply(&target).unwrap().bytes(), bytes);
+}
+
+#[test]
+fn explicit_fill_overrides_only_the_matching_theme_property() {
+    use crate::{ExtProp, FullColorExt, FullColorType, XfExt};
+    let theme = FullColorExt::try_new(FullColorType::Theme, 0, 1).unwrap();
+    let source = XfExt::try_new(
+        15,
+        vec![
+            ExtProp::FillForegroundColor(theme),
+            ExtProp::FillBackgroundColor(theme),
+            ExtProp::BorderTopColor(theme),
+        ],
+    )
+    .unwrap();
+    let change = FormatChange {
+        fill_foreground: Some(Color::new(255, 0, 0)),
+        ..Default::default()
+    };
+    let mut target = [0; 20];
+    let kept = format::retained_properties(Some(&source), &change, &mut target);
+    assert_eq!(kept, &source.properties()[1..]);
+}

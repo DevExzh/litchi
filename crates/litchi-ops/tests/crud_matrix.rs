@@ -488,7 +488,15 @@ const RECIPES: &[Recipe] = &[
         props: &[("latex", "x^2"), ("anchor", "B2")],
         start: false,
     },
-    // An added XLSX cell names its address and a value.
+    // An added cell names its address and a value.
+    Recipe {
+        format: "xls",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
     Recipe {
         format: "xlsx",
         element: "cell",
@@ -656,6 +664,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
+    Recipe {
+        format: "docx",
+        element: "series",
+        fixture: "seed + add chart",
+        parent: "/body/p[1]/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
     // Notes are anchored on a paragraph and need their text; a
     // level is added to a definition by its ilvl.
     Recipe {
@@ -764,6 +780,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/Sheet1",
         props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "series",
+        fixture: "create() + add chart",
+        parent: "/Sheet1/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
         start: false,
     },
     // Worksheet features need their anchor (a cell, a range, a
@@ -1046,6 +1070,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "pptx",
+        element: "series",
+        fixture: "create() + add slide + add chart",
+        parent: "/slide[1]/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
         element: "smartart",
         fixture: "create() + add slide",
         parent: "/slide[1]",
@@ -1161,6 +1193,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
         start: false,
     },
     Recipe {

@@ -320,6 +320,7 @@ struct Writable {
 struct Writes {
     add: bool,
     set: bool,
+    not_empty: bool,
     ty: crate::value::ValueType,
 }
 
@@ -381,6 +382,10 @@ impl Out {
                                 Writes {
                                     add: property.add(),
                                     set: property.set(),
+                                    not_empty: matches!(
+                                        property.constraint(),
+                                        crate::registry::Constraint::NotEmpty
+                                    ),
                                     ty: property.value_type(),
                                 },
                             )
@@ -463,6 +468,11 @@ impl Out {
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
                     let text = prop.to_string();
+                    // Producers can leave names empty. Omit the assignment so
+                    // replay can keep the generated name.
+                    if property.not_empty && text.is_empty() {
+                        continue;
+                    }
                     // A read form the write coercion does not accept (a
                     // colour with its theme annotation) is dropped and
                     // reported rather than failing the replay. PPTX writes
@@ -661,10 +671,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Err(_) => 0,
     };
     let mut doc = Doc {
-        runs: out
-            .capabilities
-            .element(ElementKind::Run)
-            .is_some_and(|run| run.operations().add),
+        // DOC replay needs whole paragraphs before layout. Adding runs
+        // individually splits the text pieces and inherits adjacent formatting.
+        runs: format != FileFormat::Doc
+            && out
+                .capabilities
+                .element(ElementKind::Run)
+                .is_some_and(|run| run.operations().add),
         existing,
         styles: Vec::new(),
         paragraph_sets: format != FileFormat::Rtf,
@@ -768,6 +781,19 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
+    if out.format == FileFormat::Doc {
+        // The signed first-line indent already represents hanging indents.
+        return &[
+            "text",
+            "style",
+            "styleName",
+            "numId",
+            "numLevel",
+            "listStyle",
+            "start",
+            "hangingIndent",
+        ];
+    }
     if has_id {
         &[
             "text",
@@ -802,6 +828,21 @@ fn doc_layout(key: &str) -> bool {
             | "keepNext"
             | "keepLines"
             | "pageBreakBefore"
+            | "outlineLvl"
+            | "widowControl"
+            | "contextualSpacing"
+            | "spaceBeforeAuto"
+            | "spaceAfterAuto"
+            | "suppressLineNumbers"
+            | "suppressAutoHyphens"
+            | "kinsoku"
+            | "wordWrap"
+            | "overflowPunct"
+            | "topLinePunct"
+            | "autoSpaceDE"
+            | "autoSpaceDN"
+            | "mirrorIndents"
+            | "suppressOverlap"
     )
 }
 
@@ -1068,7 +1109,16 @@ fn paragraph(
         }
         out.set(path, props);
     } else {
-        let (add, rest) = out.split(node, ElementKind::Paragraph, excluded)?;
+        // Keep DOC insertion separate so replay can batch the plain text
+        // before applying layout. Otherwise each add inherits the last PAPX.
+        let (add, rest) = if out.format == FileFormat::Doc {
+            (
+                Props::new(),
+                out.props(node, ElementKind::Paragraph, Command::Set, excluded)?,
+            )
+        } else {
+            out.split(node, ElementKind::Paragraph, excluded)?
+        };
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
         if let Some(text) = text {

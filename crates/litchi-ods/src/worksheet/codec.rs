@@ -1337,6 +1337,28 @@ fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Sparse logical column ranges with an explicit default style. Invalid
+/// runs leave ordinary reads intact but cannot supply a formatting base.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ColumnDefaults {
+    runs: Vec<(usize, usize, usize, Option<String>)>,
+}
+
+impl ColumnDefaults {
+    pub(crate) fn get(&self, sheet: usize, column: usize) -> Result<Option<&str>> {
+        let index = self
+            .runs
+            .partition_point(|&(s, _, end, _)| (s, end) <= (sheet, column));
+        match self.runs.get(index) {
+            Some((s, start, _, style)) if *s == sheet && *start <= column => style
+                .as_deref()
+                .map(Some)
+                .ok_or_else(|| Error::InvalidFormat("invalid ODS column repetition".to_owned())),
+            _ => Ok(None),
+        }
+    }
+}
+
 /// Streaming event handler holding the [`parse_impl`] state.
 ///
 /// The fused open parse ([`crate::open_parse`]) drives one shared tokenizer
@@ -1348,6 +1370,9 @@ pub(crate) struct WorksheetHandler {
     has_table_metadata: bool,
     dde_cache_depth: Option<usize>,
     sheets: Vec<Sheet>,
+    columns: ColumnDefaults,
+    column: usize,
+    column_depth: usize,
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
@@ -1362,10 +1387,66 @@ impl WorksheetHandler {
             has_table_metadata: false,
             dde_cache_depth: None,
             sheets: Vec::new(),
+            columns: ColumnDefaults::default(),
+            column: 0,
+            column_depth: 0,
             current_sheet: None,
             current_row: None,
             current_cell: None,
             tolerance: ToleranceReport::default(),
+        }
+    }
+
+    // Index declarations on the existing worksheet event stream. Only
+    // the runs carrying defaults occupy space, regardless of repetition.
+    fn column_header(
+        &mut self,
+        tag: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+        open: bool,
+    ) {
+        if self.stack.len() != self.column_depth
+            || self.current_sheet.is_none()
+            || self.column == usize::MAX
+        {
+            return;
+        }
+        match tag.local_name().as_ref() {
+            b"table-column-group" | b"table-columns" | b"table-header-columns" if open => {
+                self.column_depth += 1
+            },
+            b"table-column" => {
+                let start = self.column;
+                let mut repeat = Some(1_usize);
+                let mut style = None;
+                // Attribute syntax was already checked by the structural pass.
+                for attr in tag.attributes().with_checks(false).flatten() {
+                    let (ns, key) = resolver.resolve_attribute(attr.key);
+                    if ns != ResolveResult::Bound(Namespace(TABLE_NAMESPACE.as_bytes())) {
+                        continue;
+                    }
+                    let value = || {
+                        attr.decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+                            .ok()
+                    };
+                    match key.as_ref() {
+                        b"number-columns-repeated" => {
+                            repeat = value().and_then(|v| v.trim().parse().ok())
+                        },
+                        b"default-cell-style-name" => style = value().map(Cow::into_owned),
+                        _ => {},
+                    }
+                }
+                let end = repeat.filter(|n| *n > 0).and_then(|n| start.checked_add(n));
+                self.column = end.unwrap_or(usize::MAX);
+                if end.is_none() || style.is_some() {
+                    self.columns
+                        .runs
+                        .push((self.sheets.len(), start, self.column, end.and(style)));
+                }
+            },
+            _ => {},
         }
     }
 
@@ -1411,6 +1492,9 @@ impl WorksheetHandler {
                     Kind::Root => {},
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
                     Kind::Other => {
+                        if namespace == NamespaceKind::Table {
+                            self.column_header(element, resolver, decoder, true);
+                        }
                         if self
                             .current_cell
                             .as_ref()
@@ -1446,6 +1530,8 @@ impl WorksheetHandler {
                         }
                         let attributes =
                             Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
+                        self.column_depth = self.stack.len() + 1;
+                        self.column = 0;
                         self.current_sheet = Some(Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1638,6 +1724,9 @@ impl WorksheetHandler {
                         }
                     },
                     Kind::Other => {
+                        if namespace == NamespaceKind::Table {
+                            self.column_header(element, resolver, decoder, false);
+                        }
                         if self
                             .current_cell
                             .as_ref()
@@ -1758,8 +1847,8 @@ impl WorksheetHandler {
                     | Kind::Workbook
                     | Kind::DdeLink
                     | Kind::DdeCache
-                    | Kind::Text
-                    | Kind::Other => {},
+                    | Kind::Text => {},
+                    Kind::Other => self.column_depth = self.column_depth.min(self.stack.len()),
                 }
                 let _ = element;
             },
@@ -1774,10 +1863,10 @@ impl WorksheetHandler {
     }
 
     /// Validate the package worksheet graph, including name uniqueness.
-    pub(crate) fn finish(self) -> Result<(Vec<Sheet>, ToleranceReport)> {
+    pub(crate) fn finish(self) -> Result<(Vec<Sheet>, ToleranceReport, ColumnDefaults)> {
         self.check_complete()?;
         validation::validate_sheets(&self.sheets)?;
-        Ok((self.sheets, self.tolerance))
+        Ok((self.sheets, self.tolerance, self.columns))
     }
 
     /// Project only after the entire flat document passes structural validation.
@@ -1785,7 +1874,7 @@ impl WorksheetHandler {
     pub(crate) fn parse_flat(
         xml: &str,
         bindings_unchanged: bool,
-    ) -> Result<(Vec<Sheet>, ToleranceReport, bool)> {
+    ) -> Result<(Vec<Sheet>, ToleranceReport, bool, ColumnDefaults)> {
         validation::validate_content_xml_size(xml)?;
         let limits = XmlStreamLimits::owner_default_value();
         let (mut worksheet, metadata) = if bindings_unchanged
@@ -1812,7 +1901,12 @@ impl WorksheetHandler {
         for sheet in &worksheet.sheets {
             validation::validate_sheet(sheet)?;
         }
-        Ok((worksheet.sheets, worksheet.tolerance, has_meta))
+        Ok((
+            worksheet.sheets,
+            worksheet.tolerance,
+            has_meta,
+            worksheet.columns,
+        ))
     }
 
     /// When the bindings agree, the metadata reader can drive the worksheet

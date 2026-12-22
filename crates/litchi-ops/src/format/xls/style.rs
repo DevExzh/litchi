@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use litchi_xls::{
-    BorderStyle, Color as XlsColor, FillPattern, Font, FontUnderline, Formatting,
+    BorderStyle, Color as XlsColor, FillPattern, Font, FontEscapement, FontUnderline, Formatting,
     HorizontalAlignment, Palette, StyleTables, VerticalAlignment,
 };
 
@@ -129,6 +129,12 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
     match key {
         CellKey::Bold => font?.is_bold().then_some(Value::Bool(true)),
         CellKey::Italic => font?.is_italic().then_some(Value::Bool(true)),
+        CellKey::Subscript => {
+            (font?.escapement() == FontEscapement::Subscript).then_some(Value::Bool(true))
+        },
+        CellKey::Superscript => {
+            (font?.escapement() == FontEscapement::Superscript).then_some(Value::Bool(true))
+        },
         CellKey::Strike => font?.is_struck_out().then_some(Value::Bool(true)),
         CellKey::Underline => match font?.underline() {
             FontUnderline::None => None,
@@ -184,10 +190,20 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             let id = format.number_format_id();
             (id != 0).then_some(Value::Int(i64::from(id)))
         },
-        CellKey::NumberFormat => formatting
-            .number_format(format.number_format_id())
-            .filter(|_| format.number_format_id() != 0)
-            .map(|format| Value::Text(Cow::Owned(format.code().to_owned()))),
+        CellKey::NumberFormat => {
+            let id = format.number_format_id();
+            if id == 0 {
+                return None;
+            }
+            let code = match formatting.number_format(id) {
+                Some(format) => Cow::Owned(format.code().to_owned()),
+                None if matches!(id, 1..=22 | 37..=49) => {
+                    Cow::Borrowed(litchi_sheet::number_format::builtin(u32::from(id))?)
+                },
+                None => return None,
+            };
+            Some(Value::Text(code))
+        },
         CellKey::Type
         | CellKey::Formula
         | CellKey::CachedValue

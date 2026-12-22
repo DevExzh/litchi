@@ -130,12 +130,48 @@ impl Docx {
         // admission failure below.
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let parent = resolve_path(self, &parent)?;
+        if crate::format::chart::series_kind(node.kind_name()) {
+            return self.add_series(editor, &parent, &node);
+        }
         // Header, footer and note paragraphs and runs.
         let editor = match self.try_add_story(editor, &parent, &node)? {
             Ok(added) => return Ok(added),
             Err(editor) => editor,
         };
         let placement = node.placement().cloned();
+        // Under a paragraph, "section" is the existing SECTION field shortcut.
+        if matches!(parent.element_kind(), Kind::Body | Kind::Document)
+            && Kind::Section
+                .spec()
+                .aliases
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(node.kind_name()))
+        {
+            if !matches!(placement, None | Some(Placement::End)) {
+                return Err(refusal(
+                    "a section break is appended at the end of the body",
+                ));
+            }
+            let index = super::section::inventory(self)?.sections().len() - 1;
+            let commit =
+                self.change_main(editor, snapshot_budget, 1, |before, limits, document, _| {
+                    super::section::rewrite_sections(
+                        before,
+                        limits.sections_value(),
+                        document,
+                        &[index.into()],
+                        node.props(),
+                        Operation::Add,
+                        snapshot_budget,
+                    )
+                })?;
+            return Ok((
+                commit,
+                Path::from_steps([
+                    Step::new("section").with(Predicate::Index(Position::new(index)))
+                ]),
+            ));
+        }
         let kind = new_kind(node.kind_name())?;
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {

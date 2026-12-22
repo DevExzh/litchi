@@ -331,11 +331,20 @@ impl Cell {
     /// The paragraphs directly in this cell, in document order.
     pub fn paragraphs(&self) -> Result<Vec<Paragraph>> {
         Ok(self
-            .paragraphs
-            .iter()
-            .filter(|p| p.properties().table_depth() <= self.depth)
-            .cloned()
+            .direct_paragraph_indices()
+            .map(|index| self.paragraphs[index].clone())
             .collect())
+    }
+
+    /// Indices into [`Self::paragraphs_including_nested`] for direct paragraphs
+    /// only. These indices let a view retain the cell and borrow each paragraph.
+    pub fn direct_paragraph_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.paragraphs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, paragraph)| {
+                (paragraph.properties().table_depth() <= self.depth).then_some(index)
+            })
     }
 
     /// All content paragraphs of this cell in document order, including those
@@ -674,6 +683,29 @@ mod tests {
         ];
         let cell = Cell::with_properties(paragraphs, None, 1);
         assert_eq!(cell.text().unwrap(), "Item\nLine\nPage\nColumn\nSecond");
+    }
+
+    #[test]
+    fn direct_paragraph_indices_preserve_gaps_for_nested_cells() {
+        let nested = Paragraph::with_properties(
+            "nested".into(),
+            crate::parts::pap::ParagraphProperties {
+                in_table: true,
+                table_nesting_level: 2,
+                ..Default::default()
+            },
+        );
+        let cell = Cell::with_properties(
+            vec![
+                Paragraph::new("before".into()),
+                nested,
+                Paragraph::new("after".into()),
+            ],
+            None,
+            1,
+        );
+        assert_eq!(cell.direct_paragraph_indices().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(cell.paragraphs().unwrap()[1].text().unwrap(), "after");
     }
 
     #[test]

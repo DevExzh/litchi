@@ -1113,6 +1113,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Connector],
+        props: Optional[_v.ConnectorProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.DataValidation],
         props: Optional[_v.DataValidationProps] = None,
         *,
@@ -1378,7 +1389,7 @@ class File:
         self,
         parent: PathArg,
         type: Literal[ElementKind.Paragraph],
-        props: Optional[_v.ParagraphProps] = None,
+        props: Optional[Union[_v.ParagraphProps, _v.OdfParagraphProps]] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -1477,7 +1488,7 @@ class File:
         self,
         parent: PathArg,
         type: Literal[ElementKind.Run],
-        props: Optional[Union[_v.RunProps, _v.PptxRunProps]] = None,
+        props: Optional[Union[_v.RunProps, _v.PptxRunProps, _v.OdfRunProps]] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -2185,6 +2196,17 @@ class Edit:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Connector],
+        props: Optional[_v.ConnectorProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.DataValidation],
         props: Optional[_v.DataValidationProps] = None,
         *,
@@ -2450,7 +2472,7 @@ class Edit:
         self,
         parent: PathArg,
         type: Literal[ElementKind.Paragraph],
-        props: Optional[_v.ParagraphProps] = None,
+        props: Optional[Union[_v.ParagraphProps, _v.OdfParagraphProps]] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -2549,7 +2571,7 @@ class Edit:
         self,
         parent: PathArg,
         type: Literal[ElementKind.Run],
-        props: Optional[Union[_v.RunProps, _v.PptxRunProps]] = None,
+        props: Optional[Union[_v.RunProps, _v.PptxRunProps, _v.OdfRunProps]] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

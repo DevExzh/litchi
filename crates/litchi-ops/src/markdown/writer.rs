@@ -246,6 +246,7 @@ pub(super) struct MarkdownWriter {
     code_run: Option<(String, usize)>,
     #[cfg(feature = "docx")]
     docx_levels: Vec<DocxLevel>,
+    pub(super) omit_empty: bool,
     /// Current options
     options: MarkdownOptions,
     /// Whether the current physical block is an ATX heading.
@@ -526,13 +527,15 @@ fn cell_parts(
 
         let mut text = String::new();
         let mut parts = Vec::new();
-        for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
-            if index > 0 {
+        let mut separator = false;
+        for paragraph in doc_cell.paragraphs_including_nested() {
+            if separator {
                 if !text.is_empty() {
                     parts.push(CellPart::Text(std::mem::take(&mut text)));
                 }
                 parts.push(CellPart::ParagraphBreak);
             }
+            separator = true;
             if paragraph.needs_list_label_context() {
                 return Err(unrepresentable(
                     "Markdown export of this DOC table needs its document's list numbering",
@@ -547,8 +550,13 @@ fn cell_parts(
             }
             match doc {
                 Some(doc) => {
-                    let (runs, pieces) = doc.project(paragraph)?;
-                    doc_cell_parts(runs, pieces, &mut text, &mut parts)?;
+                    let (runs, pieces, omitted) = doc.project(paragraph)?;
+                    if omitted && text.is_empty() {
+                        parts.pop();
+                        separator = !parts.is_empty();
+                    } else {
+                        doc_cell_parts(runs, pieces, &mut text, &mut parts)?;
+                    }
                 },
                 None => {
                     for run in paragraph.iter_runs() {
@@ -628,7 +636,7 @@ fn doc_cell_parts(
 
 /// The LaTeX of an OMML equation; an equation the converter cannot read is
 /// refused as unrepresentable rather than dropped.
-#[cfg(all(feature = "docx", feature = "equation"))]
+#[cfg(all(feature = "docx", feature = "markdown-equations"))]
 fn equation_latex(omml: &str) -> Result<String> {
     litchi_equation::omml_to_latex(omml, &litchi_equation::Limits::DEFAULT).map_err(|error| {
         unrepresentable(format!(
@@ -639,7 +647,7 @@ fn equation_latex(omml: &str) -> Result<String> {
 
 /// Without the `equation` feature, an equation is refused rather than
 /// dropped.
-#[cfg(all(feature = "docx", not(feature = "equation")))]
+#[cfg(all(feature = "docx", not(feature = "markdown-equations")))]
 fn equation_latex(_omml: &str) -> Result<String> {
     Err(super::feature_required(
         "Markdown output of OMML equations",
@@ -653,6 +661,7 @@ impl MarkdownWriter {
         Self {
             buffer: String::with_capacity(4096), // Pre-allocate reasonable size
             options,
+            omit_empty: false,
             text_start: 0,
             code_run: None,
             #[cfg(feature = "docx")]
@@ -927,6 +936,13 @@ impl MarkdownWriter {
         self.in_heading = false;
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    fn discard_paragraph(&mut self, start: usize) {
+        self.buffer.truncate(start);
+        self.text_start = start;
+        self.reset_block();
+    }
+
     fn end_block(&mut self) {
         self.protect_indentation();
         self.reset_block();
@@ -1087,6 +1103,25 @@ impl MarkdownWriter {
             if line.is_some() {
                 self.manual_break();
             }
+        }
+    }
+
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+    fn begin_link(&mut self) -> usize {
+        self.flush_breaks();
+        let start = self.buffer.len();
+        self.buffer.push('[');
+        start
+    }
+
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+    fn end_link(&mut self, start: usize, destination: &str, title: Option<&str>) {
+        if self.omit_empty && self.buffer[start + 1..].trim().is_empty() {
+            self.buffer.truncate(start);
+        } else if self.omit_empty && destination.is_empty() {
+            self.buffer.remove(start);
+        } else {
+            write_link_end(&mut self.buffer, destination, title);
         }
     }
 
@@ -1434,7 +1469,11 @@ impl MarkdownWriter {
                     }
                 }
             } else {
-                let (runs, pieces) = doc.project(paragraph)?;
+                let (runs, pieces, omitted) = doc.project(paragraph)?;
+                if omitted {
+                    self.discard_paragraph(paragraph_start);
+                    return Ok(());
+                }
                 if let Some(list_info) = resolved_list {
                     self.write_list_prefix(list_info)?;
                 }
@@ -1481,7 +1520,15 @@ impl MarkdownWriter {
             let content_start = self.buffer.len();
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
-            if let Some(list) = resolved_list {
+            if self.omit_empty
+                && (projection.omitted || !projection.links.is_empty())
+                && self.buffer[content_start..].trim().is_empty()
+            {
+                if resolved_list.is_some() {
+                    self.docx_levels.pop();
+                }
+                self.discard_paragraph(paragraph_start);
+            } else if let Some(list) = resolved_list {
                 self.end_docx_item(list, paragraph_start, content_start);
                 if block == ParagraphBlock::Quote {
                     self.docx_levels.clear();
@@ -1603,6 +1650,13 @@ impl MarkdownWriter {
             ));
         }
         let link = &links[0];
+        if self.omit_empty
+            && (link.href().is_none_or(|s| s.trim().is_empty())
+                || link.text().map_err(odt)?.trim().is_empty())
+        {
+            self.write_literal(&paragraph.text().map_err(odt)?);
+            return Ok(true);
+        }
         link.validate().map_err(odt)?;
         let paragraph_text = paragraph.text().map_err(odt)?;
         let link_text = link.text().map_err(odt)?;
@@ -1650,23 +1704,37 @@ impl MarkdownWriter {
             ));
         }
         let mut link_index = 0usize;
+        let mut link_start = 0;
         let mut equations = projection.equations.iter().peekable();
         // Where the paragraph's content starts, and whether a page or column
         // break asks the content after it to start a new paragraph.
         let content_start = self.buffer.len();
         let mut paragraph_break = false;
-        for (run_index, (run, projected)) in runs.iter().zip(&projection.runs).enumerate() {
+        // An empty link occupies a boundary, including the one after the final run.
+        let mut runs = runs.iter().zip(&projection.runs);
+        for run_index in 0..=runs.len() {
             while let Some(equation) =
                 equations.next_if(|equation| equation.before == run_index && !equation.in_link)
             {
                 self.write_inline_equation(&equation.omml)?;
             }
+            while let Some(link) = projection.links.get(link_index)
+                && link.start_run == run_index
+                && link.end_run == run_index
+            {
+                self.close_formatting();
+                let start = self.begin_link();
+                self.end_link(start, &link.destination, link.title.as_deref());
+                link_index += 1;
+            }
+            let Some((run, projected)) = runs.next() else {
+                break;
+            };
             if let Some(link) = projection.links.get(link_index)
                 && link.start_run == run_index
             {
                 self.close_formatting();
-                self.flush_breaks();
-                self.buffer.push('[');
+                link_start = self.begin_link();
             }
             while let Some(equation) =
                 equations.next_if(|equation| equation.before == run_index && equation.in_link)
@@ -1716,6 +1784,9 @@ impl MarkdownWriter {
                 RunProjection::Images(images) => {
                     self.close_formatting();
                     for image in images {
+                        if self.omit_empty && image.is_empty() {
+                            continue;
+                        }
                         // An embedded object whose preview could not be
                         // resolved degrades to its alt-text placeholder.
                         self.begin_inline_object();
@@ -1730,6 +1801,7 @@ impl MarkdownWriter {
             }
 
             if let Some(link) = projection.links.get(link_index)
+                && link.start_run < link.end_run
                 && link.end_run == run_index.saturating_add(1)
             {
                 // A link's equations after its last run stay inside it.
@@ -1739,15 +1811,7 @@ impl MarkdownWriter {
                     self.write_inline_equation(&equation.omml)?;
                 }
                 self.close_formatting();
-                self.buffer.push_str("](<");
-                self.buffer.push_str(&link.destination);
-                self.buffer.push('>');
-                if let Some(title) = &link.title {
-                    self.buffer.push_str(" \"");
-                    self.buffer.push_str(&escape::link_title(title));
-                    self.buffer.push('"');
-                }
-                self.buffer.push(')');
+                self.end_link(link_start, &link.destination, link.title.as_deref());
                 link_index = link_index.saturating_add(1);
             }
         }
@@ -1772,6 +1836,7 @@ impl MarkdownWriter {
             })
         };
         let mut plain = String::new();
+        let mut link_start = 0;
         for (index, piece) in pieces {
             match piece {
                 Piece::Text(text) if self.options.include_styles => {
@@ -1802,12 +1867,11 @@ impl MarkdownWriter {
                 Piece::Break => self.paragraph_break(),
                 Piece::LinkStart => {
                     self.close_formatting();
-                    self.flush_breaks();
-                    self.buffer.push('[');
+                    link_start = self.begin_link();
                 },
                 Piece::LinkEnd { destination, title } => {
                     self.close_formatting();
-                    write_link_end(&mut self.buffer, &destination, title.as_deref());
+                    self.end_link(link_start, &destination, title.as_deref());
                 },
                 Piece::Note(key) => {
                     self.close_formatting();
@@ -1830,7 +1894,7 @@ impl MarkdownWriter {
     }
 
     /// Write an inline equation of a paragraph as inline LaTeX math.
-    #[cfg(all(feature = "docx", feature = "equation"))]
+    #[cfg(all(feature = "docx", feature = "markdown-equations"))]
     fn write_inline_equation(&mut self, omml: &str) -> Result<()> {
         let latex = equation_latex(omml)?;
         self.close_formatting();
@@ -1842,7 +1906,7 @@ impl MarkdownWriter {
 
     /// Without the `equation` feature, an inline equation is refused rather
     /// than dropped.
-    #[cfg(all(feature = "docx", not(feature = "equation")))]
+    #[cfg(all(feature = "docx", not(feature = "markdown-equations")))]
     fn write_inline_equation(&mut self, _omml: &str) -> Result<()> {
         Err(super::feature_required(
             "Markdown output of OMML equations",
@@ -1853,7 +1917,7 @@ impl MarkdownWriter {
     /// Write a paragraph that contains display-level equations.
     ///
     /// This handles paragraphs where equations are direct children of the paragraph (not within runs).
-    #[cfg(all(feature = "docx", feature = "equation"))]
+    #[cfg(all(feature = "docx", feature = "markdown-equations"))]
     fn write_paragraph_with_display_equations(
         &mut self,
         para: &Paragraph,
@@ -1867,8 +1931,24 @@ impl MarkdownWriter {
         for run in runs {
             let text = displayed_run_text(&run)?;
             if !text.trim().is_empty() {
-                self.buffer.push_str(&text);
+                if self.options.equation_style == litchi_markdown::EquationStyle::Dollar {
+                    self.write_literal(&text);
+                } else {
+                    self.buffer.push_str(&text);
+                }
             }
+        }
+
+        if self.options.equation_style == litchi_markdown::EquationStyle::Dollar {
+            use std::fmt::Write;
+            for omml in display_equations {
+                if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
+                    self.buffer.push_str("\n\n");
+                }
+                write!(self.buffer, "$$\n{}\n$$", equation_latex(&omml)?)
+                    .expect("writing to a string");
+            }
+            return Ok(());
         }
 
         // Add line break if there was text before equations
@@ -1890,7 +1970,7 @@ impl MarkdownWriter {
     }
 
     /// Fallback for when equation feature is not enabled.
-    #[cfg(all(feature = "docx", not(feature = "equation")))]
+    #[cfg(all(feature = "docx", not(feature = "markdown-equations")))]
     fn write_paragraph_with_display_equations(
         &mut self,
         para: &Paragraph,
@@ -2940,13 +3020,13 @@ impl MarkdownWriter {
             && let Some(omml_xml) = docx_run.omml_equation()?
         {
             // Parse OMML and convert to LaTeX
-            #[cfg(feature = "equation")]
+            #[cfg(feature = "markdown-equations")]
             {
                 let latex = equation_latex(&omml_xml)?;
                 return Ok(Some(self.format_equation(&latex, true))); // true = inline
             }
 
-            #[cfg(not(feature = "equation"))]
+            #[cfg(not(feature = "markdown-equations"))]
             {
                 let _ = omml_xml;
                 return Err(super::feature_required(
@@ -2978,7 +3058,7 @@ impl MarkdownWriter {
     /// # Arguments
     /// * `equation` - The equation content (LaTeX)
     /// * `inline` - Whether this is an inline equation (true) or display equation (false)
-    #[cfg(any(feature = "equation", feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "markdown-equations", feature = "doc", feature = "docx"))]
     fn format_equation(&self, equation: &str, inline: bool) -> String {
         if inline {
             match self.options.equation_style {
@@ -3185,7 +3265,7 @@ mod tests {
         assert!("\u{2003}• text".is_char_boundary(info.content_start));
     }
 
-    #[cfg(feature = "equation")]
+    #[cfg(feature = "markdown-equations")]
     #[test]
     fn equation_conversion_failure_is_propagated() {
         let paragraph = Paragraph::Docx(litchi_docx::Paragraph::new(
@@ -3265,8 +3345,8 @@ mod odt_tests {
 
 /// Append the end of a link, `](<destination> "title")`, to `output`. The
 /// destination is already escaped.
-#[cfg(any(feature = "doc", feature = "rtf"))]
-pub(super) fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
     output.push_str("](<");
     output.push_str(destination);
     output.push('>');
@@ -3384,7 +3464,7 @@ fn docx_code_text(
 /// note reference or a picture is refused, as a code block holds text only.
 #[cfg(feature = "doc")]
 fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Result<String> {
-    let (runs, pieces) = doc.project(paragraph)?;
+    let (runs, pieces, _) = doc.project(paragraph)?;
     let mut text = String::new();
     for (index, piece) in pieces {
         match piece {

@@ -288,6 +288,80 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "calc.fullCalcOnLoad": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "calc.refMode": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.backupFile": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.codeName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.dateCompatibility": {
+          "type": "bool",
+          "aliases": [
+            "datecompatibility"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.filterPrivacy": {
+          "type": "bool",
+          "aliases": [
+            "filterprivacy"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "aliases": [
+            "showobjects"
+          ],
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "aliases": [
+            "lockstructure"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "aliases": [
+            "lockwindows"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -484,6 +558,60 @@
           ],
           "add": false,
           "set": true,
+          "get": true
+        },
+        "paperSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fitToPage": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rowBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "passwordHash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.algorithm": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.hash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.salt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.spinCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         },
         "merge": {
@@ -1206,7 +1334,7 @@
         "merge": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1295,21 +1423,21 @@
         "display": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "link": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1331,7 +1459,7 @@
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -2791,6 +2919,66 @@
           "set": true,
           "get": true
         },
+        "markerColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "showMarker": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "errBars": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trendline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "seriesOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "seriesShadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "transparency": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "secondaryAxis": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "colors": {
           "type": "string",
           "add": true,
@@ -3007,13 +3195,292 @@
           "set": true,
           "get": true
         },
+        "catAxisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "valAxisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "axisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "catAxisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "valAxisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "axisPosition": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "majorTickMark": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "minorTickMark": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tickLabelPos": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crosses": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crossesAt": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crossBetween": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisFont": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisNumFmt": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelRotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelOffset": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tickLabelSkip": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dispUnits": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.overlay": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legendFont": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelfont": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "labelFont.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelFont.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelFont.bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelFont.name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "chartFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "chartareafill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "areafill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "gradients": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "chartborder": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "plotborder": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "roundedCorners": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "view3d.perspective": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "view3d.rotateX": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "view3d.rotateY": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series2": {
@@ -3022,7 +3489,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series3": {
@@ -3031,7 +3498,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series4": {
@@ -3040,7 +3507,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series5": {
@@ -3049,7 +3516,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series6": {
@@ -3058,7 +3525,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series7": {
@@ -3067,7 +3534,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series8": {
@@ -3076,7 +3543,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series9": {
@@ -3085,7 +3552,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series10": {
@@ -3094,7 +3561,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series11": {
@@ -3103,7 +3570,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series12": {
@@ -3112,7 +3579,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series13": {
@@ -3121,7 +3588,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series14": {
@@ -3130,7 +3597,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series15": {
@@ -3139,7 +3606,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series16": {
@@ -3148,7 +3615,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series17": {
@@ -3157,7 +3624,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series18": {
@@ -3166,7 +3633,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series19": {
@@ -3175,7 +3642,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series20": {
@@ -3184,7 +3651,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series1.name": {
@@ -3741,7 +4208,7 @@
       "element": "series",
       "parent": "chart",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3755,7 +4222,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3764,14 +4231,14 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "categories": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
@@ -3780,7 +4247,7 @@
             "notEmpty": true
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3805,7 +4272,7 @@
         "smooth": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineWidth": {
@@ -3818,6 +4285,102 @@
           "type": "string",
           "add": false,
           "set": true,
+          "get": true
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "errBars": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alpha": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "outlineColor": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.separator": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "scatterStyle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "secondaryAxis": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispEq": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispRSqr": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "nameRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "valuesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "categoriesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "x": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": true
         }
       },
@@ -3909,6 +4472,72 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelRotation": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dispUnits": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisNumFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisFont": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "labelOffset": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tickLabelSkip": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -3928,7 +4557,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3942,7 +4571,123 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showRowHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showColHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showRowStripes": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showColStripes": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showLastColumn": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowGrandTotals": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colGrandTotals": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "grandTotalCaption": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "layout": {
+          "type": "enum",
+          "values": [
+            "compact",
+            "outline",
+            "tabular"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subtotals": {
+          "type": "enum",
+          "values": [
+            "on",
+            "off"
+          ],
+          "valueAliases": {
+            "0": "off",
+            "1": "on",
+            "false": "off",
+            "hide": "off",
+            "no": "off",
+            "show": "on",
+            "true": "on",
+            "yes": "on"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "blankRows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "grandTotals": {
+          "type": "enum",
+          "values": [
+            "both",
+            "none",
+            "rows",
+            "cols"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "both",
+            "col": "cols",
+            "columns": "cols",
+            "false": "none",
+            "no": "none",
+            "off": "none",
+            "on": "both",
+            "row": "rows",
+            "true": "both",
+            "yes": "both"
+          },
+          "add": false,
+          "set": true,
           "get": true
         },
         "cacheId": {
@@ -3952,6 +4697,102 @@
           "get": true
         },
         "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "location": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "source": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rows": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cols": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "filters": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "values": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fieldCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataFieldCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "refreshOnLoad": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataOnRows": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataCaption": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "repeatLabels": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisAsDataField": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sortByField": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "collapsedFields": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataFieldNumberFormats": {
           "type": "string",
           "add": false,
           "set": false,

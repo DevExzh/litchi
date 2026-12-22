@@ -7,6 +7,7 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsd, tsp, tswp};
 use litchi_pages::{
     Package, Position, SectionSelector,
@@ -15,7 +16,6 @@ use litchi_pages::{
         background::{Error, LimitKind},
     },
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const UNRELATED_MEMBER: &str = "Index/Unrelated.iwa";
@@ -96,7 +96,7 @@ fn unsupported_payload() -> Vec<u8> {
 }
 
 fn solid_payload_with_nested_unknown() -> TestResult<Vec<u8>> {
-    let fill = tsd::FillArchive::decode(solid_payload(0.1, 0.2, 0.3, 0.4).as_slice())?;
+    let fill = tsd::FillArchive::decode_from_slice(solid_payload(0.1, 0.2, 0.3, 0.4).as_slice())?;
     let mut color = fill
         .color
         .ok_or_else(|| io::Error::other("solid color missing"))?

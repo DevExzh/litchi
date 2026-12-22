@@ -5,12 +5,12 @@ use std::hint::black_box;
 use std::ops::Range;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsp::Reference, tswp::StorageArchive};
 use litchi_iwa_text_wire::{
     RewriteBehavior, RewriteLimits, StorageRewriteExecutionLimits, decode_storage,
     prepare_storage_text_rewrite_with_behavior, validate_storage,
 };
-use prost::Message as _;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_FIELDS: usize = 8 * 1024;

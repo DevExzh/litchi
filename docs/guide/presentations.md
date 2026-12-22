@@ -93,6 +93,95 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## Chart text and fills
+
+On a PPTX chart such as `/slide[1]/chart[1]`, set `title.font`, `title.size`
+(for example `18pt`), `title.color`, `title.bold` and `title.overlay` to format
+an existing title. Use `legendFont=11:333333:Arial` for the legend and
+`labelfont=10:333333:true:Arial` for data labels. To change one label setting,
+use `labelFont.size`, `labelFont.color`, `labelFont.bold` or `labelFont.name`.
+Setting a font leaves the labels' visibility unchanged.
+
+Use `chartFill` (also `chartareafill`) and `plotFill` for the backgrounds.
+Both accept a color, a gradient such as `4472C4-A5C8FF:90`, or `none`.
+The angle is in degrees. For outlines, `chartborder` and `plotborder` take
+`none` or a color with optional width in points and dash, such as
+`333333:0.5:dash`. Set `roundedCorners` for the outer frame and `style`
+to a built-in style from 1 to 48 or `none`.
+
+Use `areafill` for a common series fill, `gradient` for a common series
+gradient, or `gradients` for a semicolon-separated list in series order.
+Only paired entries change. On 3D charts, `view3d.rotateX` and
+`view3d.rotateY` are degrees and `view3d.perspective` is in half degrees.
+
+These settings also work on classic charts in DOCX, XLSX and XLSB.
+DOCX, XLSX and PPTX accept them when adding charts as well.
+
+## Chart series
+
+A PowerPoint chart at `/slide[1]/chart[1]` uses the same series properties as
+a Word chart at `/body/p[1]/chart[1]` or an Excel chart at `/Sheet1/chart[1]`.
+Set `series2=Sales:4,6,5` on the chart to replace a name and values, or set
+`marker=circle:8:4472C4` and `lineWidth=1.5` on its `series[2]` child.
+Marker size and line width use points. Set `transparency=30` on the chart
+for 30 percent transparency. The series reports `alpha` as 70000.
+
+Append a `series` with `values` to an authored chart. For bubbles, supply
+one `bubbleSize` per value on the new series. Use `categories` on the
+series to override its category labels.
+Excel reads a single row or column of worksheet cells for a bubble size
+reference. Word and PowerPoint generate a workbook on `Sheet1` and accept
+an explicit size reference only with matching literal sizes in the generated
+column, such as `Sheet1!$F$2:$F$4` for three points of the second series.
+
+The properties `nameRef`, `valuesRef`, `categoriesRef` and `bubbleSizeRef`
+report worksheet formulas. Direct changes to those formulas are refused.
+To override a single series' categories independently of its siblings,
+set a comma-separated list on the series. This replaces its reference with
+literal labels. In DOCX and PPTX the embedded workbook keeps the original
+column. Opening **Edit Data** can therefore show different labels.
+
+Pie and doughnut charts can have a separate fill or outline for each slice.
+Those point styles override series transparency and outline settings.
+
+Appending a series or assigning `secondaryAxis` requires a chart that can be
+rebuilt without losing formatting. Set `secondaryAxis=2,4` to move the
+second and fourth series to the secondary scale. Use `series2` for just the
+second series, `true` for the last series or `none` to move every series
+back to the primary scale.
+
+## Page sizes and shapes in binary PowerPoint files
+
+For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
+`16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize
+leaves shape positions and sizes unchanged. Use `slideWidth` and `slideHeight`
+instead of a preset for custom dimensions. Setting `slideSize=custom` alone
+keeps the current dimensions. Notes and handouts share `notesWidth` and
+`notesHeight`. Each slide or notes dimension must be between 1 and 56 inches.
+
+```rust
+use litchi::{keys::presentation as deck, props, tokens::SlideSize, value::Length};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ole/ppt/text_shapes.ppt")?;
+    let resized = file.set("/", props! {
+        deck::SLIDE_SIZE => SlideSize::Widescreen,
+        deck::NOTES_WIDTH => Length::from_points(612),
+        deck::NOTES_HEIGHT => Length::from_points(792),
+    })?;
+    assert_eq!(resized.presentation()?.slide_count()?, 1);
+    Ok(())
+}
+```
+
+On an existing text shape, `autoFit=shape` resizes the shape to fit the text
+and `autoFit=none` turns that off. These are the two supported modes.
+Set an offset shadow on a shape, line or picture with
+`shadow=#336699-0-30-5-40` for zero blur, a 30-degree angle, a distance of
+5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
+to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
+name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This

@@ -699,7 +699,7 @@ impl Appends {
                     operations += usize::from(changed);
                 }
             }
-            for run in self.runs {
+            for run in &self.runs {
                 let changed = run
                     .stage(&preview.after, &mut self.edit, self.replay)
                     .map_err(|error| error.with_item(run.item))?;
@@ -709,6 +709,11 @@ impl Appends {
         }
         let result = self.base.publish(self.edit, operations, &self.limits);
         self.base.check_source_for_write()?;
-        Ok((result?, reported))
+        let result = result?;
+        for run in self.runs {
+            run.verify_underline(&result.after)
+                .map_err(|error| error.with_item(run.item))?;
+        }
+        Ok((result, reported))
     }
 }

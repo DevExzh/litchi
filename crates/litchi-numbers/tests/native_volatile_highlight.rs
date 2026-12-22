@@ -10,11 +10,11 @@ use std::path::PathBuf;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsce, tst};
 use litchi_numbers::cell::conditional_highlight::{Condition, Rule, Style};
 use litchi_numbers::table::At;
 use litchi_numbers::{Builder, Identity, Package};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -48,11 +48,14 @@ fn volatile_state(source: &[u8]) -> TestResult<(Vec<(u32, Vec<i32>)>, u64)> {
     for object in &engine.objects {
         for message in &object.messages {
             if message.type_ == 4_000 {
-                let archive = tsce::CalculationEngineArchive::decode(message.data.as_slice())?;
+                let archive =
+                    tsce::CalculationEngineArchive::decode_from_slice(message.data.as_slice())?;
                 count = archive.dependency_tracker.number_of_formulas;
             }
             if message.type_ == 4_008 {
-                let owner = tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+                let owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
+                    message.data.as_slice(),
+                )?;
                 if owner.owner_kind == Some(3) {
                     let set = owner
                         .volatile_dependencies
@@ -93,7 +96,8 @@ fn engine_uuid_map(source: &[u8]) -> TestResult<Vec<(u64, u32, Vec<(u32, Vec<i32
             if message.type_ != 4_000 {
                 continue;
             }
-            let archive = tsce::CalculationEngineArchive::decode(message.data.as_slice())?;
+            let archive =
+                tsce::CalculationEngineArchive::decode_from_slice(message.data.as_slice())?;
             for entry in archive
                 .uuid_reference_map
                 .iter()
@@ -245,7 +249,8 @@ fn two_rule_predicates(source: &[u8]) -> TestResult<Vec<tst::FormulaPredicateArc
         let archive = Archive::parse(stream.as_bytes(), Default::default())?;
         for message in archive.objects.iter().flat_map(|object| &object.messages) {
             if message.type_ == 6_010 {
-                let set = tst::ConditionalStyleSetArchive::decode(message.data.as_slice())?;
+                let set =
+                    tst::ConditionalStyleSetArchive::decode_from_slice(message.data.as_slice())?;
                 let rules = set.rules.map(|rules| rules.rule).unwrap_or_default();
                 if rules.len() == 2 {
                     output.extend(rules.into_iter().filter_map(|rule| rule.predicate));
@@ -358,8 +363,9 @@ fn first_volatile_rule_on_a_numbers_saved_table_builds_what_numbers_builds() -> 
             for object in &engine(source)?.objects {
                 for message in &object.messages {
                     if message.type_ == 4_008 {
-                        let owner =
-                            tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+                        let owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
+                            message.data.as_slice(),
+                        )?;
                         if owner.owner_kind == Some(kind) {
                             return Ok(owner);
                         }
@@ -447,7 +453,9 @@ fn conditional_style_cells(source: &[u8]) -> TestResult<Vec<(u32, u32)>> {
     for object in &engine(source)?.objects {
         for message in &object.messages {
             if message.type_ == 4_008 {
-                let owner = tsce::FormulaOwnerDependenciesArchive::decode(message.data.as_slice())?;
+                let owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
+                    message.data.as_slice(),
+                )?;
                 if owner.owner_kind == Some(3) {
                     return Ok(owner
                         .cell_dependencies
@@ -542,7 +550,8 @@ fn volatile_state_count(source: &[u8]) -> TestResult<u64> {
     for object in &engine(source)?.objects {
         for message in &object.messages {
             if message.type_ == 4_000 {
-                let archive = tsce::CalculationEngineArchive::decode(message.data.as_slice())?;
+                let archive =
+                    tsce::CalculationEngineArchive::decode_from_slice(message.data.as_slice())?;
                 return archive
                     .dependency_tracker
                     .number_of_formulas

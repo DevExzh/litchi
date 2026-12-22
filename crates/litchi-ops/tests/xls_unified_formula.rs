@@ -103,7 +103,7 @@ fn formula_and_cached_value_read_on_both_routes() {
         let owner = open_owner(&bytes, eager);
         assert_eq!(
             property(&owner, "/Data/A3", "formula").as_deref(),
-            Some("(A1*2)")
+            Some("A1*2")
         );
         assert_eq!(
             property(&owner, "/Data/A3", "cachedValue").as_deref(),
@@ -164,11 +164,11 @@ fn formulas_are_written_into_absent_and_scalar_cells() {
             .unwrap();
         assert_eq!(
             property(&written, "/Data/B2", "formula").as_deref(),
-            Some("(A1+B1)")
+            Some("A1+B1")
         );
         assert_eq!(
             property(&written, "/Data/B1", "formula").as_deref(),
-            Some("SUM((A1:A3))")
+            Some("SUM(A1:A3)")
         );
         // An authored formula has no cached result until recalculation.
         assert_eq!(property(&written, "/Data/B1", "cachedValue"), None);
@@ -180,7 +180,7 @@ fn formulas_are_written_into_absent_and_scalar_cells() {
         let reopened = litchi_ops::open_bytes(published).unwrap();
         assert_eq!(
             property(&reopened, "/Data/B2", "formula").as_deref(),
-            Some("(A1+B1)")
+            Some("A1+B1")
         );
         assert_eq!(text(&reopened, "/Data/A1"), "3");
         assert_eq!(owner.to_bytes().unwrap(), bytes);
@@ -202,7 +202,7 @@ fn ranges_broadcast_one_formula_in_one_native_commit() {
     for cell in ["C1", "C2", "D1", "D2"] {
         assert_eq!(
             property(commit.file(), &format!("/Data/{cell}"), "formula").as_deref(),
-            Some("(1+1)"),
+            Some("1+1"),
             "{cell}"
         );
     }
@@ -252,7 +252,7 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
         .unwrap();
     assert_eq!(
         property(&updated, "/Data/A3", "formula").as_deref(),
-        Some("(A1*3)")
+        Some("A1*3")
     );
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
@@ -283,4 +283,33 @@ fn formula_writes_are_refused_on_signed_workbooks() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected);
+}
+
+#[test]
+fn formula_readback_preserves_grouping_and_quoted_text() {
+    let owner = open_owner(&fixture(), true);
+    for expression in [
+        "IF(A1>0,(A1+1)*2,-(B1-1))",
+        "IF(A1>0,(A1+1)%,A1-(B1-C1))",
+        "SUM(A1:B2 B1:C3)",
+        "SUM((A1,B1))",
+        "(A1,B1)",
+        "2^3^2",
+        "2^(3^2)",
+        "(A1+B1)*2",
+        "A1/(B1*2)",
+        "A1+B1*2",
+        r#""(A1:B1)"&"x""#,
+    ] {
+        let written = owner
+            .set(
+                "/Data/B2",
+                props! { litchi_ops::Key::wire("formula") => expression },
+            )
+            .unwrap();
+        assert_eq!(
+            property(&written, "/Data/B2", "formula").as_deref(),
+            Some(expression)
+        );
+    }
 }

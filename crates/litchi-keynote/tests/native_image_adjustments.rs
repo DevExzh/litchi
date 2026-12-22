@@ -12,6 +12,7 @@ use std::{io, path::PathBuf};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsd;
 use litchi_keynote::slide::image::{
     ImageAdjustment, ImageAdjustments, ImageEnhancement, ImageSelector,
@@ -19,7 +20,6 @@ use litchi_keynote::slide::image::{
 use litchi_keynote::{
     Package, SlideSelector, slide::image::adjustments::Error as SlideImageAdjustmentsError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -76,7 +76,7 @@ fn image_archive(package: &[u8]) -> TestResult<tsd::ImageArchive> {
             if message.type_ != IMAGE_MESSAGE_TYPE {
                 continue;
             }
-            let image = tsd::ImageArchive::decode(message.data.as_slice())?;
+            let image = tsd::ImageArchive::decode_from_slice(message.data.as_slice())?;
             if image
                 .data
                 .as_ref()
