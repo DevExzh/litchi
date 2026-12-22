@@ -43,7 +43,7 @@ impl<'a> Entries<'a> {
             self.limits,
         )?;
         let adjusted = self.offsets.adjust(
-            entry.index,
+            entry,
             self.range,
             self.units,
             self.retain_start,

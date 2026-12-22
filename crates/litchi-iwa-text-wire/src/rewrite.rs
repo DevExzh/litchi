@@ -639,6 +639,9 @@ impl StorageRewrite {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RewriteError {
+    /// The replacement would remove or cross an object boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedObject(&'static str),
     /// A text match touches a smart field, such as a hyperlink.
     #[error("cannot replace text in a smart field")]
     SmartField,
@@ -2020,7 +2023,7 @@ fn validate_and_plan_table(
         )?;
     }
     if policy == TablePolicy::Overlapping {
-        plan_overlapping_table(table, range, replacement_units, limits)
+        plan_overlapping_table(table, range, replacement_units, limits, offsets)
     } else {
         index_table(
             table,
@@ -2071,6 +2074,17 @@ fn validate_table_tree(
 
 fn add_table_context(source_error: RewriteError, field: u32) -> RewriteError {
     match source_error {
+        RewriteError::ProtectedObject(_) => RewriteError::ProtectedObject(match field {
+            11 => "smart field",
+            15 => "bookmark",
+            18 => "ruby annotation",
+            21 => "tracked insertion",
+            22 => "tracked deletion",
+            23 | 25 => "comment or highlight",
+            26 => "pencil annotation",
+            27 => "horizontal text group",
+            _ => "inline object",
+        }),
         RewriteError::InvalidFormat(message) => {
             invalid_owned(format!("storage table field {field}: {message}"))
         },
@@ -2123,6 +2137,7 @@ fn plan_overlapping_table(
     range: &Range<usize>,
     replacement_units: usize,
     limits: RewriteLimits,
+    mut offsets: Offsets<'_>,
 ) -> RewriteResult<TablePlan> {
     let mut output_len = 0usize;
     let mut retained_entries = 0usize;
@@ -2135,7 +2150,7 @@ fn plan_overlapping_table(
         }
         let entry = field.canonical_payload(2, "overlapping table entry")?;
         let inspected = inspect_overlapping_entry(entry, limits)?;
-        match adjust_native_range(inspected.start, inspected.length, range, replacement_units)? {
+        match offsets.annotation(inspected.start, inspected.length, range, replacement_units)? {
             None => changed = true,
             Some(start) => {
                 let encoded_entry_len = if start == inspected.start {
@@ -2855,7 +2870,7 @@ fn rewrite_root(
                     continue;
                 }
                 let plan = if policy == TablePolicy::Overlapping {
-                    plan_overlapping_table(table, range, text.replacement_units, limits)?
+                    plan_overlapping_table(table, range, text.replacement_units, limits, offsets)?
                 } else {
                     index_table(
                         table,
@@ -2882,6 +2897,7 @@ fn rewrite_root(
                         range,
                         text.replacement_units,
                         limits,
+                        offsets,
                     )?;
                 } else {
                     index_table(
@@ -2969,6 +2985,7 @@ fn write_overlapping_table(
     replacement: &Range<usize>,
     replacement_units: usize,
     limits: RewriteLimits,
+    mut offsets: Offsets<'_>,
 ) -> RewriteResult<()> {
     let mut fields = RawFields::new(table, limits)?;
     while let Some(field) = fields.next()? {
@@ -2978,7 +2995,7 @@ fn write_overlapping_table(
         }
         let entry = field.canonical_payload(2, "overlapping table entry")?;
         let inspected = inspect_overlapping_entry(entry, limits)?;
-        let Some(start) = adjust_native_range(
+        let Some(start) = offsets.annotation(
             inspected.start,
             inspected.length,
             replacement,

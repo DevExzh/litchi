@@ -1,13 +1,14 @@
 //! Validate literal replacements and map storage attributes to their new positions.
 
 use super::{
-    EntryKind, PreparedStorageRewrite, Range, RawFieldPolicy, RawFields, RewriteBehavior,
-    RewriteError, RewriteLimits, RewriteResult, StorageRewrite, StorageRewriteExecutionLimits,
-    StorageRewritePrepareReport, TABLE_ENTRY_FIELD, TextPlan, TextPreflight, adjust_index,
-    arithmetic, checked_add, checked_mul, enforce_limit, insertion_anchor, inspect_index_entry,
-    invalid, invalid_owned, preflight_rewrite_work, preflight_root_text, preflight_source_work,
-    selected_text_equals, storage_execution_requirements, text_lengths, text_projection_source,
-    text_storage_codec, utf16_to_utf8, validate_and_plan_root,
+    BorrowedIndexEntry, EntryKind, PreparedStorageRewrite, Range, RawFieldPolicy, RawFields,
+    RewriteBehavior, RewriteError, RewriteLimits, RewriteResult, StorageRewrite,
+    StorageRewriteExecutionLimits, StorageRewritePrepareReport, TABLE_ENTRY_FIELD, TextPlan,
+    TextPreflight, adjust_index, arithmetic, checked_add, checked_mul, enforce_limit,
+    insertion_anchor, inspect_index_entry, invalid, invalid_owned, preflight_rewrite_work,
+    preflight_root_text, preflight_source_work, selected_text_equals,
+    storage_execution_requirements, text_lengths, text_projection_source, text_storage_codec,
+    utf16_to_utf8, validate_and_plan_root,
 };
 
 /// Rewrite a selection while preserving the runs between literal matches.
@@ -104,6 +105,7 @@ pub(super) struct Offsets<'a> {
     width: Option<usize>,
     removed: usize,
     added: usize,
+    consumed: usize,
 }
 
 impl<'a> Offsets<'a> {
@@ -131,18 +133,53 @@ impl<'a> Offsets<'a> {
             width,
             removed: 0,
             added: 0,
+            consumed: 0,
         })
+    }
+
+    // Overlapping ranges are not runs. A range wholly inside a copied
+    // gap moves with the gap and retains its length.
+    pub(super) fn annotation(
+        &mut self,
+        start: u32,
+        length: u32,
+        range: &Range<usize>,
+        units: usize,
+    ) -> RewriteResult<Option<u32>> {
+        let Some(width) = self.width else {
+            return super::adjust_native_range(start, length, range, units);
+        };
+        let at = start as usize;
+        if at < self.consumed {
+            return Err(RewriteError::ProtectedObject("annotation"));
+        }
+        while let Some((span, rest)) = self.remaining.split_first() {
+            if range.start + span.start >= at + length as usize {
+                break;
+            }
+            if range.start + span.end > at {
+                return Err(RewriteError::ProtectedObject("annotation"));
+            }
+            self.consumed = range.start + span.end;
+            self.removed += span.len();
+            self.added += width;
+            self.remaining = rest;
+        }
+        u32::try_from(at - self.removed + self.added)
+            .map(Some)
+            .map_err(|_| arithmetic("adjusted annotation position"))
     }
 
     pub(super) fn adjust(
         &mut self,
-        index: u32,
+        entry: BorrowedIndexEntry<'_>,
         range: &Range<usize>,
         units: usize,
         retain_start: bool,
         tail: &[u8],
         limits: RewriteLimits,
     ) -> RewriteResult<Option<u32>> {
+        let index = entry.index;
         let Some(width) = self.width else {
             return adjust_index(index, range, units, retain_start);
         };
@@ -150,20 +187,25 @@ impl<'a> Offsets<'a> {
         while let Some((span, rest)) = self.remaining.split_first() {
             let start = range.start + span.start;
             let end = range.start + span.end;
-            if at < start || (at == start && (width != 0 || !retain_start)) {
+            if at < start || (at == start && width != 0) {
                 break;
             }
             if at < end {
                 // A match takes its first run's style. Restore the final
                 // run at the new end, unless a later boundary supersedes it.
-                if !retain_start {
-                    return Err(invalid("text match intersects a dependent object"));
+                if !retain_start && (at != start || entry.object.is_some()) {
+                    return Err(RewriteError::ProtectedObject("text object"));
                 }
+                // For a deletion, an empty boundary at the left must
+                // yield to the surviving object at the right edge.
                 let mut fields = RawFields::new(tail, limits)?;
                 while let Some(field) = fields.next()? {
                     if field.number() == TABLE_ENTRY_FIELD {
                         let entry = field.canonical_payload(2, "TSWP table entry")?;
                         let next = inspect_index_entry(entry, EntryKind::Para, limits)?.index;
+                        if !retain_start && (next as usize) < end {
+                            return Err(RewriteError::ProtectedObject("text object"));
+                        }
                         if next as usize <= end {
                             return Ok(None);
                         }
