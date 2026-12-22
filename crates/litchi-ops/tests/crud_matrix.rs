@@ -505,6 +505,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("ref", "H8"), ("value", "added")],
         start: false,
     },
+    Recipe {
+        format: "xlsb",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",

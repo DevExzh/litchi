@@ -72,6 +72,7 @@ numeric axis.
 The chart reports a shared tick or label setting only when the targeted
 axes agree. Write `axisFont` as `size:color:name`, for example
 `11:114477:Calibri`. The size is in points and readback gives the typeface.
+The font applies to every paragraph in the axis labels.
 Use degrees from −90 to 90 for `labelRotation`, a percentage from 0 to 1000
 for `labelOffset` and a whole interval from 1 to 65535 for `tickLabelSkip`.
 An axis number format can contain up to 255 UTF-16 code units.

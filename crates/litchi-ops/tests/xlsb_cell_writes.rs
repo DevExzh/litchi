@@ -184,6 +184,188 @@ fn sheet_property(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 #[test]
+fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
+    use litchi_ops::{Key, NewNode};
+    let bytes = fixture();
+    let value = || NewNode::wire("cell").prop(Key::wire("value"), "added");
+    for eager in [false, true] {
+        let original = open_owner(&bytes, eager);
+        let first = original.add("/Data", value()).unwrap();
+        assert_eq!(first.path.to_string(), "/sheet[1]/D1");
+        let second = first.file.add("/Data/row[2]", value()).unwrap();
+        assert_eq!(second.path.to_string(), "/sheet[1]/C2");
+        let formula = second
+            .file
+            .add(
+                "/Archive/C3",
+                NewNode::wire("cell").prop(Key::wire("formula"), "B1+1"),
+            )
+            .unwrap();
+        assert_eq!(formula.path.to_string(), "/sheet[2]/C3");
+        let styled = formula
+            .file
+            .add(
+                "/Archive",
+                value()
+                    .prop(Key::wire("address"), " b4 ")
+                    .prop(Key::wire("link"), "https://example.org/")
+                    .prop(Key::wire("tooltip"), "Open")
+                    .prop(Key::wire("font.bold"), true),
+            )
+            .unwrap();
+        assert_eq!(styled.path.to_string(), "/sheet[2]/B4");
+        let reopened = open_owner(&styled.file.to_bytes().unwrap(), eager);
+        assert_eq!(cell_text(&reopened, "/Data/D1").as_deref(), Some("added"));
+        assert_eq!(cell_text(&reopened, "/Data/C2").as_deref(), Some("added"));
+        assert_eq!(
+            cell_property(&reopened, "/Archive/C3", "formula").as_deref(),
+            Some("(B1+1)")
+        );
+        assert_eq!(
+            cell_property(&reopened, "/Archive/B4", "font.bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            cell_property(&reopened, "/Archive/B4", "tooltip").as_deref(),
+            Some("Open")
+        );
+        for (parent, node, code) in [
+            (
+                "/Data",
+                value().prop(Key::wire("ref"), "A1"),
+                Code::InvalidArgument,
+            ),
+            ("/Archive/C3", value(), Code::InvalidArgument),
+            (
+                "/Data/D4",
+                value().prop(Key::wire("ref"), "E4"),
+                Code::InvalidArgument,
+            ),
+            (
+                "/Data/row[3]",
+                value().prop(Key::wire("ref"), "E4"),
+                Code::InvalidArgument,
+            ),
+            (
+                "/Data",
+                value().prop(Key::wire("ref"), "XFE1"),
+                Code::InvalidValue,
+            ),
+            (
+                "/Data",
+                NewNode::wire("cell").prop(Key::wire("ref"), "A5"),
+                Code::MissingProperty,
+            ),
+        ] {
+            assert_eq!(
+                reopened.add(parent, node).unwrap_err().code(),
+                code,
+                "{parent}"
+            );
+        }
+        assert_eq!(original.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn cell_add_refuses_covered_addresses_but_allows_the_anchor_and_unrelated_cells() {
+    use litchi_ops::{Key, NewNode};
+    let sheet = "/sheet[1]";
+    let value = || NewNode::wire("cell").prop(Key::wire("value"), "added");
+    let merged = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(A1, props! { Key::wire("value") => "Title" })
+        .unwrap()
+        .set("/sheet[1]/A1:C1", props! { Key::wire("merge") => true })
+        .unwrap()
+        .set("/sheet[1]/B2:C3", props! { Key::wire("merge") => true })
+        .unwrap();
+    let bytes = merged.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        for (parent, node, address) in [
+            (sheet, value(), "B1"),
+            ("/sheet[1]/row[1]", value(), "B1"),
+            (sheet, value().prop(Key::wire("ref"), "C3"), "C3"),
+            ("/sheet[1]/B3", value(), "B3"),
+        ] {
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert_eq!(
+                error.message(),
+                format!(
+                    "cannot edit {address} on sheet 'Sheet1': the cell is covered by a merged range"
+                )
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let anchor = file.add(B2, value()).unwrap();
+        let outside = anchor.file.add("/sheet[1]/row[2]", value()).unwrap();
+        assert_eq!(outside.path.to_string(), A2);
+        let reopened = open_owner(&outside.file.to_bytes().unwrap(), eager);
+        assert_eq!(cell_text(&reopened, B2).as_deref(), Some("added"));
+        assert_eq!(cell_text(&reopened, A2).as_deref(), Some("added"));
+        assert_eq!(
+            cell_property(&reopened, B2, "merge").as_deref(),
+            Some("B2:C3")
+        );
+    }
+}
+
+#[test]
+fn protected_worksheets_refuse_cell_adds() {
+    use litchi_ops::{Key, NewNode};
+    let protected = open_owner(&fixture(), false)
+        .set("/Data", props! { Key::wire("protect") => true })
+        .unwrap();
+    let bytes = protected.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        let node = NewNode::wire("cell").prop(Key::wire("value"), "added");
+        for parent in ["/Data", "/Data/D1"] {
+            let error = file.add(parent, node.clone()).unwrap_err();
+            assert_eq!(error.code(), Code::DocumentProtected);
+            assert_eq!(
+                error.message(),
+                "cannot edit D1 on sheet 'Data': the worksheet is protected"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        assert!(file.add("/Archive", node).is_ok());
+    }
+}
+
+#[test]
+fn cell_add_uses_the_complete_tab_catalog_and_existing_styles() {
+    use litchi_ops::{Key, NewNode};
+    let original = open_owner(&chart_first_fixture(), false);
+    let at = "/sheet[2]/B1";
+    let blank = original
+        .add(at, NewNode::wire("cell").prop(Key::wire("font.bold"), true))
+        .unwrap();
+    let next = blank
+        .file
+        .add("/Data", NewNode::wire("cell").prop(Key::wire("value"), 2))
+        .unwrap();
+    assert_eq!(next.path.to_string(), "/sheet[2]/C1");
+    let added = next
+        .file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B1")
+                .prop(Key::wire("value"), "filled"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), at);
+    assert_eq!(
+        cell_property(&added.file, at, "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(cell_text(&added.file, at).as_deref(), Some("filled"));
+}
+
+#[test]
 fn direct_targets_honor_named_case_quoted_and_alias_paths() {
     let bytes = named_fixture();
 
@@ -356,7 +538,7 @@ fn xlsb_cell_capabilities_advertise_scalar_and_clear_writes() {
         .property(litchi_ops::Key::wire("value"))
         .expect("value capability");
     assert!(!value.get());
-    assert!(value.set());
+    assert!(value.set() && value.add());
     let clear = cell
         .property(litchi_ops::Key::wire("clear"))
         .expect("clear capability");
@@ -1089,5 +1271,45 @@ fn atomic_batch_reports_exact_noop_per_item() {
             .expect("mixed batch");
         assert!(matches!(&result.value()[0], ItemResult::Applied(result) if !result.changed));
         assert!(matches!(&result.value()[1], ItemResult::Applied(result) if result.changed));
+    }
+}
+
+#[test]
+fn direction_changes_only_the_primary_view_flag() {
+    use litchi_ops::Key;
+    let base = open_owner(&fixture(), false)
+        .set(
+            "/Data",
+            props! { Key::wire("freeze") => "B2", Key::wire("zoom") => 150 },
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&base, eager);
+        let rtl = file
+            .set("/Data", props! { Key::wire("direction") => "rtl" })
+            .unwrap();
+        let bytes = rtl.to_bytes().unwrap();
+        let book = litchi_xlsb::Workbook::new(Cursor::new(&bytes)).unwrap();
+        let grid = book.grid("Data").unwrap().unwrap();
+        let view = &grid.worksheet().views()[0];
+        assert!(view.display.right_to_left);
+        assert_eq!(view.zoom.current.get(), 150);
+        assert!(view.pane.is_some());
+        let same = rtl
+            .set("/Data", props! { Key::wire("direction") => "rtl" })
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), bytes);
+        let ltr = rtl
+            .set("/Data", props! { Key::wire("direction") => "ltr" })
+            .unwrap();
+        assert_eq!(ltr.to_bytes().unwrap(), base);
+        assert_eq!(
+            file.set("/Data", props! { Key::wire("direction") => "up" })
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
     }
 }
