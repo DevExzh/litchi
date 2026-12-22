@@ -13,6 +13,8 @@ mod generated_cache;
 mod lexed_source;
 #[path = "build/native.rs"]
 mod native;
+#[path = "build/prebuilt.rs"]
+mod prebuilt;
 
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
@@ -155,6 +157,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_source_rules()?;
 
     let out_directory = PathBuf::from(env::var("OUT_DIR")?);
+    if let Some(prebuilt) = prebuilt::directory() {
+        println!("cargo:rerun-if-changed={}", prebuilt.display());
+        clear_directory(&out_directory)?;
+        prebuilt::copy(prebuilt, &out_directory)?;
+        return generate(
+            proto_directory,
+            buffa_projection_directory,
+            &proto_files,
+            true,
+        );
+    }
     let identify = || {
         generated_cache::entry(
             &[proto_directory, buffa_projection_directory],
