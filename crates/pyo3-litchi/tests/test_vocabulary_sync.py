@@ -85,6 +85,14 @@ class GeneratedVocabularyTests(unittest.TestCase):
         pptx = typing.get_type_hints(vocabulary.PptxRunProps)["highlight"]
         self.assertIn(L.RGBColor, typing.get_args(pptx))
 
+    def test_rtf_highlights_accept_rgb_without_widening_paragraph_props(self) -> None:
+        from litchi_py import vocabulary
+        published = typing.get_type_hints(vocabulary.ParagraphProps)["highlight"]
+        self.assertIs(typing.get_origin(published), typing.Literal)
+        for props in (vocabulary.RtfRunProps, vocabulary.RtfParagraphProps):
+            highlight = typing.get_type_hints(props)["highlight"]
+            self.assertIn(L.RGBColor, typing.get_args(highlight))
+
     def test_generated_files_match_the_registry(self) -> None:
         module = generator()
         stub = module.NATIVE_STUB.read_text(encoding="utf-8")

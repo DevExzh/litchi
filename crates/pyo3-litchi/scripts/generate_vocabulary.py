@@ -101,7 +101,11 @@ class Registry:
     keys: Set[str] = field(default_factory=set[str])
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
-    pptx_run: Dict[str, PropertyType] = field(default_factory=dict[str, PropertyType])
+    # Keep the published named-color literals on RunProps and ParagraphProps.
+    # Formats that accept RGB highlights get their own add dictionaries.
+    rgb_props: Dict[Tuple[str, str], Dict[str, PropertyType]] = field(
+        default_factory=dict[Tuple[str, str], Dict[str, PropertyType]]
+    )
 
 
 def collect(schemas: Iterable[Schema]) -> Registry:
@@ -123,14 +127,15 @@ def collect(schemas: Iterable[Schema]) -> Registry:
             if element["operations"]["add"]:
                 registry.add_kinds.add(kind)
             props = registry.addable.setdefault(kind, {})
+            pair = (schema["format"], kind)
             for key, spec in element["properties"].items():
                 names: List[str] = [key, *(spec["aliases"] if "aliases" in spec else [])]
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:
-                        if schema["format"] == "pptx" and kind == "run":
-                            registry.pptx_run.setdefault(name, PropertyType()).add(spec)
-                            # RunProps.highlight is the published named-color literal type.
+                        if pair in (("pptx", "run"), ("rtf", "run"), ("rtf", "paragraph")):
+                            specific = registry.rgb_props.setdefault(pair, {})
+                            specific.setdefault(name, PropertyType()).add(spec)
                             if name == "highlight":
                                 continue
                         props.setdefault(name, PropertyType()).add(spec)
@@ -212,15 +217,17 @@ def render_vocabulary(registry: Registry) -> str:
     lines += ["__all__ = [", '    "ElementKind",', '    "ElementKindName",', '    "NodeKindName",']
     lines += ['    "PropertyKey",']
     lines += [f'    "{props_name(kind)}",' for kind in sorted(registry.kinds, key=member_name)]
-    if registry.pptx_run:
-        lines.append('    "PptxRunProps",')
+    for fmt, kind in sorted(registry.rgb_props):
+        lines.append(f'    "{fmt.capitalize()}{props_name(kind)}",')
     lines += ["]", ""]
     definitions = [
         (props_name(kind), registry.addable.get(kind, {}), f"ElementKind.{member_name(kind)}")
         for kind in sorted(registry.kinds, key=member_name)
     ]
-    if registry.pptx_run:
-        definitions.append(("PptxRunProps", registry.pptx_run, "ElementKind.Run in PPTX"))
+    for (fmt, kind), specific in sorted(registry.rgb_props.items()):
+        definitions.append((
+            f"{fmt.capitalize()}{props_name(kind)}", specific, f"ElementKind.{member_name(kind)} in {fmt.upper()}"
+        ))
     for name, props, description in definitions:
         if props:
             lines.append(f"{name} = TypedDict(")
@@ -244,8 +251,12 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
     kinds = sorted(registry.add_kinds, key=member_name)
     for index, kind in enumerate(kinds):
         props = f"_v.{props_name(kind)}"
-        if kind == "run" and registry.pptx_run:
-            props = f"Union[{props}, _v.PptxRunProps]"
+        specific = [
+            f"_v.{fmt.capitalize()}{props_name(kind)}"
+            for fmt, element in sorted(registry.rgb_props) if element == kind
+        ]
+        if specific:
+            props = f"Union[{props}, {', '.join(specific)}]"
         lines += [
             "    @overload",
             "    def add(",
