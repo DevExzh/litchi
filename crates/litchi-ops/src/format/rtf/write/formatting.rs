@@ -23,6 +23,30 @@ pub(super) fn run_text<'a>(props: &'a Props<'_>) -> Result<Option<&'a str>> {
     Ok(text)
 }
 
+pub(super) static TABLE_KEYS: [&str; 5] = ["font", "color", "highlight", "underline.color", "fill"];
+
+// Resolve only the final assignment of each resource. An earlier value could
+// otherwise allocate an unused slot or hide an exact no-op on the source.
+fn assignments<'a, 'v>(
+    props: &'a Props<'v>,
+) -> impl Iterator<Item = (&'a crate::Key<'v>, &'a PropValue<'v>)> {
+    let mut seen = 0u8;
+    props.iter().filter_map(move |(key, value)| {
+        let Some(index) = TABLE_KEYS
+            .iter()
+            .position(|name| key.eq_ignore_ascii_case(name))
+        else {
+            return Some((key, value));
+        };
+        let bit = 1 << index;
+        if seen & bit != 0 {
+            return None;
+        }
+        seen |= bit;
+        Some((key, props.get(crate::Key::wire(key.as_str()))?))
+    })
+}
+
 // A selection can already use a value through several different table slots.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Resources<'a> {
@@ -66,7 +90,7 @@ pub(super) fn run_format_patch(
         return Ok(RunFormatPatch::new());
     }
     let mut patch = RunFormatPatch::new();
-    for (key, value) in props.iter() {
+    for (key, value) in assignments(props) {
         let name = key.as_str();
         if name.eq_ignore_ascii_case("text") {
             continue;
@@ -383,7 +407,7 @@ pub(super) fn paragraph_fields<'a>(
     mut initial: Option<(&Rtf, &mut RunFormatPatch, &mut RunTables)>,
 ) -> Result<ParagraphProperties<'a>> {
     let mut has_text = false;
-    for (key, value) in props.iter() {
+    for (key, value) in assignments(props) {
         if initial.is_some()
             && key.eq_ignore_ascii_case("text")
             && std::mem::replace(&mut has_text, true)

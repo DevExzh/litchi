@@ -952,3 +952,28 @@ fn ordinary_add_batches_keep_run_inheritance() {
         "#123456"
     );
 }
+
+#[test]
+fn only_final_assignments_reserve_resource_slots() {
+    use litchi_ops::Key;
+    let raw =
+        br"{\rtf1{\fonttbl{\f0 Arial;}}{\colortbl;\red1;}\f0\cf0\highlight1\ulc1\chcbpat1 Text}";
+    let file = open_bytes(raw).unwrap();
+    let mut changes = Props::new();
+    for name in ["highlight", "underline.color", "fill", "color"] {
+        changes.push(Key::wire(name), "#998877");
+        changes.push(
+            Key::wire(name.to_ascii_uppercase()),
+            if name == "color" { "auto" } else { "#010000" },
+        );
+    }
+    changes.push(Key::wire("font"), "Temporary");
+    changes.push(Key::wire("FONT"), "Arial");
+    assert_eq!(
+        file.set("/body/p[1]/r[1]", changes)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        raw
+    );
+}

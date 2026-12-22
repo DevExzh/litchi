@@ -581,7 +581,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return publish_format(file, native, limits);
     }
     let compare_resources = props.iter().any(|(key, _)| {
-        ["font", "color", "highlight", "underline.color", "fill"]
+        formatting::TABLE_KEYS
             .iter()
             .any(|name| key.eq_ignore_ascii_case(name))
     });
