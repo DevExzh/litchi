@@ -14,7 +14,7 @@ use crate::properties::{
     parse_cell, parse_table,
 };
 
-const CELL_ORDER: &[&str] = &[
+pub(super) const CELL_ORDER: &[&str] = &[
     "cnfStyle",
     "tcW",
     "gridSpan",
@@ -95,6 +95,27 @@ impl std::fmt::Debug for TablePropertyUpdate {
             .debug_struct("TablePropertyUpdate")
             .finish_non_exhaustive()
     }
+}
+
+pub(crate) fn cell_scope(
+    document: &Snapshot,
+    path: &ElementPath,
+) -> crate::document::Result<crate::namespace::NamespaceBindings> {
+    let target = guard::resolve(document, path, None).map_err(|guard::Unsupported(message)| {
+        Error::Document(crate::Error::refused(
+            Refusal::ComplexContent.kind(),
+            "cell format",
+            message,
+        ))
+    })?;
+    if !target.cell {
+        return Err(Error::Document(crate::Error::refused(
+            Refusal::BlockNotFound.kind(),
+            "cell format",
+            "expected a cell",
+        )));
+    }
+    Ok(target.scope)
 }
 
 impl guard::Target {
@@ -248,7 +269,7 @@ impl TablePropertyUpdate {
             SpliceError::Document(error) => Error::Document(error),
             SpliceError::Transaction(error) => error,
         };
-        let target = guard::resolve(document, path, self)
+        let target = guard::resolve(document, path, Some(self))
             .map_err(|guard::Unsupported(message)| unsupported(message))?;
         let xml = &document.xml_bytes()[target.range.clone()];
         let scope = &target.scope;

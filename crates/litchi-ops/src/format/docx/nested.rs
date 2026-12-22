@@ -98,10 +98,12 @@ impl Docx {
                 };
                 let cells = value.cell_count().map_err(Error::from)?;
                 let at = sibling_position(self, parent, Kind::Cell, cells, placement)?;
-                let cell = new_cell(node.props())?;
+                let mut format = Props::new();
+                let cell = new_cell(node.props(), &mut format)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 let position = edit.insert_cell_at(&row, at.map(Position::new), &cell)?;
+                edit.seed_cell(&row.child(ElementStep::Cell(position)), &format)?;
                 let commit = edit.commit(self)?;
                 Ok((commit, path_with(parent, Some((Kind::Cell, position)))))
             },
@@ -1097,15 +1099,22 @@ impl Docx {
 
 /// A new cell from its add properties: `text`, one
 /// paragraph, and `width` (twips, `N%`, `auto`, `nil`, or a length).
-fn new_cell(props: &Props<'_>) -> Result<litchi_docx::document::NewCell> {
+fn new_cell<'a>(
+    props: &'a Props<'_>,
+    format: &mut Props<'a>,
+) -> Result<litchi_docx::document::NewCell> {
     use super::setters::Setter;
     let mut cell = litchi_docx::document::NewCell::new();
-    for (key, value) in props.iter() {
+    for (key, input) in props.iter() {
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
-            .prepare(Operation::Add, value, |setter, value| {
+            .prepare(Operation::Add, input, |setter, value| {
+                if !matches!(setter, Setter::CellText | Setter::CellWidth) {
+                    format.push(key.reborrow(), input.reborrow());
+                    return Ok(());
+                }
                 let text = match value {
                     Some(crate::value::Scalar::Text(text) | crate::value::Scalar::Token(text)) => {
                         text.to_owned()
