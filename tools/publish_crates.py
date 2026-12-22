@@ -314,7 +314,9 @@ def is_rate_limited(output: str) -> bool:
 
 
 @contextmanager
-def staged_iwa_sources(root: Path = ROOT) -> Iterator[None]:
+def staged_iwa_sources(
+    selection: Sequence[str], *, allow_dirty: bool, root: Path = ROOT
+) -> Iterator[None]:
     """Package the checked generator output so consumers can build without protoc."""
     crate = "litchi-iwa-protos"
     directory = root / "crates" / crate
@@ -328,6 +330,14 @@ def staged_iwa_sources(root: Path = ROOT) -> Iterator[None]:
         if event["reason"] == "build-script-executed"
         and (Path(event["out_dir"]) / "iwa_protos.rs").is_file()
     )
+    # Cargo counts even ignored files in an explicit package include list
+    # as dirty. Run its clean-tree check on the same selection before adding
+    # the generated files, which exist only for this invocation.
+    if not allow_dirty:
+        subprocess.run(
+            ["cargo", "package", "--list", *selection],
+            cwd=root, stdout=subprocess.DEVNULL, check=True,
+        )
     staging = directory / "prebuilt"
     staging.mkdir()
     try:
@@ -386,7 +396,11 @@ def run_publish(
             command.append("--allow-dirty")
         for attempt in range(max_retries + 1):
             print(f"publish {name} {version} (attempt {attempt + 1})", flush=True)
-            result = run(command)
+            if name == "litchi-iwa-protos":
+                with staged_iwa_sources(["-p", name], allow_dirty=allow_dirty):
+                    result = run(["cargo", "publish", "-p", name, "--allow-dirty"])
+            else:
+                result = run(command)
             print(result.stdout, end="", flush=True)
             if result.returncode == 0:
                 break
@@ -435,24 +449,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return report_check(report, ci=args.ci)
 
     order = publication_order(packages, args.exclude)
-    if "litchi-iwa-protos" in order:
-        with staged_iwa_sources():
-            return publish_packages(args, packages, order)
-    return publish_packages(args, packages, order)
-
-
-def publish_packages(args: argparse.Namespace, packages: Mapping[str, Package], order: Sequence[str]) -> int:
     if args.dry_run:
-        command = ["cargo", "publish", "--workspace", "--dry-run"]
+        selection = ["--workspace"]
         unpublishable = sorted(n for n, p in packages.items() if not p.publishable)
         for name in sorted(set(args.exclude) | set(unpublishable)):
-            command += ["--exclude", name]
+            selection += ["--exclude", name]
+        command = ["cargo", "publish", "--dry-run", *selection]
         if args.no_verify:
             command.append("--no-verify")
-        if args.allow_dirty:
+        if args.allow_dirty or "litchi-iwa-protos" in order:
             command.append("--allow-dirty")
         print("publication order: " + " ".join(order), flush=True)
         print("+ " + " ".join(command), flush=True)
+        if "litchi-iwa-protos" in order:
+            with staged_iwa_sources(selection, allow_dirty=args.allow_dirty):
+                return subprocess.run(command, cwd=ROOT).returncode
         return subprocess.run(command, cwd=ROOT).returncode
     return run_publish(
         order,

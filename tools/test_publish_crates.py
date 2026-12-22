@@ -40,9 +40,16 @@ class PackageSources(unittest.TestCase):
             (out / "views/view.rs").write_text("view")
             (out / "iwa.bin").write_bytes(b"descriptor")
             event = json.dumps({"reason": "build-script-executed", "out_dir": str(out)})
-            with patch.object(subprocess, "check_output", return_value=event):
+            with (
+                patch.object(subprocess, "check_output", return_value=event),
+                patch.object(subprocess, "run") as check,
+            ):
                 with self.assertRaisesRegex(RuntimeError, "failed"):
-                    with pc.staged_iwa_sources(root):
+                    with pc.staged_iwa_sources(["--workspace"], allow_dirty=False, root=root):
+                        check.assert_called_once_with(
+                            ["cargo", "package", "--list", "--workspace"],
+                            cwd=root, stdout=subprocess.DEVNULL, check=True,
+                        )
                         self.assertEqual((staging / "iwa_protos.rs").read_text(), "messages")
                         self.assertEqual((staging / "views/view.rs").read_text(), "view")
                         self.assertFalse((staging / "iwa.bin").exists())
