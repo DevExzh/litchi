@@ -246,7 +246,7 @@ impl<'a> Parser<'a> {
             .last()
             .is_some_and(|builder| builder.level > parent_level)
         {
-            let builder = self.nested_table_builders.pop().ok_or_else(|| {
+            let mut builder = self.nested_table_builders.pop().ok_or_else(|| {
                 crate::Error::ParserError("RTF nested-table builder state is missing".to_string())
             })?;
             if !builder.cell_text.is_empty()
@@ -266,6 +266,10 @@ impl<'a> Parser<'a> {
                     "RTF nested table has no completed rows".to_string(),
                 ));
             }
+            attach_pictures(
+                &mut builder.cell_drawings.pictures,
+                builder.table.rows_mut().last_mut(),
+            );
             builder
                 .table
                 .validate_merges()
@@ -323,6 +327,7 @@ impl<'a> Parser<'a> {
         cell.set_paragraphs(paragraphs)?;
         cell.nested_tables_mut().append(&mut builder.cell_nested);
         let drawings = std::mem::take(&mut builder.cell_drawings);
+        cell.picture_refs = drawings.pictures.into_boxed_slice();
         let events = std::mem::take(&mut builder.cell_story_events);
         cell.set_story_content(
             drawings.shapes,
@@ -380,6 +385,7 @@ impl<'a> Parser<'a> {
                 "RTF nested row cell boundaries do not match nestcell count".to_string(),
             ));
         }
+        attach_pictures(&mut builder.cell_drawings.pictures, Some(&mut builder.row));
         for (index, cell) in builder.row.cells_mut().iter_mut().enumerate() {
             if let Some((padding, spacing)) = state.cell_distances.get(index) {
                 cell.set_padding(padding.clone());
@@ -515,6 +521,7 @@ impl<'a> Parser<'a> {
                 cell.nested_tables_mut()
                     .append(&mut self.current_cell_nested);
                 let drawings = std::mem::take(&mut self.current_cell_drawings);
+                cell.picture_refs = drawings.pictures.into_boxed_slice();
                 let events = std::mem::take(&mut self.current_cell_story_events);
                 cell.set_story_content(
                     drawings.shapes,
@@ -539,6 +546,9 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        if !self.current_cell_drawings.pictures.is_empty() {
+            self.finish_cell_pictures();
+        }
         self.current_cell_text_tokens = None;
         self.current_cell_text.clear();
         self.current_cell_paragraph_start = 0;
@@ -547,6 +557,22 @@ impl<'a> Parser<'a> {
         self.current_cell_drawings = DrawingStoryCapture::default();
         self.current_cell_story_events.clear();
         Ok(())
+    }
+
+    #[cold]
+    pub(super) fn finish_cell_pictures(&mut self) {
+        let pending = &mut self.current_cell_drawings.pictures;
+        let row = self
+            .current_row
+            .as_mut()
+            .filter(|row| row.cell_count() != 0)
+            .or_else(|| self.current_table.as_mut()?.rows_mut().last_mut());
+        attach_pictures(pending, row);
+        // An isolated table flag can have no table at all. Keep the image
+        // available to exporters without inventing a body position.
+        self.text_provenance
+            .unplaced_pictures
+            .extend(pending.drain(..).map(|p| p.index));
     }
 
     /// Finalize the current row and add it to the current table.
@@ -584,6 +610,8 @@ impl<'a> Parser<'a> {
         // Finalize any pending row
         if self.current_row.is_some() {
             self.finalize_row()?;
+        } else if !self.current_cell_drawings.pictures.is_empty() {
+            self.finish_cell_pictures();
         }
 
         // Add table to tables list
@@ -617,6 +645,22 @@ impl<'a> Parser<'a> {
             return Ok(true);
         }
         Ok(false)
+    }
+}
+
+// A picture between the final cell terminator and the row terminator
+// belongs at the end of that cell. It cannot constitute another cell.
+fn attach_pictures(pending: &mut Vec<crate::CellStoryReference>, row: Option<&mut crate::Row<'_>>) {
+    if !pending.is_empty()
+        && let Some(cell) = row.and_then(|row| row.cells_mut().last_mut())
+    {
+        let position = cell.text().len();
+        for picture in pending.iter_mut() {
+            picture.position = position;
+        }
+        let mut pictures = std::mem::take(&mut cell.picture_refs).into_vec();
+        pictures.append(pending);
+        cell.picture_refs = pictures.into_boxed_slice();
     }
 }
 

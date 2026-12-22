@@ -317,30 +317,5 @@ pub(crate) fn length(value: Option<&str>) -> Option<Value<'static>> {
         .map(Value::Length)
 }
 
-/// An ODF length attribute value for `length`: the canonical unified
-/// spelling, or centimetres with six decimals when no two-decimal unit is
-/// exact (the spelling of the ODP adapter).
 #[cfg(any(feature = "odg", feature = "odc", feature = "odi"))]
-pub(crate) fn odf_length(length: crate::value::Length) -> String {
-    let display = length.display(crate::value::LengthStyle::Auto).to_string();
-    if !display.ends_with("emu") {
-        return display;
-    }
-    let micro = i128::from(length.emu()) * 1_000_000 / 360_000;
-    let negative = micro < 0;
-    let micro = micro.unsigned_abs();
-    let mut text = format!(
-        "{}{}.{:06}",
-        if negative { "-" } else { "" },
-        micro / 1_000_000,
-        micro % 1_000_000
-    );
-    while text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.pop();
-    }
-    text.push_str("cm");
-    text
-}
+pub(crate) use super::super::odf_units::odf_length;

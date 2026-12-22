@@ -208,13 +208,17 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     #[cfg(feature = "xlsb")]
     if adapter == Adapter::Xlsb {
         return match canonical {
+            "workbook" => XLSB_WORKBOOK_ALIASES,
             "cell" | "range" => XLSB_CELL_ALIASES,
+            "row" => crate::format::xlsb::ROW_ALIASES,
+            "col" => crate::format::xlsb::COLUMN_ALIASES,
             _ => &[],
         };
     }
     #[cfg(feature = "xls")]
     if adapter == Adapter::Xls {
         return match canonical {
+            "chart" => XLS_CHART_ALIASES,
             "cell" => XLS_CELL_ALIASES,
             "run" => XLS_RUN_ALIASES,
             _ => &[],
@@ -233,7 +237,11 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
 }
 
 #[cfg(feature = "xlsb")]
+static XLSB_WORKBOOK_ALIASES: &[PropAlias] = &crate::format::xlsb::WORKBOOK_TABLE.prop_aliases();
+#[cfg(feature = "xlsb")]
 const XLSB_CELL_ALIASES: &[PropAlias] = &crate::format::xlsb::CELL_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+static XLS_CHART_ALIASES: &[PropAlias] = &crate::format::xls::CHART_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 const XLS_RUN_ALIASES: &[PropAlias] = &crate::format::xls::RUN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]

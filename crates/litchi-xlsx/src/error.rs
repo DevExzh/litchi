@@ -100,7 +100,9 @@ pub enum Error {
     /// An invalid assignment to a worksheet sparkline or its group.
     #[error("invalid sparkline property {property}: {reason}")]
     InvalidSparklineProperty {
+        /// The rejected property.
         property: &'static str,
+        /// Why the value was rejected.
         reason: &'static str,
     },
     /// The bounded form-control properties codec refused a payload or edit.

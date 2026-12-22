@@ -1296,6 +1296,7 @@ const MAX_LOGICAL_TABLE_ROWS: usize = 65_536;
 
 #[derive(Default)]
 struct DrawingStoryCapture<'a> {
+    pictures: Vec<crate::CellStoryReference>,
     shapes: Vec<crate::Shape<'a>>,
     shape_groups: Vec<crate::ShapeGroup<'a>>,
     drawing_order: Vec<crate::StoryDrawing>,
