@@ -453,7 +453,14 @@ impl<'f> Node<'f> {
                     Some(previous) => parent.cells().get(previous).and_then(Cell::right_boundary),
                     None => Some(parent.geometry().left_edge_twips().unwrap_or(0)),
                 };
-                (spec::CELL_PROPS, Props::Cell { value, previous })
+                (
+                    spec::CELL_PROPS,
+                    Props::Cell {
+                        doc: self.doc,
+                        value,
+                        previous,
+                    },
+                )
             },
             Item::Story { value, .. } => (spec::STORY_PROPS, Props::Story(value)),
             Item::Note { number, .. } => (spec::NOTE_PROPS, Props::Note(number)),
@@ -542,6 +549,7 @@ pub(crate) enum Props<'a> {
     Table(&'a Table<'a>),
     Row(&'a Row<'a>),
     Cell {
+        doc: &'a Rtf,
         value: &'a Cell<'a>,
         /// The right boundary of the preceding cell, or the row's left edge.
         previous: Option<i32>,
@@ -658,6 +666,31 @@ impl<'a> Props<'a> {
             Self::Table(table) => match index {
                 0 => int(table.row_count()),
                 1 => int(table.rows().iter().map(Row::cell_count).max().unwrap_or(0)),
+                2 | 3 | 4 | 6 => {
+                    let read = |row: &Row<'_>| match index {
+                        2 => Some(Value::Token(match row.layout().alignment? {
+                            litchi_rtf::TableRowAlignment::Left => "left",
+                            litchi_rtf::TableRowAlignment::Center => "center",
+                            litchi_rtf::TableRowAlignment::Right => "right",
+                        })),
+                        3 => row
+                            .geometry()
+                            .indent()
+                            .filter(|i| i.unit() == litchi_rtf::TableIndentUnit::Twips)
+                            .map(|i| Value::Int(i.value().into())),
+                        4 => row
+                            .geometry()
+                            .preferred_width()
+                            .filter(|w| w.unit() == litchi_rtf::TablePreferredWidthUnit::Twips)?
+                            .value()
+                            .map(|n| Value::Length(Length::from_twips(n.into()))),
+                        _ => cell_spacing(row),
+                    };
+                    let mut rows = table.rows().iter();
+                    let first = read(rows.next()?)?;
+                    rows.all(|row| read(row).as_ref() == Some(&first))
+                        .then_some(first)
+                },
                 _ => None,
             },
             Self::Row(row) => match index {
@@ -670,9 +703,11 @@ impl<'a> Props<'a> {
                         Some(Value::Length(Length::from_twips(i32::from(twips))))
                     },
                 },
+                4 => cell_spacing(row),
                 _ => None,
             },
             Self::Cell {
+                doc,
                 value: cell,
                 previous,
             } => match index {
@@ -700,6 +735,34 @@ impl<'a> Props<'a> {
                 }),
                 3 => cell.merge().vertical.map(merge_name),
                 4 => cell.merge().horizontal.map(merge_name),
+                5 => paint(
+                    doc.0
+                        .package
+                        .colors()
+                        .at(usize::from(cell.shading().background_color?))?,
+                ),
+                6 => Some(Value::Bool(cell.layout().no_wrap)),
+                7 | 8 => Some(Value::Bool(cell.layout().fit_text)),
+                9 => Some(Value::Bool(cell.layout().hide_mark)),
+                10 => {
+                    use litchi_rtf::TableCellTextFlow as Flow;
+                    Some(Value::Token(match cell.layout().text_flow? {
+                        Flow::LeftToRightTopToBottom => "lrTb",
+                        Flow::RightToLeftTopToBottom => "tbRl",
+                        Flow::LeftToRightBottomToTop => "btLr",
+                        Flow::LeftToRightTopToBottomVertical => "lrTbV",
+                        Flow::TopToBottomRightToLeftVertical => "tbRlV",
+                    }))
+                },
+                11..=14 => {
+                    let p = cell.padding();
+                    Some(Value::Int(
+                        [p.top, p.bottom, p.left, p.right]
+                            .get(index - 11)?
+                            .value?
+                            .into(),
+                    ))
+                },
                 _ => None,
             },
             Self::Story(story) => match index {
@@ -861,7 +924,13 @@ impl<'a> Props<'a> {
     }
 }
 
-fn paint(value: litchi_rtf::color::Value) -> Option<crate::node::Value<'static>> {
+fn cell_spacing(row: &Row<'_>) -> Option<crate::node::Value<'static>> {
+    let d = row.spacing();
+    (d.top == d.bottom && d.top == d.left && d.top == d.right)
+        .then_some(crate::node::Value::Int(d.top.value?.into()))
+}
+
+pub(super) fn paint(value: litchi_rtf::color::Value) -> Option<crate::node::Value<'static>> {
     use crate::value::Color;
     Some(crate::node::Value::Color(match value {
         litchi_rtf::color::Value::Automatic => Color::AUTO,

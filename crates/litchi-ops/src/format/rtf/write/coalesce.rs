@@ -378,10 +378,10 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
         return Ok(false);
     }
     let path = path_arg.path();
-    let Some(target) = direct_target(path) else {
+    let Some(target) = text_or_body_target(path, props) else {
         return Ok(false);
     };
-    let _ = (target, props);
+    let _ = target;
     Ok(true)
 }
 
@@ -445,7 +445,7 @@ impl Run {
             return Ok(None);
         }
         let path = path_arg.path();
-        let Some(target) = direct_target(path) else {
+        let Some(target) = text_or_body_target(path, props) else {
             return Ok(None);
         };
         if self.limits.max_expanded_targets() < 1 {
@@ -633,6 +633,20 @@ impl Run {
             },
         ))
     }
+}
+
+fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
+    let target = direct_target(path)?;
+    if matches!(
+        target,
+        Target::DestinationPath(super::destination::DirectPath::Cell(..))
+    ) && props
+        .iter()
+        .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
+    {
+        return None;
+    }
+    Some(target)
 }
 
 pub(super) fn direct_target(path: &Path<'_>) -> Option<Target> {

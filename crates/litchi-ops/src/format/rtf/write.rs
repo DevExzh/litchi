@@ -32,6 +32,7 @@ mod find;
 mod marks;
 mod metadata;
 pub(crate) mod removal;
+mod table;
 
 /// The native proof and immutable endpoints of one RTF write.
 pub(crate) struct Commit {
