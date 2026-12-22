@@ -775,7 +775,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses lines, picture frames, NUL, empty or non-compact bounds,
+    /// Refuses lines, picture frames, NUL or LF in text, empty or non-compact bounds,
     /// signed changes and drawings without one consistent, available cluster.
     pub fn append_shape(
         &mut self,

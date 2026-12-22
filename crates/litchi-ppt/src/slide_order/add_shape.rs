@@ -28,7 +28,7 @@ impl Transaction {
         self.require_position(slide)?;
         if kind.is_line()
             || kind == ShapeKind::PictureFrame
-            || text.contains('\0')
+            || text.contains(['\0', '\n'])
             || anchor.width() == 0
             || anchor.height() == 0
             || [anchor.left(), anchor.top(), anchor.right(), anchor.bottom()]
@@ -37,7 +37,7 @@ impl Transaction {
         {
             return Err(Error::Refused(Refusal::InvalidElementValue {
                 element: "shape",
-                reason: "use a text shape with a positive compact anchor and text without NUL",
+                reason: "use a text shape with a positive compact anchor, no NUL and CR instead of LF between paragraphs",
             }));
         }
         let shape = escher::UserShapeData {

@@ -83,6 +83,30 @@ fn blank_slides_insert_at_every_position_of_powerpoint_decks() {
 }
 
 #[test]
+fn appended_text_uses_native_paragraph_marks_and_preserves_soft_breaks() {
+    use litchi_ppt::{Anchor, writer::ShapeKind};
+    let source = Package::from_bytes(&fixture(DECKS[0])).unwrap();
+    let mut edit = source.edit().unwrap();
+    let anchor = Anchor::small(10, 20, 500, 400).unwrap();
+    let mut append = |text: &str| {
+        edit.append_shape(
+            Position::new(0),
+            ShapeKind::TextBox,
+            anchor,
+            text.to_owned(),
+        )
+    };
+    for invalid in ["a\nb", "a\r\nb", "a\0b"] {
+        assert!(append(invalid).is_err());
+    }
+    let text = "First\rSecond\twith\u{b}break";
+    let target = append(text).unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(texts(&reopened)[0][target.shape().get()], text);
+}
+
+#[test]
 fn several_inserted_slides_receive_distinct_drawings() {
     let source = Package::from_bytes(&fixture("ole/ppt/SampleShow.ppt")).unwrap();
     let count = texts(&source).len();
