@@ -1,6 +1,8 @@
 //! Copy-on-write automatic text styles for spreadsheet spans.
 
-use super::super::{STYLE, Splice, append_automatic_styles, render_tag, tag_parts};
+use super::super::{
+    OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
+};
 use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
 use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
@@ -76,8 +78,8 @@ impl Styles {
             let Some(owner) = s.parent.map(|p| &spans[p]) else {
                 continue;
             };
-            let automatic = content && is_element(owner, super::OFFICE, "automatic-styles");
-            if !automatic && !is_element(owner, super::OFFICE, "styles") {
+            let automatic = content && is_element(owner, OFFICE, "automatic-styles");
+            if !automatic && !is_element(owner, OFFICE, "styles") {
                 continue;
             }
             let Some(name) = attribute(xml, s, b"style:name")? else {
@@ -138,6 +140,11 @@ impl Styles {
             (None, Vec::new())
         };
         for (key, value) in changes {
+            if *key == Property::FontName
+                && let Some(family) = value
+            {
+                ensure_face(xml, spans, family, edits)?;
+            }
             let key = NAMES[*key as usize];
             attrs.retain(|(k, _)| k != key);
             if let Some(v) = value {
@@ -162,7 +169,65 @@ impl Styles {
         write_style_open(&mut markup, &name, "text", parent.as_deref(), None)?;
         markup.push_str(&render_tag("style:text-properties", &attrs, true));
         markup.push_str("</style:style>");
-        edits.push(append_automatic_styles(xml, spans, markup)?);
+        let (range, style) = append_automatic_styles(xml, spans, markup)?;
+        if let Some((at, faces)) = edits.last_mut()
+            && range.is_empty()
+            && *at == range
+        {
+            // A document without either container inserts both before the body.
+            faces.extend(style);
+        } else {
+            edits.push((range, style));
+        }
         Ok(Some(name))
     }
+}
+
+// Calc resolves the run font through the content part's face declarations.
+fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>) -> Result<()> {
+    let escaped = escape_xml(family);
+    let face = format!(
+        r#"<style:font-face xmlns:style="{STYLE}" xmlns:svg="{SVG}" style:name="{escaped}" svg:font-family="{escaped}"/>"#
+    );
+    if let Some((i, owner)) = spans
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.parent == Some(0) && is_element(s, OFFICE, "font-face-decls"))
+    {
+        for (_, s) in descendants(spans, i)
+            .filter(|(_, s)| s.parent == Some(i) && is_element(s, STYLE, "font-face"))
+        {
+            if attribute(xml, s, b"style:name")?.as_deref() == Some(family) {
+                if attribute(xml, s, b"svg:font-family")?
+                    .is_some_and(|name| name.trim_matches(['\'', '"']) != family)
+                {
+                    return invalid("the requested ODS font name is bound to another family");
+                }
+                return Ok(());
+            }
+        }
+        let tag = &xml[owner.start..owner.tag_end];
+        if let Some(start) = tag.strip_suffix("/>") {
+            edits.push((
+                owner.start..owner.end,
+                format!("{start}>{face}</{}>", tag_parts(tag)?.0).into_bytes(),
+            ));
+        } else {
+            edits.push((owner.close_start..owner.close_start, face.into_bytes()));
+        }
+    } else {
+        let at = spans
+            .iter()
+            .find(|s| {
+                s.parent == Some(0)
+                    && (is_element(s, OFFICE, "automatic-styles") || is_element(s, OFFICE, "body"))
+            })
+            .ok_or_else(|| invalid_error("missing ODS body"))?
+            .start;
+        edits.push((
+            at..at,
+            format!("<office:font-face-decls>{face}</office:font-face-decls>").into_bytes(),
+        ));
+    }
+    Ok(())
 }

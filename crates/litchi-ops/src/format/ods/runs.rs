@@ -193,14 +193,12 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
             },
         ),
         K::Font => {
-            attrs.push((P::FontName, None));
-            (
-                P::Family,
-                match scalar {
-                    Some(Scalar::Text(s)) => Some(s.to_owned()),
-                    _ => None,
-                },
-            )
+            let family = match scalar {
+                Some(Scalar::Text(s)) => Some(s.to_owned()),
+                _ => None,
+            };
+            attrs.push((P::FontName, family.clone()));
+            (P::Family, family)
         },
     };
     attrs.push(pair);
@@ -214,6 +212,19 @@ fn apply(
     change: &Change,
     limits: &SemanticLimits,
 ) -> Result<(Commit, usize)> {
+    let original = file;
+    let prepared;
+    let file = if let Some(options) = file.flat_options()
+        && let Some(bytes) = change
+            .prepare_flat(file.format_xml()?)
+            .map_err(core_error)?
+    {
+        prepared = Ods::from_flat(bytes, &crate::OpenOptions::new().odf_options(options))?
+            .with_origin(file.origin());
+        &prepared
+    } else {
+        file
+    };
     let data = file
         .worksheets()?
         .get(sheet as usize)
@@ -222,7 +233,9 @@ fn apply(
     let i = edit
         .edit_cell_run(&data.name, at, change)
         .map_err(|e| write::odf_leaf(e, Code::InvalidValue))?;
-    let commit = write::finish(file, edit, 1, limits)?;
+    let mut commit = write::finish(file, edit, 1, limits)?;
+    // Undo restores the exact input, including absent flat style containers.
+    commit.before = original.clone();
     if commit.after.runs(sheet, at)?.get(i).is_none_or(|run| {
         change
             .text

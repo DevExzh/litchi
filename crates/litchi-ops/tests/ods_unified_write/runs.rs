@@ -58,6 +58,7 @@ fn rich_run_preserves_repetitions_and_shared_styles() {
         let file = file.set("/S/A1/run[2]", props()).must();
         let xml = content_xml(&file);
         assert_eq!(xml.matches("style:family=\"text\"").count(), 2);
+        assert_eq!(xml.matches("<style:font-face ").count(), 1);
         assert_eq!(xml.matches("fo:language=\"en\"").count(), 2);
         let file=file.set(path,props!{Key::wire("text")=>"東京<&",Key::wire("italic")=>PropValue::Null,Key::wire("subscript")=>true}).must();
         let format = &json(&file, path)["format"];

@@ -7,8 +7,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{
-    OFFICE, Span, TABLE, TEXT, attribute, cell_runs, children, invalid_error, is_element, row_runs,
-    scan, spreadsheet,
+    Span, TABLE, TEXT, attribute, cell_runs, children, invalid_error, is_element, row_runs, scan,
+    spreadsheet,
 };
 use crate::worksheet::validation::{MAX_CONTENT_XML_BYTES, MAX_TEXT_BYTES};
 use litchi_core::Result;
@@ -214,4 +214,45 @@ pub struct Change {
     pub text: Option<String>,
     /// Native ODF properties to set or clear.
     pub properties: Vec<(Property, Option<String>)>,
+}
+
+impl Change {
+    /// Supply missing style containers before projecting a flat sheet into a package.
+    /// Flat part replacement preserves the original top-level element sequence.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or a missing document body.
+    pub fn prepare_flat(&self, xml: &str) -> Result<Option<Vec<u8>>> {
+        if !self.properties.iter().any(|(_, v)| v.is_some()) {
+            return Ok(None);
+        }
+        let spans = scan(xml)?;
+        let at = |local: &str| {
+            spans
+                .iter()
+                .find(|s| s.parent == Some(0) && is_element(s, super::OFFICE, local))
+                .map(|s| s.start)
+        };
+        let body = at("body").ok_or_else(|| invalid_error("missing flat ODS body"))?;
+        let styles = at("automatic-styles");
+        let font = self
+            .properties
+            .iter()
+            .any(|(k, v)| *k == Property::FontName && v.is_some());
+        let faces = font && at("font-face-decls").is_none();
+        if !faces && styles.is_some() {
+            return Ok(None);
+        }
+        let mut prepared = xml.to_owned();
+        if styles.is_none() {
+            prepared.insert_str(body, "<office:automatic-styles/>");
+        }
+        if faces {
+            prepared.insert_str(
+                at("styles").or(styles).unwrap_or(body),
+                "<office:font-face-decls/>",
+            );
+        }
+        Ok(Some(prepared.into_bytes()))
+    }
 }
