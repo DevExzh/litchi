@@ -16,7 +16,7 @@ apply = ["litchi-ops/docx", "litchi-ops/xlsx", "litchi-ops/pptx"]
 libfuzzer-sys = "0.4.13"
 litchi-core = { path = "../../litchi-core" }
 litchi-ops = { path = "..", default-features = false, features = ["test-support"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [[bin]]
 name = "values"

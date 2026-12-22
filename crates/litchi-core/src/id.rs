@@ -1,19 +1,26 @@
 use litchi_simd::fmt::hex_encode_to_string;
-use rand::RngExt;
+use rand::{TryRng, rngs::SysRng};
 
-/// Generate a random RFC4122 v4 GUID as raw 16 bytes
+/// Generate a random RFC4122 v4 GUID as raw 16 bytes.
+///
+/// # Panics
+/// Panics if the operating system cannot supply random bytes.
 #[must_use]
 pub fn generate_guid_bytes() -> [u8; 16] {
     let mut bytes = [0u8; 16];
-    let mut rng = rand::rng();
-    rng.fill(&mut bytes);
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("operating system randomness unavailable for GUID generation");
     // RFC4122 v4
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     bytes
 }
 
-/// Generate a random GUID in the form {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}
+/// Generate a random GUID in the form {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}.
+///
+/// # Panics
+/// Panics if the operating system cannot supply random bytes.
 #[must_use]
 pub fn generate_guid_braced() -> String {
     let bytes = generate_guid_bytes();
@@ -41,6 +48,17 @@ pub fn format_guid_braced(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_guids_are_distinct_and_have_v4_variant_bits() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..256 {
+            let bytes = generate_guid_bytes();
+            assert_eq!(bytes[6] >> 4, 4);
+            assert_eq!(bytes[8] >> 6, 0b10);
+            assert!(seen.insert(bytes));
+        }
+    }
 
     #[test]
     fn test_generate_guid_braced_format() {
