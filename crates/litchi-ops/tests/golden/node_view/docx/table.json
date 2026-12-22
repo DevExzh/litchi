@@ -42,7 +42,8 @@
           "text": "Sales",
           "childCount": 1,
           "format": {
-            "width": "2880dxa"
+            "width": "2880dxa",
+            "bold": true
           },
           "children": []
         }

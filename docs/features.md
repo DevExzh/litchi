@@ -75,10 +75,29 @@ available.
 
 ## Image codecs
 
-`litchi-imgconv` enables BMP, GIF, JPEG, PNG, TIFF and WebP by default.
-For other bitmap encoders such as AVIF, enable the `extra-formats` feature
-on `litchi-imgconv`. This also applies to its re-export
-`litchi::images::convert`. Metafile output formats stay the same.
+`litchi-imgconv` includes BMP, GIF, JPEG, PNG, TIFF and WebP in every build.
+Enable additional codecs individually with `avif`, `dds`, `exr`, `ff` (farbfeld),
+`hdr`, `ico`, `pnm`, `qoi` or `tga`. The `extra-formats` feature includes all
+nine. Enable `rayon` separately for parallel processing in supported codecs.
+Use `["extra-formats", "rayon"]` for the previous combined behavior.
+
+These flags also apply to `litchi::images::convert` when both crates use the
+same `litchi-imgconv` version. DDS is decode-only. Bitmap output depends on
+the encoder accepting the source color type. Metafile output formats stay
+the same.
+
+## Conversion media
+
+The `conversion` feature on `litchi` includes image and equation conversion.
+When using `litchi-convert` directly, enable `word`, `sheet` or `slide` for the
+family you need. All three include `images`. Both `word` and `slide` also
+include `equations`.
+
+With no family enabled, `litchi-convert` omits both media dependencies by
+default. To configure limits independently of a family, enable `images` for
+the `Options::image_limits` field and setter or `equations` for
+`Options::equation_limits`. Enabling these options alone leaves the family
+converters disabled.
 
 ## Shared building blocks
 

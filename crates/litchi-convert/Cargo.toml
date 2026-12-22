@@ -14,8 +14,13 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Media options and translation helpers used by the family converters.
+images = ["dep:image", "dep:litchi-imgconv"]
+equations = ["dep:litchi-equation"]
 # DOC <-> DOCX.
 word = [
+    "images",
+    "equations",
     "dep:litchi-doc",
     "dep:litchi-docx",
     "dep:litchi-ole-common",
@@ -25,9 +30,11 @@ word = [
     "litchi-docx/vba-inspection",
 ]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
-sheet = ["dep:litchi-sheet", "dep:litchi-xls", "dep:litchi-xlsb", "dep:litchi-xlsx"]
+sheet = ["images", "dep:litchi-sheet", "dep:litchi-xls", "dep:litchi-xlsb", "dep:litchi-xlsx"]
 # PPT <-> PPTX.
 slide = [
+    "images",
+    "equations",
     "dep:litchi-ppt",
     "litchi-ppt/equation",
     "dep:litchi-pptx",
@@ -60,13 +67,13 @@ legacy-odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
 base64          = { workspace = true, optional = true }
-image           = { workspace = true }
+image           = { workspace = true, optional = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }
 litchi-doc      = { workspace = true, optional = true }
 litchi-docx     = { workspace = true, optional = true }
-litchi-equation = { workspace = true }
-litchi-imgconv  = { workspace = true }
+litchi-equation = { workspace = true, optional = true }
+litchi-imgconv  = { workspace = true, optional = true }
 litchi-odf-common = { workspace = true, optional = true }
 litchi-odp      = { workspace = true, optional = true }
 litchi-ods      = { workspace = true, optional = true }

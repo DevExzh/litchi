@@ -162,6 +162,46 @@ fn native_defined_names_keep_workbook_and_sheet_scope_with_exact_tokens() {
 }
 
 #[test]
+fn sheet_page_edits_preserve_excel_names_and_other_streams() {
+    use litchi_xls::sheet_features::edit::PageChange;
+    let original = native(RULES);
+    let source = Package::from_bytes(&original).unwrap();
+    let (_, print) = source.sheet_settings_with_print(0).unwrap();
+    assert_eq!((print.rows, print.columns), (Some((0, 0)), Some((0, 0))));
+    let mut edit = source.edit_sheet_features().unwrap();
+    let mut change = PageChange::default();
+    change.header = Some("&CPrinted".into());
+    change.set_password("test").unwrap();
+    // A rejected change to a name in this structure-protected workbook is atomic.
+    change.rows = Some(None);
+    assert!(edit.set_sheet_page(0, &change).is_err());
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        original
+    );
+    change.rows = None;
+    let mut edit = source.edit_sheet_features().unwrap();
+    edit.set_sheet_page(0, &change).unwrap();
+    let saved = edit.commit().unwrap().package().to_bytes().unwrap();
+    let r = Reader::new(Cursor::new(&saved)).unwrap();
+    let sheet = r.xls_worksheet(0).unwrap();
+    assert_eq!(sheet.page_setup().unwrap().header(), "&CPrinted");
+    assert_eq!(sheet.page_setup().unwrap().footer(), print.footer);
+    assert!(sheet.protection().objects_protected() && sheet.protection().scenarios_protected());
+    assert_eq!(sheet.protection().password().unwrap().raw(), 0xcbeb);
+    let mut before = streams(&original);
+    let mut after = streams(&saved);
+    for all in [&mut before, &mut after] {
+        all.remove(&vec!["Workbook".to_owned()]);
+    }
+    assert_eq!(before, after);
+    assert_eq!(
+        r.defined_names(),
+        Reader::new(Cursor::new(&original)).unwrap().defined_names()
+    );
+}
+
+#[test]
 fn native_seven_validation_kinds_keep_ranges_messages_and_inert_formulas() {
     let bytes = native(RULES);
     let r = Reader::new(Cursor::new(&bytes)).unwrap();

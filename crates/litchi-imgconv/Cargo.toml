@@ -9,7 +9,17 @@ repository.workspace   = true
 rust-version.workspace = true
 
 [features]
-extra-formats = ["image/default"]
+extra-formats = ["avif", "dds", "exr", "ff", "hdr", "ico", "pnm", "qoi", "tga"]
+avif = ["image/avif"]
+dds = ["image/dds"]
+exr = ["image/exr"]
+ff = ["image/ff"]
+hdr = ["image/hdr"]
+ico = ["image/ico"]
+pnm = ["image/pnm"]
+qoi = ["image/qoi"]
+tga = ["image/tga"]
+rayon = ["image/rayon"]
 
 [dependencies]
 base64       = { workspace = true }
