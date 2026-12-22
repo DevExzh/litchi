@@ -1,5 +1,7 @@
 use super::*;
 
+mod xf_reuse;
+
 fn fixture(two: bool) -> Edit {
     let mut builder = crate::Builder::new();
     let sheet = builder.add_worksheet("Data").unwrap();

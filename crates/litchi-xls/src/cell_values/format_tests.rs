@@ -26,6 +26,12 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         vertical: Some(VerticalAlignment::Top),
         wrap_text: Some(true),
         indent: Some(2),
+        text_rotation: Some(180),
+        reading_order: Some(crate::ReadingOrder::RightToLeft),
+        border_diagonal: Some(BorderStyle::Dotted),
+        diagonal_up: Some(true),
+        border_color: Some(Some(Color::new(255, 0, 0))),
+        border_all: Some(BorderStyle::Medium),
         border_bottom: Some(BorderStyle::Thin),
         border_left: Some(BorderStyle::Double),
         fill_pattern: Some(FillPattern::Solid),
@@ -64,6 +70,19 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         assert!(format.hidden());
         assert!(format.alignment().wraps_text());
         assert_eq!(format.alignment().indent(), 2);
+        assert_eq!(
+            format.alignment().rotation(),
+            crate::TextRotation::Clockwise(90)
+        );
+        assert_eq!(
+            format.alignment().reading_order(),
+            crate::ReadingOrder::RightToLeft
+        );
+        assert!(format.borders().diagonal_up() && !format.borders().diagonal_down());
+        assert_eq!(format.borders().diagonal().style(), BorderStyle::Dotted);
+        assert_eq!(format.borders().diagonal().color_index(), 64);
+        assert_eq!(format.borders().top().style(), BorderStyle::Medium);
+        assert_eq!(format.borders().right().color_index(), 10);
         assert_eq!(format.borders().bottom().style(), BorderStyle::Thin);
         assert_eq!(format.borders().left().style(), BorderStyle::Double);
         assert_eq!(format.fill().pattern(), FillPattern::Solid);
@@ -170,20 +189,24 @@ fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
         locked: Some(true),
         ..FormatChange::default()
     };
-    let changed = format::apply(&cell, &change, &crate::Palette::default(), |index| {
+    let (changed, _) = format::apply(&cell, &change, &crate::Palette::default(), None, |index| {
         assert_eq!(index, 3);
         Some(2)
     })
     .unwrap();
     assert_eq!(changed[4], 0x33);
     assert_eq!(changed[9], 0x80);
-    let unchanged =
-        format::apply(&changed, &change, &crate::Palette::default(), |_| Some(0)).unwrap();
+    let (unchanged, _) = format::apply(&changed, &change, &crate::Palette::default(), None, |_| {
+        Some(0)
+    })
+    .unwrap();
     assert_eq!(unchanged, changed);
     // An extension cannot be copied into a newly authored XF.
     cell[17] = 2;
     assert!(matches!(
-        format::apply(&cell, &change, &crate::Palette::default(), |_| Some(0)),
+        format::apply(&cell, &change, &crate::Palette::default(), None, |_| Some(
+            0
+        )),
         Err(Error::UnsupportedFeature(_))
     ));
 }
@@ -328,7 +351,7 @@ fn missing_style_parent_refuses_an_apparent_protection_noop() {
     for apply_protection in [0, 0x80] {
         xf[9] = apply_protection;
         assert!(matches!(
-            format::apply(&xf, &change, &crate::Palette::default(), |_| None),
+            format::apply(&xf, &change, &crate::Palette::default(), None, |_| None),
             Err(Error::UnsupportedFeature(_))
         ));
     }
@@ -438,6 +461,8 @@ fn fill_keeps_the_cells_theme_extension_and_replays_it() {
             &FormatChange {
                 fill_pattern: Some(FillPattern::Solid),
                 fill_foreground: Some(Color::new(255, 0, 0)),
+                text_rotation: Some(45),
+                border_all: Some(BorderStyle::Thick),
                 ..Default::default()
             },
         )
@@ -456,6 +481,11 @@ fn fill_keeps_the_cells_theme_extension_and_replays_it() {
             .unwrap();
         assert_eq!(xf.index(), new.xf_index());
         assert!(xf.has_xf_extension());
+        assert_eq!(
+            xf.alignment().rotation(),
+            crate::TextRotation::CounterClockwise(45)
+        );
+        assert_eq!(xf.borders().left().style(), BorderStyle::Thick);
         assert_eq!(
             xf.fill().foreground_color(reopened.palette()),
             Some(Color::new(255, 0, 0))
@@ -490,4 +520,28 @@ fn explicit_fill_overrides_only_the_matching_theme_property() {
     let mut target = [0; 20];
     let kept = format::retained_properties(Some(&source), &change, &mut target);
     assert_eq!(kept, &source.properties()[1..]);
+    let change = FormatChange {
+        border_color: Some(None),
+        ..Default::default()
+    };
+    target[9] = 0;
+    let kept = format::retained_properties(Some(&source), &change, &mut target);
+    assert_eq!(kept, &source.properties()[..2]);
+    assert_eq!(target[9], 0x20);
+}
+
+#[test]
+fn equal_border_colors_keep_the_original_index() {
+    for index in [0_u32, 2, 39] {
+        let palette = crate::Palette::default();
+        let mut xf = [0_u8; 20];
+        xf[10..14].copy_from_slice(&(1 | index << 16).to_le_bytes());
+        let mut change = FormatChange {
+            border_left: Some(BorderStyle::Thin),
+            ..Default::default()
+        };
+        change.border_colors[0] = Some(palette.color(index as u16));
+        let (same, _) = format::apply(&xf, &change, &palette, None, |_| None).unwrap();
+        assert_eq!(same, xf);
+    }
 }

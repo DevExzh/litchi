@@ -390,7 +390,7 @@ pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 /// `collapsedFields` (string, read only): pivottable in xlsx.
 pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 
-/// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLOR: PropKey<Color> = PropKey::new("color");
 
 /// `colors` (string): chart in docx, pptx, xlsx.
@@ -507,6 +507,9 @@ pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 /// `date` (string): comment, revision in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf.
 pub const DATE: PropKey<Text> = PropKey::new("date");
 
+/// `dateAxis` (bool): sparkline in xlsx.
+pub const DATE_AXIS: PropKey<bool> = PropKey::new("dateAxis");
+
 /// `decorative` (bool, read only): picture in ods, xls, xlsb, xlsx.
 pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
@@ -545,6 +548,9 @@ pub const DISPLAY_BACKGROUND_SHAPE: PropKey<bool> = PropKey::new("displayBackgro
 
 /// `displayName` (string, read only): slideLayout, slideMaster, style, table in odm, odp, odt, oth, xls, xlsb, xlsx.
 pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
+
+/// `displayXAxis` (bool): sparkline in xlsx.
+pub const DISPLAY_XAXIS: PropKey<bool> = PropKey::new("displayXAxis");
 
 /// `dk1` (color): theme in ppt, pptx.
 pub const DK1: PropKey<Color> = PropKey::new("dk1");
@@ -674,6 +680,12 @@ pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
 
 /// `firstLineIndent` (length): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
+
+/// `firstMarkerColor` (color): sparkline in xlsx.
+pub const FIRST_MARKER_COLOR: PropKey<Color> = PropKey::new("firstMarkerColor");
+
+/// `firstPoint` (bool): sparkline in xlsx.
+pub const FIRST_POINT: PropKey<bool> = PropKey::new("firstPoint");
 
 /// `firstRow` (bool): table in docx, odp, pptx.
 pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
@@ -831,6 +843,12 @@ pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 /// `hideMark` (bool): cell in docx, rtf.
 pub const HIDE_MARK: PropKey<bool> = PropKey::new("hideMark");
 
+/// `highMarkerColor` (color): sparkline in xlsx.
+pub const HIGH_MARKER_COLOR: PropKey<Color> = PropKey::new("highMarkerColor");
+
+/// `highPoint` (bool): sparkline in xlsx.
+pub const HIGH_POINT: PropKey<bool> = PropKey::new("highPoint");
+
 /// `holeSize` (int): chart in docx, pptx, xlsx.
 pub const HOLE_SIZE: PropKey<i64> = PropKey::new("holeSize");
 
@@ -924,8 +942,14 @@ pub const LANGUAGE: PropKey<Text> = PropKey::new("language");
 /// `lastCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
 
+/// `lastMarkerColor` (color): sparkline in xlsx.
+pub const LAST_MARKER_COLOR: PropKey<Color> = PropKey::new("lastMarkerColor");
+
 /// `lastModifiedBy` (string): document, metadata, presentation, workbook in docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
+
+/// `lastPoint` (bool): sparkline in xlsx.
+pub const LAST_POINT: PropKey<bool> = PropKey::new("lastPoint");
 
 /// `lastRow` (bool): table in docx, odp, pptx.
 pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
@@ -978,6 +1002,9 @@ pub const LINE_OPACITY: PropKey<f64> = PropKey::new("lineOpacity");
 /// `lineSpacing` (string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx.
 pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
+/// `lineWeight` (number): sparkline in xlsx.
+pub const LINE_WEIGHT: PropKey<f64> = PropKey::new("lineWeight");
+
 /// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const LINK: PropKey<Text> = PropKey::new("link");
 
@@ -1001,6 +1028,12 @@ pub const LOG_BASE: PropKey<f64> = PropKey::new("logBase");
 
 /// `loop` (bool, read only): audio, video in odp.
 pub const LOOP: PropKey<bool> = PropKey::new("loop");
+
+/// `lowMarkerColor` (color): sparkline in xlsx.
+pub const LOW_MARKER_COLOR: PropKey<Color> = PropKey::new("lowMarkerColor");
+
+/// `lowPoint` (bool): sparkline in xlsx.
+pub const LOW_POINT: PropKey<bool> = PropKey::new("lowPoint");
 
 /// `lt1` (color): theme in ppt, pptx.
 pub const LT1: PropKey<Color> = PropKey::new("lt1");
@@ -1061,6 +1094,12 @@ pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
 
 /// `markerSize` (int): chart, series in docx, pptx, xlsb, xlsx.
 pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
+
+/// `markers` (bool): sparkline in xlsx.
+pub const MARKERS: PropKey<bool> = PropKey::new("markers");
+
+/// `markersColor` (color): sparkline in xlsx.
+pub const MARKERS_COLOR: PropKey<Color> = PropKey::new("markersColor");
 
 /// `master` (string, read only): page, slide in odg, odp.
 pub const MASTER: PropKey<Text> = PropKey::new("master");
@@ -1146,7 +1185,10 @@ pub const NAME: PropKey<Text> = PropKey::new("name");
 /// `nameRef` (string, read only): series in docx, odp, pptx, xlsb, xlsx.
 pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
 
-/// `negativeColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
+/// `negative` (bool): sparkline in xlsx.
+pub const NEGATIVE: PropKey<bool> = PropKey::new("negative");
+
+/// `negativeColor` (color): conditionalFormatting, sparkline in ods, xls, xlsb, xlsx.
 pub const NEGATIVE_COLOR: PropKey<Color> = PropKey::new("negativeColor");
 
 /// `next` (string): style in doc, docx, rtf.
@@ -1442,6 +1484,9 @@ pub const RIGHT_CHARS: PropKey<i64> = PropKey::new("rightChars");
 
 /// `rightIndent` (length): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
+
+/// `rightToLeft` (bool): sparkline in xlsx.
+pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 
 /// `role` (string, read only): axis in docx, odp, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
@@ -2034,7 +2079,7 @@ pub mod alignment {
     /// `alignment.shrinkToFit` (bool): cell, range in ods, xls, xlsb, xlsx.
     pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
 
-    /// `alignment.textRotation` (int): cell, range in ods, xlsb, xlsx.
+    /// `alignment.textRotation` (int): cell, range in ods, xls, xlsb, xlsx.
     pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
 
     /// `alignment.wrapText` (bool): cell, range in ods, xls, xlsb, xlsx.
@@ -2372,13 +2417,13 @@ pub mod border {
     /// `border.between` (string): paragraph in doc, docx.
     pub const BETWEEN: PropKey<Text> = PropKey::new("border.between");
 
-    /// `border.color` (color): cell, range in ods, xlsx.
+    /// `border.color` (color): cell, range in ods, xls, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("border.color");
 
-    /// `border.diagonalDown` (bool): cell, range in ods, xlsb, xlsx.
+    /// `border.diagonalDown` (bool): cell, range in ods, xls, xlsb, xlsx.
     pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
 
-    /// `border.diagonalUp` (bool): cell, range in ods, xlsb, xlsx.
+    /// `border.diagonalUp` (bool): cell, range in ods, xls, xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.horizontal` (string): table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
@@ -2397,7 +2442,7 @@ pub mod border {
     pub mod all {
         use super::*;
 
-        /// `border.all.color` (color): cell, range in xlsb, xlsx.
+        /// `border.all.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
     }
 
@@ -2405,7 +2450,7 @@ pub mod border {
     pub mod bottom {
         use super::*;
 
-        /// `border.bottom.color` (color): cell, range in xlsb, xlsx.
+        /// `border.bottom.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.bottom.color");
     }
 
@@ -2413,7 +2458,7 @@ pub mod border {
     pub mod diagonal {
         use super::*;
 
-        /// `border.diagonal.color` (color): cell, range in ods, xlsb, xlsx.
+        /// `border.diagonal.color` (color): cell, range in ods, xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.diagonal.color");
     }
 
@@ -2421,7 +2466,7 @@ pub mod border {
     pub mod left {
         use super::*;
 
-        /// `border.left.color` (color): cell, range in xlsb, xlsx.
+        /// `border.left.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.left.color");
     }
 
@@ -2429,7 +2474,7 @@ pub mod border {
     pub mod right {
         use super::*;
 
-        /// `border.right.color` (color): cell, range in xlsb, xlsx.
+        /// `border.right.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.right.color");
     }
 
@@ -2437,7 +2482,7 @@ pub mod border {
     pub mod top {
         use super::*;
 
-        /// `border.top.color` (color): cell, range in xlsb, xlsx.
+        /// `border.top.color` (color): cell, range in xls, xlsb, xlsx.
         pub const COLOR: PropKey<Color> = PropKey::new("border.top.color");
     }
 }
@@ -2501,7 +2546,7 @@ pub mod cell {
     pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
     /// `border` (enum), scoped to the `cell` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const BORDER: PropKey<tokens::cell::BorderStyle> = PropKey::new("border");
 
     /// `cachedValue` (scalar | string), scoped to the `cell` element.
@@ -2701,7 +2746,7 @@ pub mod cell {
     pub const JUSTIFY_LAST_LINE: PropKey<bool> = PropKey::new("alignment.justifyLastLine");
 
     /// `alignment.readingOrder` (enum), scoped to the `cell` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const READING_ORDER: PropKey<tokens::cell::ReadingOrder> = PropKey::new("alignment.readingOrder");
 
     /// `alignment.relativeIndent` (int), scoped to the `cell` element.
@@ -2713,7 +2758,7 @@ pub mod cell {
     pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
 
     /// `alignment.textRotation` (int), scoped to the `cell` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
 
     /// `alignment.vertical` (enum), scoped to the `cell` element.
@@ -2725,11 +2770,11 @@ pub mod cell {
     pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
 
     /// `border.all` (enum | string), scoped to the `cell` element.
-    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
     pub const ALL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
 
     /// `border.bottom` (enum | string), scoped to the `cell` element.
@@ -2737,15 +2782,15 @@ pub mod cell {
     pub const BOTTOM: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `cell` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const DIAGONAL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.diagonal");
 
     /// `border.diagonalDown` (bool), scoped to the `cell` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
 
     /// `border.diagonalUp` (bool), scoped to the `cell` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.left` (enum | string), scoped to the `cell` element.
@@ -10286,15 +10331,87 @@ pub mod smartart {
 pub mod sparkline {
     use super::*;
 
-    /// `dataRange` (string, read only), scoped to the `sparkline` element.
+    /// `color` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `dataRange` (string), scoped to the `sparkline` element.
     /// Declared by xlsb, xlsx.
     pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 
-    /// `location` (string, read only), scoped to the `sparkline` element.
+    /// `dateAxis` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const DATE_AXIS: PropKey<bool> = PropKey::new("dateAxis");
+
+    /// `displayEmptyCellsAs` (enum), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const DISPLAY_EMPTY_CELLS_AS: PropKey<tokens::sparkline::DisplayEmptyCellsAs> = PropKey::new("displayEmptyCellsAs");
+
+    /// `displayXAxis` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const DISPLAY_XAXIS: PropKey<bool> = PropKey::new("displayXAxis");
+
+    /// `firstMarkerColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const FIRST_MARKER_COLOR: PropKey<Color> = PropKey::new("firstMarkerColor");
+
+    /// `firstPoint` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const FIRST_POINT: PropKey<bool> = PropKey::new("firstPoint");
+
+    /// `highMarkerColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const HIGH_MARKER_COLOR: PropKey<Color> = PropKey::new("highMarkerColor");
+
+    /// `highPoint` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const HIGH_POINT: PropKey<bool> = PropKey::new("highPoint");
+
+    /// `lastMarkerColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const LAST_MARKER_COLOR: PropKey<Color> = PropKey::new("lastMarkerColor");
+
+    /// `lastPoint` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const LAST_POINT: PropKey<bool> = PropKey::new("lastPoint");
+
+    /// `lineWeight` (number), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const LINE_WEIGHT: PropKey<f64> = PropKey::new("lineWeight");
+
+    /// `location` (string), scoped to the `sparkline` element.
     /// Declared by xlsb, xlsx.
     pub const LOCATION: PropKey<Text> = PropKey::new("location");
 
-    /// `type` (string, read only), scoped to the `sparkline` element.
+    /// `lowMarkerColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const LOW_MARKER_COLOR: PropKey<Color> = PropKey::new("lowMarkerColor");
+
+    /// `lowPoint` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const LOW_POINT: PropKey<bool> = PropKey::new("lowPoint");
+
+    /// `markers` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const MARKERS: PropKey<bool> = PropKey::new("markers");
+
+    /// `markersColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const MARKERS_COLOR: PropKey<Color> = PropKey::new("markersColor");
+
+    /// `negative` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const NEGATIVE: PropKey<bool> = PropKey::new("negative");
+
+    /// `negativeColor` (color), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const NEGATIVE_COLOR: PropKey<Color> = PropKey::new("negativeColor");
+
+    /// `rightToLeft` (bool), scoped to the `sparkline` element.
+    /// Declared by xlsx.
+    pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
+
+    /// `type` (string), scoped to the `sparkline` element.
     /// Declared by xlsb, xlsx.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 }
