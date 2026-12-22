@@ -23,12 +23,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
+- XLSX users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - XLSB users can add formatted cells without overwriting values or formulas, set worksheet direction, and edit document properties at the workbook root.
 - XLSB users can resize, hide and group individual rows and columns, fit columns to text, set column number formats and change workbook calculation settings and the date system.
 - XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
+- DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
@@ -45,6 +47,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
 - XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
+- XLS users can set cell borders and diagonal lines with palette colors, rotate or stack text, and choose the reading order.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
@@ -793,6 +796,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX Markdown preserves nesting and numbering across empty bullets, removes note separator tabs, protects indented prose and groups consecutive paragraphs of the same code style in one fence.
 - Markdown export keeps visible DOCX code and list markers, and places spaces outside bold, italic and strikethrough delimiters.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
+- XLSX cell edits preserve sparkline date ranges on the same worksheet.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.
