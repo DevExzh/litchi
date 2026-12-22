@@ -217,7 +217,7 @@ impl TypedManifestObserver {
                         crate::constants::ODF_CONTENT | "encrypted-package"
                     )
                 {
-                    return Err(super::encryption::unavailable());
+                    return Err(Error::Refused(crate::error::ENCRYPTED_OPEN));
                 }
                 Ok((path, size))
             },

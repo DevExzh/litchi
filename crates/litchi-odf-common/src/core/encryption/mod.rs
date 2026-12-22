@@ -1,4 +1,8 @@
-use litchi_core::{Error, Result};
+use crate::error::ENCRYPTED_OPEN;
+use litchi_core::{
+    Error, Result,
+    edit::{Refusal, RefusalKind},
+};
 use std::num::NonZeroU32;
 
 #[cfg(feature = "encryption")]
@@ -6,20 +10,18 @@ mod crypto;
 #[cfg(feature = "encryption")]
 pub(crate) use crypto::{decrypt_entry, encrypt_entry, validate_plaintext_size};
 
-pub(super) fn require_support() -> Result<()> {
+pub(super) const ENCRYPTED_WRITE: Refusal = Refusal::new(
+    RefusalKind::UnsupportedOperation,
+    "ODF package encryption",
+    ENCRYPTED_OPEN.reason(),
+);
+
+pub(super) fn require_support(refusal: Refusal) -> Result<()> {
     if cfg!(feature = "encryption") {
         Ok(())
     } else {
-        Err(unavailable())
+        Err(Error::Refused(refusal))
     }
-}
-
-pub(super) fn unavailable() -> Error {
-    Error::Refused(litchi_core::edit::Refusal::new(
-        litchi_core::edit::RefusalKind::UnsupportedOperation,
-        "ODF package encryption",
-        "encrypted ODF packages require the `encryption` feature",
-    ))
 }
 
 #[cfg(not(feature = "encryption"))]
@@ -28,7 +30,7 @@ pub(super) fn encrypt_entry(
     _: &str,
     _: Profile,
 ) -> Result<(Vec<u8>, super::manifest::ManifestEncryption)> {
-    Err(unavailable())
+    Err(Error::Refused(ENCRYPTED_WRITE))
 }
 
 #[cfg(not(feature = "encryption"))]
@@ -38,12 +40,12 @@ pub(super) fn decrypt_entry(
     _: &super::manifest::ManifestEncryption,
     _: u64,
 ) -> Result<Vec<u8>> {
-    Err(unavailable())
+    Err(Error::Refused(ENCRYPTED_OPEN))
 }
 
 #[cfg(not(feature = "encryption"))]
 pub(super) fn validate_plaintext_size(_: u64) -> Result<()> {
-    Err(unavailable())
+    Err(Error::Refused(ENCRYPTED_OPEN))
 }
 
 /// Cipher used to encrypt ODF package payload entries.

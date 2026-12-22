@@ -834,7 +834,7 @@ impl<W: Write> PackageWriter<W> {
     /// Returns an error when the `encryption` feature is disabled or payload
     /// entries have already been written.
     pub fn set_encryption(&mut self, password: impl Into<String>, profile: Profile) -> Result<()> {
-        super::encryption::require_support()?;
+        super::encryption::require_support(super::encryption::ENCRYPTED_WRITE)?;
         self.require_no_payload("ODF encryption must be configured before payload entries")?;
         // Profiles can only be constructed after validation; evaluate the password before
         // mutating state so a late call remains atomic.

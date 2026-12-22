@@ -1021,7 +1021,8 @@ mod zip_candidates {
                 "{error:?}"
             );
             assert_eq!(error.format(), Some(litchi_core::FileFormat::Ods));
-            assert!(error.message().contains("encryption"), "{error:?}");
+            assert!(error.message().starts_with("ODF open refused"), "{error:?}");
+            assert!(error.message().contains("`encryption`"), "{error:?}");
         }
     }
 

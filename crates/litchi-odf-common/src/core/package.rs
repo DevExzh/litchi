@@ -942,7 +942,8 @@ impl SourceBackedPackage {
             let manifest_entry =
                 manifest_entry_for_path(&self.manifest, path).map_err(source_member_core_error)?;
             if manifest_entry.is_some_and(|entry| entry.encryption.is_some()) {
-                super::encryption::require_support().map_err(source_member_core_error)?;
+                super::encryption::require_support(crate::error::ENCRYPTED_OPEN)
+                    .map_err(source_member_core_error)?;
                 return Err(source_member_core_error(Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' cannot be streamed without decryption"
                 ))));
@@ -1012,7 +1013,7 @@ impl SourceBackedPackage {
             let Some(encryption) = &entry.encryption else {
                 return self.read_entry(path);
             };
-            super::encryption::require_support()?;
+            super::encryption::require_support(crate::error::ENCRYPTED_OPEN)?;
             if !self.is_stored(path)? {
                 return Err(Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' must use ZIP Store"
@@ -2315,7 +2316,7 @@ impl<'data> Package<'data> {
                 error => Error::InvalidFormat(format!("File not found: {path}: {error}")),
             });
         };
-        super::encryption::require_support()?;
+        super::encryption::require_support(crate::error::ENCRYPTED_OPEN)?;
         if !self.archive.is_stored(path).map_err(|error| match error {
             limit @ Error::ResourceLimit(_) => limit,
             error => Error::InvalidFormat(format!(
