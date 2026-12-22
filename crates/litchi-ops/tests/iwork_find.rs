@@ -24,8 +24,15 @@ fn replace(file: &File, target: &str, count: usize) -> File {
     let before = file.to_bytes().unwrap();
     let mut item = BatchItem::new("set");
     item.path = Some(target.into());
-    item.props = Some(litchi_ops::Props::from_props(wire_props! {"find" => "draft", "replace" => "🦀", "wholeWord" => true, "matchCase" => false}).unwrap());
+    let props = wire_props! {
+        "find" => "draft",
+        "replace" => "🦀",
+        "wholeWord" => true,
+        "matchCase" => false,
+    };
+    item.props = Some(litchi_ops::Props::from_props(props).unwrap());
     let commit = file.apply(item).unwrap();
+    assert_eq!(commit.diagnostics().operations(), 1);
     assert_eq!(commit.value().matched(), Some(count));
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), before);
@@ -45,7 +52,7 @@ fn cells_are_scoped_and_names_are_untouched() {
         ),
         #[cfg(feature = "keynote")]
         (
-            "keynote/slide-table-read-native.key",
+            "keynote/table-discovery.key",
             "/slide[1]/table[1]/tr[2]/tc[2]",
         ),
         #[cfg(feature = "numbers")]
@@ -68,18 +75,8 @@ fn cells_are_scoped_and_names_are_untouched() {
         for edited in [scoped, all] {
             assert_eq!(text(&edited, cell), "🦀 draft_d 🦀");
             replace(&edited, "/", 0);
-            assert_eq!(
-                edited
-                    .replace(cell, "🦀", "")
-                    .unwrap()
-                    .get(cell)
-                    .unwrap()
-                    .view()
-                    .text()
-                    .unwrap()
-                    .as_deref(),
-                Some(" draft_d ")
-            );
+            let deleted = edited.replace(cell, "🦀", "").unwrap();
+            assert_eq!(text(&deleted, cell), " draft_d ");
         }
         assert_eq!(
             file.replace("/", "", "x").unwrap_err().code(),
@@ -174,23 +171,41 @@ fn title_body_and_notes_share_one_patch() {
 #[cfg(feature = "numbers")]
 #[test]
 fn cached_formula_match_refuses_the_whole_edit() {
-    let file = read("numbers/basic.numbers")
-        .set("/sheet[1]/table[1]/B2", wire_props! {"value" => "draft"})
-        .unwrap()
-        .set(
-            "/sheet[1]/table[1]/C3",
-            wire_props! {"formula" => "=B2", "cachedValue" => "draft"},
-        )
-        .unwrap();
+    let file = read("numbers/formula-events-native.numbers");
     let before = file.to_bytes().unwrap();
     assert_eq!(
-        file.replace("/", "draft", "final").unwrap_err().code(),
+        file.replace("/", "北京", "final").unwrap_err().code(),
         Code::UnsupportedCapability
     );
     assert_eq!(file.to_bytes().unwrap(), before);
-    replace(&file, "/sheet[1]/table[1]/B2", 1);
     assert_eq!(
         file.replace("/", "Sheet", "X").unwrap().to_bytes().unwrap(),
         before
     );
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn cross_run_replacement_keeps_the_first_style_and_the_gap() {
+    use litchi_pages::section::text_style::CharacterProperties;
+    use litchi_pages::{Package, TextSpan};
+
+    let file = read("pages/basic.pages")
+        .set("/section[1]", wire_props! {"text" => "draft plain draft"})
+        .unwrap();
+    let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let mut style = CharacterProperties::new();
+    style.bold = Some(true);
+    let mut edit = package.edit_section_text_style(0).unwrap();
+    edit.set(TextSpan::from_utf16_indexes(0, 2).unwrap(), style)
+        .unwrap();
+    let styled = open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    let result = replace(&styled, "/body", 2);
+    let package = Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+    let runs = package.section_text_runs(0).unwrap();
+    assert_eq!(text(&result, "/body/p[1]"), "🦀 plain 🦀");
+    assert_eq!(runs[0].span(), TextSpan::from_utf16_indexes(0, 2).unwrap());
+    assert_eq!(runs[0].style().bold, Some(true));
+    assert_eq!(runs[1].span(), TextSpan::from_utf16_indexes(2, 11).unwrap());
+    assert_ne!(runs[1].style().bold, Some(true));
 }

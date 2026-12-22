@@ -4082,7 +4082,7 @@ mod tests {
             ..StorageArchive::default()
         };
         let apply = |storage: &StorageArchive| {
-            super::rewrite_storage_text_matches(
+            rewrite_storage_text_matches(
                 &storage.encode_to_vec(),
                 0..11,
                 "😀de 😀de",
