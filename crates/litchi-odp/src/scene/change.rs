@@ -1432,7 +1432,13 @@ impl<'a> Planner<'a> {
                 .base
                 .as_deref()
                 .and_then(|name| styles.get(format.family, name));
-            if base.is_some_and(|style| style.text.satisfies(&format.properties)) {
+            if base.is_some_and(|style| {
+                style.text.satisfies(&format.properties)
+                    && format
+                        .properties
+                        .align
+                        .is_none_or(|align| style.paragraph_align == Some(align))
+            }) {
                 continue;
             }
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;

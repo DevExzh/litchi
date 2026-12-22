@@ -38,6 +38,7 @@ pub struct TextProperties {
     pub(crate) font_style: Option<Arc<str>>,
     pub(crate) underline: Option<Arc<str>>,
     strike: Option<Strike>,
+    // Only resolved paragraphs carry alignment here. It is not a text attribute.
     align: Option<TextAlign>,
     pub(crate) font_size: Option<Arc<str>>,
     pub(crate) color: Option<Arc<str>>,
@@ -77,7 +78,7 @@ impl TextProperties {
         self.strike
     }
 
-    /// The paragraph alignment.
+    /// The alignment of a resolved paragraph.
     #[must_use]
     pub fn align(&self) -> Option<TextAlign> {
         self.align
@@ -133,7 +134,6 @@ impl TextProperties {
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
         edit.strike.is_none_or(|v| self.strike == Some(v))
-            && edit.align.is_none_or(|v| self.align == Some(v))
             && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
@@ -169,6 +169,8 @@ pub struct AutomaticStyle {
     pub(crate) text: TextProperties,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
+    /// Local paragraph formatting is separate from style:text-properties.
+    pub(crate) paragraph_align: Option<TextAlign>,
 }
 
 impl AutomaticStyle {
@@ -270,6 +272,7 @@ impl AutomaticStyles {
         let mut resolved = TextProperties::default();
         for style in self.chain(common, family, name) {
             resolved.inherit(&style.text);
+            resolved.align = resolved.align.or(style.paragraph_align);
         }
         resolved
     }
@@ -496,6 +499,7 @@ pub(crate) fn parse(
                         text_insertion: end,
                         text: TextProperties::default(),
                         stroke: None,
+                        paragraph_align: None,
                     };
                     for (slot, value) in attributes(&element)? {
                         match slot {
@@ -559,7 +563,7 @@ pub(crate) fn parse(
                         if name.strip_prefix(style_prefix.as_bytes())
                             == Some(b"paragraph-properties")
                         {
-                            current.text.align = prefixes.fo.as_deref().and_then(|prefix| {
+                            current.paragraph_align = prefixes.fo.as_deref().and_then(|prefix| {
                                 super::parts::property_value(&xml[start..end], prefix, "text-align")
                                     .and_then(|v| TextAlign::parse(&v))
                             });
