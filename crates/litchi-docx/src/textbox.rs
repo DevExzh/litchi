@@ -379,7 +379,9 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
             Event::End(element) => {
                 let local = element.local_name();
                 let local = local.as_ref();
-                if is_wordprocessing_namespace(&namespace) {
+                if is_wordprocessing_namespace(&namespace)
+                    || (local == b"txbxContent" && is_namespace(&namespace, STRICT_WP_NAMESPACE))
+                {
                     match local {
                         b"t" => {
                             if let Some(builder) = stack.last_mut() {
@@ -457,7 +459,9 @@ fn handle_element(
     let local = name.local_name();
     let local = local.as_ref();
 
-    if is_wordprocessing_namespace(namespace) {
+    if is_wordprocessing_namespace(namespace)
+        || (local == b"txbxContent" && is_namespace(namespace, STRICT_WP_NAMESPACE))
+    {
         match local {
             b"drawing" if !empty => stack.push(ShapeBuilder {
                 anchor: TextBoxAnchor::Inline,
@@ -550,7 +554,9 @@ fn handle_element(
             },
             _ => {},
         }
-    } else if is_namespace(namespace, WP_NAMESPACE) || is_namespace(namespace, STRICT_WP_NAMESPACE)
+    } else if (is_namespace(namespace, WP_NAMESPACE)
+        || is_namespace(namespace, STRICT_WP_NAMESPACE))
+        && matches!(local, b"anchor" | b"inline" | b"docPr")
     {
         if let Some(builder) = stack.last_mut() {
             match local {
@@ -563,7 +569,8 @@ fn handle_element(
                 _ => {},
             }
         }
-    } else if is_namespace(namespace, WPS_NAMESPACE) {
+    } else if is_namespace(namespace, WPS_NAMESPACE) || is_namespace(namespace, STRICT_WP_NAMESPACE)
+    {
         if let Some(builder) = stack.last_mut() {
             match local {
                 b"cNvSpPr" => {

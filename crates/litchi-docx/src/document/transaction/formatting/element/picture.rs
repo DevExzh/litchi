@@ -141,6 +141,18 @@ pub(super) fn rewrite(
     let Some(pos) = change.floating else {
         return Ok(());
     };
+    placement(before, &tree, (base, anchor), pos, conformance, edits)
+}
+
+pub(super) fn placement(
+    before: &[u8],
+    tree: &crate::part_scan::Tree,
+    (base, anchor): (usize, usize),
+    pos: &FloatingPosition,
+    conformance: Conformance,
+    edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+) -> Result<()> {
+    let elements = &tree.elements;
     if !elements[anchor].is(b"anchor") {
         return Err(invalid());
     }

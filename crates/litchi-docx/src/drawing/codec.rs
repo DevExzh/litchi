@@ -64,6 +64,7 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
     let mut has_text_box = false;
     let mut is_inline = true;
     let mut anchor_id = None;
+    let mut drawing_id = None;
     let mut text_content = String::new();
 
     loop {
@@ -180,6 +181,10 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                         height_emu = number_attribute(&element, b"cy", EMUS_PER_INCH)?;
                     },
                     b"docPr" if in_drawing => {
+                        if anchor_depth == Some(element_depth - 1) {
+                            drawing_id = super::placement::attribute(&element, b"id")
+                                .and_then(|v| v.trim().parse().ok());
+                        }
                         if let Some(value) = inert_attribute(&element, b"name") {
                             name = value;
                         }
@@ -276,6 +281,7 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                     )
                     .with_unknown_preset(unknown_preset.take());
                     object.position = position.take();
+                    object.drawing_id = drawing_id.take();
                     objects.push(object);
                 } else {
                     match element.local_name().as_ref() {

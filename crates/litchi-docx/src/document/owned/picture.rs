@@ -541,6 +541,49 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+impl Edit<Package> {
+    /// Change a DrawingML shape or text box by its unique `wp:docPr` identifier.
+    ///
+    /// # Errors
+    /// Refuses invalid values, ambiguous identifiers, VML, alternate content
+    /// and shapes outside direct body paragraph runs.
+    pub fn set_shape(&mut self, id: u32, change: &crate::drawing::ShapeChange) -> Result<()> {
+        validate_layout(&[None; 4], change.placement.as_ref())?;
+        self.inner_mut()?.rewrite_shape(id, change)
+    }
+
+    /// Append an anchored shape to a paragraph. Supplying text creates a text box.
+    /// Returns the new drawing identifier.
+    ///
+    /// # Errors
+    /// Refuses invalid formatting, unavailable identifiers and unsupported run positions.
+    pub fn insert_shape_at(
+        &mut self,
+        paragraph: &ElementPath,
+        text: Option<&str>,
+        change: &crate::drawing::ShapeChange,
+    ) -> Result<u32> {
+        validate_layout(&[None; 4], change.placement.as_ref())?;
+        use super::super::transaction::Edit as MainEdit;
+        let mut maximum = MainEdit::drawing_ids(self.inner_mut()?.main_xml(), None)?.0;
+        for part in self.package.opc_package().iter_parts().filter(|p| {
+            p.content_type().contains("wordprocessingml")
+                && !p.content_type().ends_with(".main+xml")
+        }) {
+            if let Some(xml) = self.part_payload(part.partname().as_str())? {
+                maximum = maximum.max(MainEdit::drawing_ids(&xml, None)?.0);
+            }
+        }
+        let id = maximum.checked_add(1).ok_or(Error::Refused {
+            position: 0,
+            reason: Refusal::InvalidPropertyValue,
+        })?;
+        self.inner_mut()?
+            .insert_shape(paragraph, id, text, change)?;
+        Ok(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

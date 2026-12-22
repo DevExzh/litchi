@@ -45,6 +45,7 @@ mod equation_object;
 mod grid;
 pub mod marks;
 mod picture;
+mod shape;
 pub use equation::ParagraphEquation;
 pub(crate) use equation_object::{FontHint, object_numbers};
 #[cfg(feature = "equation")]
