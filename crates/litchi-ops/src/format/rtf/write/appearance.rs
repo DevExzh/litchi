@@ -6,7 +6,12 @@ use crate::{Code, Error, Props, Result};
 use litchi_rtf::edit::ParagraphAppearance;
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(k, _)| k.eq_ignore_ascii_case("style"))
+    props.iter().any(|(k, _)| {
+        k.eq_ignore_ascii_case("style")
+            || spec::PARAGRAPH_PROPS[19..=20]
+                .iter()
+                .any(|p| k.eq_ignore_ascii_case(p.name))
+    })
 }
 
 fn invalid() -> Error {
@@ -20,7 +25,7 @@ pub(super) fn parse(
     file: &Rtf,
     props: &Props<'_>,
     fields: &ParagraphProperties<'_>,
-    _tables: &mut RunTables,
+    tables: &mut RunTables,
 ) -> Result<ParagraphAppearance> {
     let mut patch = ParagraphAppearance {
         alignment: fields.alignment,
@@ -43,6 +48,14 @@ pub(super) fn parse(
             return Err(invalid().with_property_wire(spec::PARAGRAPH_PROPS[index].name));
         }
         seen |= bit;
+        if (19..=20).contains(&index) {
+            let field = &spec::PARAGRAPH_PROPS[index];
+            value
+                .with_coerced(field.ty, |v| {
+                    super::super::paragraph::assign(tables, &mut patch, index, v)
+                })
+                .map_err(|e| e.with_property_wire(field.name))?;
+        }
         if index == 10 {
             let name = value.as_text();
             patch.style = Some(if value.is_null() || name == Some("") {

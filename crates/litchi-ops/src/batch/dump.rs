@@ -437,6 +437,14 @@ impl Out {
         };
         for prop in format {
             let key = prop.key();
+            // The compound shading value already includes the background.
+            if self.format == FileFormat::Rtf
+                && element == ElementKind::Paragraph
+                && key == "fill"
+                && props.get(crate::Key::wire("shd")).is_some()
+            {
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }

@@ -98,6 +98,14 @@ impl RunTables {
         Ok(patch)
     }
 
+    /// Select an existing or newly staged paragraph color.
+    ///
+    /// # Errors
+    /// Refuses an exhausted palette or an invalid color table.
+    pub fn color_index(&mut self, paint: Value) -> Result<u16, Error> {
+        Ok(self.color(paint)?.get() - 1)
+    }
+
     fn color(&mut self, paint: Value) -> Result<NonZeroU16, Error> {
         if let Some(id) = RunFormatPatch::color_slot(&self.source, paint) {
             return Ok(id);

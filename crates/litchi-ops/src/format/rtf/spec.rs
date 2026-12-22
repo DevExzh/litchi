@@ -406,6 +406,8 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("spaceBeforeAuto", ValueType::Bool, READ_SET_ADD),
     prop("spaceAfterAuto", ValueType::Bool, READ_SET_ADD),
     prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
+    prop("shd", ValueType::Text, READ_SET_ADD),
+    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
     // Character properties apply to the initial run of an added paragraph.
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),

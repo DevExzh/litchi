@@ -19,6 +19,10 @@ pub struct ParagraphAppearance {
     pub alignment: Option<crate::Alignment>,
     /// Explicit spacing, indent and pagination overrides.
     pub layout: ParagraphLayoutPatch,
+    /// Complete replacement of direct paragraph shading.
+    pub shading: Option<crate::Shading>,
+    /// Set or clear the background without changing a pattern.
+    pub fill: Option<Option<u16>>,
 }
 
 // RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
@@ -72,7 +76,11 @@ fn resolve(source: &Package, id: u16) -> Result<(Paragraph, RunFormatPatch), Err
 }
 
 impl ParagraphAppearance {
-    pub(super) fn apply(
+    pub(in crate::edit) fn has_appearance(&self) -> bool {
+        self.style.is_some() || self.shading.is_some() || self.fill.is_some()
+    }
+
+    pub(in crate::edit) fn apply(
         &self,
         source: &Package,
         original: &Paragraph,
@@ -100,11 +108,40 @@ impl ParagraphAppearance {
         if let Some(a) = self.alignment {
             p.alignment = a;
         }
+        let same_color = |a: Option<u16>, b: Option<u16>| {
+            a == b
+                || a.zip(b).is_some_and(|(a, b)| {
+                    source
+                        .colors()
+                        .at(usize::from(a))
+                        .is_some_and(|c| Some(c) == source.colors().at(usize::from(b)))
+                })
+        };
+        if let Some(shading) = self.shading {
+            if self.fill.is_some() {
+                return Err(Error::unsupported_operation(
+                    "shading and fill both set the paragraph background",
+                ));
+            }
+            if shading.pattern != p.shading.pattern
+                || shading.amount.unwrap_or(0) != p.shading.amount.unwrap_or(0)
+                || !same_color(shading.background_color, p.shading.background_color)
+                || !same_color(shading.foreground_color, p.shading.foreground_color)
+                || (!shading.is_present() && p.shading.is_present())
+            {
+                p.shading = shading;
+            }
+        }
+        if let Some(fill) = self.fill
+            && !same_color(p.shading.background_color, fill)
+        {
+            p.shading.background_color = fill;
+        }
         Ok((p, run))
     }
 }
 
-pub(super) fn write_controls(
+pub(in crate::edit) fn write_controls(
     out: &mut BoundedVec,
     p: &Paragraph,
     run: RunFormatPatch,

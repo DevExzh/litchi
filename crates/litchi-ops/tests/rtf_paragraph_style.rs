@@ -86,3 +86,78 @@ fn explicit_overrides_win_in_both_orders() {
     assert_eq!(value(&added, "/body/p[4]", "style"), "Heading");
     assert_eq!(value(&added, "/body/p[4]/r[1]", "bold"), "true");
 }
+
+fn replay(file: &File) {
+    use litchi_ops::{BatchMode, create};
+    let dump = file.dump().unwrap();
+    let replay = create(litchi_core::FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert_eq!(replay.dump().unwrap().items(), dump.items());
+}
+
+#[test]
+fn shading_reuses_color_slots_and_survives_replay() {
+    let f = open_bytes(INPUT).unwrap();
+    let props = props! {Key::wire("shd")=>"pct20;226699;990011"};
+    let changed = f.set(P, props).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for word in [r"\shading2000", r"\cbpat1", r"\cfpat2"] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert_eq!(value(&changed, P, "fill"), "#226699");
+    assert_eq!(value(&changed, P, "shd"), "pct20;226699;990011");
+    assert!(get(&changed, "/body/p[2]", "shd").is_none());
+    for k in ["fill", "shd"] {
+        assert_eq!(
+            changed
+                .set(P, props! {Key::wire(k)=>value(&changed,P,k)})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let fill = changed
+        .set(P, props! {Key::wire("fill")=>"#990011"})
+        .unwrap();
+    assert_eq!(value(&fill, P, "shd"), "pct20;990011;990011");
+    let clear = fill
+        .set(P, props! {Key::wire("shd")=>PropValue::Null})
+        .unwrap();
+    assert!(get(&clear, P, "shd").is_none());
+    let added = changed
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("fill"), "#226699")
+                .prop(Key::wire("text"), "New"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(value(&added, "/body/p[4]", "fill"), "#226699");
+    replay(&added);
+    for props in [
+        props! {Key::wire("shd")=>"123456",Key::wire("fill")=>"123456"},
+        props! {Key::wire("fill")=>"123456",Key::wire("shd")=>"123456"},
+    ] {
+        assert!(f.set(P, props).is_err());
+    }
+}
+
+#[test]
+fn style_does_not_hide_explicit_fill_or_an_equal_value_on_another_target() {
+    let f=open_bytes(br"{\rtf1{\colortbl;\red255;\blue255;}{\stylesheet{\s1\cbpat2 Shade;}}\pard\cbpat1 First\par\pard Second\par}".to_vec()).unwrap();
+    for props in [
+        props! {Key::wire("style")=>"Shade",Key::wire("fill")=>"FF0000"},
+        props! {Key::wire("fill")=>"FF0000",Key::wire("style")=>"Shade"},
+    ] {
+        let changed = f.set(P, props).unwrap();
+        assert_eq!(value(&changed, P, "fill"), "#FF0000");
+        assert_eq!(value(&changed, P, "style"), "Shade");
+        replay(&changed);
+    }
+}

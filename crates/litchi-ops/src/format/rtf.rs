@@ -6,6 +6,7 @@
 pub(crate) mod children;
 mod nav;
 mod node;
+mod paragraph;
 mod parts;
 mod spec;
 mod stories;

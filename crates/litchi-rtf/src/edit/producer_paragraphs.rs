@@ -256,7 +256,7 @@ impl super::Edit {
             group.append(br"\par")?;
         }
         let mut expected = None;
-        let after = if properties.style.is_some() {
+        let after = if properties.has_appearance() {
             group.append(br"{\pard\plain\uc1")?;
             let (p, base) = properties.apply(&source, &crate::types::Paragraph::default())?;
             appearance::write_controls(&mut group, &p, base, &source)?;
