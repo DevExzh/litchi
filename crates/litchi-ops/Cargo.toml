@@ -141,7 +141,6 @@ ppt     = [
 ]
 pptx    = [
     "dep:base64",
-    "dep:chrono",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
     "dep:litchi-pptx",
@@ -174,7 +173,7 @@ xlsb    = [
     "dep:litchi-xlsb",
     "opc",
 ]
-rtf     = ["dep:litchi-rtf", "dep:chrono"]
+rtf     = ["dep:litchi-rtf"]
 odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:soapberry-zip"]
 ods     = ["litchi-convert?/ods", "dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:soapberry-zip"]
 odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:soapberry-zip"]
@@ -253,7 +252,6 @@ test-support = []
 [dependencies]
 base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODS and Keynote picture image data URIs; PPT equation MTEF
 caseless = { workspace = true }
-chrono              = { workspace = true, optional = true } # RTF metadata timestamps; PPTX comment dates
 flate2              = { workspace = true, optional = true } # Markdown: deflated DOC metafile pictures
 litchi-biff         = { workspace = true, optional = true } # Typed Graph framing errors
 litchi-cfb          = { workspace = true, optional = true }

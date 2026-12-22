@@ -16,8 +16,8 @@ sign = ["litchi-odf-common/sign"]
 [dependencies]
 atoi_simd = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
 fast-float2 = { workspace = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
 litchi-odf-common = { workspace = true, default-features = false }
 memchr = { workspace = true }

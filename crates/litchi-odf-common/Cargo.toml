@@ -38,8 +38,8 @@ base64 = { workspace = true }
 bergshamra-c14n = { workspace = true, optional = true }
 blowfish = { workspace = true, optional = true }
 cbc = { workspace = true, optional = true, features = ["zeroize"] }
-chrono = { workspace = true }
 flate2 = { workspace = true, optional = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
 memchr = { workspace = true }
 p256 = { workspace = true, optional = true }
