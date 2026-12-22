@@ -2355,3 +2355,44 @@ fn connector_sites_resolve_within_the_slide_and_preserve_the_other_end() {
         );
     }
 }
+
+#[test]
+fn connector_ids_take_priority_over_positions_and_reapply_exactly() {
+    let bytes = edit_part(
+        &fixture("ooxml/pptx/connectorConnection.pptx"),
+        SLIDE,
+        |xml| {
+            // The connector comes first, then IDs 3 and 2 in positions 2 and 3.
+            xml.replace(r#"id="8""#, r#"id="3""#)
+                .replace(r#"id="9""#, r#"id="2""#)
+        },
+    );
+    let path = "/slide[1]/connector[1]";
+    for file in owners(&bytes) {
+        let start = value(&file, path, "startShape").unwrap();
+        let end = value(&file, path, "endShape").unwrap();
+        assert_eq!((&*start, &*end), ("3", "2"));
+        let before = file.to_bytes().unwrap();
+        let again = file
+            .set(
+                path,
+                props! {Key::wire("from") => start.as_str(), Key::wire("to") => end.as_str()},
+            )
+            .unwrap();
+        assert!(again.to_bytes().unwrap() == before);
+        let changed = file
+            .set(path, props! {Key::wire("from") => 2, Key::wire("to") => 3})
+            .unwrap();
+        assert_eq!(value(&changed, path, "startShape").as_deref(), Some("2"));
+        assert_eq!(value(&changed, path, "endShape").as_deref(), Some("3"));
+        let added = file.add("/slide[1]", NewNode::wire("connector")).unwrap();
+        for key in ["fromIdx", "toIdx"] {
+            let err = added
+                .file
+                .set("/slide[1]/connector[2]", props! {Key::wire(key) => 0})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.message().contains("not attached"));
+        }
+    }
+}

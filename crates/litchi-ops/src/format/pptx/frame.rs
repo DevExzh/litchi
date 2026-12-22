@@ -7,6 +7,9 @@ use litchi_pptx::opened::{
     DrawingFormat, ShapePropertiesReplacement, TextAssignment, TextProperties, TextTarget,
 };
 
+use litchi_pptx::shape::appearance::{Appearance, Attribute};
+use litchi_pptx::shape::owned::Handle;
+
 use super::node::Item;
 use super::spec::{DrawingKey, Kind};
 use super::structure::{bound, error};
@@ -178,16 +181,37 @@ struct Connections {
     indices: [Option<u32>; 2],
 }
 
+#[derive(Default)]
+struct Endpoints {
+    sites: [Option<(u32, u32)>; 2],
+    targets: [Option<Handle>; 2],
+}
+
 impl Connections {
-    fn attach(
-        &self,
-        file: &Pptx,
-        edit: &mut litchi_pptx::opened::Edit,
-        slide: usize,
-        shape: Position,
-    ) -> Result<()> {
-        let mut sites = [None; 2];
-        for (i, site) in sites.iter_mut().enumerate() {
+    fn resolve(&self, file: &Pptx, slide: usize, connector: Option<Position>) -> Result<Endpoints> {
+        let mut endpoints = Endpoints::default();
+        if self.targets.iter().all(Option::is_none) && self.indices == [None; 2] {
+            return Ok(endpoints);
+        }
+        let scene = file
+            .slide_scene(slide)?
+            .ok_or_else(|| error(Code::PathNotFound, "connector slide is missing"))?;
+        let mut current = [None; 2];
+        if let Some(shape) = connector {
+            let handle = scene
+                .shape(shape)
+                .ok()
+                .flatten()
+                .ok_or_else(|| error(Code::PathNotFound, "connector is missing"))?;
+            for attr in Appearance::attributes(&handle.view().self_contained_xml()?)? {
+                match attr {
+                    Attribute::StartConnection(id, idx) => current[0] = Some((id, idx)),
+                    Attribute::EndConnection(id, idx) => current[1] = Some((id, idx)),
+                    _ => {},
+                }
+            }
+        }
+        for (i, previous) in current.into_iter().enumerate() {
             let invalid = || {
                 error(
                     Code::InvalidValue,
@@ -197,14 +221,15 @@ impl Connections {
             };
             let id = match self.targets[i].as_deref() {
                 Some(reference) => {
-                    let handle = if let Ok(n) = reference.parse::<usize>() {
-                        file.slide_scene(slide)?
-                            .ok_or_else(invalid)?
+                    // OfficeCLI gives a bare shape ID priority over a one-based
+                    // position in the same slide's top-level frame list.
+                    let handle = if let Ok(n) = reference.trim().parse::<u32>() {
+                        scene
                             .roots()
-                            .nth(n.checked_sub(1).ok_or_else(invalid)?)
+                            .find(|h| h.view().id() == Some(n))
+                            .or_else(|| scene.roots().nth(n.checked_sub(1)? as usize))
                             .ok_or_else(invalid)?
                     } else {
-                        // OfficeCLI endpoint references also accept native cNvPr IDs.
                         let path = crate::path::raw::path(reference)?;
                         let target = crate::path::resolve::get(&Nav::new(file), &path)?;
                         let Item::Tree(tree) = target.item() else {
@@ -217,35 +242,43 @@ impl Connections {
                         }
                         tree.handle.clone()
                     };
-                    if shape == handle.position() {
+                    if connector == Some(handle.position()) {
                         return Err(invalid());
                     }
-                    handle.view().id().ok_or_else(invalid)?
+                    let id = handle.view().id().ok_or_else(invalid)?;
+                    endpoints.targets[i] = Some(handle);
+                    id
                 },
-                None if self.indices[i].is_some() => {
-                    let handle = file
-                        .slide_scene(slide)?
-                        .ok_or_else(invalid)?
-                        .shape(shape)
-                        .map_err(|_| invalid())?
-                        .ok_or_else(invalid)?;
-                    use litchi_pptx::shape::appearance::{Appearance, Attribute};
-                    let xml = handle.view().self_contained_xml()?;
-                    Appearance::attributes(&xml)?
-                        .into_iter()
-                        .find_map(|attr| match (i, attr) {
-                            (0, Attribute::StartConnection(id, _))
-                            | (1, Attribute::EndConnection(id, _)) => Some(id),
-                            _ => None,
-                        })
-                        .ok_or_else(invalid)?
-                },
+                None if self.indices[i].is_some() => previous
+                    .ok_or_else(|| {
+                        error(
+                            Code::InvalidValue,
+                            "the connector end is not attached to a drawing",
+                        )
+                        .with_property_wire(["fromIdx", "toIdx"][i])
+                    })?
+                    .0,
                 None => continue,
             };
-            *site = Some((id, self.indices[i].unwrap_or(0)));
+            // Reapplying the reported ID must also retain a nonzero site.
+            let idx = self.indices[i]
+                .or_else(|| previous.filter(|p| p.0 == id).map(|p| p.1))
+                .unwrap_or(0);
+            endpoints.sites[i] = Some((id, idx));
         }
-        if sites != [None; 2] {
-            edit.set_connector_connections(slide, shape, sites)?;
+        Ok(endpoints)
+    }
+}
+
+impl Endpoints {
+    fn attach(
+        &self,
+        edit: &mut litchi_pptx::opened::Edit,
+        slide: usize,
+        shape: Position,
+    ) -> Result<()> {
+        if self.sites != [None; 2] {
+            edit.set_connector_connections(slide, shape, self.sites)?;
         }
         Ok(())
     }
@@ -342,6 +375,7 @@ impl Pptx {
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
+        let endpoints = connections.resolve(self, slide, None)?;
         let source = self.editable_owner()?;
         let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
         let mut native =
@@ -357,7 +391,7 @@ impl Pptx {
                 height.unwrap_or(0),
             ),
         )?;
-        connections.attach(self, &mut native, slide, shape)?;
+        endpoints.attach(&mut native, slide, shape)?;
         if let Some(name) = name {
             native.set_shape_name(slide, shape.get(), &name)?;
         }
@@ -631,7 +665,9 @@ impl Pptx {
             base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
         let count = targets.len();
         for (slide, shape, local) in targets {
-            connections.attach(file, &mut native, slide, shape)?;
+            connections
+                .resolve(file, slide, Some(shape))?
+                .attach(&mut native, slide, shape)?;
             if let Some(name) = &name {
                 native
                     .set_shape_name(slide, shape.get(), name)
