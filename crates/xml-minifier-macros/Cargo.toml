@@ -14,7 +14,7 @@ proc-macro = true
 [dependencies]
 quick-xml = { workspace = true }
 quote = "1.0.47"
-syn = "3.0.10"
+syn = { version = "3.0.10", default-features = false, features = ["parsing", "proc-macro"] }
 
 [lints]
 workspace = true

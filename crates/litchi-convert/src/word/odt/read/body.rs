@@ -841,11 +841,11 @@ impl<'a> Reader<'a, '_, '_> {
         };
         let normalized = stamp.to_string();
         let date = date_components(&normalized);
-        if date.is_none() || stamp.unzoned().is_some() {
+        if date.is_none() || !stamp.is_utc() {
             self.loss(category)?;
         }
-        let time = stamp.naive().and_utc();
-        if time.timestamp().rem_euclid(60) != 0 || time.timestamp_subsec_nanos() != 0 {
+        let time = stamp.clock();
+        if time.second != 0 || time.nanosecond != 0 {
             self.rec
                 .degraded(category, self.location(), Reason::Rounded)?;
         }

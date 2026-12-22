@@ -110,22 +110,18 @@ pub fn parse_cell_reference(ref_str: &str) -> Result<(u32, u32)> {
     dead_code,
     reason = "retained for BIFF12 codec completeness and staged host integration"
 )]
-pub fn excel_date_to_datetime(serial: f64, is_1904: bool) -> Option<chrono::NaiveDateTime> {
-    use chrono::{Duration, NaiveDate};
-
-    let base_date = if is_1904 {
-        NaiveDate::from_ymd_opt(1904, 1, 1)?
+pub fn excel_date_to_datetime(serial: f64, is_1904: bool) -> Option<jiff::civil::DateTime> {
+    let base = if is_1904 {
+        jiff::civil::date(1904, 1, 1)
     } else {
-        NaiveDate::from_ymd_opt(1899, 12, 30)?
+        jiff::civil::date(1899, 12, 30)
     };
-
     let days = serial.trunc() as i64;
-    let seconds = ((serial.fract() * 86400.0).round() as i64) * 1_000_000; // microseconds
-
-    let date = base_date + Duration::days(days);
-    let time = Duration::microseconds(seconds);
-
-    Some(date.and_time(chrono::NaiveTime::from_hms_opt(0, 0, 0)?) + time)
+    let seconds = (serial.fract() * 86400.0).round() as i64;
+    let total = days.checked_mul(86400)?.checked_add(seconds)?;
+    base.at(0, 0, 0, 0)
+        .checked_add(jiff::SignedDuration::from_secs(total))
+        .ok()
 }
 
 #[cfg(test)]

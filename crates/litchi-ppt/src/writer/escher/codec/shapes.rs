@@ -108,6 +108,14 @@ fn append_shape_container_children(
     if matches!(anchor_kind, ShapeAnchor::Child(_)) {
         flags |= Flags::CHILD;
     }
+    // MS-ODRAW 2.3.2.2 requires fConnector for cxstyle to take effect.
+    if shape
+        .extra_properties
+        .iter()
+        .any(|&(id, _)| id == crate::odraw::prop::Id::ShapeConnectorStyle.raw())
+    {
+        flags |= Flags::CONNECTOR;
+    }
     if shape.flip_h {
         flags |= Flags::FLIP_H;
     }

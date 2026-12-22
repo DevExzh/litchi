@@ -2,8 +2,6 @@ use crate::engine::{EvalCtx, evaluate_expression, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::Datelike;
-
 use super::helpers::{SECONDS_PER_DAY, calendar_parts, coerce_date_value, coerce_time_fraction};
 
 fn date_component(
@@ -29,7 +27,11 @@ fn date_component(
         };
         parts
     } else if let Some(date) = coerce_date_value(&value, date1904) {
-        (date.year().into(), date.month().into(), date.day().into())
+        (
+            date.year.into(),
+            date.civil.month().into(),
+            date.civil.day().into(),
+        )
     } else {
         return Ok(CellValue::Error(format!(
             "{name} expects a valid date serial or text"
