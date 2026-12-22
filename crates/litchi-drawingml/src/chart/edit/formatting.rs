@@ -207,7 +207,7 @@ impl Font {
         Self::paragraph(&mut fragment(text.as_xml())?)
     }
 
-    fn paragraph(reader: &mut NsReader<&[u8]>) -> Option<Self> {
+    pub(in crate::chart) fn paragraph(reader: &mut NsReader<&[u8]>) -> Option<Self> {
         reader.config_mut().expand_empty_elements = true;
         child(reader, &[b"p"])?;
         let mut font = Self::default();

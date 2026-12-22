@@ -392,6 +392,7 @@ pub(super) fn title(f: &Font, key: Field) -> Option<Value<'static>> {
 
 pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
     Some(match key {
+        Field::TitleBold if f.title.bold != Some(true) => return None,
         Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont => {
             return title(&f.title, key);
         },
@@ -402,6 +403,7 @@ pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
                 .map(|n| (f64::from(n.get()) / 100.).to_string())
                 .unwrap_or_default();
             let color = f.legend.color.map(color_name).unwrap_or_default();
+            let color = color.trim_start_matches('#');
             let name = f.legend.name.as_deref().unwrap_or_default();
             text_value(format!("{size}:{color}:{name}").trim_end_matches(':'))
         },
@@ -409,7 +411,7 @@ pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
             i32::try_from(f.labels.size?.get()).ok()?,
         )),
         Field::LabelColor => text_value(color_name(f.labels.color?)),
-        Field::LabelBold => Value::Bool(f.labels.bold?),
+        Field::LabelBold if f.labels.bold == Some(true) => Value::Bool(true),
         Field::LabelName => text_value(f.labels.name.as_ref()?),
         Field::ChartFill => text_value(fill_name(f.chart.fill.as_ref()?)),
         Field::PlotFill => text_value(fill_name(f.plot.fill.as_ref()?)),
