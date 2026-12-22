@@ -256,6 +256,29 @@ impl crate::workbook::source::SourceBackedWorkbook {
 }
 
 impl SourceWorksheet {
+    /// Whether the non-cell blocks might contain data bars.
+    pub fn has_data_bar_markup(&self) -> Result<bool> {
+        self.finish_result(
+            self.blocks()
+                .map(|b| memchr::memmem::find(b.xml(), b"dataBar").is_some()),
+        )
+    }
+
+    /// Check the drawing relationships without reading the drawing itself.
+    pub fn has_chart_relationships(&self) -> Result<bool> {
+        use crate::chart::edit::{drawing_in, is_chart_relationship};
+        let package = &self.owner.package;
+        package.check_execution()?;
+        let Some(uri) = drawing_in(package.part(&self.data.part_uri)?.rels())? else {
+            return Ok(false);
+        };
+        Ok(package
+            .part(&uri)?
+            .rels()
+            .iter()
+            .any(|r| is_chart_relationship(r.reltype())))
+    }
+
     /// Parse this worksheet's data-validation collections.
     ///
     /// The first block read of a worksheet scans its part once and retains

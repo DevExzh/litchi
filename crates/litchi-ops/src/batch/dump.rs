@@ -1743,6 +1743,24 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let (bars, mut skipped) = node.dump_data_bars().unwrap_or_else(|_| (Vec::new(), true));
+        let path = format!("/sheet[{index}]");
+        for props in bars {
+            if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
+                skipped = true;
+                break;
+            }
+            out.add(&path, ElementKind::ConditionalFormatting, props);
+        }
+        if skipped {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                format!("dump skipped data bars on {path}"),
+            ));
+        }
+    }
+    #[cfg(feature = "xlsx")]
     if sheet
         .as_xlsx()
         .is_some_and(|node| node.dump_omits_sparklines())

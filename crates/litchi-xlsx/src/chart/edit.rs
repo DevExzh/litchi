@@ -505,7 +505,7 @@ fn is_chart_namespace(namespace: &ResolveResult<'_>) -> bool {
 
 /// Whether a drawing relationship names a chart: an ordinary one, or an
 /// extended (`cx:chartSpace`) one.
-fn is_chart_relationship(reltype: &str) -> bool {
+pub(crate) fn is_chart_relationship(reltype: &str) -> bool {
     matches!(reltype, rt::CHART | rt::STRICT_CHART) || reltype == chartex::RELATIONSHIP_TYPE
 }
 
@@ -839,7 +839,7 @@ fn check_chart(xml: &[u8]) -> Result<bool> {
 }
 
 /// The drawing part named by a worksheet's relationships, if any.
-fn drawing_in(relationships: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
+pub(crate) fn drawing_in(relationships: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
     let mut found = None;
     for relationship in relationships.iter() {
         if !matches!(relationship.reltype(), rt::DRAWING | rt::STRICT_DRAWING) {

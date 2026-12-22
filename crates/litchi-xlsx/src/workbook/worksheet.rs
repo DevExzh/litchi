@@ -75,6 +75,27 @@ fn part(sheet: &Worksheet) -> Result<&dyn Part> {
         .map_err(Into::into)
 }
 
+impl Worksheet {
+    /// Whether the worksheet might contain data bars.
+    pub fn has_data_bar_markup(&self) -> Result<bool> {
+        Ok(memchr::memmem::find(xml(self)?, b"dataBar").is_some())
+    }
+
+    /// Check the drawing relationships without reading the drawing itself.
+    pub fn has_chart_relationships(&self) -> Result<bool> {
+        use crate::chart::edit::{drawing_in, is_chart_relationship};
+        let package = &self.owner.package;
+        let Some(uri) = drawing_in(package.get_part(self.part_uri())?.rels())? else {
+            return Ok(false);
+        };
+        Ok(package
+            .get_part(&uri)?
+            .rels()
+            .iter()
+            .any(|r| is_chart_relationship(r.reltype())))
+    }
+}
+
 pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
     Ok(part(sheet)?.blob())
 }
