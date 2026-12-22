@@ -236,3 +236,38 @@ fn protected_note_match_aborts_body_replacement() {
     assert_eq!(text(&scoped, "/body/p[1]"), "🦀");
     assert_eq!(text(&scoped, "/footnotes/footnote[1]"), "draft note");
 }
+
+#[cfg(feature = "pages")]
+mod page_numbers {
+    use super::*;
+    use litchi_pages::{
+        Package, TextPosition,
+        number_attachment::{Target, TextNumberAttachmentKind, TextNumberAttachmentSettings},
+    };
+
+    fn numbered(target: Target<'_>) -> File {
+        let file = read("pages/basic.pages")
+            .set("/section[1]", wire_props! {"text"=>"aa draft bb tail"})
+            .unwrap()
+            .set(
+                "/section[1]/footer[2]",
+                wire_props! {"text" => "draft of draft"},
+            )
+            .unwrap();
+        let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let mut edit = package.edit_number_attachments(target).unwrap();
+        edit.insert(
+            TextPosition::from_utf16_index(if matches!(target, Target::Body) { 2 } else { 6 })
+                .unwrap(),
+            TextNumberAttachmentSettings::new(TextNumberAttachmentKind::PageNumber),
+        )
+        .unwrap();
+        open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap()
+    }
+    #[test]
+    fn body_number_is_a_match_boundary() {
+        let file = numbered(Target::Body);
+        let after = replace(&file, "/body", 1);
+        assert_eq!(text(&after, "/body/p[1]"), "aa 🦀 bb tail");
+    }
+}
