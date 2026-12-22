@@ -106,22 +106,10 @@ pub(super) fn editable(bytes: &[u8], global: &super::Globals, layout: &Sheet) ->
     {
         return Err(unsupported("expected a BIFF8 worksheet"));
     }
-    use crate::protection::{
-        FILESHARING_TYPE, OBJECTPROTECT_TYPE, PASSWORD_TYPE, PROT4REV_TYPE, PROT4REVPASS_TYPE,
-        PROTECT_TYPE, SCENPROTECT_TYPE, WINPROTECT_TYPE, WRITEPROTECT_TYPE,
-    };
+    use crate::protection::{FILESHARING_TYPE, WRITEPROTECT_TYPE};
     for r in global.records.iter().chain(records) {
         if matches!(r.kind, FILESHARING_TYPE | WRITEPROTECT_TYPE)
-            || (matches!(
-                r.kind,
-                PROTECT_TYPE
-                    | PASSWORD_TYPE
-                    | WINPROTECT_TYPE
-                    | OBJECTPROTECT_TYPE
-                    | SCENPROTECT_TYPE
-                    | PROT4REV_TYPE
-                    | PROT4REVPASS_TYPE
-            ) && r.payload(bytes) != [0, 0])
+            || crate::cell_values::transfer_protected_record(r.kind, r.payload(bytes))
         {
             return Err(refused(
                 RefusalKind::Protected,

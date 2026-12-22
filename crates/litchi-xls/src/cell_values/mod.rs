@@ -23,6 +23,7 @@
 mod format;
 mod layout;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
+pub(crate) use layout::split_column_format;
 mod record_group;
 mod structural;
 pub(crate) use structural::{references_name_from, write_run_string};
@@ -3468,6 +3469,9 @@ impl Edit {
         if change.is_empty() {
             return Ok(());
         }
+        if change.quote_prefix.is_some() {
+            self.source.inner.source_policy.require()?;
+        }
         let sheet = self.require_sheet(selector, "cell format")?;
         if self.structural_index.cell(sheet, reference).is_some() {
             return Err(Error::refused(
@@ -5371,7 +5375,7 @@ fn transfer_unsafe_record(kind: u16) -> bool {
     )
 }
 
-fn transfer_protected_record(kind: u16, payload: &[u8]) -> bool {
+pub(crate) fn transfer_protected_record(kind: u16, payload: &[u8]) -> bool {
     match kind {
         // WINDOWPROTECT, PROTECT, OBJECTPROTECT, SCENPROTECT, and
         // PROTECTIONREV4 carry a checked BIFF Boolean.  The writer emits

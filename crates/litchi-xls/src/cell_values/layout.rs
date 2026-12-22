@@ -379,6 +379,24 @@ impl ColInfo {
     }
 }
 
+/// Materialize only the selected column's XF, preserving each adjacent span.
+pub(crate) fn split_column_format(record: &[u8], column: u16, xf: u16) -> Result<Vec<u8>> {
+    let info = ColInfo::decode(record)?;
+    let mut out = Vec::new();
+    if info.first < column {
+        info.with_state(info.first, column - 1, info.state())
+            .encode(&mut out)?;
+    }
+    let mut selected = info.with_state(column, column, info.state());
+    selected.xf = xf;
+    selected.encode(&mut out)?;
+    if column < info.last {
+        info.with_state(column + 1, info.last, info.state())
+            .encode(&mut out)?;
+    }
+    Ok(out)
+}
+
 /// Apply column layout changes to the records between `Index` and the row
 /// table.  The `ColInfo` run must directly follow `DefColWidth`; ranges are
 /// split around a changed column and re-encoded in ascending order.
