@@ -541,6 +541,8 @@ token_enum! {
         Outline => "outline",
         /// `tabular`
         Tabular => "tabular",
+        /// `classic`
+        Classic => "classic",
     }
 }
 token_enum! {

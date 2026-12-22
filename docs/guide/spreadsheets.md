@@ -66,6 +66,11 @@ the primary window, including chart tabs. It can differ from `activeTab`
 and is absent if there is no workbook view. `calc.mode` is `auto`, `manual`
 or `autoExceptTables`.
 
+In XLSB, set document properties such as `title` and `author` on `/` and set
+worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
+sheet, row or cell. Use `ref` to choose an address. In a merged range, only
+the top-left cell can accept an addition.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8

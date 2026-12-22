@@ -1044,7 +1044,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     assert!(operations.get && operations.query && operations.set);
     assert!(!operations.add && !operations.remove);
     for property in pivot.properties() {
-        assert!(property.get() && !property.add());
+        assert_eq!(property.get(), property.name() != "defaultSubtotal");
+        assert!(!property.add());
         assert_eq!(
             property.set(),
             matches!(
@@ -1061,6 +1062,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     | "grandTotalCaption"
                     | "layout"
                     | "subtotals"
+                    | "repeatLabels"
+                    | "defaultSubtotal"
                     | "blankRows"
                     | "grandTotals"
             )
@@ -2390,7 +2393,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     name,
-                    "freeze"
+                    "direction"
+                        | "freeze"
                         | "zoom"
                         | "tabColor"
                         | "protect"
@@ -2400,18 +2404,41 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "orientation"
                         | "autoFilter"
                 );
+            let metadata = element.name() == "workbook"
+                && matches!(
+                    name,
+                    "title"
+                        | "author"
+                        | "subject"
+                        | "keywords"
+                        | "description"
+                        | "category"
+                        | "lastModifiedBy"
+                        | "revisionNumber"
+                        | "created"
+                        | "modified"
+                        | "extended.company"
+                        | "extended.manager"
+                        | "extended.template"
+                );
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
             let range_write_only = element.name() == "range" && name != "merge";
             assert_eq!(
                 property.get(),
-                !(payload || range_write_only),
+                !(payload
+                    || range_write_only
+                    || matches!(
+                        (element.name(), name),
+                        ("cell", "ref") | ("sheet", "direction")
+                    )),
                 "{}.{name}",
                 element.name()
             );
             assert_eq!(
                 property.set(),
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
+                    || metadata
                     || sheet_setting
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
                     || (element.name() == "namedrange" && name == "ref")
@@ -2431,7 +2458,10 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     && matches!(property.name(), "name" | "ref" | "scope"));
             assert_eq!(
                 property.add(),
-                sheet_add,
+                sheet_add
+                    || (element.name() == "cell"
+                        && (CELL_WRITES.contains(&name)
+                            || matches!(name, "link" | "tooltip" | "ref"))),
                 "{}.{}",
                 element.name(),
                 property.name()

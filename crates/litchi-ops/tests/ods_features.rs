@@ -642,3 +642,301 @@ fn queries_list_features() {
         Some("dataBar")
     );
 }
+
+#[test]
+fn calc_view_replaces_the_original_sheet_entry_and_preserves_other_parts() {
+    use litchi_ops::Key;
+    let file = calc();
+    let edited = file
+        .set(
+            "/sheet1",
+            props! {Key::wire("freeze") => "B3", Key::wire("zoom") => 130},
+        )
+        .must();
+    for path in ["content.xml", "styles.xml", "meta.xml"] {
+        assert_eq!(part(&edited, path), part(&file, path));
+    }
+    let count = |f: &File| {
+        part(f, "settings.xml")
+            .matches("<config:config-item-map-entry")
+            .count()
+    };
+    assert_eq!(count(&file), count(&edited));
+    assert_eq!(prop(&edited, "/sheet1", "freeze").as_deref(), Some("B3"));
+    assert_eq!(prop(&edited, "/sheet1", "zoom").as_deref(), Some("130"));
+}
+
+fn layout_file(table_attrs: &str, rows: &str) -> File {
+    let xml = format!(
+        concat!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+            r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+            r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" "#,
+            r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">"#,
+            r#"<office:automatic-styles><style:style style:name="ce1" style:family="table-cell"/>"#,
+            r#"<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="18pt"/></style:style>"#,
+            r#"</office:automatic-styles><office:body><office:spreadsheet>"#,
+            r#"<table:table table:name="Data"{}><table:table-column/>{}</table:table>"#,
+            r#"</office:spreadsheet></office:body></office:document-content>"#,
+        ),
+        table_attrs, rows
+    );
+    let book = litchi_ods::Builder::new().content_xml(xml).build().unwrap();
+    litchi_ops::open_bytes(book.as_bytes().to_vec()).must()
+}
+
+#[test]
+fn dump_keeps_cells_together_for_hidden_filtered_and_styled_rows() {
+    use litchi_ops::{BatchMode, Key};
+    let mut rows = String::new();
+    for i in 0..128 {
+        let visibility = ["visible", "collapse", "filter"][i % 3];
+        rows.push_str(&format!(r#"<table:table-row table:visibility="{visibility}" table:style-name="ro1" table:default-cell-style-name="ce1"><table:table-cell office:value-type="float" office:value="{i}"><text:p>{i}</text:p></table:table-cell></table:table-row>"#));
+    }
+    let file = layout_file("", &rows)
+        .set(
+            "/Data/col[A]",
+            props! {Key::wire("width") => "2cm", Key::wire("hidden") => true},
+        )
+        .must()
+        .set(
+            "/Data",
+            props! {
+                Key::wire("tabColor") => "#FF1234",
+                Key::wire("freeze") => "B3",
+                Key::wire("zoom") => 120,
+                Key::wire("gridlines") => false,
+                Key::wire("direction") => "rtl",
+                Key::wire("printArea") => "A1:A5",
+                Key::wire("protect") => true,
+            },
+        )
+        .must();
+    let dump = file.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    assert_eq!(dump.warnings()[0].code(), Code::UnsupportedProperty);
+    let items = dump.items();
+    assert_eq!(items.len(), 130);
+    for (i, item) in items[2..].iter().enumerate() {
+        assert_eq!(
+            item.path.as_deref().unwrap(),
+            format!("/sheet[1]/A{}", i + 1)
+        );
+    }
+    let replay = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(items, BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(file.text().must(), replay.text().must());
+    assert_eq!(dump.items(), replay.dump().must().items());
+}
+
+#[test]
+fn cell_splices_preserve_visibility_on_split_row_runs() {
+    use litchi_ops::Key;
+    let rows = concat!(
+        r#"<table:table-row table:visibility="filter" table:number-rows-repeated="3">"#,
+        r#"<table:table-cell office:value-type="float" office:value="7"/></table:table-row>"#,
+    );
+    let file = layout_file("", rows)
+        .set("/Data/A2", props! {Key::wire("value") => 8})
+        .must()
+        .set("/Data/row[3]", props! {Key::wire("hidden") => true})
+        .must()
+        .set("/Data/A3", props! {Key::wire("value") => 9})
+        .must();
+    let xml = part(&file, "content.xml");
+    assert_eq!(xml.matches(r#"table:visibility="filter""#).count(), 2);
+    assert_eq!(xml.matches(r#"table:visibility="collapse""#).count(), 1);
+    assert_eq!(file.query("row[hidden=true]").must().count(), 3);
+    assert_eq!(prop(&file, "/Data/A3", "value").as_deref(), Some("9"));
+}
+
+#[test]
+fn the_last_visible_sheet_stays_visible_through_replay() {
+    use litchi_ops::Key;
+    let file = calc()
+        .set("/sheet1", props! {Key::wire("hidden") => true})
+        .must();
+    let error = file
+        .set("/sheet2", props! {Key::wire("hidden") => true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(error.property_wire(), Some("hidden"));
+    let dump = file.dump().must();
+    let replay = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(prop(&replay, "/sheet1", "hidden").as_deref(), Some("true"));
+}
+
+#[test]
+fn protection_can_only_be_cleared_separately_without_a_key() {
+    use litchi_ops::Key;
+    let file = calc();
+    let locked = file
+        .set("/sheet2", props! {Key::wire("protect") => true})
+        .must();
+    assert_eq!(
+        locked
+            .set(
+                "/sheet2",
+                props! {Key::wire("protect")=>false, Key::wire("tabColor")=>"#1155AA"}
+            )
+            .unwrap_err()
+            .code(),
+        Code::DocumentProtected
+    );
+    let unlocked = reopen(&locked, false)
+        .set("/sheet2", props! {Key::wire("protect")=>false})
+        .must();
+    assert_eq!(
+        prop(&unlocked, "/sheet2", "protect").as_deref(),
+        Some("false")
+    );
+    unlocked
+        .set("/sheet2/A1", props! {Key::wire("value") => 123})
+        .must();
+    let keyed = layout_file(
+        r#" table:protected="true" table:protection-key="AQI=""#,
+        "<table:table-row/>",
+    );
+    assert_eq!(
+        keyed
+            .set("/Data", props! {Key::wire("protect")=>false})
+            .unwrap_err()
+            .code(),
+        Code::DocumentProtected
+    );
+    let package = litchi_ods::Package::from_bytes(&file.to_bytes().must()).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.protection(|metadata| {
+        metadata.document_mut().structure_protected = Some(true);
+        Ok(())
+    })
+    .unwrap();
+    let bytes = edit.commit().unwrap().into_package().as_bytes().to_vec();
+    let structural = litchi_ops::open_bytes(bytes).must();
+    assert_eq!(
+        structural
+            .set("/sheet2", props! {Key::wire("protect") => false})
+            .unwrap_err()
+            .code(),
+        Code::DocumentProtected
+    );
+}
+
+#[test]
+fn freezing_scrolled_views_resets_only_the_fixed_axes() {
+    use litchi_ops::Key;
+    use std::io::{Cursor, Write};
+    let file = calc();
+    let xml = part(&file, "settings.xml");
+    let (start, rest) = xml
+        .split_once("<config:config-item-map-indexed config:name=\"Views\">")
+        .unwrap();
+    let (view, end) = rest
+        .split_once("</config:config-item-map-indexed>")
+        .unwrap();
+    let scroll = view
+        .replace(
+            "PositionLeft\" config:type=\"int\">0",
+            "PositionLeft\" config:type=\"int\">8",
+        )
+        .replace(
+            "PositionTop\" config:type=\"int\">0",
+            "PositionTop\" config:type=\"int\">12",
+        );
+    assert_ne!(scroll, view);
+    let settings = format!(
+        "{start}<config:config-item-map-indexed config:name=\"Views\">{scroll}{scroll}</config:config-item-map-indexed>{end}"
+    );
+    let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().must())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let entry = input.by_index(i).unwrap();
+        if entry.name().unwrap() == "settings.xml" {
+            output
+                .start_file("settings.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            output.write_all(settings.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(entry).unwrap();
+        }
+    }
+    let mut file = litchi_ops::open_bytes(output.finish().unwrap().into_inner()).must();
+    for (freeze, left, top, right, bottom) in
+        [("D1", 0, 12, 3, 0), ("C5", 0, 0, 2, 4), ("B2", 0, 0, 1, 1)]
+    {
+        file = file
+            .set("/sheet1", props! {Key::wire("freeze")=>freeze})
+            .must();
+        let xml = part(&file, "settings.xml");
+        assert!(xml.contains(&scroll));
+        let entry = xml
+            .split_once("config:name=\"sheet1\"")
+            .unwrap()
+            .1
+            .split_once("</config:config-item-map-entry>")
+            .unwrap()
+            .0;
+        for (key, n) in [
+            ("PositionLeft", left),
+            ("PositionTop", top),
+            ("PositionRight", right),
+            ("PositionBottom", bottom),
+        ] {
+            assert!(
+                entry.contains(&format!("config:name=\"{key}\" config:type=\"int\">{n}<")),
+                "{entry}"
+            );
+        }
+    }
+}
+
+#[test]
+fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
+    use litchi_ops::Key;
+    let rows = concat!(
+        r#"<table:table-header-rows><table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row></table:table-header-rows>"#,
+        r#"<table:table-row-group><table:table-row table:number-rows-repeated="1048574"><table:table-cell/></table:table-row></table:table-row-group>"#
+    );
+    let mut file = layout_file("", rows);
+    for (path, dimension) in [
+        ("/Data/row[2]", "height"),
+        ("/Data/row[1048576]", "height"),
+        ("/Data/col[XFD]", "width"),
+    ] {
+        file = file
+            .set(
+                path,
+                props! {Key::wire(dimension) => "20pt", Key::wire("style") => "ce1"},
+            )
+            .must();
+        assert_eq!(prop(&file, path, dimension).as_deref(), Some("20pt"));
+        assert_eq!(prop(&file, path, "style").as_deref(), Some("ce1"));
+        file = file.set(path, props! {Key::wire("style")=>""}).must();
+        assert_eq!(prop(&file, path, "style"), None);
+    }
+    assert_eq!(prop(&file, "/Data/row[1048575]", "height"), None);
+    assert!(part(&file, "content.xml").len() < 8192);
+    let original = file
+        .set("/Data", props! {Key::wire("tabColor")=>"#ABCDEF"})
+        .must();
+    for value in ["none", ""] {
+        let cleared = original
+            .set("/Data", props! {Key::wire("tabColor")=>value})
+            .must();
+        assert_eq!(prop(&cleared, "/Data", "tabColor"), None);
+    }
+    let cleared = original
+        .set(
+            "/Data",
+            props! {Key::wire("tabColor")=>litchi_ops::PropValue::Null},
+        )
+        .must();
+    assert_eq!(prop(&cleared, "/Data", "tabColor"), None);
+}

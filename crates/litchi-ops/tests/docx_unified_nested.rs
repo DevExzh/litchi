@@ -574,6 +574,25 @@ fn comments_are_added_read_and_removed_on_both_owners() {
 const PNG_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 
 #[test]
+fn null_picture_alt_on_add_matches_an_omitted_description() {
+    use litchi_ops::{Key, PropValue};
+    for eager in [false, true] {
+        let file = open(eager, fixture());
+        let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG_URI);
+        let plain = file.add("/body/p[1]", picture()).unwrap();
+        for key in ["alt", "altText", "description"] {
+            let added = file
+                .add(
+                    "/body/p[1]",
+                    picture().prop(Key::wire(key), PropValue::Null),
+                )
+                .unwrap();
+            assert_eq!(document_xml(&added.file), document_xml(&plain.file));
+        }
+    }
+}
+
+#[test]
 fn pictures_are_added_and_read_on_both_owners() {
     use base64::Engine as _;
     let png = base64::engine::general_purpose::STANDARD

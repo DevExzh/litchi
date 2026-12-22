@@ -25,6 +25,15 @@ pub enum LimitKind {
     Worksheet,
 }
 
+/// The order in which worksheet columns appear in the primary view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// Column A is on the left.
+    LeftToRight,
+    /// Column A is on the right.
+    RightToLeft,
+}
+
 /// A partial change to worksheet display and print settings.
 #[derive(Default, Debug)]
 pub struct Change {
@@ -79,7 +88,7 @@ impl Edit {
             || change.tab_color.is_some()
             || change.protect.is_some()
         {
-            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change)?;
+            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None)?;
             self.staged.replace_worksheet(&uri, replacement)?;
         }
         if let Some(filter) = change.auto_filter {
@@ -88,6 +97,23 @@ impl Edit {
         if let Some(area) = change.print_area {
             self.set_print_areas(sheet, area.as_slice())?;
         }
+        Ok(())
+    }
+
+    /// Set the primary worksheet view's column direction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tab has no worksheet or the view cannot be edited.
+    pub fn set_direction(&mut self, sheet: usize, direction: Direction) -> Result<()> {
+        let uri = self.staged.worksheet(sheet)?;
+        let replacement = edit_sheet(
+            self.staged.blob(&uri)?,
+            self.staged.raw_limits(),
+            &Change::default(),
+            Some(direction),
+        )?;
+        self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
     }
 
@@ -275,7 +301,12 @@ fn pane(anchor: Cell) -> Result<Option<Pane>> {
     }))
 }
 
-fn edit_sheet(data: &[u8], limits: Limits, change: &Change) -> Result<Vec<u8>> {
+fn edit_sheet(
+    data: &[u8],
+    limits: Limits,
+    change: &Change,
+    direction: Option<Direction>,
+) -> Result<Vec<u8>> {
     use crate::package::sheet_view::{parse_view, write_pane_payload, write_view_payload};
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
     let mut records = Records::new(data, limits);
@@ -314,10 +345,14 @@ fn edit_sheet(data: &[u8], limits: Limits, change: &Change) -> Result<Vec<u8>> {
                 primary = view_end.is_none();
                 if primary {
                     view_end = Some(span.end);
-                    if let Some(zoom) = change.zoom {
+                    if change.zoom.is_some() || direction.is_some() {
                         let mut view = parse_view(bytes, limits)?;
-                        if view.zoom.current != zoom {
+                        let zoom = change.zoom.unwrap_or(view.zoom.current);
+                        let rtl = direction
+                            .map_or(view.display.right_to_left, |d| d == Direction::RightToLeft);
+                        if view.zoom.current != zoom || view.display.right_to_left != rtl {
                             view.zoom.current = zoom;
+                            view.display.right_to_left = rtl;
                             edits.push((
                                 span,
                                 record_with_limits(
@@ -392,9 +427,10 @@ fn edit_sheet(data: &[u8], limits: Limits, change: &Change) -> Result<Vec<u8>> {
                 edits.push((span, pane_bytes));
             }
         }
-    } else if change.zoom.is_some() || pane.is_some() {
+    } else if change.zoom.is_some() || pane.is_some() || direction == Some(Direction::RightToLeft) {
         let at = view_at.ok_or(Error::InvalidFormat("worksheet has no cell table"))?;
         let mut view = View::default();
+        view.display.right_to_left = direction == Some(Direction::RightToLeft);
         if let Some(zoom) = change.zoom {
             view.zoom.current = zoom;
         }

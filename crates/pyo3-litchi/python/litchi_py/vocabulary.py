@@ -432,6 +432,7 @@ PropertyKey: TypeAlias = Literal[
     "autoSpaceDE",
     "autoSpaceDN",
     "autoTitleDeleted",
+    "autofit",
     "axis",
     "axisAsDataField",
     "axisColor",
@@ -633,6 +634,7 @@ PropertyKey: TypeAlias = Literal[
     "decreaseColor",
     "default",
     "defaultFont",
+    "defaultSubtotal",
     "defaultTabStop",
     "delay",
     "description",
@@ -1741,6 +1743,8 @@ __all__ = [
     "WorkbookProps",
     "ZoomProps",
     "PptxRunProps",
+    "RtfParagraphProps",
+    "RtfRunProps",
     "OdfParagraphProps",
     "OdfRunProps",
 ]
@@ -2007,7 +2011,7 @@ CellProps = TypedDict(
         "font.strikethrough": bool,
         "font.subscript": bool,
         "font.superscript": bool,
-        "font.underline": Literal["double", "doubleAccounting", "single", "singleAccounting"],
+        "font.underline": Literal["double", "doubleAccounting", "false", "none", "single", "singleAccounting", "true"],
         "fontname": str,
         "fontsize": Union[int, float, str, Length],
         "format": str,
@@ -2040,7 +2044,7 @@ CellProps = TypedDict(
         "textrotation": int,
         "tooltip": str,
         "type": Literal["Boolean", "Date", "Error", "InlineString", "Number", "SharedString", "String", "Unknown"],
-        "underline": Literal["double", "doubleAccounting", "single", "singleAccounting"],
+        "underline": Literal["double", "doubleAccounting", "false", "none", "single", "singleAccounting", "true"],
         "valign": Literal["bottom", "center", "distributed", "justify", "top"],
         "value": Union[bool, int, float, str],
         "width": str,
@@ -3152,7 +3156,11 @@ RevisionProps = TypedDict("RevisionProps", {}, total=False)
 RowProps = TypedDict(
     "RowProps",
     {
+        "autofit": bool,
         "cols": int,
+        "height": Union[int, float, str, Length],
+        "hidden": bool,
+        "style": str,
     },
     total=False,
 )
@@ -3724,6 +3732,67 @@ PptxRunProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Run in PPTX``."""
+
+RtfParagraphProps = TypedDict(
+    "RtfParagraphProps",
+    {
+        "align": Literal["center", "justify", "left", "right"],
+        "bold": bool,
+        "caps": bool,
+        "charSpacing": Union[int, float, str, Length],
+        "color": Union[str, RGBColor],
+        "dstrike": bool,
+        "firstLineIndent": Union[int, float, str, Length],
+        "font": str,
+        "highlight": Union[str, RGBColor],
+        "indent": Union[int, float, str, Length],
+        "italic": bool,
+        "keepLines": bool,
+        "keepNext": bool,
+        "outline": bool,
+        "pageBreakBefore": bool,
+        "rightIndent": Union[int, float, str, Length],
+        "size": Union[int, float, str, Length],
+        "smallcaps": bool,
+        "spaceAfter": Union[int, float, str, Length],
+        "spaceBefore": Union[int, float, str, Length],
+        "strike": bool,
+        "subscript": bool,
+        "superscript": bool,
+        "text": str,
+        "underline": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "doubleWave", "hairline", "heavyWave", "longDash", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "wave", "words"],
+        "vanish": bool,
+        "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Paragraph in RTF``."""
+
+RtfRunProps = TypedDict(
+    "RtfRunProps",
+    {
+        "bold": bool,
+        "caps": bool,
+        "charSpacing": Union[int, float, str, Length],
+        "color": Union[str, RGBColor],
+        "dstrike": bool,
+        "font": str,
+        "highlight": Union[str, RGBColor],
+        "italic": bool,
+        "outline": bool,
+        "size": Union[int, float, str, Length],
+        "smallcaps": bool,
+        "strike": bool,
+        "subscript": bool,
+        "superscript": bool,
+        "text": str,
+        "underline": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "doubleWave", "hairline", "heavyWave", "longDash", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "wave", "words"],
+        "vanish": bool,
+        "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Run in RTF``."""
 
 OdfParagraphProps = TypedDict(
     "OdfParagraphProps",
