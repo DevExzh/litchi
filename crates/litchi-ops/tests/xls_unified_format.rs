@@ -2013,6 +2013,23 @@ fn dump_skips_a_header_the_sheet_writer_refuses() {
 }
 
 #[test]
+fn print_area_can_be_cleared_beside_autofilter_arrows() {
+    use litchi_ops::{Key, PropValue::Null};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/spreadsheet/41139.xls");
+    let bytes = std::fs::read(path).unwrap();
+    let added = open_owner(&bytes, true)
+        .set("/sheet[1]", props! {Key::wire("printArea")=>"B2:C9"})
+        .unwrap();
+    let area = property(&added, "/sheet[1]", "printArea");
+    assert_eq!(area.as_deref(), Some("B2:C9"));
+    let cleared = added
+        .set("/sheet[1]", props! {Key::wire("printArea")=>Null})
+        .unwrap();
+    assert_eq!(property(&cleared, "/sheet[1]", "printArea"), None);
+}
+
+#[test]
 fn setting_reported_sheet_values_is_byte_exact() {
     use litchi_ops::{Key, PropValue};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
