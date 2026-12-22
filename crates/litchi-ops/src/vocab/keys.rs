@@ -789,10 +789,10 @@ pub const GAPDEPTH: PropKey<i64> = PropKey::new("gapdepth");
 /// `geometry` (string): placeholder, shape, textbox in docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 
-/// `glow` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
+/// `glow` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-/// `gradient` (string): chart in docx, pptx, xlsb, xlsx.
+/// `gradient` (string): chart, placeholder, shape in docx, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
 /// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
@@ -893,6 +893,9 @@ pub const INDEX: PropKey<i64> = PropKey::new("index");
 
 /// `initials` (string): comment, modernComment, reply in doc, docx, odp, ppt, pptx, rtf.
 pub const INITIALS: PropKey<Text> = PropKey::new("initials");
+
+/// `innerShadow` (string): placeholder, shape in pptx.
+pub const INNER_SHADOW: PropKey<Text> = PropKey::new("innerShadow");
 
 /// `instruction` (string): field, toc in doc, docx, rtf.
 pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
@@ -1011,13 +1014,16 @@ pub const LEVELS: PropKey<i64> = PropKey::new("levels");
 /// `line` (string): placeholder, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const LINE: PropKey<Text> = PropKey::new("line");
 
+/// `lineGradient` (string): placeholder, shape in pptx.
+pub const LINE_GRADIENT: PropKey<Text> = PropKey::new("lineGradient");
+
 /// `lineNumberCountBy` (int): section in doc, docx.
 pub const LINE_NUMBER_COUNT_BY: PropKey<i64> = PropKey::new("lineNumberCountBy");
 
 /// `lineNumberDistance` (int): section in doc, docx.
 pub const LINE_NUMBER_DISTANCE: PropKey<i64> = PropKey::new("lineNumberDistance");
 
-/// `lineOpacity` (number): placeholder, shape in odp, ppt.
+/// `lineOpacity` (number): placeholder, shape in odp, ppt, pptx.
 pub const LINE_OPACITY: PropKey<f64> = PropKey::new("lineOpacity");
 
 /// `lineSpacing` (string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx.
@@ -1353,6 +1359,9 @@ pub const PASSWORD: PropKey<Text> = PropKey::new("password");
 /// `passwordHash` (string, read only): sheet in xlsx.
 pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
+/// `pattern` (string): placeholder, shape in pptx.
+pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
+
 /// `percent` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PERCENT: PropKey<bool> = PropKey::new("percent");
 
@@ -1461,7 +1470,7 @@ pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 /// `ref` (string): cell, comment, conditionalFormatting, dataValidation, detectedtable, hyperlink, mergeCell, namedrange, pivottable, range, table in numbers, ods, xls, xlsb, xlsx.
 pub const REF: PropKey<Text> = PropKey::new("ref");
 
-/// `reflection` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
+/// `reflection` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
 /// `refreshOnLoad` (bool, read only): pivottable in xlsx.
@@ -1656,7 +1665,7 @@ pub const SERLINES: PropKey<Text> = PropKey::new("serlines");
 /// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
-/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, xls, xlsb, xlsx.
+/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
 /// `shapeCount` (int, read only): page in odg.
@@ -1752,7 +1761,7 @@ pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 /// `snapToGrid` (bool): paragraph in docx.
 pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
-/// `softEdge` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
+/// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
 /// `sortByField` (string, read only): pivottable in xlsx.
@@ -7699,6 +7708,14 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 
+    /// `glow` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const GLOW: PropKey<Text> = PropKey::new("glow");
+
+    /// `gradient` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
+
     /// `headEnd` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
     pub const HEAD_END: PropKey<tokens::placeholder::HeadEnd> = PropKey::new("headEnd");
@@ -7718,6 +7735,10 @@ pub mod placeholder {
     /// `indent` (length), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
+
+    /// `innerShadow` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const INNER_SHADOW: PropKey<Text> = PropKey::new("innerShadow");
 
     /// `isTitle` (bool, read only), scoped to the `placeholder` element.
     /// Declared by odp, pptx.
@@ -7751,12 +7772,16 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const LINE_DASH: PropKey<tokens::placeholder::LineDash> = PropKey::new("lineDash");
 
+    /// `lineGradient` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const LINE_GRADIENT: PropKey<Text> = PropKey::new("lineGradient");
+
     /// `lineJoin` (string), scoped to the `placeholder` element.
     /// Declared by odp, pptx.
     pub const LINE_JOIN: PropKey<Text> = PropKey::new("lineJoin");
 
     /// `lineOpacity` (number), scoped to the `placeholder` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const LINE_OPACITY: PropKey<f64> = PropKey::new("lineOpacity");
 
     /// `lineSpacing` (string), scoped to the `placeholder` element.
@@ -7800,8 +7825,12 @@ pub mod placeholder {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `opacity` (number | string), scoped to the `placeholder` element.
-    /// Declared by odp, ppt.
+    /// Declared by odp, ppt, pptx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
+
+    /// `pattern` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
     /// `phType` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
@@ -7811,12 +7840,16 @@ pub mod placeholder {
     /// Declared by odp, ppt.
     pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
+    /// `reflection` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
+
     /// `rotation` (number), scoped to the `placeholder` element.
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `placeholder` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
     /// `shapeType` (string, read only), scoped to the `placeholder` element.
@@ -7826,6 +7859,10 @@ pub mod placeholder {
     /// `size` (font-size), scoped to the `placeholder` element.
     /// Declared by odp, ppt, pptx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `softEdge` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
     /// `spaceAfter` (length | string), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
@@ -9698,9 +9735,13 @@ pub mod shape {
     /// Declared by docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 
-    /// `glow` (string, read only), scoped to the `shape` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `glow` (string), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
+
+    /// `gradient` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
     /// `gradientFill` (string, read only), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -9742,6 +9783,10 @@ pub mod shape {
     /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
 
+    /// `innerShadow` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const INNER_SHADOW: PropKey<Text> = PropKey::new("innerShadow");
+
     /// `isTitle` (bool, read only), scoped to the `shape` element.
     /// Declared by odp, pptx.
     pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
@@ -9778,12 +9823,16 @@ pub mod shape {
     /// Declared by ppt, pptx.
     pub const LINE_DASH: PropKey<tokens::shape::LineDash> = PropKey::new("lineDash");
 
+    /// `lineGradient` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const LINE_GRADIENT: PropKey<Text> = PropKey::new("lineGradient");
+
     /// `lineJoin` (enum | string), scoped to the `shape` element.
     /// Declared by odp, ppt, pptx.
     pub const LINE_JOIN: PropKey<tokens::shape::LineJoin> = PropKey::new("lineJoin");
 
     /// `lineOpacity` (number), scoped to the `shape` element.
-    /// Declared by odp, ppt.
+    /// Declared by odp, ppt, pptx.
     pub const LINE_OPACITY: PropKey<f64> = PropKey::new("lineOpacity");
 
     /// `lineSpacing` (string), scoped to the `shape` element.
@@ -9827,8 +9876,12 @@ pub mod shape {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `opacity` (number | string), scoped to the `shape` element.
-    /// Declared by odp, ppt.
+    /// Declared by odp, ppt, pptx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
+
+    /// `pattern` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
     /// `phType` (enum, read only), scoped to the `shape` element.
     /// Declared by pptx.
@@ -9842,8 +9895,8 @@ pub mod shape {
     /// Declared by keynote.
     pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
-    /// `reflection` (string, read only), scoped to the `shape` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `reflection` (string), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
     pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
     /// `relativeHeight` (int, read only), scoped to the `shape` element.
@@ -9855,7 +9908,7 @@ pub mod shape {
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `shape` element.
-    /// Declared by odp, ods, ppt, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
     /// `shapeType` (string, read only), scoped to the `shape` element.
@@ -9866,8 +9919,8 @@ pub mod shape {
     /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
-    /// `softEdge` (string, read only), scoped to the `shape` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `softEdge` (string), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
     pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
     /// `spaceAfter` (length | string), scoped to the `shape` element.
@@ -12707,6 +12760,9 @@ pub mod pptx {
     }
     pub mod placeholder {
         use super::super::*;
+        /// `opacity` in `pptx`'s `placeholder` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
         /// `valign` in `pptx`'s `placeholder` element.
         /// Declared by the format-qualified schema domain.
         pub const VALIGN: PropKey<tokens::placeholder::VAlign> = PropKey::new("valign");
@@ -12728,6 +12784,9 @@ pub mod pptx {
         /// `miterLimit` in `pptx`'s `shape` element.
         /// Declared by the format-qualified schema domain.
         pub const MITER_LIMIT: PropKey<i64> = PropKey::new("miterLimit");
+        /// `opacity` in `pptx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
         /// `valign` in `pptx`'s `shape` element.
         /// Declared by the format-qualified schema domain.
         pub const VALIGN: PropKey<tokens::shape::VAlign> = PropKey::new("valign");
