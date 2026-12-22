@@ -481,6 +481,23 @@ fn bookmarks_are_added_renamed_and_removed() {
 }
 
 #[test]
+fn extreme_section_margins_are_invalid_lengths() {
+    let file = open("poi/test-data/document/Bug53453Section.doc");
+    for key in ["marginTop", "marginBottom"] {
+        for value in [i64::MIN, i64::MAX] {
+            let error = file
+                .set(
+                    "/section[1]",
+                    props! { litchi_ops::Key::wire(key) => value },
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(key));
+        }
+    }
+}
+
+#[test]
 fn sections_read_and_set_page_setup() {
     let file = open("poi/test-data/document/Bug53453Section.doc");
     assert_eq!(count(&file, "section"), 2);

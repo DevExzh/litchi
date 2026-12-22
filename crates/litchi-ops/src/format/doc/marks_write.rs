@@ -84,7 +84,9 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
         .with_coerced(ValueType::Length(spec), |value| match value {
             Some(Scalar::Length(length)) => {
                 let emu = length.emu();
-                Ok((emu + emu.signum() * 317) / 635)
+                emu.checked_add(emu.signum() * 317)
+                    .map(|rounded| rounded / 635)
+                    .ok_or_else(|| invalid("the DOC length is outside ±22 inches", key))
             },
             _ => Err(invalid("the DOC property requires a length", key)),
         })
