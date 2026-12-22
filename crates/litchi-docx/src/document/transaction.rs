@@ -196,6 +196,8 @@ pub enum Refusal {
     /// so replacing the content's text would either keep that text or drop
     /// the object.
     AlternateContentText,
+    /// The alternatives do not identify one editable Word shape.
+    AlternateDrawing,
     /// The change names a property the operation does not write (a table
     /// edit writes its style and borders, a row edit its
     /// height and flags).
@@ -264,7 +266,8 @@ impl Refusal {
             | Self::NamespaceBinding
             | Self::OpenRange
             | Self::StoryReference
-            | Self::AlternateContentText => RefusalKind::UnsupportedContent,
+            | Self::AlternateContentText
+            | Self::AlternateDrawing => RefusalKind::UnsupportedContent,
         }
     }
 }
@@ -313,6 +316,9 @@ impl std::fmt::Display for Refusal {
             },
             Self::FieldInterior => "insertion point lies inside a complex field",
             Self::BlockNotFound => "anchor block was not found",
+            Self::AlternateDrawing => {
+                "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink"
+            },
             Self::AlternateContentText => {
                 "content holds markup-compatibility alternate content (a text box) with its own text"
             },

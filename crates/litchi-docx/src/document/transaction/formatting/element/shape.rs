@@ -45,6 +45,153 @@ fn unsupported() -> Error {
     refusal(Refusal::ComplexContent)
 }
 
+mod alternate;
+
+type Edits = Vec<(std::ops::Range<usize>, Vec<u8>)>;
+
+fn bound(tree: &Tree, mut i: usize, prefix: &[u8], ns: &str) -> bool {
+    loop {
+        let el = &tree.elements[i];
+        if let Some((_, uri)) = el
+            .declarations
+            .iter()
+            .find(|(key, _)| key.as_deref().unwrap_or_default() == prefix)
+        {
+            return uri == ns.as_bytes();
+        }
+        let Some(parent) = el.parent else {
+            return false;
+        };
+        i = parent;
+    }
+}
+
+fn check(tree: &Tree, i: usize, ns: &str) -> Result<()> {
+    if !bound(tree, i, &tree.elements[i].prefix, ns) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn only_child(tree: &Tree, parent: usize, local: &[u8], ns: &str) -> Result<usize> {
+    let mut found = tree
+        .children(parent)
+        .filter(|&i| tree.elements[i].is(local));
+    let child = found.next().ok_or_else(unsupported)?;
+    if found.next().is_some() {
+        return Err(unsupported());
+    }
+    check(tree, child, ns)?;
+    Ok(child)
+}
+
+// Reuse the paragraph text splice independently on the two stories. Prefixes,
+// run boundaries and formatting can differ even when the text is identical.
+fn story(
+    xml: &[u8],
+    tree: &Tree,
+    owner: usize,
+    w: &str,
+    text: &str,
+    edits: &mut Edits,
+) -> Result<()> {
+    let story = only_child(tree, owner, b"txbxContent", w)?;
+    let el = &tree.elements;
+    let e = &el[story];
+    let mut lines = text.split('\n');
+    let mut after = Vec::new();
+    let mut cursor = e.tag_end;
+    for i in tree.children(story) {
+        let p = &el[i];
+        if !p.is(b"p") {
+            return Err(unsupported());
+        }
+        check(tree, i, w)?;
+        for (j, descendant) in el
+            .iter()
+            .enumerate()
+            .skip(i + 1)
+            .take_while(|(_, d)| d.depth > p.depth)
+        {
+            if matches!(&*descendant.local, b"r" | b"t" | b"br" | b"cr" | b"tab") {
+                check(tree, j, w)?;
+            }
+        }
+        after.extend_from_slice(&xml[cursor..p.start]);
+        cursor = p.end;
+        let old = &xml[p.start..p.end];
+        let Some(line) = lines.next() else {
+            if !super::is_plain_text_block(old) {
+                return Err(unsupported());
+            }
+            continue;
+        };
+        validate_authored_text(line).map_err(refusal)?;
+        match super::scan_paragraph_text_owner(old) {
+            Ok(owner) if owner.text == line => after.extend_from_slice(old),
+            Ok(owner) => after.extend_from_slice(&super::rewrite_text_owner(old, &owner, line)?),
+            Err(_)
+                if super::is_plain_text_block(old)
+                    && !crate::part_scan::holds_any(old, &[b"t", b"tab", b"br", b"cr"])
+                        .map_err(Error::Document)? =>
+            {
+                if line.is_empty() {
+                    after.extend_from_slice(old);
+                } else {
+                    let run = format!(
+                        r#"<w:r xmlns:w="{w}"><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                        escape(line)
+                    );
+                    if p.empty {
+                        let mut properties = Properties::new(old)?;
+                        properties.set(&["r"], run.into_bytes())?;
+                        after.extend_from_slice(&properties.finish(&["r"])?);
+                    } else {
+                        after.extend_from_slice(&xml[p.start..p.close]);
+                        after.extend_from_slice(run.as_bytes());
+                        after.extend_from_slice(&xml[p.close..p.end]);
+                    }
+                }
+            },
+            Err(reason) => return Err(refusal(reason)),
+        }
+    }
+    if e.empty {
+        return Err(unsupported());
+    }
+    for line in lines {
+        validate_authored_text(line).map_err(refusal)?;
+        after.extend_from_slice(
+            format!(
+                r#"<w:p xmlns:w="{w}"><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                escape(line)
+            )
+            .as_bytes(),
+        );
+    }
+    after.extend_from_slice(&xml[cursor..e.close]);
+    edits.push((e.tag_end..e.close, after));
+    Ok(())
+}
+
+// The writer includes namespace declarations on new children. Do not
+// replace an existing paint, dash or autofit just to change its spelling.
+fn same_property(old: &[u8], new: &[u8]) -> Result<bool> {
+    let a = crate::part_scan::scan_qualified(old, usize::MAX, |_| true).map_err(Error::Document)?;
+    let b = scan(new, usize::MAX).map_err(Error::Document)?;
+    Ok(a.elements.len() == b.elements.len()
+        && a.elements.iter().zip(&b.elements).all(|(x, y)| {
+            x.local == y.local
+                && x.depth == y.depth
+                && x.attributes.len() == y.attributes.len()
+                && y.attributes.iter().all(|(key, value)| {
+                    x.attribute(key).is_some_and(|old| {
+                        old == value || (x.is(b"srgbClr") && old.eq_ignore_ascii_case(value))
+                    })
+                })
+        }))
+}
+
 impl Edit {
     // Resolve an inventory id in the raw XML. A projected MCE choice may
     // have a different ordinal, and duplicate identifiers are ambiguous.
@@ -95,7 +242,8 @@ impl Edit {
         let (located, inherited) = self.element_with_scope(&path, b"p")?;
         let offset = at - located.start;
         let before = self.element_bytes(located)?;
-        let mut tree = scan(&before, 16).map_err(Error::Document)?;
+        let mut tree = crate::part_scan::scan_qualified(&before, usize::MAX, |_| true)
+            .map_err(Error::Document)?;
         tree.elements[0].declarations = inherited;
         let doc = tree
             .elements
@@ -103,14 +251,6 @@ impl Edit {
             .position(|e| e.start == offset)
             .ok_or_else(unsupported)?;
         let frame = tree.elements[doc].parent.ok_or_else(unsupported)?;
-        let drawing = tree.elements[frame].parent.ok_or_else(unsupported)?;
-        let run = tree.elements[drawing].parent.ok_or_else(unsupported)?;
-        if tree.elements[run].parent != Some(0)
-            || !tree.elements[run].is(b"r")
-            || !tree.elements[drawing].is(b"drawing")
-        {
-            return Err(refusal(Refusal::AlternateContentText));
-        }
         let after = change.rewrite(&before, &tree, frame, self.projected.conformance)?;
         if *before != after {
             self.replace_element(&path, &before, &Arc::new(after))?;
@@ -174,6 +314,12 @@ impl Edit {
 
 fn attr(xml: &[u8], key: &str, value: &str) -> Result<Vec<u8>> {
     let (end, _) = super::super::root_tag(xml)?;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    if let Ok(Event::Start(e) | Event::Empty(e)) = reader.read_event()
+        && crate::drawing::placement::attribute(&e, key.as_bytes()).as_deref() == Some(value)
+    {
+        return Ok(xml.to_vec());
+    }
     let mut tag = with_attribute(&xml[..end], key, value).ok_or_else(invalid)?;
     tag.extend_from_slice(&xml[end..]);
     Ok(tag)
@@ -208,6 +354,14 @@ impl<'a> Properties<'a> {
         if existing.next().is_some() {
             return Err(unsupported());
         }
+        if matches!(
+            local,
+            "noFill" | "solidFill" | "gradFill" | "alpha" | "prstDash" | "spAutoFit" | "noAutofit"
+        ) && let Some(old) = self.child(local)
+            && same_property(old, &bytes)?
+        {
+            return Ok(());
+        }
         self.changes.push(Child {
             local,
             bytes: Some(bytes),
@@ -236,7 +390,7 @@ impl ShapeChange {
     fn properties(&self, xml: &[u8], conformance: Conformance) -> Result<Vec<u8>> {
         let a = picture::namespaces(conformance).1;
         let mut sp = Properties::new(xml)?;
-        if self.rotation.is_some() || self.extent != [None; 2] {
+        if self.rotation.is_some() || (self.extent != [None; 2] && sp.child("xfrm").is_some()) {
             let blank = format!(r#"<a:xfrm xmlns:a="{a}"/>"#);
             let mut transform = Properties::new(sp.child("xfrm").unwrap_or(blank.as_bytes()))?;
             if let Some(ext) = transform.child("ext") {
@@ -363,22 +517,8 @@ impl ShapeChange {
     ) -> Result<Vec<u8>> {
         let (wp, a, _) = picture::namespaces(conformance);
         let el = &tree.elements;
-        let check =
-            |i: usize, ns: &str| {
-                let prefix = el[i].prefix.as_ref();
-                if tree.bindings(i).iter().any(|(key, v)| {
-                    key.as_deref().unwrap_or_default() == prefix && v == ns.as_bytes()
-                }) {
-                    Ok(())
-                } else {
-                    Err(unsupported())
-                }
-            };
-        let child = |i, local: &[u8], ns| -> Result<usize> {
-            let j = tree.child(i, local).ok_or_else(unsupported)?;
-            check(j, ns)?;
-            Ok(j)
-        };
+        let child = |i, local: &[u8], ns| only_child(tree, i, local, ns);
+        let check = |i, ns| check(tree, i, ns);
         if !matches!(&*el[frame].local, b"inline" | b"anchor") {
             return Err(unsupported());
         }
@@ -386,12 +526,22 @@ impl ShapeChange {
         let data = child(child(frame, b"graphic", a)?, b"graphicData", a)?;
         let shape = child(data, b"wsp", WPS)?;
         let sp = child(shape, b"spPr", WPS)?;
+        let w = conformance.namespace();
+        let mut fallback = None;
         if let Some(drawing) = el[frame].parent {
-            check(drawing, conformance.namespace())?;
-            check(
-                el[drawing].parent.ok_or_else(unsupported)?,
-                conformance.namespace(),
-            )?;
+            check(drawing, w)?;
+            if !el[drawing].is(b"drawing") {
+                return Err(unsupported());
+            }
+            let parent = el[drawing].parent.ok_or_else(unsupported)?;
+            if el[parent].is(b"Choice") {
+                fallback = alternate::fallback(tree, drawing, data, w)
+                    .map_err(|_| refusal(Refusal::AlternateDrawing))?;
+            } else if el[parent].is(b"r") && el[parent].parent == Some(0) {
+                check(parent, w)?;
+            } else {
+                return Err(refusal(Refusal::AlternateDrawing));
+            }
         }
         let mut edits = Vec::new();
         // Never use an extension with the same local name as a drawing property.
@@ -402,7 +552,7 @@ impl ShapeChange {
             .take_while(|(_, e)| e.depth > el[frame].depth)
         {
             if e.is(b"AlternateContent") {
-                return Err(refusal(Refusal::AlternateContentText));
+                return Err(refusal(Refusal::AlternateDrawing));
             }
             if (e.parent == Some(frame)
                 && (e.local.starts_with(b"wrap")
@@ -428,13 +578,35 @@ impl ShapeChange {
         if el[frame].parent.is_some()
             && let Some(pos) = &self.placement
         {
-            picture::placement(xml, tree, (0, frame), pos, conformance, &mut edits)?;
+            let mut placement = pos.clone();
+            for (name, axis) in [
+                (b"positionH", &mut placement.horizontal),
+                (b"positionV", &mut placement.vertical),
+            ] {
+                if axis.offset.is_some() && axis.alignment.is_some() {
+                    return Err(invalid());
+                }
+                if let Some(parent) = tree.child(frame, name) {
+                    if axis.relative.as_deref() == el[parent].attribute(b"relativeFrom") {
+                        axis.relative = None;
+                    }
+                    if let Some(align) = tree.child(parent, b"align")
+                        && let Some(value) = &axis.alignment
+                        && xml[el[align].tag_end..el[align].close].trim_ascii() == value.as_bytes()
+                    {
+                        axis.alignment = None;
+                    }
+                }
+            }
+            picture::placement(xml, tree, (0, frame), &placement, conformance, &mut edits)?;
         }
         if let Some(alt) = &self.alt {
             validate_authored_text(alt).map_err(refusal)?;
             let doc = &el[child(frame, b"docPr", wp)?];
             let r = doc.start..doc.end;
-            edits.push((r.clone(), attr(&xml[r], "descr", alt)?));
+            if doc.attribute(b"descr").unwrap_or_default() != alt {
+                edits.push((r.clone(), attr(&xml[r], "descr", alt)?));
+            }
         }
         if self.extent != [None; 2] {
             let extent = &el[child(frame, b"extent", wp)?];
@@ -458,6 +630,16 @@ impl ShapeChange {
             }
             let r = el[body].start..el[body].end;
             edits.push((r.clone(), self.body(&xml[r], a)?));
+        }
+        if let Some(text) = &self.text {
+            story(xml, tree, child(shape, b"txbx", WPS)?, w, text, &mut edits)?;
+        }
+        if let Some(vml) = fallback
+            && edits
+                .iter()
+                .any(|(range, bytes)| xml[range.clone()] != *bytes)
+        {
+            alternate::sync(self, xml, tree, vml, w, &mut edits)?;
         }
         edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
         let mut result = xml.to_vec();
