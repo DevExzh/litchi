@@ -15,7 +15,7 @@ use crate::paragraph::{RunUnderline, RunUnderlineColor};
 
 /// The run-property elements this reader types, in schema order. A
 /// property's position here is its bit in [`Run::invalid_properties`].
-pub(super) const ELEMENTS: [&str; 37] = [
+pub(super) const ELEMENTS: [&str; 38] = [
     "rStyle",
     "rFonts",
     "b",
@@ -46,6 +46,7 @@ pub(super) const ELEMENTS: [&str; 37] = [
     "effect",
     "bdr",
     "shd",
+    "fitText",
     "vertAlign",
     "rtl",
     "cs",
@@ -153,6 +154,9 @@ pub struct Run {
     pub border: Option<Border>,
     /// `w:shd`
     pub shading: Option<Shading>,
+    // Cell run fitting also applies to the mark of an empty paragraph.
+    // Keep the width in twips and whether it used a point measure.
+    pub(crate) fit_text: Option<(u32, bool)>,
     /// `w:vertAlign`: superscript, subscript or the baseline.
     pub vertical_align: Option<VerticalAlign>,
     /// `w:rtl`: right-to-left text.
@@ -336,6 +340,13 @@ impl Reader {
             ),
             b"bdr" => set(&mut run.border, parse_border(context, element)?),
             b"shd" => set(&mut run.shading, parse_shading(context, element)?),
+            b"fitText" => {
+                run.fit_text = value(context, element, |raw| {
+                    let n = measure(raw, Unit::Twips, Sign::Unsigned)?;
+                    Some((u32::try_from(n).ok()?, raw.ends_with("pt")))
+                })?;
+                true
+            },
             b"vertAlign" => set(
                 &mut run.vertical_align,
                 value(context, element, VerticalAlign::from_xml)?,

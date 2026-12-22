@@ -1459,7 +1459,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
-    let mut hidden: Vec<usize> = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut blank_sheet = None;
+    #[cfg(feature = "xls")]
+    let mut sheet_settings = Vec::new();
+    let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Sheet {
@@ -1467,24 +1471,49 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             continue;
         }
         sheets += 1;
-        let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
+        // XLS replays tab color with the other sheet settings. Renames use
+        // the tab editor and must remain separate, including on the first tab.
+        let exclude: &[&str] = if separate {
+            &["hidden", "tabColor"]
+        } else {
+            &["hidden"]
+        };
+        let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if sheet_hidden(&child)? {
-            hidden.push(sheets);
+        if !separate && sheet_hidden(&child)? {
+            hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         sheet(out, &child, sheets, separate)?;
-        if format == FileFormat::Xls
-            && let Some(anchor) = child.view().format()?.find(|prop| prop.key() == "freeze")
-        {
-            out.set(
-                &format!("/sheet[{sheets}]"),
-                Props::new().with(crate::Key::wire("freeze"), anchor.to_string()),
-            );
+        #[cfg(feature = "xls")]
+        if separate {
+            let path = format!("/sheet[{sheets}]");
+            let mut props = Props::new();
+            for (key, value) in out.props(
+                &child,
+                ElementKind::Sheet,
+                Command::Set,
+                &["name", "hidden"],
+            )? {
+                if key.as_str() == "visibility" {
+                    hidden.push((sheets, Props::new().with(key, value)));
+                } else {
+                    props.push(key, value);
+                }
+            }
+            let settings = crate::format::xls::write::dump_sheet_settings(
+                &mut blank_sheet,
+                props,
+                &path,
+                &mut out.warnings,
+            )?;
+            if !settings.is_empty() {
+                sheet_settings.push((path, settings));
+            }
         }
     }
     if format == FileFormat::Xlsx {
@@ -1507,11 +1536,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             .with_property_wire("hidden"),
         );
     }
-    for index in hidden {
-        out.set(
-            &format!("/sheet[{index}]"),
-            Props::new().with(crate::Key::wire("hidden"), true),
-        );
+    for (index, props) in hidden {
+        out.set(&format!("/sheet[{index}]"), props);
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1543,6 +1569,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
         out.set("/", metadata);
+        // Visibility edits require every worksheet to be unprotected.
+        // Apply sheet protection only after all tabs have their final state.
+        for (path, settings) in sheet_settings {
+            out.set(&path, settings);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

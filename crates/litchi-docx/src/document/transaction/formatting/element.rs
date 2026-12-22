@@ -1229,6 +1229,102 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
+    pub(crate) fn format_cell_at(
+        &mut self,
+        path: &ElementPath,
+        change: &mut dyn FnMut(&mut properties::Cell),
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("format_cell")?;
+        let scope = properties::cell_scope(&self.projected, path)?;
+        let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
+        let current = properties::parse_cell(&before, &scope)?;
+        let mut target = current.clone();
+        change(&mut target);
+        // An omitted gridSpan already occupies exactly one column.
+        if current.grid_span.is_none() && target.grid_span == Some(1) {
+            target.grid_span = None;
+        }
+        let width = if target.grid_span.unwrap_or(1) != current.grid_span.unwrap_or(1) {
+            self.cell_span_width(path, &mut target)?
+        } else {
+            None
+        };
+        if matches!(self.projected.conformance, Conformance::Strict)
+            && current.borders != target.borders
+            && let Some(borders) = &mut target.borders
+        {
+            if borders.left.is_some() && borders.left != current.borders.and_then(|b| b.left) {
+                borders.start = borders.left.take();
+            }
+            if borders.right.is_some() && borders.right != current.borders.and_then(|b| b.right) {
+                borders.end = borders.right.take();
+            }
+        }
+        let Some(after) = properties::splice_cell(&before, &current, &target, width, &scope)
+            .map_err(spliced(Position::new(0)))?
+        else {
+            return Ok(self);
+        };
+        self.replace_element(path, &before, &Arc::new(after))
+    }
+
+    pub(crate) fn format_cell_text_at(
+        &mut self,
+        path: &ElementPath,
+        paragraph: &mut dyn FnMut(&mut properties::Paragraph),
+        run: &mut dyn FnMut(&mut properties::Run),
+        fit: Option<bool>,
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("format_cell_text")?;
+        let scope = properties::cell_scope(&self.projected, path)?;
+        let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
+        let strict = matches!(self.projected.conformance, Conformance::Strict);
+        let width = if fit == Some(true) {
+            match properties::parse_cell(&before, &scope)?.width {
+                Some(properties::Width::Twips(n)) if n.0 > 0 => Some((
+                    u32::try_from(n.0).map_err(|_| {
+                        properties::cell_refusal("reduce the cell width before fitting text")
+                    })?,
+                    strict,
+                )),
+                Some(properties::Width::Percent(_)) => {
+                    return Err(properties::cell_refusal(
+                        "change the cell's percentage width to twips before fitting text",
+                    )
+                    .into());
+                },
+                _ => {
+                    return Err(properties::cell_refusal(
+                        "set a positive cell width in twips before fitting text",
+                    )
+                    .into());
+                },
+            }
+        } else {
+            None
+        };
+        let mut apply = |r: &mut properties::Run| {
+            run(r);
+            if fit.is_some() {
+                r.fit_text = width;
+            }
+        };
+        let mode = properties::CellText::Write {
+            paragraph,
+            run: &mut apply,
+            strict,
+        };
+        let Some(after) =
+            properties::cell_text(&before, &scope, mode).map_err(spliced(Position::new(0)))?
+        else {
+            return Ok(self);
+        };
+        if *before == after {
+            return Ok(self);
+        }
+        self.replace_element(path, &before, &Arc::new(after))
+    }
+
     /// Set layout properties on a direct main-body table or one of its
     /// direct cells. Only changed attributes and missing elements are
     /// written. Repeating an assignment preserves the exact source bytes.
@@ -1456,9 +1552,52 @@ impl Edit {
                 let paragraph = &before[*start..*end];
                 match scan_text_owner(paragraph, b"p") {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
-                    // A paragraph with no text slot (an empty one) loses
-                    // nothing to a plain replacement; any other paragraph the
-                    // text rewrite refuses holds content it would drop.
+                    Err(Refusal::ComplexRun)
+                        if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
+                    {
+                        let p = element_children(paragraph, b"p", &inherited)?;
+                        if text.is_empty() {
+                            paragraph.to_vec()
+                        } else {
+                            let first = p
+                                .children
+                                .iter()
+                                .find(|child| child.2.as_deref() == Some(b"r"));
+                            let (start, end) =
+                                first.map_or((p.close_start, p.close_start), |r| (r.0, r.1));
+                            let old = &paragraph[start..end];
+                            // Keep a textless run's own properties, including any
+                            // extensions and tracked changes, in their original scope.
+                            if !old.is_empty()
+                                && !old.ends_with(b"/>")
+                                && let Ok(r) = element_children(old, b"r", &inherited)
+                                && r.count(b"rPr") != 0
+                            {
+                                let bytes = super::try_run_content_fragment(
+                                    r.prefix.as_deref().unwrap_or_default(),
+                                    b"t",
+                                    &text,
+                                )?;
+                                let at = start + r.close_start;
+                                replace_range(paragraph, at, at, &bytes)?
+                            } else {
+                                // Promote the mark's typed properties to the first
+                                // run without copying its tracked changes.
+                                let mark = properties::parse_paragraph(paragraph, &inherited)?.mark;
+                                let mut run = NewRun::new(text);
+                                if let Some(mark) = mark {
+                                    run = run.with_properties(*mark);
+                                }
+                                let bytes = run_markup(
+                                    p.prefix.as_deref().unwrap_or_default(),
+                                    self.projected.conformance,
+                                    &run,
+                                )
+                                .map_err(spliced(Position::new(0)))?;
+                                replace_range(paragraph, start, end, &bytes)?
+                            }
+                        }
+                    },
                     Err(_) if is_plain_text_block(paragraph) => {
                         self.plain_paragraph(&layout, &text)?
                     },
