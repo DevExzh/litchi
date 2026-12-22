@@ -402,13 +402,13 @@ impl Out {
         self.props_from(node, element, command, exclude, None)
     }
 
-    fn props_from(
+    fn props_from<'a>(
         &mut self,
-        node: &Node<'_>,
+        node: &'a Node<'_>,
         element: ElementKind,
         command: Command,
         exclude: &[&str],
-        format: Option<crate::node::Format<'_>>,
+        format: Option<crate::node::Format<'a>>,
     ) -> Result<Props<'static>> {
         let mut props = Props::new();
         let index = match self.writable.iter().position(|(kind, _)| *kind == element) {
