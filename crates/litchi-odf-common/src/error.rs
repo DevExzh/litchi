@@ -15,6 +15,12 @@ use litchi_core::{Resource, ResourceLimit};
 
 use crate::limits::{LimitKind, RawXmlLimitKind, SourceLimitKind};
 
+pub(crate) const PASSWORD_REQUIRED: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
+    litchi_core::edit::RefusalKind::Protected,
+    "ODF open",
+    "a password is required for this encrypted ODF package",
+);
+
 pub(crate) const ENCRYPTED_OPEN: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
     litchi_core::edit::RefusalKind::UnsupportedOperation,
     "ODF open",

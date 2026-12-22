@@ -8,6 +8,9 @@ use litchi_ops::capabilities::Verb;
 use litchi_ops::query::Query;
 use litchi_ops::{BatchItem, BatchMode, Code, ElementKind, File, Props, open_bytes, props};
 
+#[path = "rtf_unified_stories/style_paths.rs"]
+mod style_paths;
+
 const PNG: &str = "89504e470d0a1a0a0000000d49484452";
 
 fn input() -> String {
@@ -144,18 +147,6 @@ fn hyperlinks_and_pictures_anchor_in_their_paragraph() {
     );
     assert_eq!(paths(&file, "picture"), ["/body/p[3]/picture[1]"]);
     assert!(file.find("/body/p[1]/picture[1]").unwrap().is_none());
-}
-
-#[test]
-fn a_style_path_with_spaces_can_be_used_for_set() {
-    let original = file();
-    let path = "/styles/heading 1";
-    let edited = original
-        .set(path, props! {litchi_ops::Key::wire("bold") => true})
-        .unwrap();
-    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
-    assert_eq!(property(&reopened, path, "bold").as_deref(), Some("true"));
-    assert_eq!(property(&reopened, "/styles/Normal", "bold"), None);
 }
 
 #[test]

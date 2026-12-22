@@ -5,6 +5,7 @@
 //!
 //! Uses soapberry-zip for high-performance zero-copy ZIP parsing.
 
+use crate::error::PASSWORD_REQUIRED;
 use crate::leniency::ToleranceReport;
 use crate::limits::SourceLimits;
 pub use crate::package::ArchiveLimits;
@@ -25,12 +26,6 @@ use std::io::{self, BufRead, Read};
 use std::path::Path;
 use std::sync::Arc;
 use zeroize::Zeroizing;
-
-const PASSWORD_REQUIRED: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
-    litchi_core::edit::RefusalKind::Protected,
-    "ODF open",
-    "a password is required for this encrypted ODF package",
-);
 
 pub(crate) fn zeroizing_password(password: impl Into<String>) -> Zeroizing<String> {
     Zeroizing::new(password.into())
