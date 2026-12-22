@@ -20,7 +20,7 @@ rayon = "1.12.0"
 sha2 = { workspace = true }
 
 [dev-dependencies]
-jiff = "1.0.3"
+jiff = { workspace = true }
 quickcheck = "1.1.0"
 quickcheck_macros = "1.2.0"
 rstest = "0.29.0"

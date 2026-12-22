@@ -1005,7 +1005,6 @@ mod tests {
     }
     use crate::properties::Core;
     use crate::properties::STRICT_CORE_PROPERTIES_RELATIONSHIP;
-    use chrono::{DateTime, Utc};
     use litchi_core::OwnedSource;
     use litchi_opc::constants::{content_type as ct, relationship_type as rt};
     use litchi_opc::{PackURI, SourceBackedPackage, part::BlobPart};
@@ -1325,9 +1324,7 @@ mod tests {
 
     #[test]
     fn shared_writer_round_trips_through_strict_parser() {
-        let created = DateTime::parse_from_rfc3339("2024-03-04T05:06:07+02:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let created: jiff::Timestamp = "2024-03-04T05:06:07+02:00".parse().unwrap();
         let properties = Core::new()
             .title("A & B")
             .creator("Writer")

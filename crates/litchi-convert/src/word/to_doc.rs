@@ -2192,6 +2192,16 @@ fn custom_property_value(
         Value::F32(value) => Some(OleValue::R8(f64::from(*value))),
         Value::F64(value) => Some(OleValue::R8(*value)),
         Value::Bool(value) => Some(OleValue::Bool(*value)),
+        Value::ExtendedTime(clock) => {
+            let time = litchi_core::metadata::Timestamp::Extended {
+                clock: *clock,
+                utc: true,
+            }
+            .to_instant()?;
+            litchi_ole_common::property_set::summary_information::FileTime::from_date_time(time)
+                .ok()
+                .map(|time| OleValue::Filetime(time.raw()))
+        },
         Value::Time(value) => {
             litchi_ole_common::property_set::summary_information::FileTime::from_date_time(*value)
                 .ok()

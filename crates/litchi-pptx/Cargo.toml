@@ -40,7 +40,7 @@ equation = [
 base64 = { workspace = true }
 bitflags = { workspace = true }
 caseless = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
 litchi-crypto = { workspace = true, optional = true, features = ["ooxml"] }
 litchi-drawingml = { workspace = true }

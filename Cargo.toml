@@ -80,7 +80,6 @@ bumpalo       = { version = "3.20.4", features = ["collections"] }
 bytes         = "1.12.2"
 caseless      = "0.2.2"
 cbc           = { version = "0.2.1", features = ["alloc"] }
-chrono        = { version = "0.4.45", default-features = false, features = ["serde", "std"] }
 crc32fast     = "1.5.6"
 criterion     = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 encoding_rs   = "0.8.44"
@@ -93,6 +92,7 @@ font-kit      = "0.14.3"
 hmac          = "0.13.0"
 image         = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff"] }
 itoa          = "1.0.19"
+jiff          = { version = "1.0.3", default-features = false, features = ["std"] }
 # Path deps to internal crates.
 litchi-biff         = { version = "0.1.0", path = "crates/litchi-biff" }
 litchi-cfb          = { version = "0.1.0", path = "crates/litchi-cfb" }
