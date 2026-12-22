@@ -1322,7 +1322,7 @@ fn title_fragment(prefix: &[u8], drawing_prefix: &[u8], title: &TitleText) -> St
     }
 }
 
-fn qname(prefix: &[u8], local: &str) -> String {
+pub(crate) fn qname(prefix: &[u8], local: &str) -> String {
     if prefix.is_empty() {
         local.to_owned()
     } else {
@@ -1330,7 +1330,7 @@ fn qname(prefix: &[u8], local: &str) -> String {
     }
 }
 
-fn element(prefix: &[u8], local: &str, attributes: &str, content: &str) -> String {
+pub(crate) fn element(prefix: &[u8], local: &str, attributes: &str, content: &str) -> String {
     let name = qname(prefix, local);
     if content.is_empty() {
         format!("<{name}{attributes}/>")

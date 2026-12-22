@@ -81,42 +81,18 @@ pub(super) fn alternate_style(
 }
 
 impl Update<'_> {
-    fn color_xml(&self, a: &[u8], color: Color) -> String {
-        let (name, value) = match color {
-            Color::Rgb(v) => ("srgbClr", v.to_string()),
-            Color::Scheme(v) => ("schemeClr", v.token().to_owned()),
-        };
-        self.leaf(a, name, &format!(r#" val="{value}""#))
-    }
-
     fn fill_xml(&self, a: &[u8], fill: &Fill) -> Result<String> {
         Ok(match fill {
             Fill::None => self.leaf(a, "noFill", ""),
             Fill::Solid(Color::Rgb(c)) => self.solid_fill(a, (*c).into()),
-            Fill::Solid(c) => element(a, "solidFill", "", &self.color_xml(a, *c)),
+            Fill::Solid(c) => element(
+                a,
+                "solidFill",
+                "",
+                &crate::fill::color_xml(a, *c, self.worksheet),
+            ),
             Fill::Linear(colors, degrees) => {
-                if !(2..=256).contains(&colors.len()) || *degrees >= 360 {
-                    return Err(Error::Invalid("invalid chart gradient".into()));
-                }
-                let mut stops = String::new();
-                for (i, c) in colors.iter().enumerate() {
-                    let pos = i * 100_000 / (colors.len() - 1);
-                    stops.push_str(&element(
-                        a,
-                        "gs",
-                        &format!(r#" pos="{pos}""#),
-                        &self.color_xml(a, *c),
-                    ));
-                }
-                let mut body = element(a, "gsLst", "", &stops);
-                let angle = u32::from(*degrees) * 60_000;
-                body.push_str(&element(
-                    a,
-                    "lin",
-                    &format!(r#" ang="{angle}" scaled="1""#),
-                    "",
-                ));
-                element(a, "gradFill", "", &body)
+                crate::fill::linear_xml(a, colors, &[], *degrees, false, self.worksheet)?
             },
         })
     }

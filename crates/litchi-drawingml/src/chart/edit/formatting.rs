@@ -94,7 +94,10 @@ pub struct Formatting {
 
 // These fragments are retained by the chart reader. Project just the
 // requested children, skipping unrelated effects, extensions and runs.
-fn child<'a>(reader: &mut NsReader<&'a [u8]>, names: &[&[u8]]) -> Option<BytesStart<'a>> {
+pub(crate) fn child<'a>(
+    reader: &mut NsReader<&'a [u8]>,
+    names: &[&[u8]],
+) -> Option<BytesStart<'a>> {
     loop {
         match reader.read_resolved_event().ok()? {
             (ns, Event::Start(e)) => {
@@ -160,22 +163,42 @@ impl Fill {
         {
             b"noFill" => Some(Self::None),
             b"solidFill" => color(&mut r, false).map(Self::Solid),
-            _ => {
-                child(&mut r, &[b"gsLst"])?;
-                let mut colors = Vec::new();
-                while child(&mut r, &[b"gs"]).is_some() {
-                    colors.push(color(&mut r, false)?);
-                }
-                let linear = child(&mut r, &[b"lin"])?;
-                let angle = attribute(&linear, b"ang", r.decoder())
-                    .ok()?
-                    .map(|v| v.trim().parse::<u32>())
-                    .transpose()
-                    .ok()?
-                    .unwrap_or(0);
-                Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
-            },
+            _ => Self::read_linear(&mut r, None),
         }
+    }
+
+    /// Read a linear fill after its opening tag, optionally retaining stop positions
+    /// in thousandths of a percent. Empty elements must be expanded.
+    pub fn read_linear(
+        r: &mut NsReader<&[u8]>,
+        mut positions: Option<&mut Vec<(u32, Option<u32>)>>,
+    ) -> Option<Self> {
+        child(r, &[b"gsLst"])?;
+        let mut colors = Vec::new();
+        while let Some(stop) = child(r, &[b"gs"]) {
+            if let Some(positions) = positions.as_deref_mut() {
+                let pos = attribute(&stop, b"pos", r.decoder()).ok()??;
+                if positions.len() >= 256 {
+                    return None;
+                }
+                let (c, alpha) = crate::fill::read_color(r)?;
+                positions.push((
+                    crate::lexical::percentage_in(&pos, 0, 100_000).ok()? as u32,
+                    alpha,
+                ));
+                colors.push(c);
+                continue;
+            }
+            colors.push(color(r, false)?);
+        }
+        let linear = child(r, &[b"lin"])?;
+        let angle = attribute(&linear, b"ang", r.decoder())
+            .ok()?
+            .map(|v| v.trim().parse::<u32>())
+            .transpose()
+            .ok()?
+            .unwrap_or(0);
+        Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
     }
 }
 
