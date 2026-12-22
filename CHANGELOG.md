@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can edit shape and outline opacity and linear gradients, pattern fills, inner and outer shadows, glow, soft edges and reflections.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.

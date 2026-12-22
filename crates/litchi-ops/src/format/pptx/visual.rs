@@ -1,5 +1,6 @@
 //! Direct slide and shape properties in the selected PresentationML scene.
 
+use super::super::spec::{SHAPE_READ_PROPS, ShapeKey};
 use crate::node::Value;
 use crate::value::Length;
 use crate::{Code, Error, Result};
@@ -26,6 +27,45 @@ use litchi_pptx::shape::appearance::{Appearance, Attribute};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
+// Both direct property lookup and complete format iteration read these
+// keys from the same local DrawingML properties.
+macro_rules! drawing_keys {
+    () => {
+        ShapeKey::LineDash
+            | ShapeKey::LineCap
+            | ShapeKey::LineJoin
+            | ShapeKey::MiterLimit
+            | ShapeKey::Compound
+            | ShapeKey::LineAlign
+            | ShapeKey::HeadEnd
+            | ShapeKey::TailEnd
+            | ShapeKey::Opacity
+            | ShapeKey::LineOpacity
+            | ShapeKey::Gradient
+            | ShapeKey::LineGradient
+            | ShapeKey::Pattern
+            | ShapeKey::Shadow
+            | ShapeKey::InnerShadow
+            | ShapeKey::Glow
+            | ShapeKey::SoftEdge
+            | ShapeKey::Reflection
+            | ShapeKey::Fill
+            | ShapeKey::Line
+            | ShapeKey::LineWidth
+            | ShapeKey::Geometry
+            | ShapeKey::Adjustments
+            | ShapeKey::BodyAnchor
+            | ShapeKey::BodyDirection
+            | ShapeKey::Wrap
+            | ShapeKey::Columns
+            | ShapeKey::Insets
+            | ShapeKey::AutoFit
+            | ShapeKey::FontScale
+            | ShapeKey::LineReduction
+    };
+}
+pub(super) use drawing_keys;
+
 #[derive(Default)]
 pub(super) struct Visual {
     pub(super) fill: Option<String>,
@@ -34,6 +74,8 @@ pub(super) struct Visual {
     pub(super) geometry: Option<String>,
     crop: Option<[Option<f64>; 4]>,
     attributes: Vec<Attribute>,
+    style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
+    omitted_paint: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +89,7 @@ enum Part {
     Fill,
     LineFill,
     PictureFill,
+    Effects,
     Other,
 }
 
@@ -95,6 +138,25 @@ impl Visual {
             let child = match (stack.last().copied(), local.as_ref()) {
                 (None, _) => Part::Root,
                 (Some(Part::Root), b"spPr") if pml => Part::ShapeProps,
+                (Some(Part::ShapeProps), b"effectLst") if dml => Part::Effects,
+                (Some(Part::ShapeProps | Part::Line), b"gradFill" | b"pattFill")
+                | (Some(Part::Effects), _)
+                    if dml =>
+                {
+                    result.omitted_paint |= read_style(
+                        result.style.get_or_insert_default(),
+                        stack.last() == Some(&Part::Line),
+                        &tag,
+                        &reader,
+                        open,
+                    )
+                    .is_none();
+                    Part::Other
+                },
+                (Some(Part::ShapeProps), b"effectDag" | b"grpFill" | b"blipFill") if dml => {
+                    result.omitted_paint = true;
+                    Part::Other
+                },
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
                 (Some(Part::SlideData), b"bg") if pml => Part::Background,
@@ -149,11 +211,24 @@ impl Visual {
                         .ok_or_else(|| malformed("invalid DrawingML color span"))?;
                     let text = match litchi_drawingml::color::read(fragment, &Default::default()) {
                         Ok(color) => {
-                            super::super::text::drawing_color(&color).map(|color| color.to_string())
+                            let text = super::super::text::drawing_color(&color)
+                                .map(|color| color.to_string());
+                            if text.is_some()
+                                && let Some(alpha) = alpha(&color)
+                            {
+                                let style = result.style.get_or_insert_default();
+                                if owner == Part::LineFill {
+                                    style.line_opacity = Some(Some(alpha));
+                                } else {
+                                    style.opacity = Some(Some(alpha));
+                                }
+                            }
+                            text
                         },
                         Err(litchi_drawingml::Error::Invalid(_)) => None,
                         Err(error) => return Err(litchi_pptx::Error::from(error).into()),
                     };
+                    result.omitted_paint |= text.is_none();
                     if owner == Part::Fill {
                         result.fill = text;
                     } else {
@@ -191,6 +266,53 @@ impl Visual {
             "cropRight" => Value::number(self.crop?[2]?),
             "cropBottom" => Value::number(self.crop?[3]?),
             _ => self.attributes.iter().find_map(|attr| attribute(key, attr)),
+        }
+    }
+
+    // Only the dump iterator's own snapshot is adjusted. The public shape
+    // view retains the producer's colors, including explicit alpha bytes.
+    pub(super) fn prepare_dump(&mut self, placeholder: bool) -> bool {
+        // Placeholder text is restored with a single replacement. It
+        // cannot be combined with drawing edits.
+        if placeholder && self.style.take().is_some() {
+            self.omitted_paint = true;
+        }
+        for (line, paint) in [(false, &mut self.fill), (true, &mut self.line)] {
+            let colored = if let Some(text) = paint {
+                if text.starts_with('#')
+                    && matches!(text.len(), 7 | 9)
+                    && text[1..].bytes().all(|c| c.is_ascii_hexdigit())
+                {
+                    // The opaque base and the exact alpha are separate
+                    // assignments, so the replay avoids 8-bit rounding.
+                    text.truncate(7);
+                    true
+                } else {
+                    if text != "none" {
+                        *paint = None;
+                        self.omitted_paint = true;
+                    }
+                    false
+                }
+            } else {
+                false
+            };
+            if !colored && let Some(style) = &mut self.style {
+                if line && style.line_gradient.is_none() {
+                    self.omitted_paint |= style.line_opacity.take().is_some();
+                } else if !line && style.gradient.is_none() && style.pattern.is_none() {
+                    self.omitted_paint |= style.opacity.take().is_some();
+                }
+            }
+        }
+        self.omitted_paint
+    }
+
+    pub(super) fn shape_value(&self, key: ShapeKey) -> Option<Value<'static>> {
+        if key as usize >= ShapeKey::Opacity as usize {
+            super::super::style::value(self.style.as_deref()?, key)
+        } else {
+            self.value(SHAPE_READ_PROPS[key as usize].name)
         }
     }
 }
@@ -295,4 +417,177 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
         merged(b"hMerge")?,
         merged(b"vMerge")?,
     ])
+}
+
+use litchi_drawingml::{
+    chart::edit::formatting::{Color, Fill},
+    color as drawing, fill, lexical,
+};
+
+fn alpha(c: &drawing::Value) -> Option<u32> {
+    c.as_transformed()?
+        .transforms()
+        .iter()
+        .find_map(|t| match t {
+            drawing::Transform::Alpha(a) => Some(a.value()),
+            _ => None,
+        })
+}
+
+// The compound paint keys can carry only one shared alpha. Never flatten
+// other transforms into an unmodified theme slot or RGB color.
+fn paint(c: &drawing::Value) -> Option<(Color, Option<u32>)> {
+    use drawing::{Base, Value as C};
+    let a = alpha(c);
+    if let Some(t) = c.as_transformed()
+        && t.transforms().len() != usize::from(a.is_some())
+    {
+        return None;
+    }
+    let system = match c {
+        C::System(s) => Some(s),
+        C::Transformed(t) => match t.base() {
+            Base::System(s) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    };
+    let base = if let Some(s) = system {
+        Color::Rgb(s.last_rgb()?)
+    } else {
+        match super::super::text::drawing_color(c)?.base() {
+            crate::value::Base::Rgb(rgb) => {
+                Color::Rgb(drawing::Rgb::new(rgb.red(), rgb.green(), rgb.blue()))
+            },
+            crate::value::Base::Scheme(v) => {
+                Color::Scheme(drawing::Scheme::from_token(v.drawing_token())?)
+            },
+            _ => return None,
+        }
+    };
+    Some((base, a))
+}
+
+fn read_style(
+    style: &mut litchi_pptx::opened::ShapeStyle,
+    line: bool,
+    tag: &BytesStart<'_>,
+    reader: &NsReader<&[u8]>,
+    open: bool,
+) -> Option<()> {
+    let mut r = reader.clone();
+    r.config_mut().expand_empty_elements = true;
+    let get = |k: &[u8]| attr(tag, k).ok().flatten();
+    let num = |k: &[u8]| get(k).as_deref().unwrap_or("0").parse::<u32>().ok();
+    match tag.local_name().as_ref() {
+        b"gradFill" if open => {
+            fill::only_attributes(tag, &[])?;
+            let mut stops = Vec::new();
+            let Fill::Linear(colors, angle) = Fill::read_linear(&mut r, Some((&mut stops, paint)))?
+            else {
+                return None;
+            };
+            let a = stops.first()?.1;
+            if stops.iter().any(|(_, n)| *n != a) {
+                return None;
+            }
+            let uniform = stops
+                .iter()
+                .enumerate()
+                .all(|(i, (p, _))| *p as usize == i * 100_000 / (stops.len() - 1));
+            let positions = if uniform {
+                Vec::new()
+            } else {
+                stops.into_iter().map(|(n, _)| n).collect()
+            };
+            let gradient = Some(Some((colors, positions, angle)));
+            if line {
+                style.line_gradient = gradient;
+                style.line_opacity = a.map(Some);
+            } else {
+                style.gradient = gradient;
+                style.opacity = a.map(Some);
+            }
+        },
+        b"pattFill" if !line && open => {
+            fill::only_attributes(tag, &[b"prst"])?;
+            let kind = litchi_pptx::backgrounds::PatternType::from_token(&get(b"prst")?)?;
+            let mut read = |k: &[u8]| {
+                fill::child(&mut r, k)??;
+                paint(&fill::read_color(&mut r)?)
+            };
+            let (fg, a) = read(b"fgClr")?;
+            let (bg, b) = read(b"bgClr")?;
+            fill::end(&mut r)?;
+            if a != b {
+                return None;
+            }
+            style.pattern = Some(Some((kind, fg, bg)));
+            style.opacity = a.map(Some);
+        },
+        b"softEdge" => {
+            fill::only_attributes(tag, &[b"rad"])?;
+            if open {
+                fill::end(&mut r)?;
+            }
+            style.soft_edge = Some(Some(get(b"rad")?.parse().ok()?));
+        },
+        b"reflection" => {
+            fill::only_attributes(
+                tag,
+                &[
+                    b"blurRad",
+                    b"stA",
+                    b"endPos",
+                    b"dist",
+                    b"dir",
+                    b"sy",
+                    b"algn",
+                    b"rotWithShape",
+                ],
+            )?;
+            if open {
+                fill::end(&mut r)?;
+            }
+            let percent = |k: &[u8]| lexical::percentage(&get(k)?).ok();
+            let end = percent(b"endPos")?;
+            if !matches!(end, 50_000 | 75_000 | 100_000)
+                || num(b"blurRad")? != 6350
+                || num(b"dir")? != 5_400_000
+                || num(b"dist")? != 0
+                || percent(b"stA")? != 50_000
+                || percent(b"sy")? != -100_000
+                || get(b"algn")? != "bl"
+                || lexical::boolean(&get(b"rotWithShape")?)?
+            {
+                return None;
+            }
+            style.reflection = Some(Some(end as u32));
+        },
+        kind @ (b"glow" | b"innerShdw" | b"outerShdw") if open => {
+            let (c, a) = paint(&fill::read_color(&mut r)?)?;
+            let a = a.unwrap_or(100_000);
+            if kind == b"glow" {
+                fill::only_attributes(tag, &[b"rad"])?;
+                style.glow = Some(Some((c, num(b"rad")?, a)));
+            } else {
+                fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+                let angle = num(b"dir")?;
+                if angle >= 21_600_000 {
+                    return None;
+                }
+                let v = Some(Some((c, num(b"blurRad")?, num(b"dist")?, angle, a)));
+                if kind == b"innerShdw" {
+                    style.inner_shadow = v;
+                } else {
+                    if lexical::boolean(&get(b"rotWithShape")?)? {
+                        return None;
+                    }
+                    style.shadow = v;
+                }
+            }
+        },
+        _ => return None,
+    }
+    Some(())
 }

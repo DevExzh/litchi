@@ -1,5 +1,8 @@
 //! Strict command admission over the shared immutable coordinator.
 
+mod warnings;
+use warnings::{apply_item, style_warning};
+
 use super::Command as BatchCommand;
 use super::{BatchItem, BatchMode, Options, Unsupported};
 use crate::path::Path;
@@ -211,8 +214,15 @@ impl File {
         let unsupported = options.unsupported;
         self.edit_group(options.edit, false, |edit| {
             let item = item.into();
-            apply_item(edit, Verb::for_file(self, &item), &item, unsupported, 0)
-                .map_err(|error| error.with_item(0))
+            apply_item(
+                self.format(),
+                edit,
+                Verb::for_file(self, &item),
+                &item,
+                unsupported,
+                0,
+            )
+            .map_err(|error| error.with_item(0))
         })
     }
 
@@ -450,7 +460,9 @@ impl File {
                             // staged: retry it alone, skipping what is refused.
                             Err(error)
                                 if unsupported == Unsupported::Warn
-                                    && error.code() == Code::UnsupportedProperty =>
+                                    && (error.code() == Code::UnsupportedProperty
+                                        || style_warning(&item, self.format(), &error)
+                                            .is_some()) =>
                             {
                                 None
                             },
@@ -502,7 +514,7 @@ impl File {
                 {
                     edit.wire_item = Some(index);
                 }
-                match apply_item(edit, verb, &item, unsupported, index)
+                match apply_item(self.format(), edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
@@ -709,112 +721,6 @@ impl Edit {
         }
         Ok(None)
     }
-}
-
-fn apply_item(
-    edit: &mut Edit,
-    verb: Verb,
-    item: &BatchItem<'_>,
-    unsupported: Unsupported,
-    index: usize,
-) -> Result<Applied> {
-    let warn = unsupported == Unsupported::Warn
-        && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        && matches!(verb, Verb::Set | Verb::Add);
-    // A failed earlier find must not lend its count to this command.
-    let _ = edit.take_matched();
-    if warn {
-        return apply_skipping(edit, verb, item, index);
-    }
-    let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
-    Ok(Applied {
-        path: path.map(Box::new),
-        changed,
-        warnings: Box::default(),
-        found: 0,
-    }
-    .with_matched(edit.take_matched()))
-}
-
-/// [`Unsupported::Warn`]: run the item; while its target refuses one of its
-/// properties with `unsupported_property`, drop that property (every
-/// assignment of it) and run again. Each attempt is isolated, so only the
-/// final, successful attempt leaves changes. The loop ends because every
-/// retry removes at least one assignment. When the reduced command fails
-/// for another reason, its error carries the skipped properties
-/// ([`Error::warnings`]).
-fn apply_skipping(
-    edit: &mut Edit,
-    verb: Verb,
-    item: &BatchItem<'_>,
-    index: usize,
-) -> Result<Applied> {
-    let mut warnings = Vec::new();
-    let mut current: Option<BatchItem<'_>> = None;
-    loop {
-        let attempt = current.as_ref().unwrap_or(item);
-        let props = attempt.props.as_ref();
-        if verb == Verb::Set && props.is_none_or(Props::is_empty) {
-            // OfficeCLI applies nothing and reports the skipped properties.
-            return Ok(Applied {
-                path: None,
-                changed: false,
-                warnings: warnings.into_boxed_slice(),
-                found: 0,
-            });
-        }
-        let error = match edit.isolated(|edit| dispatch(edit, verb, attempt)) {
-            Ok((path, changed)) => {
-                return Ok(Applied {
-                    path: path.map(Box::new),
-                    changed,
-                    warnings: warnings.into_boxed_slice(),
-                    found: 0,
-                }
-                .with_matched(edit.take_matched()));
-            },
-            Err(error) => error,
-        };
-        let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
-            // The command failed for another reason after skipping: the
-            // error is that of the reduced command, so it carries what was
-            // skipped (`Error::warnings`) rather than hiding the cause.
-            return Err(if warnings.is_empty() {
-                error
-            } else {
-                error.with_warnings(warnings.into_boxed_slice())
-            });
-        };
-        warnings.try_reserve(1).map_err(|source| {
-            Error::from(TransactionError::Allocation { source }).with_item(index)
-        })?;
-        warnings.push(error.with_item(index));
-        let mut next = attempt.clone();
-        next.props = Some(rest);
-        current = Some(next);
-    }
-}
-
-/// `props` without the property `error` refused, when `error` is an
-/// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
-    if error.code() != Code::UnsupportedProperty {
-        return None;
-    }
-    let refused = error.property_wire()?;
-    let skipped = |key: &crate::Key<'_>| key.as_str().eq_ignore_ascii_case(refused);
-    if !props.iter().any(|(key, _)| skipped(key)) {
-        // The refusal names a canonical property the caller spelled with an
-        // alias, or something that is not one of the props: never guess.
-        return None;
-    }
-    Some(
-        props
-            .iter()
-            .filter(|(key, _)| !skipped(key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect(),
-    )
 }
 
 fn dispatch(edit: &mut Edit, verb: Verb, item: &BatchItem<'_>) -> Result<Option<Path<'static>>> {
