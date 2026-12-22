@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use litchi_ppt::ParsedComment;
 
+pub(crate) use super::chart::{ChartSummary, slide_charts};
 use super::node::{Node, ShapeItem, length, placed};
 use super::spec::Kind;
 use crate::Result;
@@ -206,166 +207,6 @@ fn equation_latex(equation: &litchi_ppt::equation::Equation) -> Option<String> {
 fn base64_encode(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-/// What a chart node reads: its frame and its first chart substream.
-#[derive(Debug)]
-pub(crate) struct ChartSummary {
-    pub(super) frame_index: Option<usize>,
-    zorder: Option<usize>,
-    shape_id: u32,
-    alt: Option<String>,
-    name: Option<String>,
-    pub(super) bounds: Option<(i32, i32, i32, i32)>,
-    pub(super) info: litchi_ppt::chart::Info,
-    pub(super) settings: Vec<Option<Value<'static>>>,
-    pub(super) series: Option<Vec<Series>>,
-    chart_type: Option<&'static str>,
-    title: Option<String>,
-}
-
-#[derive(Debug)]
-pub(super) struct Series {
-    pub(super) name: Option<String>,
-    pub(super) categories: u16,
-    pub(super) values: u16,
-    pub(super) points: [Option<String>; 2],
-}
-
-/// The PPTX `chartType` name of an MS-OGRAPH chart group family.
-fn chart_type(family: litchi_ppt::chart::semantic::Family) -> &'static str {
-    use litchi_ppt::chart::semantic::Family;
-    let stacked = |stacked: bool, percent: bool, name: &'static [&'static str; 3]| {
-        if percent {
-            name[2]
-        } else if stacked {
-            name[1]
-        } else {
-            name[0]
-        }
-    };
-    match family {
-        Family::Bar { flags, .. } if flags & 0x0001 != 0 => stacked(
-            flags & 0x0002 != 0,
-            flags & 0x0004 != 0,
-            &["bar", "stackedBar", "percentStackedBar"],
-        ),
-        Family::Bar { flags, .. } => stacked(
-            flags & 0x0002 != 0,
-            flags & 0x0004 != 0,
-            &["column", "stackedColumn", "percentStackedColumn"],
-        ),
-        Family::Line { flags } => stacked(
-            flags & 0x0001 != 0,
-            flags & 0x0002 != 0,
-            &["line", "stackedLine", "percentStackedLine"],
-        ),
-        Family::Area { flags } => stacked(
-            flags & 0x0001 != 0,
-            flags & 0x0002 != 0,
-            &["area", "stackedArea", "percentStackedArea"],
-        ),
-        Family::Pie { hole, .. } if hole > 0 => "doughnut",
-        Family::Pie { .. } => "pie",
-        Family::OfPie { options } => match options.kind() {
-            litchi_ograph::record::of_pie::Kind::Pie => "pieOfPie",
-            litchi_ograph::record::of_pie::Kind::Bar => "barOfPie",
-        },
-        Family::Scatter { flags, .. } if flags & 0x0001 != 0 => "bubble",
-        Family::Scatter { .. } => "scatter",
-        Family::Radar { .. } => "radar",
-        Family::Surface { .. } => "surface",
-    }
-}
-
-/// The charts of the slide at `slide`, in inventory order.
-pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartSummary>> {
-    let reader = file.reader()?;
-    let inventory = litchi_ppt::chart::on_slide(reader, slide + 1)?;
-    let shapes = match reader.slide_at(slide)? {
-        Some(selected) => selected.shared_shapes()?,
-        None => return Ok(Vec::new()),
-    };
-    let mut out = Vec::new();
-    // Keep every existing ordinal. Append frames with extra OLE streams
-    // (notably OlePres) after the strict standalone inventory.
-    let charts = inventory
-        .on_slide(slide + 1)
-        .map(|c| (c.info(), c.kind(), Some(c)));
-    let others = inventory.failures().map(|f| (f.info(), f.kind(), None));
-    for (info, kind, chart) in charts.chain(others) {
-        let Some(frame) = info.frame() else {
-            continue;
-        };
-        let frame_index = shapes.iter().position(|shape| shape.id() == frame.shape());
-        let shape = frame_index.map(|i| &shapes[i]);
-        let bounds = match shape {
-            Some(litchi_ppt::shapes::ShapeEnum::Picture(picture)) => {
-                let properties = picture.properties();
-                Some((
-                    properties.x,
-                    properties.y,
-                    properties.width,
-                    properties.height,
-                ))
-            },
-            _ => None,
-        };
-        let graph = if kind == litchi_ppt::chart::Kind::Graph {
-            let book;
-            let source = if let Some(g) = chart.and_then(|c| c.as_graph()) {
-                Some(g.book())
-            } else {
-                book = litchi_ppt::chart::graph_book(reader, info.persist_id()).ok();
-                book.as_ref()
-            };
-            source.and_then(super::chart::read)
-        } else {
-            None
-        };
-        let semantic = chart
-            .filter(|_| graph.is_none())
-            .and_then(|c| c.semantic_chart(0).ok().flatten());
-        let mut summary = ChartSummary {
-            frame_index,
-            zorder: shape.and_then(|s| s.source_index()).map(|i| i + 1),
-            info: info.clone(),
-            settings: Vec::new(),
-            series: semantic.as_ref().map(|model| {
-                model
-                    .series()
-                    .iter()
-                    .map(|s| Series {
-                        name: s
-                            .ai
-                            .get(litchi_ppt::chart::semantic::Role::Name)
-                            .text()
-                            .map(str::to_owned),
-                        points: [None, None],
-                        categories: s.category_count.get(),
-                        values: s.value_count.get(),
-                    })
-                    .collect()
-            }),
-            shape_id: frame.shape(),
-            alt: shape.and_then(|p| p.description()).map(str::to_owned),
-            name: shape.and_then(super::node::shape_name).map(str::to_owned),
-            bounds,
-            chart_type: semantic
-                .as_ref()
-                .and_then(|chart| chart.groups().first())
-                .map(|group| chart_type(group.family)),
-            title: semantic.and_then(|chart| chart.title().map(str::to_owned)),
-        };
-        if let Some((plot, settings)) = graph {
-            summary.settings = settings;
-            summary.chart_type = plot.families.first().copied().map(chart_type);
-            summary.series = Some(super::chart::series(&plot));
-            summary.title = plot.title.or(summary.title);
-        }
-        out.push(summary);
-    }
-    Ok(out)
 }
 
 /// One run piece: its UTF-16 range in the body and its character format's
@@ -650,61 +491,8 @@ impl Element {
             Self::Animation { animation, .. } => {
                 props.iter().map(|p| animation.value(p.name)).collect()
             },
-            Self::Series { chart, index, .. } => props
-                .iter()
-                .map(|p| {
-                    let series = chart.series.as_ref()?.get(*index)?;
-                    match p.name {
-                        "name" => series
-                            .name
-                            .as_deref()
-                            .map(|s| Value::Text(Cow::Borrowed(s))),
-                        "values" => series.points[1].as_deref().map(Value::from),
-                        "categories" => series.points[0].as_deref().map(Value::from),
-                        "valueCount" => Some(Value::Int(i64::from(series.values))),
-                        "categoryCount" => Some(Value::Int(i64::from(series.categories))),
-                        _ => None,
-                    }
-                })
-                .collect(),
-            Self::Chart { chart, .. } => props
-                .iter()
-                .enumerate()
-                .map(|(i, prop)| match prop.name {
-                    "zorder" => chart.zorder.map(super::node::count),
-                    "id" => Some(Value::Int(i64::from(chart.shape_id))),
-                    "alt" => chart.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
-                    "name" => chart
-                        .name
-                        .as_deref()
-                        .map(|name| Value::Text(Cow::Borrowed(name))),
-                    "x" => chart.bounds.map(|bounds| length(bounds.0)),
-                    "y" => chart.bounds.map(|bounds| length(bounds.1)),
-                    "width" => chart.bounds.map(|bounds| length(bounds.2)),
-                    "height" => chart.bounds.map(|bounds| length(bounds.3)),
-                    "chartType" => chart.chart_type.map(Value::Token),
-                    "progId" => chart.info.program().map(Value::from),
-                    "objectId" => Some(Value::Int(i64::from(chart.info.object_id()))),
-                    "persistId" => Some(Value::Int(i64::from(chart.info.persist_id()))),
-                    "seriesCount" => chart
-                        .series
-                        .as_ref()
-                        .map(|series| super::node::count(series.len())),
-                    "title" => chart
-                        .title
-                        .as_deref()
-                        .map(|title| Value::Text(Cow::Borrowed(title))),
-                    "categories" => {
-                        let series = chart.series.as_ref()?;
-                        let labels = series.first()?.points[0].as_deref()?;
-                        series
-                            .iter()
-                            .all(|s| s.points[0].as_deref() == Some(labels))
-                            .then(|| Value::from(labels))
-                    },
-                    _ => chart.settings.get(i.checked_sub(14)?).cloned().flatten(),
-                })
-                .collect(),
+            Self::Series { chart, index, .. } => chart.series_values(*index, props),
+            Self::Chart { chart, .. } => chart.values(props),
             Self::Master(master) => props.iter().map(|prop| master.value(prop.name)).collect(),
             Self::Theme(theme) => props
                 .iter()

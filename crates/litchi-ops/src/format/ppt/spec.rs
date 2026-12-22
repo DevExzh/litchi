@@ -6,6 +6,7 @@
 //! reported as a typed capability gap instead of looking like an unknown
 //! path.  Property tables contain only values the native projection answers.
 
+mod chart;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -13,6 +14,8 @@ use crate::node::spec::{
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
+pub(super) use chart::CHART_FRAME;
+use chart::{CHART_PROPS, SERIES_PROPS};
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -730,39 +733,6 @@ const MEDIA_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
-/// An embedded chart: a Microsoft Graph or Excel chart object
-/// shown by an OLE picture frame, read through its MS-OGRAPH chart. The
-/// frame keys are the picture's; `chartType` uses the PPTX chart names.
-const CHART_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    PropSpec::new("name", ValueType::Text),
-    length("x", LengthSpec::POSITION),
-    length("y", LengthSpec::POSITION),
-    length("width", LengthSpec::EXTENT),
-    length("height", LengthSpec::EXTENT),
-    PropSpec::new("chartType", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("progId", ValueType::Text),
-    PropSpec::new("objectId", ValueType::Int),
-    PropSpec::new("persistId", ValueType::Int),
-    PropSpec::new("seriesCount", ValueType::Int),
-    PropSpec::new("zorder", ValueType::Int),
-    PropSpec::new("axisMin", ValueType::Number),
-    PropSpec::new("axisMax", ValueType::Number),
-    PropSpec::new("majorUnit", ValueType::Number),
-    PropSpec::new("minorUnit", ValueType::Number),
-    PropSpec::new("catTitle", ValueType::Text),
-    PropSpec::new("axisTitle", ValueType::Text),
-    PropSpec::new("gapWidth", ValueType::Int),
-    PropSpec::new("overlap", ValueType::Int),
-    PropSpec::new("varyColors", ValueType::Bool),
-    PropSpec::new("axisOrientation", ValueType::Text),
-    PropSpec::new("gridlines", ValueType::Text),
-    PropSpec::new("minorGridlines", ValueType::Text),
-    PropSpec::new("categories", ValueType::Text),
-];
-
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
 /// (`Equation.DSMT4`) OLE object shown in a picture frame. `latex` is its
 /// MTEF converted to LaTeX (absent without the `equation` feature or when
@@ -1096,13 +1066,6 @@ const ANIMATION_PROPS: &[PropSpec] = &[
     PropSpec::new("order", ValueType::Int),
     PropSpec::new("delay", ValueType::Int),
     PropSpec::new("buildId", ValueType::Int),
-];
-const SERIES_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("valueCount", ValueType::Int),
-    PropSpec::new("categoryCount", ValueType::Int),
-    PropSpec::new("categories", ValueType::Text),
-    PropSpec::new("values", ValueType::Text),
 ];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
@@ -1751,30 +1714,6 @@ frame_tables! {
     CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
-
-pub(super) static CHART_FRAME: crate::registry::Table<ShapeSetter, { CHART_PROPS.len() }, 2> = {
-    use crate::registry::{Access as WriteAccess, Alias, Table};
-    let mut entries = shape_write_entries(CHART_PROPS, Kind::Chart);
-    entries[7].access = WriteAccess::Set(ShapeSetter::Graph);
-    let mut i = 14;
-    while i < CHART_PROPS.len() - 1 {
-        entries[i].access = WriteAccess::Set(ShapeSetter::Graph);
-        i += 1;
-    }
-    Table::new(
-        entries,
-        [
-            Alias {
-                name: "htitle",
-                entry: 18,
-            },
-            Alias {
-                name: "vtitle",
-                entry: 19,
-            },
-        ],
-    )
-};
 
 pub(super) fn is_link_key(name: &str) -> bool {
     HYPERLINK_PROPS
