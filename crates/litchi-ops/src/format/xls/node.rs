@@ -448,6 +448,31 @@ impl<'f> Node<'f> {
         })
     }
 
+    fn cell_props(&self, at: (u32, u32)) -> Result<CellProps<'_>> {
+        let state = self.cell_state()?;
+        let style = match state {
+            CellState::Stored(cell) => Some(styles(self.file)?.resolve(cell.xf)),
+            CellState::Missing | CellState::Stub => None,
+        };
+        Ok(CellProps {
+            file: self.file,
+            sheet: self.sheet,
+            at,
+            state,
+            style,
+            dumping: false,
+        })
+    }
+
+    pub(crate) fn dump_cell(&self) -> Result<CellProps<'_>> {
+        self.file.finish(|| {
+            let Item::Cell(item) = &self.item else {
+                unreachable!("dump visits a cell")
+            };
+            self.cell_props(item.at())
+        })
+    }
+
     pub(super) fn props(&self) -> Result<Format<'_>> {
         self.file.finish(|| self.props_unfenced())
     }
@@ -479,23 +504,7 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Cell(item) => {
-                let state = self.cell_state()?;
-                let styles = match state {
-                    CellState::Stored(_) => Some(styles(self.file)?),
-                    CellState::Missing | CellState::Stub => None,
-                };
-                (
-                    CELL_PROPS,
-                    Props::Cell(CellProps {
-                        state,
-                        styles,
-                        file: self.file,
-                        sheet: self.sheet,
-                        at: item.at(),
-                    }),
-                )
-            },
+            Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
             Item::Range(_) => return Ok(Format::empty()),
             Item::Row(row) => (
                 ROW_PROPS,
@@ -589,22 +598,36 @@ pub(crate) enum Props<'a> {
     Feature(&'a super::features::Feature, String),
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct CellProps<'a> {
     file: &'a Xls,
     sheet: usize,
     at: (u32, u32),
     state: CellState<'a>,
-    styles: Option<super::style::Styles<'a>>,
+    pub(super) style: Option<super::style::CellStyle<'a>>,
+    dumping: bool,
 }
 
 /// The formatting tables of a file's cells.
 pub(super) fn styles(file: &Xls) -> Result<super::style::Styles<'_>> {
-    Ok(match file.owner().source_workbook() {
-        Some(source) => super::style::Styles::Source {
-            formatting: source.formatting()?,
-            tables: source.style_tables()?,
-        },
-        None => super::style::Styles::Eager(file.owner().reader_ref()?),
+    let (formatting, fonts, palette) = if let Some(source) = file.owner().source_workbook() {
+        let cache = &file.0.source_styles;
+        let (formatting, tables) = match cache.get() {
+            Some(tables) => tables,
+            None => {
+                let tables = (source.formatting()?, source.style_tables()?);
+                cache.get_or_init(|| tables)
+            },
+        };
+        (formatting.as_ref(), tables.fonts(), tables.palette())
+    } else {
+        let reader = file.owner().reader_ref()?;
+        (reader.formatting(), reader.fonts(), reader.palette())
+    };
+    Ok(super::style::Styles {
+        formatting,
+        fonts,
+        palette,
     })
 }
 
@@ -754,7 +777,52 @@ fn formula_value(rendered: &str) -> Value<'_> {
 }
 
 impl<'a> CellProps<'a> {
+    pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>, Option<&'static str>) {
+        let kind = self.get(CellKey::Type).map(|v| v.to_string());
+        let formula = self.get(CellKey::Formula).map(|v| v.to_string());
+        let builtin = match self.get(CellKey::NumFmtId) {
+            Some(Value::Int(id)) if self.get(CellKey::NumberFormat).is_none() => {
+                litchi_sheet::number_format::builtin(id as u32)
+            },
+            _ => None,
+        };
+        (kind, formula, builtin)
+    }
+
+    pub(crate) fn dump_format(mut self, omitted: &mut bool) -> Format<'a> {
+        if !*omitted {
+            *omitted = self.style.is_some_and(|s| s.has_extended_properties());
+        }
+        self.dumping = true;
+        Format::new(CELL_PROPS, Source::Xls(Props::Cell(self)))
+    }
+
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if self.dumping
+            && matches!(
+                key,
+                CellKey::Display
+                    | CellKey::Tooltip
+                    | CellKey::Link
+                    | CellKey::Formula
+                    | CellKey::Type
+                    | CellKey::CachedValue
+                    | CellKey::FontName
+                    | CellKey::FontSize
+                    | CellKey::TextRotation
+                    | CellKey::ReadingOrder
+                    | CellKey::BorderLeftColor
+                    | CellKey::BorderRightColor
+                    | CellKey::BorderTopColor
+                    | CellKey::BorderBottomColor
+                    | CellKey::BorderDiagonalColor
+                    | CellKey::BorderDiagonal
+                    | CellKey::DiagonalUp
+                    | CellKey::DiagonalDown
+            )
+        {
+            return None;
+        }
         if matches!(key, CellKey::Link | CellKey::Tooltip) {
             return self
                 .file
@@ -764,8 +832,10 @@ impl<'a> CellProps<'a> {
             let CellState::Stored(cell) = self.state else {
                 return None;
             };
-            let styles = self.styles.as_ref()?.formatting();
-            let code = crate::view::sheet::display::xls(styles, cell.xf);
+            let style = self.style.as_ref()?;
+            let styles = style.formatting;
+            let code =
+                crate::view::sheet::display::xls_code(styles, style.format.map(|f| f.direct()));
             let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
             let value = litchi_sheet::number_format::display(cell.value, code, date_1904);
             return Some(Value::Text(Cow::Owned(value.to_string())));
@@ -791,12 +861,7 @@ impl<'a> CellProps<'a> {
                 _ => None,
             },
             CellKey::Empty => matches!(value, CellValue::Empty).then_some(Value::Bool(true)),
-            key => match (self.state, &self.styles) {
-                (CellState::Stored(cell), Some(styles)) => {
-                    super::style::value(styles, cell.xf, key)
-                },
-                _ => None,
-            },
+            key => super::style::value(self.style.as_ref()?, key),
         }
     }
 }

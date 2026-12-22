@@ -1705,7 +1705,7 @@ fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
 }
 
 #[test]
-fn border_overrides_and_text_direction_survive_reopen_replay_and_undo() {
+fn border_overrides_and_text_direction_survive_reopen_and_undo() {
     use litchi_ops::{BatchMode, Key, PropValue, create};
     let bytes = fixture();
     for eager in [true, false] {
@@ -1749,31 +1749,35 @@ fn border_overrides_and_text_direction_survive_reopen_replay_and_undo() {
             bytes
         );
         let dump = reopened.dump().unwrap();
-        assert!(dump.warnings().is_empty());
+        assert_eq!(dump.warnings().len(), 1);
         let replay = create(FileFormat::Xls)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
-        for f in [&*reopened, replay.file()] {
-            for (key, value) in [
-                ("border.left", "double"),
-                ("border.right", "thin"),
-                ("border.top.color", "#0000FF"),
-                ("border.bottom.color", "#FF0000"),
-                ("border.diagonal", "dashed"),
-                ("border.diagonal.color", "#00FF00"),
-                ("border.diagonalUp", "true"),
-                ("border.diagonalDown", "true"),
-                ("alignment.textRotation", "135"),
-                ("alignment.readingOrder", "rtl"),
-            ] {
-                assert_eq!(
-                    rendered(f, "/Data/A1", key).as_deref(),
-                    Some(value),
-                    "{key}"
-                );
-                assert_eq!(rendered(f, "/Data/A3", key), None);
-            }
+        for (key, value) in [
+            ("border.left", "double"),
+            ("border.right", "thin"),
+            ("border.top.color", "#0000FF"),
+            ("border.bottom.color", "#FF0000"),
+            ("border.diagonal", "dashed"),
+            ("border.diagonal.color", "#00FF00"),
+            ("border.diagonalUp", "true"),
+            ("border.diagonalDown", "true"),
+            ("alignment.textRotation", "135"),
+            ("alignment.readingOrder", "rtl"),
+        ] {
+            assert_eq!(
+                rendered(&reopened, "/Data/A1", key).as_deref(),
+                Some(value),
+                "{key}"
+            );
+            assert_eq!(rendered(&reopened, "/Data/A3", key), None);
+            let retained = matches!(key, "border.left" | "border.right");
+            assert_eq!(
+                rendered(replay.file(), "/Data/A1", key).as_deref(),
+                retained.then_some(value),
+                "{key}"
+            );
         }
         let cleared = reopened
             .set(
@@ -1823,9 +1827,119 @@ fn invalid_borders_and_rotations_leave_the_source_intact() {
         );
     }
     let bad_color = props! {Key::wire("border") => "thin", Key::wire("border.color") => "#123456"};
-    assert_eq!(
-        owner.set("/Data/A1", bad_color).unwrap_err().code(),
-        Code::InvalidValue
-    );
+    let error = owner.set("/Data/A1", bad_color).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("border.color"));
+    assert!(error.suggestion().unwrap().contains("palette"));
     assert_eq!(owner.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn rtl_sheet_replays_as_consecutive_values_with_one_warning() {
+    use litchi_ops::{BatchMode, create};
+    use litchi_xls::writer::book::{Cell, ReadingOrder, Value, write};
+    let mut book = appearance_book();
+    book.sheets[0].cells = (0..4000)
+        .map(|i| Cell {
+            row: i / 20,
+            column: i % 20,
+            xf: 0,
+            value: Value::Number(f64::from(i)),
+            formula: None,
+        })
+        .collect();
+    book.styles.cell_xfs[0].alignment.reading_order = ReadingOrder::RightToLeft;
+    let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+    let file = open_owner(&bytes, false);
+    assert_eq!(
+        rendered(&file, "/Data/T200", "alignment.readingOrder").as_deref(),
+        Some("rtl")
+    );
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].to_string().contains("/sheet[1]"));
+    assert_eq!(dump.items().len(), 4202);
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/Data/T200"), "3999");
+}
+
+#[test]
+fn incomplete_diagonals_are_invisible_and_do_not_add_dump_items() {
+    use litchi_xls::writer::book::{Color, Line, LineStyle, write};
+    let mut book = appearance_book();
+    let dump = |book: &_| {
+        let bytes = write(book).unwrap().package.to_bytes().unwrap();
+        let file = open_owner(&bytes, true);
+        for key in [
+            "border.diagonal",
+            "border.diagonal.color",
+            "border.diagonalUp",
+            "border.diagonalDown",
+        ] {
+            assert_eq!(rendered(&file, "/Data/A1", key), None);
+        }
+        file.dump().unwrap()
+    };
+    let plain = dump(&book);
+    book.styles.borders[0].diagonal = Line {
+        style: LineStyle::Thin,
+        color: Color::Indexed(10),
+    };
+    assert_eq!(dump(&book).items(), plain.items());
+    book.styles.borders[0].diagonal.style = LineStyle::None;
+    book.styles.borders[0].diagonal_down = true;
+    assert_eq!(dump(&book).items(), plain.items());
+}
+
+#[test]
+fn setting_an_extended_color_keeps_its_exact_xf_and_palette_fallback() {
+    use litchi_ops::Key;
+    let bytes = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    );
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let path = "/sheet[1]/A6";
+        let key = Key::wire("border.left.color");
+        assert_eq!(
+            rendered(&file, path, key.as_str()).as_deref(),
+            Some("#999999")
+        );
+        assert_eq!(
+            file.set(path, props! {key => "#999999"})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let changed = file
+            .set(path, props! {Key::wire("border.left.color") => "#969696"})
+            .unwrap();
+        assert_eq!(
+            rendered(&changed, path, "border.left.color").as_deref(),
+            Some("#969696")
+        );
+    }
+}
+
+#[test]
+fn cell_format_capacity_applies_even_without_a_checksum() {
+    use litchi_ops::Key;
+    use litchi_xls::writer::book::{Xf, write};
+    let mut book = appearance_book();
+    book.styles.cell_xfs.resize(4050 - 15, Xf::default());
+    book.styles.cell_xfs[1].alignment.rotation = 45;
+    let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+    let file = open_owner(&bytes, true);
+    let path = "/Data/A1";
+    let key = Key::wire("alignment.textRotation");
+    assert_eq!(
+        file.set(path, props! {key.clone()=>90}).unwrap_err().code(),
+        Code::LimitExceeded
+    );
+    let same = file.set(path, props! {key.clone()=>45}).unwrap();
+    assert_eq!(rendered(&same, path, key.as_str()).as_deref(), Some("45"));
 }
