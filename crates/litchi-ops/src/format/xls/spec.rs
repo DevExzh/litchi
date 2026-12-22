@@ -619,20 +619,10 @@ static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
 /// projection (a source-backed workbook materializes it on first use).
 pub(crate) use workbook::{COLUMN_PROPS, ROW_PROPS};
 
-use crate::format::workbook::dimensions;
-pub(crate) use dimensions::{COLUMN_WRITE_TABLE, Setter as LayoutSetter};
-pub(crate) static ROW_WRITE_TABLE: Table<LayoutSetter, 4, 2> =
-    dimensions::rows(crate::value::Length::from_points(409));
-
-// BIFF8 supports clearing outline markers but requires explicit
-// assignments for sizes and visibility.
-const fn layout_props(shared: &[PropSpec]) -> [PropSpec; 6] {
-    let mut size = shared[0];
-    size.admission = crate::registry::Admission::NONE;
-    let mut hidden = shared[1];
-    hidden.admission.clear = false;
-    [size, hidden, shared[2], shared[3], shared[4], shared[5]]
-}
+mod layout;
+pub(super) use layout::AUTOFIT;
+use layout::{COLUMN_CAPABILITY_PROPS, ROW_CAPABILITY_PROPS};
+pub(crate) use layout::{COLUMN_WRITE_TABLE, LayoutSetter, ROW_WRITE_TABLE};
 
 /// A read table with the set and add flags of a write table merged in.
 const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropSpec; N] {
@@ -686,27 +676,6 @@ pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
     [],
 );
 static NAME_CAPABILITIES: [PropSpec; 5] = merged(NAMED_RANGE_PROPS, &NAME_TABLE.readable());
-
-static ROW_CAPABILITY_PROPS: [PropSpec; 6] = layout_props(&dimensions::row_props(&ROW_WRITE_TABLE));
-pub(super) static AUTOFIT: Entry<()> = Entry {
-    spec: write_only("autofit", ValueType::Bool),
-    access: Access::Set(()),
-    constraint: Constraint::None,
-    clear: false,
-};
-static COLUMN_CAPABILITY_PROPS: [PropSpec; 7] = {
-    let [width, hidden, custom, level, collapsed, outline] =
-        layout_props(dimensions::COLUMN_CAPABILITY_PROPS);
-    [
-        width,
-        hidden,
-        custom,
-        level,
-        collapsed,
-        outline,
-        AUTOFIT.readable(),
-    ]
-};
 
 /// The capability projection of one element's properties, when it differs
 /// from the read table.
