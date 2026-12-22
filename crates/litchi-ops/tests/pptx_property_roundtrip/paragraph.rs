@@ -272,3 +272,27 @@ fn dump_warns_once_per_slide_for_unrepresented_paragraph_properties() {
                 .contains("individual paragraph formatting on /slide[1]"))
     );
 }
+
+#[test]
+fn clearing_the_only_default_run_property_removes_its_element() {
+    let path = "/slide[1]/shape[1]/paragraph[1]";
+    for file in owners(&fixture(SHAPES)) {
+        let edited = file
+            .set(path, props! {Key::wire("lang") => "fr-FR"})
+            .unwrap();
+        let cleared = edited
+            .set(
+                path,
+                props! {Key::wire("lang") => litchi_ops::PropValue::Null},
+            )
+            .unwrap();
+        assert_eq!(value(&cleared, path, "lang"), None);
+        assert!(
+            !slide_xml(&cleared)
+                .split_once("</a:p>")
+                .unwrap()
+                .0
+                .contains("defRPr")
+        );
+    }
+}

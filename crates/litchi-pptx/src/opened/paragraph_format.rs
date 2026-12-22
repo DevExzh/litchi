@@ -1,6 +1,7 @@
 //! Paragraph overrides shared by shape, paragraph and cell text edits.
 
 use litchi_drawingml::text::{AutoNumber, body::Spacing};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::fmt::Write as _;
 
 use super::{
@@ -286,9 +287,19 @@ pub(super) fn rewrite(
             let before = current.map_or(empty.as_bytes(), |n| &element[n.span.clone()]);
             let lang = language.map(super::escape_attribute);
             let after = rewrite_properties(before, &[(b"lang", lang.as_deref())], &[], |_| 0)?;
+            let remove = if language.is_none() && after != before {
+                let node = super::root(&after)?;
+                after[node.content()].trim_ascii().is_empty()
+                    && super::guard::tag(&after, &node)?
+                        .checked_attributes()
+                        .next()
+                        .is_none()
+            } else {
+                false
+            };
             changes.push(ChildChange {
                 rank: rank(b"defRPr"),
-                bytes: Some(after),
+                bytes: (!remove).then_some(after),
             });
         }
     }

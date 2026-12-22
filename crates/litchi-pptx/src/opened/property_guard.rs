@@ -986,7 +986,7 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
     }
 }
 
-fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
+pub(super) fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
     let mut reader = Reader::from_reader(&xml[node.span.start..node.open_end]);
     match reader.read_event()? {
         Event::Start(t) | Event::Empty(t) => Ok(t),
