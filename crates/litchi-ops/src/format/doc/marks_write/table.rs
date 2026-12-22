@@ -173,9 +173,7 @@ pub(super) fn stage(
                 table.row_count()?,
                 limits.max_expanded_targets(),
             )?;
-            for row in table.rows()? {
-                edit.set_row_values(&row, None, &values)?;
-            }
+            edit.set_table_values(table, &values)?;
         },
         Item::Row(row) => edit.set_row_values(row, None, &values)?,
         Item::Cell(..) => {

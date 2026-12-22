@@ -1,8 +1,6 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
-use super::{
-    Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without, text_revision_intersects,
-};
+use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
 use crate::parts::tap::{
     BorderStyle, CellShading, TableJustification, TextDirection, VerticalAlignment,
     VerticalMergeStatus,
@@ -381,36 +379,14 @@ fn format_row(
 }
 
 impl Edit {
-    pub(crate) fn set_row_values(
+    pub(crate) fn set_rows(
         &mut self,
-        row: &crate::Row,
+        rows: &[crate::Row],
         column: Option<u8>,
         values: &[TableValue],
     ) -> Result<()> {
-        if values.is_empty() {
+        if values.is_empty() || rows.is_empty() {
             return Err(INVALID);
-        }
-        let end = row.cp_range().ok_or(COMPLEX)?.end();
-        let mark = end.checked_sub(1).ok_or(COMPLEX)?;
-        if end > self.editor.main_story_cp_len()
-            || self
-                .editor
-                .table_terminator_state_at_cp(mark)
-                .map_err(Error::Invalid)?
-                != (true, true)
-            || self
-                .editor
-                .decode_text_range(mark, end)
-                .map_err(Error::Invalid)?
-                != "\u{7}"
-            || row.cells().map_err(Error::Invalid)?.iter().any(|c| {
-                c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
-            })
-        {
-            return Err(COMPLEX);
-        }
-        if text_revision_intersects(&self.editor, mark, end)? {
-            return Err(Error::Refused(Refusal::TrackedText));
         }
         for v in values {
             if let TableValue::Style(id) = v
@@ -424,31 +400,80 @@ impl Edit {
                 return Err(INVALID);
             }
         }
-        let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
-        let body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
-        let mut after = before[..2].to_vec();
-        after.extend(format_row(
-            body,
-            column,
-            values,
-            row.cell_count().map_err(Error::Invalid)?,
-        )?);
-        if before == after {
+        // Rows and revisions are both in main-story order.
+        use crate::tracked_revision::RevisionKind;
+        let mut revisions = self
+            .editor
+            .revisions()
+            .map_err(Error::Invalid)?
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.kind,
+                    RevisionKind::Insertion
+                        | RevisionKind::Deletion
+                        | RevisionKind::MoveFrom
+                        | RevisionKind::MoveTo
+                )
+            })
+            .peekable();
+        let mut changes = Vec::new();
+        for row in rows {
+            let end = row.cp_range().ok_or(COMPLEX)?.end();
+            let mark = end.checked_sub(1).ok_or(COMPLEX)?;
+            let before = self
+                .editor
+                .row_mark_properties(mark)
+                .map_err(Error::Invalid)?
+                .ok_or(COMPLEX)?;
+            if row.cells().map_err(Error::Invalid)?.iter().any(|c| {
+                c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
+            }) {
+                return Err(COMPLEX);
+            }
+            while revisions.next_if(|r| r.end_cp <= mark).is_some() {}
+            if revisions.peek().is_some_and(|r| r.start_cp < end) {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            let body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+            let mut after = before[..2].to_vec();
+            after.extend(format_row(
+                body,
+                column,
+                values,
+                row.cell_count().map_err(Error::Invalid)?,
+            )?);
+            if before == after {
+                continue;
+            }
+            if after.len() > super::paragraph::MAX_PAPX_BYTES {
+                return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+            }
+            let observed = self
+                .changes
+                .len()
+                .saturating_add(self.auxiliary_operations)
+                .saturating_add(changes.len() + 1);
+            let limit = self.source.transaction_limits.operations;
+            if observed > limit {
+                return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
+            }
+            changes.push((mark, after));
+        }
+        if changes.is_empty() {
             return Ok(());
         }
-        self.ensure_operation_capacity()?;
-        if after.len() > super::paragraph::MAX_PAPX_BYTES
-            || !self
-                .editor
-                .replace_paragraph_layout(mark, end, &before, &after)
-                .map_err(Error::Invalid)?
+        if !self
+            .editor
+            .replace_row_layouts(&changes)
+            .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         // These changes use the exact package snapshots. There is no
         // corresponding durable text operation or three-way merge.
         self.auxiliary_changed = true;
-        self.auxiliary_operations += 1;
+        self.auxiliary_operations += changes.len();
         Ok(())
     }
 }

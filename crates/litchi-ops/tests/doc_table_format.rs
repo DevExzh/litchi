@@ -176,3 +176,28 @@ fn invalid_and_complex_edits_leave_the_original_bytes() {
         assert_eq!(file.to_bytes().unwrap(), source);
     }
 }
+
+#[test]
+fn formatting_many_rows_rebuilds_the_pages_once() {
+    let mut builder = Builder::new();
+    builder.add_table(200, 3).unwrap();
+    let source = builder.build().unwrap().to_bytes().unwrap();
+    let edited = open_bytes(source.clone())
+        .unwrap()
+        .set("/body/tbl[1]", Props::from_wire([("align", "center")]))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    // One replacement set of formatting pages and one new bin table fit
+    // within the cost of two more copies of this simple source document.
+    assert!(edited.len() < source.len() * 3);
+    let doc = Package::from_bytes(&edited).unwrap();
+    let table = doc.document().tables().unwrap().remove(0);
+    assert_eq!(table.row_count().unwrap(), 200);
+    assert!(
+        table
+            .iter_rows()
+            .all(|row| row.properties().unwrap().justification
+                == litchi_doc::parts::tap::TableJustification::Center)
+    );
+}

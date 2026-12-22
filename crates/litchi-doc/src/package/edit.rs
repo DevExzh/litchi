@@ -862,7 +862,24 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         values: &[body_text::TableValue],
     ) -> Result<()> {
         self.inner_mut()?
-            .set_row_values(row, column, values)
+            .set_rows(std::slice::from_ref(row), column, values)
+            .map_err(Error::from)
+    }
+
+    /// Format every row of a top-level main-story table in one operation.
+    /// Use the table from the current document. Undo uses exact snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_row_values`] if any row cannot
+    /// accept the properties. No row is changed on error.
+    pub fn set_table_values(
+        &mut self,
+        table: &crate::Table,
+        values: &[body_text::TableValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_rows(table.iter_rows().as_slice(), None, values)
             .map_err(Error::from)
     }
 
