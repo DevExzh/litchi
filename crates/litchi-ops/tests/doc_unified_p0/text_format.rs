@@ -379,3 +379,28 @@ fn rtl_replay_keeps_explicit_leading_alignment() {
     assert!(ParagraphValue::Alignment(Justification::Left).matches(p.properties()));
     assert_eq!(prop(&copy, path, "indent").as_deref(), Some("14.4pt"));
 }
+
+#[test]
+fn run_style_switch_reapplies_identical_direct_modifiers() {
+    let path = "/body/p[3]/r[1]";
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-text-structure.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    let bold = file
+        .set(
+            path,
+            props! {Key::wire("bold")=>true,Key::wire("bold.cs")=>true},
+        )
+        .unwrap();
+    let request = props! {Key::wire("bold")=>true,Key::wire("rStyle")=>"Hyperlink",Key::wire("bold.cs")=>true};
+    let saved = reopen(&bold.set(path, request.clone()).unwrap());
+    for key in ["bold", "bold.cs"] {
+        assert_eq!(prop(&saved, path, key).as_deref(), Some("true"));
+    }
+    assert_eq!(
+        saved.to_bytes().unwrap(),
+        saved.set(path, request).unwrap().to_bytes().unwrap()
+    );
+}

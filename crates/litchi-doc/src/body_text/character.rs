@@ -423,6 +423,25 @@ impl Edit {
         Ok(fragment)
     }
 
+    // sprmCIstd resets earlier overrides. A matching direct operand must
+    // still be written after a style staged for this same run.
+    pub(super) fn staged_character_style(&self, target: TextTarget) -> bool {
+        for change in self.changes.iter().rev() {
+            match change {
+                Change::CharacterValue {
+                    target: at,
+                    property: CharacterValueProperty::Style,
+                    after,
+                    ..
+                } if *at == target => return !after.is_empty(),
+                Change::CharacterValue { target: at, .. } | Change::Format { target: at, .. }
+                    if *at == target => {},
+                _ => break,
+            }
+        }
+        false
+    }
+
     pub(super) fn set_character_fragment(
         &mut self,
         target: TextTarget,
@@ -481,7 +500,12 @@ impl Edit {
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
         // Identical effect bytes may still have to move past a style switch.
-        if request.is_none() && before == fragment {
+        if request.is_none()
+            && before == fragment
+            && (fragment.is_empty()
+                || property == CharacterValueProperty::Style
+                || !self.staged_character_style(target))
+        {
             return Ok(());
         }
         self.ensure_operation_capacity()?;

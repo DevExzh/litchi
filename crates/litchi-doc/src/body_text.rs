@@ -3613,7 +3613,7 @@ impl Edit {
         let before = uniform_property_override(&self.editor, span.start_cp, span.end_cp, property)
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
-        if before == value {
+        if before == value && (value.is_none() || !self.staged_character_style(target)) {
             return Ok(());
         }
         self.ensure_operation_capacity()?;
