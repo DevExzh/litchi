@@ -9,10 +9,7 @@
 use std::mem::size_of;
 use std::ops::Range;
 
-use super::{
-    Commit, Rtf, paragraph_properties, patch_snapshot_bytes, run_format_patch, run_text,
-    staged_limit,
-};
+use super::{Commit, Rtf, paragraph_properties, run_format_patch, run_text, staged_limit};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
 use crate::target::TargetArg;
@@ -20,9 +17,8 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    EditOptions, ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch,
-    ParagraphLayoutUpdate, ParagraphTextReplacement, RunFormatPatch, RunFormatUpdate,
-    RunTextReplacement, SemanticLimits as NativeLimits,
+    ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch, ParagraphLayoutUpdate,
+    ParagraphTextReplacement, RunFormatPatch, RunFormatUpdate, RunTextReplacement,
 };
 use litchi_rtf::text::{Break, Inline};
 
@@ -345,17 +341,7 @@ impl Run {
             },
             Err(error) => return Err(error),
         }
-        let native_limits = NativeLimits::builder()
-            .max_operations(limits.max_operations())
-            .map_err(Error::from)?
-            .max_replacement_bytes(limits.max_staged_bytes())
-            .map_err(Error::from)?
-            .build()
-            .map_err(Error::from)?;
-        let edit = base
-            .0
-            .package
-            .edit_with_options(EditOptions::new().semantic_limits(native_limits));
+        let edit = super::native_edit(base, limits)?;
         Ok(Some(Self {
             base: base.clone(),
             edit,
@@ -551,30 +537,8 @@ impl Run {
             Ok(native) => native,
             Err(error) => return Err(locate_failure(&base, &items, error, &limits)),
         };
-        let changed = native.diagnostics().changed();
-        let operations = native.diagnostics().operation_count();
-        let (package, patch) = native.into_parts();
-        let snapshot_bytes = patch_snapshot_bytes(&patch);
-        if snapshot_bytes > limits.max_snapshot_bytes() {
-            return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-        }
-        base.check_source()?;
-        let before = base.clone();
-        let after = if changed {
-            base.with_package(package)
-        } else {
-            base.clone()
-        };
-        Ok((
-            after.clone(),
-            Commit {
-                before,
-                after,
-                patch,
-                operations,
-                snapshot_bytes,
-            },
-        ))
+        let commit = super::publish_format(&base, native, &limits)?;
+        Ok((commit.after.clone(), commit))
     }
 }
 
@@ -985,17 +949,7 @@ fn stage_native(edit: &mut litchi_rtf::edit::Edit, base: &Rtf, items: &[Item]) -
 }
 
 fn replay(base: &Rtf, items: &[Item], limits: &SemanticLimits) -> Result<Rtf> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let mut edit = base
-        .0
-        .package
-        .edit_with_options(EditOptions::new().semantic_limits(native_limits));
+    let mut edit = super::native_edit(base, limits)?;
     stage_native(&mut edit, base, items)?;
     let native = edit.commit().map_err(Error::from)?;
     let changed = native.diagnostics().changed();
@@ -1031,13 +985,4 @@ fn locate_failure(base: &Rtf, items: &[Item], error: Error, limits: &SemanticLim
             Ok(_) => error.with_item(first.index),
         },
     }
-}
-
-fn snapshot_limit(observed: usize, maximum: usize) -> Error {
-    TransactionError::Limit {
-        kind: LimitKind::SnapshotBytes,
-        observed,
-        maximum,
-    }
-    .into()
 }

@@ -437,7 +437,14 @@ impl<'f> Node<'f> {
                     paragraph,
                 },
             ),
-            Item::Run(run) => (spec::RUN_PROPS, Props::Run { doc: self.doc, run }),
+            Item::Run(run) => (
+                spec::RUN_PROPS,
+                Props::Run {
+                    doc: self.doc,
+                    run,
+                    patch: litchi_rtf::edit::RunFormatPatch::from_run(run),
+                },
+            ),
             Item::StoryParagraph { value, .. } => {
                 (spec::PARAGRAPH_PROPS, Props::StoryParagraph(value))
             },
@@ -538,6 +545,7 @@ pub(crate) enum Props<'a> {
     Run {
         doc: &'a Rtf,
         run: litchi_rtf::text::Run<'a>,
+        patch: litchi_rtf::edit::RunFormatPatch,
     },
     StoryParagraph(&'a HeaderFooterParagraph<'a>),
     Table(&'a Table<'a>),
@@ -624,7 +632,7 @@ impl<'a> Props<'a> {
                     _ => None,
                 }
             },
-            Self::Run { doc, run } => {
+            Self::Run { doc, run, patch } => {
                 let format = run.format();
                 match index {
                     0 => Some(Value::Text(Cow::Borrowed(run.text()))),
@@ -658,17 +666,12 @@ impl<'a> Props<'a> {
                     17 => Some(spacing(format)),
                     18 => paint(format.highlight()?),
                     19 => paint(format.underline_paint()?),
-                    20..=25 => {
-                        let patch = litchi_rtf::edit::RunFormatPatch::from_run(run);
-                        Some(Value::Bool(match index {
-                            20 => return paint(patch.fill(&doc.0.package)?),
-                            21 => patch.shadow()?,
-                            22 => patch.emboss()?,
-                            23 => patch.imprint()?,
-                            24 => patch.no_proof()?,
-                            _ => patch.rtl()?,
-                        }))
-                    },
+                    20 => paint(patch.fill(&doc.0.package)?),
+                    21 => Some(Value::Bool(patch.shadow()?)),
+                    22 => Some(Value::Bool(patch.emboss()?)),
+                    23 => Some(Value::Bool(patch.imprint()?)),
+                    24 => Some(Value::Bool(patch.no_proof()?)),
+                    25 => Some(Value::Bool(patch.rtl()?)),
                     _ => None,
                 }
             },

@@ -237,15 +237,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         limits.max_staged_bytes(),
     )?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     let native =
         if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
             tables.commit(edit, |edit| {
@@ -264,28 +256,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         .map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
     Ok((
-        Commit {
-            before,
-            after,
-            patch,
-            operations: operation_count,
-            snapshot_bytes,
-        },
+        publish_format(file, native, limits)?,
         paragraph_path(position),
     ))
 }
@@ -329,43 +301,15 @@ fn add_run_with_limits<'n>(
         limits.max_staged_bytes(),
     )?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     edit.insert_run(paragraph, Position::new(run), text, patch)
         .map_err(Error::from)?;
     let native = tables
         .commit(edit, litchi_rtf::edit::Edit::commit)
         .map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
     Ok((
-        Commit {
-            before,
-            after,
-            patch,
-            operations: operation_count,
-            snapshot_bytes,
-        },
+        publish_format(file, native, limits)?,
         run_path(paragraph, run),
     ))
 }
@@ -718,15 +662,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         None => Batch::None,
     };
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     if !replacements.is_empty() {
         edit.replace_body_paragraph_texts(replacements.as_slice())
             .map_err(Error::from)?;
@@ -745,29 +681,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     }
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Preserve exact no-op identity, including the native package and
-        // the origin sidecar used by atomic save.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,15 +894,7 @@ fn publish_run_updates(
     before_text_bytes: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     let native = if patch.is_empty() && text.is_none() {
         // An empty property map is a validated, exact no-op.  Still resolve
         // the target so a miss or an abusive selector cannot be hidden behind
@@ -1044,6 +950,18 @@ fn publish_run_updates(
     };
 
     publish_format(file, native, limits)
+}
+
+fn native_edit(file: &Rtf, limits: &SemanticLimits) -> Result<litchi_rtf::edit::Edit> {
+    let native_limits = NativeLimits::builder()
+        .max_operations(limits.max_operations())
+        .map_err(Error::from)?
+        .max_replacement_bytes(limits.max_staged_bytes())
+        .map_err(Error::from)?
+        .build()
+        .map_err(Error::from)?;
+    let options = EditOptions::new().semantic_limits(native_limits);
+    Ok(file.0.package.edit_with_options(options))
 }
 
 fn publish_format(
@@ -1190,15 +1108,7 @@ pub(crate) fn remove_with_limits<'p>(
         return Err(staged_limit(staged_bytes, limits.max_staged_bytes()));
     }
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     if let [position] = positions {
         edit.remove_paragraph(*position).map_err(Error::from)?;
     } else {
@@ -1207,27 +1117,7 @@ pub(crate) fn remove_with_limits<'p>(
     }
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 /// Move one ordinary main-story paragraph to a final zero-based position.
@@ -1276,42 +1166,12 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         .into());
     }
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     edit.move_paragraph(Position::new(from), Position::new(to))
         .map_err(Error::from)?;
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Equal source and destination is a native exact no-op. Preserve the
-        // original Arc identity and origin sidecar for the caller.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 /// Exchange two ordinary main-story paragraphs in one native lifecycle edit.
@@ -1362,42 +1222,12 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     )?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     edit.swap_paragraphs(Position::new(left), Position::new(right))
         .map_err(Error::from)?;
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Equal-target swap is a native exact no-op. Preserve the original
-        // package identity and origin sidecar for atomic save and replay.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 fn move_destination(
