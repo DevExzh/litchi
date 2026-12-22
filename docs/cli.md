@@ -103,7 +103,14 @@ links at the directory or file destinations.
 
 - Embedded pictures are included from DOC, DOCX, RTF, ODT and Pages bodies,
   PPT, PPTX, ODP and Keynote slides, and XLS, XLSX, XLSB, ODS and Numbers
-  sheets. The CLI never fetches linked image files.
+  sheets. Standard output uses inline `data:` URIs. The CLI never fetches
+  linked image files.
+- RTF exports inline pictures in body paragraphs and table cells. Pictures
+  in floating shapes, headers, footers and embedded object results are
+  omitted. A picture in a covered cell follows its table.
+- The image budget is 64 MiB per export. It covers image data and repeated
+  references, including each inline URI. When an image exceeds the remaining
+  budget, the CLI warns on standard error and keeps its label if available.
 - The CLI converts PICT, WMF and EMF
   (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.
   Failed conversions keep the original image. Use `--no-convert-images`
