@@ -407,7 +407,7 @@ impl Sheet {
 
     /// The index of the first record after the cell table whose grammar
     /// position is after `position` (or that `stop` names), else the `EOF`.
-    fn before_rank(&self, position: u8, stop: &[u16]) -> usize {
+    pub(super) fn before_rank(&self, position: u8, stop: &[u16]) -> usize {
         self.tail()
             .find(|(_, record)| {
                 stop.contains(&record.kind) || rank(record.kind).is_some_and(|rank| rank > position)
