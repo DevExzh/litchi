@@ -1178,14 +1178,16 @@ fn formula_name_wire_limits(
     if work == 0 {
         return Err(limit_error(LimitKind::WireWork, 1, work));
     }
-    let input = work.max(source_len);
-    if input > limits.max_input_bytes() {
+    // The remaining work budget can exceed the input ceiling; only the
+    // payload itself must fit, and nested scanning stays within the ceiling.
+    if source_len > limits.max_input_bytes() {
         return Err(limit_error(
             LimitKind::InputBytes,
-            input,
+            source_len,
             limits.max_input_bytes(),
         ));
     }
+    let input = work.max(source_len).min(limits.max_input_bytes());
     WireLimits::default()
         .with_input_bytes(input.max(1))
         .and_then(|value| value.with_fields(fields.clamp(1, WireLimits::MAX_FIELDS)))
@@ -2515,6 +2517,34 @@ mod tests {
         );
         assert!(comment.timestamp().is_some());
         assert_eq!(comment.replies(), Some([].as_slice()));
+    }
+
+    #[test]
+    fn formula_names_read_when_work_budget_exceeds_input_ceiling() {
+        let source =
+            include_bytes!("../../../../test-data/iwork/keynote/slide-table-read-native.key");
+        let limits = crate::SourceLimits::builder()
+            .max_input_bytes(1024 * 1024)
+            .and_then(|limits| limits.max_aggregate_bytes(8 * 1024 * 1024))
+            .and_then(|limits| limits.build())
+            .expect("finite source limits");
+        let package = Package::from_bytes_with_options(
+            source,
+            crate::OpenOptions::new().source_limits(limits),
+        )
+        .expect("native Keynote table fixture");
+        let budget = ReadBudget::new(&package).expect("focused read budget");
+        let ceiling = budget.limits().expect("read limits").max_input_bytes();
+        let wire = formula_name_wire_limits(&budget, 16).expect("formula-name wire limits");
+        assert!(wire.max_input_bytes() <= ceiling);
+        assert!(matches!(
+            formula_name_wire_limits(&budget, ceiling + 1),
+            Err(Error::Limit {
+                kind: LimitKind::InputBytes,
+                ..
+            })
+        ));
+        package.validate().expect("table text reads within the limits");
     }
 
     #[test]
