@@ -98,6 +98,11 @@ Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
 dates can change.
 
+Use a separate `set` on `/` for workbook metadata such as `title`, `author`,
+`keywords` and `revisionNumber`. On an existing worksheet, set `freeze` to
+the first scrollable cell. For example, `B2` freezes the first row and
+column. Set `freeze` to `none` to unfreeze the panes.
+
 ## XLSX workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document
