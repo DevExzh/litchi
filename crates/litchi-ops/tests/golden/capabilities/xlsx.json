@@ -2412,9 +2412,6 @@
         },
         "anchor": {
           "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
           "add": true,
           "set": true,
           "get": false
