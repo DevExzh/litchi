@@ -32,6 +32,10 @@ use crate::value::{
     ValueType,
 };
 
+// Downstream code can name the placeholder even when another dependency
+// enables a format or the test adapter.
+const _: fn(super::Pending<'static, ()>) -> Node<'static> = Node::Unavailable;
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
