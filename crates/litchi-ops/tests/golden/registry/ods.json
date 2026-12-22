@@ -272,14 +272,18 @@
         },
         "zoom": {
           "type": "int",
+          "constraint": {
+            "min": 10,
+            "max": 400
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "gridlines": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "headings": {
@@ -291,20 +295,54 @@
         "freeze": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
-        }
-      },
-      "propertyGaps": {
+        },
+        "tabColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "hidden": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS sheet visibility lives in the table's automatic style, which is not resolved yet"
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "visibility": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS sheet visibility lives in the table's automatic style, which is not resolved yet"
+          "type": "enum",
+          "values": [
+            "visible",
+            "hidden",
+            "veryHidden"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "rtl",
+            "ltr"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "protect": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printArea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -631,7 +669,7 @@
       "parent": "sheet",
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -644,17 +682,39 @@
           "/<sheet>/row[N]"
         ]
       },
-      "properties": {},
-      "propertyGaps": {
+      "properties": {
         "height": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS row heights live in row styles, which are not resolved yet"
+          "type": "length",
+          "unit": "pt",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
         },
         "hidden": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS row visibility is not modeled by the leaf worksheet projection"
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autofit": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -674,7 +734,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -688,17 +748,39 @@
           "/<sheet>/col[N]"
         ]
       },
-      "properties": {},
-      "propertyGaps": {
+      "properties": {
         "width": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS column widths live in column styles, which are not resolved yet"
+          "type": "length",
+          "unit": "pt",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": true
         },
         "hidden": {
-          "code": "unsupported_capability",
-          "followUp": "ODS adapter follow-up",
-          "reason": "ODS column visibility is not modeled by the leaf worksheet projection"
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autofit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2450,15 +2532,6 @@
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "inserting or removing a column that shifts cells needs a logical column editor the leaf does not have"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "row",
-      "context": "layout",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "row height and visibility, and column width and visibility, live in automatic styles the unified writer does not author yet"
     },
     {
       "subject": "operation",
