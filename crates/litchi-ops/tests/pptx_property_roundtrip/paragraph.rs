@@ -256,21 +256,28 @@ fn dump_warns_once_per_slide_for_unrepresented_paragraph_properties() {
             );
         }
     }
-    // The placeholder replacement excludes even a uniform margin.
-    let placeholder = edit_part(&fixture("ooxml/pptx/sample.pptx"), SLIDE, |xml| {
+}
+
+#[test]
+fn omitted_placeholder_properties_warn_on_the_source_slide_after_a_skipped_layout() {
+    // Only the first layout is available on replay. Remove the subtitle's
+    // spacing so the title margin is the only paragraph property lost.
+    let plain = edit_part(&fixture("ooxml/pptx/sample.pptx"), SLIDE, |xml| {
+        replace(xml, r#"<a:spcAft><a:spcPct val="10000"/></a:spcAft>"#, "")
+    });
+    let margin = edit_part(&plain, SLIDE, |xml| {
         replace(xml, r#"hangingPunct="1""#, r#"marR="342900""#)
     });
-    assert!(
-        open_bytes(placeholder)
-            .unwrap()
-            .dump()
-            .unwrap()
-            .warnings()
-            .iter()
-            .any(|w| w
-                .message()
-                .contains("individual paragraph formatting on /slide[1]"))
-    );
+    assert_eq!(paragraph_warnings(plain), 0);
+    let file = open_bytes(margin)
+        .unwrap()
+        .swap("/slide[1]", "/slide[2]")
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().iter().any(|w| {
+        w.message()
+            .contains("individual paragraph formatting on /slide[2]")
+    }));
 }
 
 #[test]

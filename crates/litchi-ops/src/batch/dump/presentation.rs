@@ -224,7 +224,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             out.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
-                    format!("dump cannot preserve individual paragraph formatting on {path}"),
+                    format!(
+                        "dump cannot preserve individual paragraph formatting on {}",
+                        child.positional_path()
+                    ),
                 )
                 .with_format(FileFormat::Pptx),
             );
