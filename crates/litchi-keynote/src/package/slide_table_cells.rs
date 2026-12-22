@@ -2544,7 +2544,9 @@ mod tests {
                 ..
             })
         ));
-        package.validate().expect("table text reads within the limits");
+        package
+            .validate()
+            .expect("table text reads within the limits");
     }
 
     #[test]
