@@ -432,10 +432,12 @@ impl Out {
             {
                 continue;
             }
+            // A fresh XLSB workbook is unlocked. Replaying another style
+            // can give a plain cell a new XF without changing that default.
             #[cfg(feature = "xlsb")]
             if key == "protection.locked"
                 && let Node::Xlsb(cell) = node
-                && cell.dump_default_xf()?
+                && (matches!(prop.value(), Value::Bool(false)) || cell.dump_default_xf()?)
             {
                 continue;
             }
