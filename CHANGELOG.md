@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
+- ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
