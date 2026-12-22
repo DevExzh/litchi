@@ -6967,6 +6967,8 @@ mod tests {
     }
 }
 
+mod name_refs;
+pub(crate) use name_refs::references_name_from;
 mod rules;
 mod sizes;
 

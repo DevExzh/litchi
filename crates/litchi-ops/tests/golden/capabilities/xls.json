@@ -365,7 +365,7 @@
         "protect": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zoom": {
@@ -395,6 +395,48 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "printArea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tabColor": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "password": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
