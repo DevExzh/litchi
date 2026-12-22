@@ -246,6 +246,86 @@ impl Edit {
         self.staged.replace_blob(&uri, bytes)
     }
 
+    /// Update the date system and calculation settings without rewriting the sheet catalog.
+    pub fn set_workbook_settings(
+        &mut self,
+        date_1904: Option<bool>,
+        calculation: Option<&crate::calc::Props>,
+    ) -> Result<()> {
+        let book = self.staged.opc().main_document_part()?;
+        let uri = book.partname().clone();
+        let data = book.blob();
+        let limits = self.staged.raw_limits();
+        let mut result = data.to_vec();
+        let mut date_at = None;
+        let mut calc_at = None;
+        let mut records = Records::new(data, limits);
+        // Optional records follow the workbook grammar in [MS-XLSB] 2.1.7.61.
+        while let Some(record) = records.next() {
+            let record = record?;
+            let end = records.offset();
+            let start = end - record.len();
+            match record.kind() {
+                kind::BEGIN_BOOK | kind::FILE_VERSION | kind::FILE_SHARING => date_at = Some(end),
+                kind::END_BUNDLE_SHS | kind::END_FN_GROUP | kind::END_EXTERNALS | kind::NAME => {
+                    calc_at = Some(end)
+                },
+                kind::WORKBOOK_PROP => {
+                    date_at = None;
+                    if let Some(on) = date_1904 {
+                        let flags = result[start..end]
+                            .first_mut()
+                            .ok_or(Error::InvalidFormat("empty workbook properties"))?;
+                        *flags = (*flags & !1) | u8::from(on);
+                    }
+                },
+                kind::CALC_PROP => {
+                    calc_at = None;
+                    if let Some(calc) = calculation {
+                        let mut payload = Vec::new();
+                        crate::calc::write(calc, &mut Encoder::new(&mut payload, limits))?;
+                        // Keep the legacy one-byte option field and ignored extension bytes.
+                        let old = &mut result[start..end];
+                        if old.len() < 25 {
+                            return Err(Error::InvalidFormat("truncated calculation properties"));
+                        }
+                        if old.len() == 25 && payload[25] != 0 {
+                            let replacement =
+                                record_with_limits(kind::CALC_PROP, &payload, limits)?;
+                            result.splice(record.offset()..end, replacement);
+                        } else {
+                            old[..25].copy_from_slice(&payload[..25]);
+                            if let Some(high) = old.get_mut(25) {
+                                *high = (*high & !1) | payload[25];
+                            }
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        if let (Some(at), Some(calc)) = (calc_at, calculation)
+            && calc != &crate::calc::Props::default()
+        {
+            let mut payload = Vec::new();
+            crate::calc::write(calc, &mut Encoder::new(&mut payload, limits))?;
+            result.splice(
+                at..at,
+                record_with_limits(kind::CALC_PROP, &payload, limits)?,
+            );
+        }
+        if let (Some(at), Some(true)) = (date_at, date_1904) {
+            let mut payload = [0; 12];
+            payload[0] = 1;
+            result.splice(
+                at..at,
+                record_with_limits(kind::WORKBOOK_PROP, &payload, limits)?,
+            );
+        }
+        self.staged.replace_blob(&uri, result)?;
+        Ok(())
+    }
+
     /// Publish the settings and the reversible change.
     pub fn commit(self) -> Result<Commit> {
         Ok(Commit::new(self.staged.commit_with_snapshot_limit(

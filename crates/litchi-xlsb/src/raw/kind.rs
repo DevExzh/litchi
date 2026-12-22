@@ -131,6 +131,7 @@ pub const PANE: Kind = Kind(0x0097);
 pub const SEL: Kind = Kind(0x0098);
 pub const WORKBOOK_PROP: Kind = Kind(0x0099);
 pub const BUNDLE_SH: Kind = Kind(0x009C);
+pub(crate) const END_FN_GROUP: Kind = Kind(666);
 pub const CALC_PROP: Kind = Kind(0x009D);
 pub const BOOK_VIEW: Kind = Kind(0x009E);
 pub const BEGIN_SST: Kind = Kind(0x009F);
