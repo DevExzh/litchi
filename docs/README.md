@@ -42,5 +42,5 @@ The API reference is on [docs.rs](https://docs.rs/litchi).
 
 ## Working on Litchi
 
-- [Developing Litchi](development.md): reuse compiled crates between
-  worktrees and target directories.
+- [Developing Litchi](development.md): build profiles, and reusing compiled
+  crates between worktrees and target directories.

@@ -54,3 +54,51 @@ What to expect:
 - **No sccache, no problem.** When sccache is missing, its server cannot
   start, or the port belongs to another version or another program, the tool
   says so and the command runs without a cache.
+
+## Build profiles
+
+| Profile | Use it for |
+|---|---|
+| `dev`, `test` | Everyday work. Backtraces name files and lines in the workspace's crates. |
+| `release-fast` | An optimized build while you iterate: it links several times faster than `release`. |
+| `release` | Final size and performance. |
+| `profiling` | Like `release`, with symbols and line tables for a profiler. |
+
+```sh
+cargo build --profile release-fast -p litchi-cli
+```
+
+The debug profiles leave out variable and type information, which a debugger
+needs. Environment variables override them:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=full cargo build     # full information for the workspace
+CARGO_PROFILE_DEV_DEBUG=0 cargo build        # none, for the smallest target directory
+```
+
+Add `--config 'profile.dev.package."*".debug="full"'` for the dependencies too.
+
+A plain `cargo build` or `cargo test` leaves out the benchmarks and the Python
+extension. Use `--workspace`, or `-p litchi-bench` and `-p litchi-py`, to
+include them.
+
+## The local release gate
+
+`bash tools/gate/run_gate.sh` keeps the test executables of its test rows
+while its target directory is under 100 GiB and the disk has 150 GiB free, so
+that a second run links only what changed. `GATE_KEEP_TESTS_GB` sets another
+size; `0` deletes them after every batch.
+
+## Generated iWork sources
+
+The build script of `litchi-iwa-protos` generates Rust sources from the iWork
+schemas. In a checkout of this repository it keeps them in
+`litchi/iwa-protos` in your cache directory, and reuses them when the schemas,
+the build script and `protoc` are the same. `LITCHI_IWA_PROTOS_CACHE` names
+another directory by absolute path; `off` turns the cache off. You can delete
+the directory at any time.
+
+The build script also checks that the handwritten Pages and Numbers code that
+uses these sources still matches the schemas. Cargo does not run it again after
+an edit in those crates; `cargo test -p litchi-iwa-protos --test source_rules`
+runs the same checks.
