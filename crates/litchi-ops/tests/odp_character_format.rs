@@ -871,3 +871,22 @@ fn excessive_offsets_and_unreadable_letter_spacing_are_refused() {
         );
     }
 }
+
+#[test]
+fn a_shape_font_shortcut_sees_the_preceding_run_override() {
+    use litchi_ops::Key;
+    let file = styled_run("");
+    for key in ["font.latin", "font"] {
+        let commit = file
+            .edit(|tx| {
+                tx.set(FIRST, props! {Key::wire(key)=>"Liberation Sans"})?;
+                tx.set(BOX, props! {Key::wire(key)=>"Liberation Serif"})?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            prop(commit.file(), FIRST, key).as_deref(),
+            Some("Liberation Serif")
+        );
+    }
+}

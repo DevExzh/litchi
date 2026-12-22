@@ -106,6 +106,9 @@ pub(super) fn admit(
                             | Setter::Font
                     )
                 {
+                    // A whole-story shortcut decides which runs to update
+                    // from the current paragraph and run styles.
+                    values.reads_style |= kind != Kind::Run;
                     if current.is_none() {
                         current = Some(super::super::node::Props::new(node)?);
                     }
