@@ -480,6 +480,14 @@ impl Out {
                     let scheme_colour = self.format == FileFormat::Pptx
                         && matches!(property.ty, crate::value::ValueType::Color(_))
                         && !text.starts_with('#');
+                    #[cfg(feature = "rtf")]
+                    if self.format == FileFormat::Rtf
+                        && key == "font"
+                        && !litchi_rtf::edit::RunTables::can_append_font(&text)
+                    {
+                        dropped.push(key);
+                        continue;
+                    }
                     if scheme_colour || property.ty.coerce(&text).is_err() {
                         dropped.push(key);
                         continue;

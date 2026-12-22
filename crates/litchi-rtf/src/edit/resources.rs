@@ -61,6 +61,14 @@ impl RunTables {
         self.names.is_empty() && self.palette.is_empty()
     }
 
+    /// Whether a name can be written as the primary name of a new RTF font.
+    pub fn can_append_font(name: &str) -> bool {
+        name.trim() == name
+            && name.len() <= 4096
+            && !name.contains(';')
+            && !name.chars().any(char::is_control)
+    }
+
     /// Select a unique existing font or append a Unicode font definition.
     ///
     /// # Errors
@@ -73,12 +81,7 @@ impl RunTables {
             patch.font = Some(id);
             return Ok(patch);
         }
-        if !matches!(self.source.fonts().find(name), Ok(None))
-            || name.trim() != name
-            || name.len() > 4096
-            || name.contains(';')
-            || name.chars().any(char::is_control)
-        {
+        if !matches!(self.source.fonts().find(name), Ok(None)) || !Self::can_append_font(name) {
             return Err(Error::unsupported_source(
                 "expected an unambiguous RTF font name without semicolons or control characters",
             ));

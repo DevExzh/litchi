@@ -709,7 +709,9 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
                 // Include flat font tables and references to undefined fonts.
                 if matches!(name, b"f" | b"deff" | b"af" | b"adeff")
-                    && let Ok(digits) = std::str::from_utf8(&bytes[word.1..range.end])
+                    && (depth == 1 || !starred)
+                    && let Some(parameter) = bytes.get(word.1..range.end)
+                    && let Ok(digits) = std::str::from_utf8(parameter)
                     && let Ok(id) = digits.trim_end().parse::<u16>()
                 {
                     next_font = next_font.max(usize::from(id) + 1);
