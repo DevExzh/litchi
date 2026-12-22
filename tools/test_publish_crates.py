@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tools import publish_crates as pc
 
@@ -22,6 +26,28 @@ def package(name: str, deps: list[dict[str, Any]], publish: list[str] | None = N
 
 def metadata(*packages: dict[str, Any]) -> dict[str, Any]:
     return {"workspace_members": [p["id"] for p in packages], "packages": list(packages)}
+
+
+class PackageSources(unittest.TestCase):
+    def test_iwa_sources_only_live_in_the_package_during_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "crates/litchi-iwa-protos/prebuilt"
+            staging.parent.mkdir(parents=True)
+            out = root / "out"
+            (out / "views").mkdir(parents=True)
+            (out / "iwa_protos.rs").write_text("messages")
+            (out / "views/view.rs").write_text("view")
+            (out / "iwa.bin").write_bytes(b"descriptor")
+            event = json.dumps({"reason": "build-script-executed", "out_dir": str(out)})
+            with patch.object(subprocess, "check_output", return_value=event):
+                with self.assertRaisesRegex(RuntimeError, "failed"):
+                    with pc.staged_iwa_sources(root):
+                        self.assertEqual((staging / "iwa_protos.rs").read_text(), "messages")
+                        self.assertEqual((staging / "views/view.rs").read_text(), "view")
+                        self.assertFalse((staging / "iwa.bin").exists())
+                        raise RuntimeError("packaging failed")
+            self.assertFalse(staging.exists())
 
 
 class PublicationOrder(unittest.TestCase):

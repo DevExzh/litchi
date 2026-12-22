@@ -293,6 +293,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_pages_section_projection_provenance(proto_directory, buffa_projection_directory)?;
     enforce_table_info_projection_provenance(proto_directory, buffa_projection_directory)?;
 
+    // Only a Cargo package carries Cargo.toml.orig. Checkouts always run
+    // the generator and its output checks, including during release staging.
+    let prebuilt = Path::new("prebuilt");
+    if Path::new("Cargo.toml.orig").is_file() && prebuilt.is_dir() {
+        println!("cargo:rerun-if-changed=prebuilt");
+        let out = PathBuf::from(env::var("OUT_DIR")?);
+        copy_generated_sources(prebuilt, &out)?;
+        return enforce_lazy_view_fragment_charges(&out);
+    }
+
     println!("cargo:rerun-if-changed=build/native.rs");
     native::generate(proto_directory, &proto_files)?;
 
@@ -1640,6 +1650,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_number_attachment_projection_budget(&buffa_number_attachment_out_directory)?;
     enforce_lazy_view_fragment_charges(&PathBuf::from(env::var("OUT_DIR")?))?;
 
+    Ok(())
+}
+
+fn copy_generated_sources(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_generated_sources(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
     Ok(())
 }
 

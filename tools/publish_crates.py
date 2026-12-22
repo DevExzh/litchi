@@ -25,13 +25,15 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -311,6 +313,33 @@ def is_rate_limited(output: str) -> bool:
     )
 
 
+@contextmanager
+def staged_iwa_sources(root: Path = ROOT) -> Iterator[None]:
+    """Package the checked generator output so consumers can build without protoc."""
+    crate = "litchi-iwa-protos"
+    directory = root / "crates" / crate
+    output = subprocess.check_output(
+        ["cargo", "check", "-p", crate, "--message-format=json-render-diagnostics"],
+        cwd=root, text=True,
+    )
+    # Use Cargo's current build result, even when several profiles are cached.
+    (source,) = (
+        Path(event["out_dir"]) for event in map(json.loads, output.splitlines())
+        if event["reason"] == "build-script-executed"
+        and (Path(event["out_dir"]) / "iwa_protos.rs").is_file()
+    )
+    staging = directory / "prebuilt"
+    staging.mkdir()
+    try:
+        for path in source.rglob("*.rs"):
+            target = staging / path.relative_to(source)
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(path, target)
+        yield
+    finally:
+        shutil.rmtree(staging)
+
+
 def run_publish(
     order: Sequence[str],
     packages: Mapping[str, Package],
@@ -406,6 +435,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return report_check(report, ci=args.ci)
 
     order = publication_order(packages, args.exclude)
+    if "litchi-iwa-protos" in order:
+        with staged_iwa_sources():
+            return publish_packages(args, packages, order)
+    return publish_packages(args, packages, order)
+
+
+def publish_packages(args: argparse.Namespace, packages: Mapping[str, Package], order: Sequence[str]) -> int:
     if args.dry_run:
         command = ["cargo", "publish", "--workspace", "--dry-run"]
         unpublishable = sorted(n for n, p in packages.items() if not p.publishable)
