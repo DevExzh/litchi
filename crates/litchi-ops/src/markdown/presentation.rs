@@ -136,6 +136,34 @@ fn convert_in_format(
         },
     };
 
+    #[cfg(feature = "odp")]
+    let odp_pictures = if let Some(images) = images
+        && let Inner::Odp(odp) = view.inner()
+        && let Ok(xml) = odp.content_xml()
+        && has_image_frame(xml)
+        && let Ok(scene) = odp.scene()
+    {
+        let inline = if xml.contains("binary-data") {
+            litchi_odf_common::media::positioned_images(xml, None).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Some((images, odp, scene, inline))
+    } else {
+        None
+    };
+
+    #[cfg(feature = "ppt")]
+    let ppt_pictures = if let Some(images) = images
+        && let Inner::Ppt(ppt) = view.inner()
+        && let Ok(deck) = ppt.reader()
+        && (deck.has_pictures() || deck.image_store().ok().flatten().is_some())
+    {
+        Some((images, ppt, deck))
+    } else {
+        None
+    };
+
     // Ordinary conversion is serial, so options never select a global worker
     // pool. Iterate in producer order to retain deterministic output.
     let mut content_md = metadata_md;
@@ -154,11 +182,9 @@ fn convert_in_format(
         }
 
         #[cfg(feature = "ppt")]
-        if let Some(images) = images
-            && let Inner::Ppt(ppt) = view.inner()
-        {
-            let deck = ppt.reader()?;
+        if let Some((images, ppt, deck)) = ppt_pictures {
             if let Ok(Some(slide)) = deck.slide_at(i)
+                && slide.may_have_pictures()
                 && let Ok(shapes) = slide.shapes()
             {
                 let mut pending: Vec<_> = shapes.iter().rev().collect();
@@ -166,17 +192,22 @@ fn convert_in_format(
                     if let Some(group) = shape.as_group() {
                         pending.extend(group.children().iter().rev());
                     } else if let Some(picture) = shape.as_picture() {
-                        let file = picture
-                            .blip_id()
-                            .and_then(|id| deck.image(id).ok().flatten());
-                        let data = file
-                            .as_ref()
-                            .and_then(|f| f.file_data_within(images.remaining()).ok().flatten());
-                        if let Some(image) = images.picture(
-                            file.as_ref().map_or("", |f| f.extension()),
-                            data.as_deref().unwrap_or_default(),
-                            "",
-                        ) {
+                        let source = picture.blip_id().and_then(|id| {
+                            images.cached(&id.get().to_le_bytes(), &mut || {
+                                let file = deck.image(id).ok()??;
+                                let data = file
+                                    .file_data_within(images.remaining())
+                                    .ok()?
+                                    .or_else(|| {
+                                        images.exhausted();
+                                        None
+                                    })?;
+                                images.picture_uri(file.extension(), &data)
+                            })
+                        });
+                        if let Some(image) =
+                            images.labeled(source, shape.description().unwrap_or_default())
+                        {
                             image.write(&mut content_md);
                             content_md.push_str("\n\n");
                         }
@@ -186,29 +217,39 @@ fn convert_in_format(
             ppt.check_source()?;
         }
         #[cfg(feature = "odp")]
-        if let Some(images) = images
-            && let Inner::Odp(odp) = view.inner()
+        if let Some((images, odp, scene, inline)) = &odp_pictures
+            && let Some(page) = scene.pages().get(i)
         {
-            if let Some(page) = odp.scene().ok().and_then(|scene| scene.pages().get(i)) {
-                let mut pending: Vec<_> = page.objects().iter().rev().collect();
-                while let Some(shape) = pending.pop() {
-                    pending.extend(shape.children().iter().rev());
-                    if shape.content() != litchi_odp::scene::FrameContent::Image {
-                        continue;
-                    }
-                    let href = shape.href().unwrap_or_default();
-                    let data = (|| {
-                        let media = litchi_odp::model::Reference::new(href).ok()?;
-                        odp.member(media.package_path()?).ok()?
-                    })();
-                    if let Some(image) = images.picture(
-                        href,
-                        data.as_deref().unwrap_or_default(),
-                        shape.description().unwrap_or_default(),
-                    ) {
-                        image.write(&mut content_md);
-                        content_md.push_str("\n\n");
-                    }
+            let mut pending: Vec<_> = page.objects().iter().rev().collect();
+            while let Some(shape) = pending.pop() {
+                pending.extend(shape.children().iter().rev());
+                if shape.content() != litchi_odp::scene::FrameContent::Image {
+                    continue;
+                }
+                let href = shape.href().unwrap_or_default();
+                let range = shape.range();
+                let at = inline.partition_point(|(offset, _)| *offset < range.start);
+                let member;
+                let bytes = if let Some(data) = inline
+                    .get(at)
+                    .filter(|(offset, _)| range.contains(offset))
+                    .and_then(|(_, image)| image.inline_bytes())
+                {
+                    data
+                } else {
+                    member = litchi_odp::model::Reference::new(href)
+                        .ok()
+                        .and_then(|media| odp.member(media.package_path()?).ok().flatten());
+                    member.as_deref().unwrap_or_default()
+                };
+                let alt = shape
+                    .description()
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| shape.title())
+                    .unwrap_or_default();
+                if let Some(image) = images.picture(href, bytes, alt) {
+                    image.write(&mut content_md);
+                    content_md.push_str("\n\n");
                 }
             }
             odp.check_source()?;
@@ -216,6 +257,26 @@ fn convert_in_format(
     }
 
     Ok(content_md)
+}
+
+/// A frame's image can use any namespace prefix. An image immediately
+/// following a table or embedded object is its fallback preview.
+#[cfg(feature = "odp")]
+fn has_image_frame(xml: &str) -> bool {
+    let bytes = xml.as_bytes();
+    memchr::memmem::find_iter(bytes, b"image").any(|at| {
+        if !matches!(bytes.get(at.wrapping_sub(1)), Some(b':' | b'<')) {
+            return false;
+        }
+        let prefix = &bytes[..at];
+        let Some(tag) = memchr::memrchr(b'<', prefix) else {
+            return false;
+        };
+        let before = prefix[..tag].trim_ascii_end();
+        !before.ends_with(b"</table:table>")
+            && !before.ends_with(b"</draw:object>")
+            && !before.ends_with(b"</draw:object-ole>")
+    })
 }
 
 /// Interleave blocks in producer order. Only the text before the first
