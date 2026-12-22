@@ -8,6 +8,7 @@ use litchi_sheet::{Column, Row};
 use std::ops::Range;
 
 mod titles;
+pub(crate) use titles::qualifier;
 mod worksheet;
 
 /// Explicit view, printing and protection assignments for one worksheet.

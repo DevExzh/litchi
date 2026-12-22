@@ -14,6 +14,8 @@
 //! protection, and full-candidate validation gates remain authoritative at
 //! every publication boundary.
 
+mod table;
+
 use super::{Error as PackageError, OpenOptions, Package, model::EditProfile};
 use crate::body_text;
 use crate::parts::dofr::Patch as DofrPatch;

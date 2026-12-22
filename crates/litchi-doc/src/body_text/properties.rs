@@ -7,6 +7,8 @@
 //! target already has is an exact no-op.
 
 mod paragraph;
+mod table;
+pub use table::TableValue;
 
 use litchi_core::Position;
 pub use paragraph::ParagraphValue;

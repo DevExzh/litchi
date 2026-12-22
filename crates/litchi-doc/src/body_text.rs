@@ -29,7 +29,7 @@ mod properties;
 mod segments;
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue};
+pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
@@ -665,6 +665,12 @@ pub enum Refusal {
     ComplexField,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
+    /// The row has a second table property list in the Data stream.
+    ExternalTableProperties,
+    /// A cell in the target row participates in a vertical merge.
+    VerticallyMergedRow,
+    /// The requested formatting would affect a row with a nested table.
+    NestedTable,
     /// A semantic target is absent from the selected collection.
     TargetNotFound,
     /// Cross-document transfer is limited to inert text with no resource edges.
@@ -795,6 +801,9 @@ impl Refusal {
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
+            | Self::VerticallyMergedRow
+            | Self::NestedTable
+            | Self::ExternalTableProperties
             | Self::ComplexTableCell
             | Self::TransferDependency { .. }
             | Self::DestructiveRevisionDisposition { .. }
@@ -864,6 +873,15 @@ impl std::fmt::Display for Refusal {
             ),
             Self::ComplexField => formatter.write_str(
                 "field result is nested, unbalanced, or otherwise outside the simple field model",
+            ),
+            Self::VerticallyMergedRow => formatter.write_str(
+                "cannot format this DOC row because it contains a vertically merged cell",
+            ),
+            Self::NestedTable => formatter.write_str(
+                "cannot format this DOC row because it contains a nested table",
+            ),
+            Self::ExternalTableProperties => formatter.write_str(
+                "cannot edit this DOC table because the Data stream contains a second copy of its properties (sprmPTableProps)",
             ),
             Self::ComplexTableCell => formatter.write_str(
                 "table cell has multiple paragraphs or structural content outside the simple cell model",

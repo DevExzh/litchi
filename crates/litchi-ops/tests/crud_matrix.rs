@@ -184,6 +184,8 @@ const SPECS: &[Spec] = &[
         fixtures: &[
             "ole/doc/documentProperties.doc",
             "ole/doc/hyperlink.doc",
+            // Inline row marks with unmerged cells for formatting.
+            "ole/doc/HeaderFooterProblematic.doc",
             "ole/doc/table-merged-cells.doc",
             "poi/test-data/hpsf/TestNon4ByteBoundary.doc",
             "libreoffice-core/sw/qa/extras/ww8import/data/changes-in-footnote.doc",
@@ -809,6 +811,14 @@ const RECIPES: &[Recipe] = &[
     },
     // Worksheet features need their anchor (a cell, a range, a
     // row or column, an image).
+    Recipe {
+        format: "xlsx",
+        element: "sparkline",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("dataRange", "A1:A4"), ("location", "B1")],
+        start: false,
+    },
     Recipe {
         format: "xlsx",
         element: "comment",
