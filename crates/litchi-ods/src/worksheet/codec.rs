@@ -612,7 +612,7 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Sheet>> {
 /// Parse a worksheet graph under the raw XML policy retained by an opened
 /// package owner.
 pub(crate) fn parse_with_xml_limits(xml: &str, xml_limits: XmlStreamLimits) -> Result<Vec<Sheet>> {
-    parse_impl(xml, &mut ToleranceReport::default(), xml_limits)
+    parse_impl(xml, &mut ToleranceReport::default(), xml_limits, false)
 }
 
 /// Parse a worksheet graph and retain content repairs under the owner's XML
@@ -622,7 +622,16 @@ pub(crate) fn parse_recording_with_xml_limits(
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
 ) -> Result<Vec<Sheet>> {
-    parse_impl(xml, tolerance, xml_limits)
+    parse_impl(xml, tolerance, xml_limits, false)
+}
+
+/// Display cells for an export which renders the drawings separately.
+///
+/// # Errors
+///
+/// Returns worksheet XML, value and resource errors.
+pub fn display_sheets(xml: &str, limits: XmlStreamLimits) -> Result<Vec<Sheet>> {
+    parse_impl(xml, &mut ToleranceReport::default(), limits, true)
 }
 
 /// Shared worksheet parse over one dedicated reader.
@@ -634,6 +643,7 @@ fn parse_impl(
     xml: &str,
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
+    skip_picture_text: bool,
 ) -> Result<Vec<Sheet>> {
     validation::validate_content_xml_size(xml)?;
     let mut reader = NsReader::from_str(xml);
@@ -650,6 +660,19 @@ fn parse_impl(
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODS XML: {error}")))?;
+        if skip_picture_text
+            && current_cell.is_some()
+            && let Event::Start(tag) = &event
+            && let ResolveResult::Bound(Namespace(ns)) = &namespace
+            && ((*ns == OFFICE_NAMESPACE.as_bytes() && tag.local_name().as_ref() == b"binary-data")
+                || (*ns == litchi_odf_common::namespace::SVGNS.as_bytes()
+                    && matches!(tag.local_name().as_ref(), b"title" | b"desc")))
+        {
+            reader
+                .read_to_end(tag.name())
+                .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+            continue;
+        }
         let namespace = namespace_kind(&namespace);
         match event {
             Event::Start(element) => {

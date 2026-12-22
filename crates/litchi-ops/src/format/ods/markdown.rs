@@ -225,6 +225,26 @@ impl Ods {
         }
         let inventory = std::cell::OnceCell::new();
         let sheets = self.worksheets()?;
+        // Keep the normal cell projection for library Markdown. Image exports
+        // use the same physical coordinates with drawing payloads excluded.
+        let display = if book.exporting_images()
+            && [
+                b"binary-data".as_slice(),
+                b":title",
+                b":desc",
+                b"<title",
+                b"<desc",
+            ]
+            .iter()
+            .any(|tag| memchr::memmem::find(content, tag).is_some())
+        {
+            std::str::from_utf8(content).ok().and_then(|xml| {
+                litchi_ods::worksheet::display_sheets(xml, self.odf_options().xml_limits_value())
+                    .ok()
+            })
+        } else {
+            None
+        };
         for (pos, sheet) in sheets.iter().enumerate() {
             let tab = tabs.remove(&sheet.name).unwrap_or_default();
             book.heading(
@@ -233,6 +253,11 @@ impl Ods {
             )?;
             let index = self.cache().sheet(sheets, pos)?;
             let mut grid = book.grid();
+            let sheet = display
+                .as_ref()
+                .and_then(|v| v.get(pos))
+                .filter(|shown| shown.name == sheet.name)
+                .unwrap_or(sheet);
             for entry in index.cells() {
                 if let Some(cell) = entry.cell(sheet) {
                     grid.cell(entry.row, entry.column, &cell.text)?;
@@ -254,11 +279,28 @@ impl Ods {
                                 })
                                 .as_ref()?;
                             let image = images.get(index)?;
-                            let data = workbook.image_bytes(image).ok()??;
-                            Some((image.package_path().unwrap_or_default(), data))
+                            let alt = image
+                                .frame
+                                .as_ref()
+                                .and_then(|f| {
+                                    f.description
+                                        .as_deref()
+                                        .filter(|s| !s.trim().is_empty())
+                                        .or(f.title.as_deref())
+                                })
+                                .unwrap_or_default();
+                            Some((
+                                image.package_path().unwrap_or_default(),
+                                workbook
+                                    .image_bytes(image)
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_default(),
+                                alt,
+                            ))
                         })();
-                        let (name, data) = image.unwrap_or_default();
-                        book.picture(name, &data, "")?;
+                        let (name, data, alt) = image.unwrap_or_default();
+                        book.picture(name, &data, alt)?;
                         continue;
                     },
                     Object::Image(_) => "Image",
