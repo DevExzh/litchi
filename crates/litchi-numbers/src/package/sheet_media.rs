@@ -620,6 +620,42 @@ impl Package {
         extract(self, asset)
     }
 
+    /// Borrow the original embedded media of a sheet image, movie or audio clip.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown sheet or drawable, missing media or invalid source data.
+    pub fn sheet_drawable_media<'sheet>(
+        &self,
+        sheet: impl Into<SheetSelector<'sheet>>,
+        drawable: impl Into<DrawableSelector>,
+    ) -> Result<&[u8], Error> {
+        let asset = drawable_asset(
+            self,
+            resolve_sheet(self, sheet.into())?,
+            drawable.into(),
+            Role::Data,
+        )?;
+        let route = super::metadata::unique_message_route(self).ok_or(Error::InvalidSource)?;
+        let metadata = self
+            .state
+            .components
+            .catalog()
+            .get_index(route.component_index)
+            .and_then(|c| c.archive().objects.get(route.object_index))
+            .and_then(|o| o.messages.get(route.message_index))
+            .ok_or(Error::InvalidSource)?;
+        let path = litchi_iwa_style::data_owner::data_member(&metadata.data, asset.get())
+            .map_err(|_| Error::InvalidSource)?
+            .ok_or(Refusal::NotMaterialized)?;
+        structure::exact_source(self)?
+            .package()
+            .iter()
+            .find(|entry| entry.name() == path)
+            .map(|entry| entry.data())
+            .ok_or_else(|| Refusal::NotMaterialized.into())
+    }
+
     /// Start an immutable media replacement edit.
     #[must_use]
     pub const fn edit_media(&self) -> Edit<'_> {
