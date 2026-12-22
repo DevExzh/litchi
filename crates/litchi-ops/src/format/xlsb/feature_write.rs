@@ -514,7 +514,7 @@ impl Xlsb {
                 }
             },
         }
-        if let Some(f) = &changes.formatting {
+        if let Some(f) = &mut changes.formatting {
             f.check_binary(
                 summary,
                 changes
@@ -523,6 +523,9 @@ impl Xlsb {
                     .map_or(summary.title.is_some(), Option::is_some),
                 changes.legend.unwrap_or(summary.legend).is_some(),
             )?;
+            if f.is_empty() {
+                changes.formatting = None;
+            }
         }
         if kind == Kind::Axis
             || (props.len() == 1
