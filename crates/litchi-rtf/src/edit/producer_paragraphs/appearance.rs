@@ -64,15 +64,33 @@ fn resolve(
     let mut run = RunFormatPatch::new();
     let declaration = |property| source.style_property_source(Position::new(index), property);
     macro_rules! inherit {
-        ($($property:ident => $($field:ident).+),+) => {
-            $(if let Some(p)=declaration(P::$property).and_then(|s|s.paragraph.as_ref()) {
+        ($($property:ident => $($field:ident).+),+ $(,)?) => {
+            $(if let Some(p) = declaration(P::$property).and_then(|s| s.paragraph.as_ref()) {
                 paragraph.$($field).+ = p.$($field).+;
             })+
         }
     }
-    inherit!(Alignment=>alignment, SpaceBefore=>spacing.before, SpaceAfter=>spacing.after,
-        KeepTogether=>keep_together, KeepNext=>keep_next, PageBreakBefore=>page_break_before,
-        WidowControl=>widow_control, OutlineLevel=>outline_level);
+    inherit!(
+        Alignment => alignment,
+        SpaceBefore => spacing.before,
+        SpaceAfter => spacing.after,
+        KeepTogether => keep_together,
+        KeepNext => keep_next,
+        PageBreakBefore => page_break_before,
+        WidowControl => widow_control,
+        OutlineLevel => outline_level,
+        LeftIndent => indentation.left,
+        RightIndent => indentation.right,
+        FirstLineIndent => indentation.first_line,
+        LineSpacing => spacing.line,
+        LineMultiple => spacing.line_multiple,
+        Direction => direction,
+        Shading => shading,
+        Borders => borders,
+        Tabs => tab_stops,
+        AutoBefore => spacing_policy.automatic_before,
+        AutoAfter => spacing_policy.automatic_after,
+    );
     // A previous style may have left explicit run words such as bold and
     // size. Reset just those properties the replacement no longer supplies.
     let previous = previous.and_then(|id| {
@@ -89,16 +107,24 @@ fn resolve(
                 .map(|_| &default)
         })
     };
-    macro_rules! character {
-        ($($property:ident => $setter:ident($field:ident)),+) => {
-            $(if let Some(s)=character(P::$property){
-                run=run.$setter(s.$field);
+    macro_rules! apply_character {
+        ($($property:ident => $setter:ident($field:ident)),+ $(,)?) => {
+            $(if let Some(s) = character(P::$property) {
+                run = run.$setter(s.$field);
             })+
         }
     }
-    character!(Bold=>with_bold(bold),Italic=>with_italic(italic),Underline=>with_underline(underline),
-        Size=>with_size(font_size), Strike=>with_strike(strike),DoubleStrike=>with_double_strike(double_strike),
-        Caps=>with_all_caps(all_caps),SmallCaps=>with_small_caps(smallcaps),Hidden=>with_hidden(hidden));
+    apply_character!(
+        Bold => with_bold(bold),
+        Italic => with_italic(italic),
+        Underline => with_underline(underline),
+        Size => with_size(font_size),
+        Strike => with_strike(strike),
+        DoubleStrike => with_double_strike(double_strike),
+        Caps => with_all_caps(all_caps),
+        SmallCaps => with_small_caps(smallcaps),
+        Hidden => with_hidden(hidden),
+    );
     if let Some(s) = character(P::Font) {
         run.font = edit::slot(s.font_ref);
     }

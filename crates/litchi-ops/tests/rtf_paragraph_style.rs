@@ -300,3 +300,21 @@ fn final_paragraph_without_a_mark_accepts_followup_edits() {
     assert_eq!(value(&f, "/body/p[1]/r[1]", "bold"), "false");
     assert_eq!(value(&f, P, "align"), "left");
 }
+
+#[test]
+fn style_resolves_inherited_layout_and_explicit_zero_indents() {
+    let file=open_bytes(br"{\rtf1{\colortbl;\red255;}{\stylesheet{\s1\li360\ri240\rtlpar\sl360\slmult1\cbpat1\brdrt\brdrs\brdrw10\tqr\tx720 Base;}{\s2\sbasedon1\li0 Child;}}\pard A\par}".to_vec()).unwrap();
+    let next = file.set(P, props! {Key::wire("style")=>"Child"}).unwrap();
+    for (key, expected) in [
+        ("rightIndent", "12pt"),
+        ("indent", "0pt"),
+        ("direction", "rtl"),
+        ("lineSpacing", "1.5x"),
+        ("fill", "#FF0000"),
+        ("border.top", "single;4;;0"),
+    ] {
+        assert_eq!(value(&next, P, key), expected, "{key}");
+    }
+    assert_eq!(value(&next, "/body/p[1]/tab[1]", "pos"), "720");
+    replay(&next);
+}
