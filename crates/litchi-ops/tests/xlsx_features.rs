@@ -1948,3 +1948,35 @@ fn sparkline_add_clear_and_remove() {
         );
     }
 }
+
+#[test]
+fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
+    use litchi_ops::Key;
+    let sheet = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let mut opc = litchi_xlsx::Package::new().unwrap().into_plain_opc();
+    let xml = r#"<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:m="http://schemas.microsoft.com/office/excel/2006/main">
+<s:sheetData/><s:extLst><s:ext uri="untouched"><m:f>Sheet1!A2</m:f></s:ext>
+<s:ext uri="{05c60535-1f16-4fd2-b633-f4f36f0b64e0}" xmlns:g="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+<g:sparklineGroups><g:sparklineGroup  high = '1' displayHidden='true'>
+<g:colorAxis theme="2"/><m:f>Sheet1!A2:A4</m:f>
+<g:sparklines><g:sparkline><m:f>Sheet1!B2:B4</m:f><m:sqref>C1</m:sqref></g:sparkline></g:sparklines>
+</g:sparklineGroup></g:sparklineGroups></s:ext><s:ext uri="after"><m:f>unchanged</m:f></s:ext></s:extLst></s:worksheet>"#;
+    opc.get_part_mut(&sheet)
+        .unwrap()
+        .set_blob(xml.as_bytes().to_vec());
+    let bytes = litchi_xlsx::Package::from_opc(opc)
+        .unwrap()
+        .to_plain_bytes()
+        .unwrap();
+    let file=litchi_ops::open_bytes(bytes).unwrap().set("/Sheet1/sparkline[1]",props!{
+        Key::wire("highPoint")=>false, Key::wire("color")=>"#123ABC", Key::wire("firstMarkerColor")=>"#FF0000", Key::wire("location")=>"D3"
+    }).unwrap();
+    let out =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let expected=xml.replace("high = '1'", "high = '0'").replace("C1</m:sqref>", "D3</m:sqref>")
+        .replace(r#"<g:colorAxis theme="2"/>"#,r#"<g:colorSeries rgb="FF123ABC"/><g:colorAxis theme="2"/><g:colorFirst rgb="FFFF0000"/>"#);
+    assert_eq!(
+        std::str::from_utf8(out.get_part(&sheet).unwrap().blob()).unwrap(),
+        expected
+    );
+}
