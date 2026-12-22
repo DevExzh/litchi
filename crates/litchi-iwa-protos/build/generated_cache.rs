@@ -98,6 +98,10 @@ fn directory() -> Option<PathBuf> {
 }
 
 impl Entry {
+    pub(super) fn is(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+
     /// Write the entry's files into `out`, or return `false` when there is no
     /// intact entry.
     pub(super) fn restore(&self, out: &Path) -> bool {

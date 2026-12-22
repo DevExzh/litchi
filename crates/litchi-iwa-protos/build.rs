@@ -155,10 +155,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_source_rules()?;
 
     let out_directory = PathBuf::from(env::var("OUT_DIR")?);
-    let cache = generated_cache::entry(
-        &[proto_directory, buffa_projection_directory],
-        &GENERATOR_VARIABLES,
-    );
+    let identify = || {
+        generated_cache::entry(
+            &[proto_directory, buffa_projection_directory],
+            &GENERATOR_VARIABLES,
+        )
+    };
+    let cache = identify();
     clear_directory(&out_directory)?;
     if let Some(cache) = &cache
         && cache.restore(&out_directory)
@@ -180,7 +183,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         &proto_files,
         false,
     )?;
-    if let Some(cache) = &cache {
+    // A schema edited while the generators ran must not be stored under the
+    // digest of its earlier content.
+    if let Some(cache) = &cache
+        && identify().is_some_and(|now| now.is(cache))
+    {
         cache.store(&out_directory);
     }
     Ok(())
