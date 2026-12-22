@@ -2,8 +2,33 @@
 
 use quick_xml::events::Event;
 
-use super::super::super::TextOwner;
-use super::{element_children, scan_paragraph_text_owner};
+use super::super::super::{ParagraphMarkers, TextOwner, scan_text_owner_with_policy};
+use super::element_children;
+use crate::paragraph::extract_word_paragraph_text_with_bindings;
+
+/// Reuse the scanned text for a single ordinary paragraph. For plain cells
+/// with proofing marks or multiple paragraphs, compare the whole visible
+/// value before a replacement could discard the runs or paragraph marks.
+pub(super) fn unchanged(
+    cell: &[u8],
+    first: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    single: Option<&TextOwner>,
+    text: &str,
+) -> bool {
+    if let Some(owner) = single {
+        if owner.text == text {
+            return true;
+        }
+        // The visible cell text reads a carriage return as a line feed.
+        if !owner.text.contains('\r') {
+            return false;
+        }
+    }
+    is_plain_text_block(first)
+        && extract_word_paragraph_text_with_bindings(cell, "\n", inherited)
+            .is_ok_and(|current| current == text)
+}
 
 /// Only a single carriage return has an unambiguous run to keep here.
 /// Other plain paragraphs retain the cell writer's replacement behavior.
@@ -11,7 +36,7 @@ pub(super) fn proofed_break(
     xml: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Option<TextOwner> {
-    let owner = scan_paragraph_text_owner(xml).ok()?;
+    let owner = scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::Proofing).ok()?;
     let [slot] = owner.slots.as_slice() else {
         return None;
     };

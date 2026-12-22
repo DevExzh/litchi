@@ -1504,7 +1504,18 @@ impl Edit {
             Some(index) => {
                 let (start, end, _) = &layout.children[index];
                 let paragraph = &before[*start..*end];
-                match scan_text_owner(paragraph, b"p") {
+                let owner = scan_text_owner(paragraph, b"p");
+                let single = layout.children.len() == first_block + 1;
+                if cell_text::unchanged(
+                    &before,
+                    paragraph,
+                    &inherited,
+                    owner.as_ref().ok().filter(|_| single),
+                    &text,
+                ) {
+                    return Ok(self);
+                }
+                match owner {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
                     Err(Refusal::ComplexRun)
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
@@ -1562,6 +1573,7 @@ impl Edit {
                     Err(reason) => return Err(refusal(reason)),
                 }
             },
+            None if text.is_empty() && first_block == layout.children.len() => return Ok(self),
             None => self.plain_paragraph(&layout, &text)?,
         };
         let removed_start = layout

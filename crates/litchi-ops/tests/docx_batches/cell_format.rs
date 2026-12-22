@@ -95,6 +95,72 @@ fn cell_equations_are_opaque_to_shortcuts_but_allow_layout_edits() {
 }
 
 #[test]
+fn body_paragraph_replacement_keeps_the_proofed_text_element() {
+    use litchi_ops::Key;
+    let proofed = r#"<w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">bbb</w:t></w:r><w:proofErr w:type="spellEnd"/>"#;
+    let xml = XML.replace("<w:r><w:t>second</w:t></w:r>", proofed);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let edited = file
+        .set("/body/p[2]", props! {Key::wire("text") => "NEW"})
+        .unwrap();
+    assert_eq!(main_document_xml(&edited), xml.replace(">bbb<", ">NEW<"));
+}
+
+#[test]
+fn repeating_cell_text_preserves_the_proofed_run_and_paragraph() {
+    let body = r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:cr/></w:r><w:proofErr w:type="spellEnd"/></w:p>"#;
+    for value in ["NEW", ""] {
+        let file = cell_with_content(body);
+        let json =
+            format!(r#"[{{"command":"set","path":"{CELL_PATH}","props":{{"text":"{value}"}}}}]"#);
+        let set = items(&json);
+        let first = file.batch(&set, BatchMode::Atomic).unwrap();
+        assert!(super::applied(&first.value()[0]).changed);
+        let bytes = first.file().to_bytes().unwrap();
+        let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let second = saved.batch(&set, BatchMode::Atomic).unwrap();
+        assert!(!super::applied(&second.value()[0]).changed, "{value:?}");
+        assert_eq!(second.file().to_bytes().unwrap(), bytes);
+        assert_eq!(
+            layout_value(second.file(), CELL_PATH, "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            layout_value(second.file(), CELL_PATH, "align").as_deref(),
+            Some("right")
+        );
+        assert_eq!(
+            first
+                .patch()
+                .inverse()
+                .apply(&saved)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn cell_text_equality_includes_all_paragraphs() {
+    use litchi_ops::Key;
+    let first = r#"<w:p><w:r><w:t xml:space="preserve">first</w:t></w:r></w:p>"#;
+    let file = cell_with_content(first);
+    let same = file
+        .set(CELL_PATH, props! {Key::wire("text") => "first"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+
+    let second = "<w:p><w:r><w:t>remaining</w:t></w:r></w:p>";
+    let file = cell_with_content(&format!("{first}{second}"));
+    let shorter = file
+        .set(CELL_PATH, props! {Key::wire("text") => "first"})
+        .unwrap();
+    assert!(!main_document_xml(&shorter).contains(second));
+}
+
+#[test]
 fn cell_text_replaces_a_carriage_return_between_proofing_marks_in_place() {
     use litchi_ops::Key;
     let body = r#"<w:p><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:cr/></w:r><w:proofErr w:type="spellEnd"/></w:p>"#;
