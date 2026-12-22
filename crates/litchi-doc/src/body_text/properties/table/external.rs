@@ -36,13 +36,15 @@ impl Data<'_> {
             .source
             .len()
             .checked_add(self.appended.len())
+            .and_then(|offset| u32::try_from(offset).ok())
             .ok_or(EXTERNAL)?;
-        if !PRC_SIZE.contains(&body.len()) || offset > u32::MAX as usize - 2 - body.len() {
+        let size = u16::try_from(body.len()).map_err(|_error| EXTERNAL)?;
+        if !PRC_SIZE.contains(&body.len()) || offset.checked_add(2 + u32::from(size)).is_none() {
             return Err(EXTERNAL);
         }
-        self.appended.extend((body.len() as u16).to_le_bytes());
+        self.appended.extend(size.to_le_bytes());
         self.appended.extend_from_slice(body);
-        Ok((offset as u32).to_le_bytes())
+        Ok(offset.to_le_bytes())
     }
 }
 
@@ -194,11 +196,10 @@ impl RowProperties {
 // A sprmTInsert row has no TC80s. Set both the grid and the preferred
 // width, retaining wider ranges that still govern neighbouring cells.
 pub(super) fn widths(body: &mut Vec<u8>, first: u8, widths: &[i16]) -> Result<()> {
-    for (i, &w) in widths.iter().enumerate() {
+    for (cell, &w) in (first..).zip(widths) {
         if !(1..=31680).contains(&w) {
             return Err(INVALID);
         }
-        let cell = first + i as u8;
         let range = [cell, cell + 1];
         let [lo, hi] = w.to_le_bytes();
         put(body, op::SPRM_T_DXA_COL, &range, &[lo, hi])?;
@@ -238,8 +239,13 @@ mod tests {
         papx[2..].copy_from_slice(&edited);
         let updated = RowProperties::read(&papx, &after)?;
         assert_eq!(updated.primary, [modern.as_slice(), &[4, 0x34, 1]].concat());
-        let (inline, at) = updated.compatibility.unwrap();
-        assert_eq!(&inline[at..at + 4], &(before.len() as u32).to_le_bytes());
+        let (inline, at) = updated.compatibility.ok_or(EXTERNAL)?;
+        assert_eq!(
+            &inline[at..at + 4],
+            &u32::try_from(before.len())
+                .map_err(|_error| EXTERNAL)?
+                .to_le_bytes()
+        );
         assert_eq!(&inline[at + 4..], [&old[at + 4..], &[4, 0x34, 1]].concat());
         assert!(RowProperties::read(&papx, &before).is_err());
         Ok(())

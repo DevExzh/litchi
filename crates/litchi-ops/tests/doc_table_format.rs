@@ -685,7 +685,7 @@ fn data_stream(bytes: &[u8]) -> Vec<u8> {
 // Hide the new pointer to exercise the compatibility definition alone.
 fn inline_copy(mut bytes: Vec<u8>, offset: usize) -> litchi_ops::File {
     let mut pointer = vec![0x6b, 0x64];
-    pointer.extend((offset as u32).to_le_bytes());
+    pointer.extend(u32::try_from(offset).unwrap().to_le_bytes());
     pointer.extend([0x16, 0x24, 1, 0x17, 0x24, 1]);
     let at = bytes
         .windows(pointer.len())
