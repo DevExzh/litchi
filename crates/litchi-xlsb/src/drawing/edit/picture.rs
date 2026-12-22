@@ -41,7 +41,7 @@ impl Edit {
         let part = package.get_part(&drawing)?;
         let (relationship, shared) = drawing_layout(part.blob(), &limits, false)?
             .picture_relationship(id)
-            .map_err(|_| unsupported_drawing())?;
+            .map_err(|_error| unsupported_drawing())?;
         let old = part
             .rels()
             .get(&relationship)
