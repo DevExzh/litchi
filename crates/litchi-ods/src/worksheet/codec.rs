@@ -4,6 +4,7 @@ use super::{Cell, CellValue, Row, Sheet};
 use super::{model::Merge, validation};
 use crate::model::hyperlink::{Actuate, Link, Show};
 use crate::model::source::CellRange;
+use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::leniency::{ContentDefect, DefectLocation, ToleranceReport};
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
@@ -1357,9 +1358,16 @@ type ColumnLayout = (usize, usize, usize, Option<String>, bool);
 /// captured during the worksheet pass. Repetitions remain compact.
 #[derive(Clone, Debug, Default)]
 pub struct LayoutIndex {
-    sheets: Vec<(Option<bool>, Option<String>)>,
+    sheets: Vec<SheetLayout>,
     hidden: Vec<(usize, usize)>,
     columns: Vec<ColumnLayout>,
+}
+
+#[derive(Clone, Debug)]
+struct SheetLayout {
+    protected: Option<bool>,
+    print_ranges: Option<String>,
+    column_layout: bool,
 }
 
 impl LayoutIndex {
@@ -1367,8 +1375,17 @@ impl LayoutIndex {
     pub fn sheet(&self, sheet: usize) -> (Option<bool>, Option<&str>) {
         self.sheets
             .get(sheet)
-            .map(|(p, r)| (*p, r.as_deref()))
+            .map(|s| (s.protected, s.print_ranges.as_deref()))
             .unwrap_or_default()
+    }
+
+    /// Whether a sheet has column formatting or hidden rows.
+    pub fn has_line_attributes(&self, sheet: usize) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.column_layout)
+            || self
+                .hidden
+                .binary_search_by_key(&sheet, |&(s, _)| s)
+                .is_ok()
     }
 
     /// Whether a physical row run is collapsed or filtered.
@@ -1406,7 +1423,11 @@ impl LayoutIndex {
             Some("false" | "0") => Some(false),
             _ => None,
         };
-        self.sheets.push((protected, get(b"print-ranges")));
+        self.sheets.push(SheetLayout {
+            protected,
+            print_ranges: get(b"print-ranges"),
+            column_layout: false,
+        });
     }
 }
 
@@ -1512,6 +1533,9 @@ impl WorksheetHandler {
                 }
                 let end = repeat.filter(|n| *n > 0).and_then(|n| start.checked_add(n));
                 self.column = end.unwrap_or(usize::MAX);
+                if let Some(sheet) = self.columns.layout.sheets.last_mut() {
+                    sheet.column_layout |= layout.is_some() || hidden || style.is_some();
+                }
                 if layout.is_some() || hidden {
                     self.columns.layout.columns.push((
                         self.sheets.len(),
@@ -2726,7 +2750,7 @@ pub(crate) fn write_sheet_bounded(sheet: &Sheet, max_bytes: usize) -> Result<Str
 
 /// Render row fragments under an exact allocation and output byte bound.
 pub(crate) fn write_rows_bounded(rows: &[Row], max_bytes: usize) -> Result<String> {
-    write_rows_with_calcext_bounded(rows, max_bytes, false)
+    write_rows_with_calcext_bounded(rows, max_bytes, false, &[])
 }
 
 /// Render rows for a provenance splice. With `calcext`, every typed cell
@@ -2737,10 +2761,33 @@ pub(crate) fn write_rows_with_calcext_bounded(
     rows: &[Row],
     max_bytes: usize,
     calcext: bool,
+    mut visibility: &[(std::ops::Range<usize>, Visibility)],
 ) -> Result<String> {
     let mut output = String::new();
+    let mut start = 0;
     for row in rows {
-        write_row_with_calcext_bounded(&mut output, row, max_bytes, true, calcext)?;
+        let end = start + row.repeat();
+        let mut flag = None;
+        if let Some((range, value)) = visibility.first()
+            && range.start < end
+        {
+            if range.start > start || range.end < end {
+                return Err(Error::InvalidFormat(
+                    "ODS cell edit would merge rows across a visibility boundary".to_owned(),
+                ));
+            }
+            flag = Some(*value);
+            if range.end == end {
+                visibility = &visibility[1..];
+            }
+        }
+        write_row_with_calcext_bounded(&mut output, row, max_bytes, true, calcext, flag)?;
+        start = end;
+    }
+    if !visibility.is_empty() {
+        return Err(Error::InvalidFormat(
+            "ODS row replacement would discard visibility".to_owned(),
+        ));
     }
     Ok(output)
 }
@@ -2930,7 +2977,7 @@ fn write_row_bounded(
     max_bytes: usize,
     bind_namespaces: bool,
 ) -> Result<()> {
-    write_row_with_calcext_bounded(output, row, max_bytes, bind_namespaces, false)
+    write_row_with_calcext_bounded(output, row, max_bytes, bind_namespaces, false, None)
 }
 
 fn write_row_with_calcext_bounded(
@@ -2939,6 +2986,7 @@ fn write_row_with_calcext_bounded(
     max_bytes: usize,
     bind_namespaces: bool,
     calcext: bool,
+    visibility: Option<Visibility>,
 ) -> Result<()> {
     validation::validate_cell_runs(&row.cells)?;
     bounded_push(output, "<table:table-row", max_bytes)?;
@@ -2963,6 +3011,11 @@ fn write_row_with_calcext_bounded(
             bounded_push(output, CALCEXT_NAMESPACE, max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
         }
+    }
+    if let Some(value) = visibility {
+        bounded_push(output, " table:visibility=\"", max_bytes)?;
+        bounded_push(output, value.as_str(), max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
     }
     if row.repeat() > 1 {
         bounded_push(output, " table:number-rows-repeated=\"", max_bytes)?;
