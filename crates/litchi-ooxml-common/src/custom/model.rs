@@ -476,8 +476,9 @@ pub(crate) fn validate_value(value: &Value) -> Result<()> {
         | Value::F32(_)
         | Value::F64(_)
         | Value::Bool(_)
-        | Value::Time(_)
-        | Value::ExtendedTime(_) => Ok(()),
+        | Value::Time(_) => Ok(()),
+        Value::ExtendedTime(clock) if clock.unzoned().is_some() => Ok(()),
+        Value::ExtendedTime(_) => Err(invalid("a custom time value is not a calendar date-time")),
     }
 }
 

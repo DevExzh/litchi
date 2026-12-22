@@ -44,6 +44,16 @@ impl W3c {
     pub(crate) fn timestamp(&self) -> Option<Timestamp> {
         Timestamp::parse_exact(&collapse_xml_whitespace(self.as_str()))
     }
+
+    /// The stored form of a UTC instant, including a leap second or a year
+    /// that needs a sign. A zone-less value must be valid XML date text.
+    pub(crate) fn from_timestamp(value: Timestamp) -> Result<Self> {
+        if value.is_utc() && value.clock().unzoned().is_some() {
+            Ok(Self(value.to_string()))
+        } else {
+            Self::new(value.to_string())
+        }
+    }
 }
 
 impl AsRef<str> for W3c {
@@ -114,6 +124,16 @@ impl DateTime {
 
     pub(crate) fn timestamp(&self) -> Option<Timestamp> {
         Timestamp::parse_exact(&collapse_xml_whitespace(self.as_str()))
+    }
+
+    /// The stored form of a UTC instant, including a leap second or a year
+    /// that needs a sign. A zone-less value must be valid XML date text.
+    pub(crate) fn from_timestamp(value: Timestamp) -> Result<Self> {
+        if value.is_utc() && value.clock().unzoned().is_some() {
+            Ok(Self(value.to_string()))
+        } else {
+            Self::new(value.to_string())
+        }
     }
 }
 
@@ -437,6 +457,24 @@ mod tests {
                     observed: actual,
                 }) if actual == MAX_PROPERTY_TEXT + 1
             ));
+        }
+    }
+
+    #[test]
+    fn instants_outside_the_xml_grammar_are_stored_as_read() {
+        for text in [
+            "2016-12-31T23:59:60Z",
+            "9999-12-31T23:59:59Z",
+            "+10000-01-01T09:59:59Z",
+        ] {
+            let stamp = Timestamp::parse(text).unwrap();
+            assert_eq!(W3c::from_timestamp(stamp).unwrap().as_str(), text);
+            assert_eq!(DateTime::from_timestamp(stamp).unwrap().as_str(), text);
+        }
+        for text in ["2016-12-31T23:59:60", "+10000-01-01T00:00:00"] {
+            let stamp = Timestamp::parse(text).unwrap();
+            assert!(W3c::from_timestamp(stamp).is_err());
+            assert!(DateTime::from_timestamp(stamp).is_err());
         }
     }
 }

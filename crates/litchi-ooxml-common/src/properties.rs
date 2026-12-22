@@ -310,17 +310,11 @@ fn date_time_timestamp(value: &time::DateTime) -> Option<Timestamp> {
 }
 
 fn timestamp_w3c(value: Timestamp) -> Result<time::W3c> {
-    match value {
-        Timestamp::Utc(value) => Ok(time::W3c::from(value)),
-        _ => time::W3c::new(value.to_string()),
-    }
+    time::W3c::from_timestamp(value)
 }
 
 fn timestamp_date_time(value: Timestamp) -> Result<time::DateTime> {
-    match value {
-        Timestamp::Utc(value) => Ok(time::DateTime::from(value)),
-        _ => time::DateTime::new(value.to_string()),
-    }
+    time::DateTime::from_timestamp(value)
 }
 
 /// Refuse a [`Metadata`] value holding a field core properties cannot store.

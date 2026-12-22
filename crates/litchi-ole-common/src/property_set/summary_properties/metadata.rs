@@ -319,12 +319,14 @@ fn utc_time(
     match time {
         None => Ok(None),
         Some(time) if !time.is_utc() => Err(MetadataError::Unsupported { field }),
-        Some(time) => FileTime::from_date_time(
-            time.to_instant()
-                .ok_or(MetadataError::Unsupported { field })?,
-        )
-        .map(Some)
-        .map_err(|source| invalid(field, source)),
+        Some(time) => time
+            .to_instant()
+            .ok_or_else(|| {
+                OleError::InvalidFormat("DateTime is outside FILETIME precision range".to_owned())
+            })
+            .and_then(FileTime::from_date_time)
+            .map(Some)
+            .map_err(|source| invalid(field, source)),
     }
 }
 

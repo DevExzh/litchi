@@ -608,11 +608,12 @@ fn unused_user_defined_identifier(section: &Section) -> Result<u32, OleError> {
 fn parse_timestamp(name: &str, value: &str) -> Result<FileTime, OleError> {
     let time = OffsetDateTime::parse(value)
         .and_then(OffsetDateTime::timestamp)
-        .and_then(|time| time.to_instant())
         .ok_or_else(|| {
             invalid(format!(
                 "document property '{name}' must be an RFC 3339 timestamp"
             ))
-        })?;
+        })?
+        .to_instant()
+        .ok_or_else(|| invalid("DateTime is outside FILETIME precision range"))?;
     FileTime::from_date_time(time)
 }
