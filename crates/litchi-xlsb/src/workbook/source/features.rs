@@ -239,6 +239,20 @@ impl SourceBackedWorksheet {
             crate::drawing::edit::source_charts(&self.inner.package, &partname)
         })
     }
+
+    /// Whether this worksheet's drawing hosts a chart. The chart parts are
+    /// not read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-worksheet tab, a changed source, or a
+    /// malformed drawing graph.
+    pub fn has_drawing_charts(&self) -> Result<bool> {
+        self.fenced(|| {
+            let partname = self.physical_partname()?.clone();
+            crate::drawing::edit::source_has_charts(&self.inner.package, &partname)
+        })
+    }
 }
 
 impl SourceBackedWorkbook {
