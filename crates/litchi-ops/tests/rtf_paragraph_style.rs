@@ -370,3 +370,17 @@ fn an_explicit_clear_pattern_survives_add_and_an_equal_followup() {
     assert_eq!(value(&f, "/body/p[4]", "shd"), "clear;");
     replay(&f);
 }
+
+#[test]
+fn explicit_physical_indents_replace_a_styles_logical_indent_as_well() {
+    let f =
+        open_bytes(br"{\rtf1{\stylesheet{\s1\li720\lin720 List;}}\pard A\par}".to_vec()).unwrap();
+    for props in [
+        props! {Key::wire("style")=>"List",Key::wire("indent")=>"0pt"},
+        props! {Key::wire("indent")=>"0pt",Key::wire("style")=>"List"},
+    ] {
+        let bytes = f.set(P, props).unwrap().to_bytes().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains(r"\lin0"), "{text}");
+    }
+}

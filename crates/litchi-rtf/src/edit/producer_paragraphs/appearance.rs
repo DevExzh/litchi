@@ -176,7 +176,9 @@ impl ParagraphAppearance {
         let mut after = before;
         self.layout.apply(&mut after);
         super::check_layout_change(&p, before, after)?;
-        after.apply_to(&mut p);
+        if before != after {
+            (_, p) = edit::paragraph_format::layout_controls(p, before, after)?;
+        }
         if let Some(a) = self.alignment {
             p.alignment = a;
         }
