@@ -60,11 +60,8 @@ pub(super) fn format_story(
     let mut character = format.clone();
     character.align = None;
     character.attributes.retain(|(key, _)| !key.paragraph());
-    for (index, paragraph) in paragraphs.iter().enumerate() {
-        if only.is_some_and(|i| i != index) {
-            continue;
-        }
-
+    let (start, count) = only.map_or((0, paragraphs.len()), |i| (i, 1));
+    for (index, paragraph) in paragraphs.iter().enumerate().skip(start).take(count) {
         plan.changes.push(Change::SetTextProperties {
             story: story.clone(),
             paragraph: index,

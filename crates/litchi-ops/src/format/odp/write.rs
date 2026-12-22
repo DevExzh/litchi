@@ -73,7 +73,7 @@ pub(crate) struct Plan {
     separate: bool,
     pub(crate) changes: Vec<Change>,
     /// A positional set can depend on the original style even when it stages no changes.
-    style_read: Option<StoryRef>,
+    style_read: Option<(StoryRef, Option<usize>)>,
     /// Text bytes the changes stage.
     pub(crate) staged: usize,
 }
@@ -355,9 +355,11 @@ pub(crate) fn plan_set(
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
             plan.style_read = match node.item() {
-                Item::Run(story, ..) | Item::Paragraph(story, ..) => Some(story.clone()),
-                Item::Object(object, _) => Some(StoryRef::object(object.clone())),
-                _ => node.own_story(),
+                Item::Run(story, paragraph, _) | Item::Paragraph(story, paragraph) => {
+                    Some((story.clone(), Some(*paragraph)))
+                },
+                Item::Object(object, _) => Some((StoryRef::object(object.clone()), None)),
+                _ => node.own_story().map(|story| (story, None)),
             };
         }
         plan_node(node, values, &mut plan, limits)?;

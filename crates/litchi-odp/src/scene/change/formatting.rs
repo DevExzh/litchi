@@ -8,7 +8,7 @@ use crate::scene::{
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::GraphicAttribute;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 /// Only owners requesting identical overrides can share an in-place edit.
@@ -29,8 +29,16 @@ enum Pointer {
     Wrap,
 }
 
+/// Keep first-use order for style names and locate repeated edits without
+/// rescanning the preceding paragraphs.
+#[derive(Default)]
+pub(super) struct Formats {
+    by_range: HashMap<Range<usize>, usize>,
+    ordered: Vec<Format>,
+}
+
 /// The character formatting one node receives in a plan.
-pub(super) struct Format {
+struct Format {
     /// The start tag (or the wrapped range) of the node.
     range: Range<usize>,
     pointer: Pointer,
@@ -108,11 +116,15 @@ impl Planner<'_> {
         if properties.is_empty() {
             return Ok(());
         }
-        if let Some(format) = self.formats.iter_mut().find(|format| format.range == range) {
-            format.properties.merge(properties);
+        let formats = &mut self.formats;
+        if let Some(&index) = formats.by_range.get(&range) {
+            formats.ordered[index].properties.merge(properties);
             return Ok(());
         }
-        self.formats.push(Format {
+        formats
+            .by_range
+            .insert(range.clone(), formats.ordered.len());
+        formats.ordered.push(Format {
             range,
             pointer,
             family,
@@ -125,7 +137,7 @@ impl Planner<'_> {
     /// Derive one automatic style per formatted node, point the node at
     /// it, and insert the new styles into `office:automatic-styles`.
     pub(super) fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
-        let formats = std::mem::take(&mut self.formats);
+        let formats = std::mem::take(&mut self.formats).ordered;
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }

@@ -2,7 +2,7 @@
 
 mod formatting;
 mod table;
-use formatting::{Format, fresh_style_name};
+use formatting::{Formats, fresh_style_name};
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -537,7 +537,7 @@ struct Planner<'a> {
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
-    formats: Vec<Format>,
+    formats: Formats,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
 }
@@ -553,7 +553,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         edits: Vec::new(),
         tags: BTreeMap::new(),
         names: Vec::new(),
-        formats: Vec::new(),
+        formats: Formats::default(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
