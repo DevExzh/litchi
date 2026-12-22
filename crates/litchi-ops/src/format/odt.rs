@@ -266,20 +266,9 @@ impl Odt {
         match self.flat() {
             Some(flat) => {
                 let republished = flat.republish(&package).map_err(odf_error)?;
-                // The edited package holds exactly the parts the republished
-                // flat document splits into, so it stays the projection.
-                let document = package.document().map_err(odf_error)?;
-                Ok(Self(Arc::new(OdtState {
-                    owner: OdtOwner::Eager(document),
-                    odf_options: self.0.odf_options,
-                    format: FileFormat::Odt,
-                    package: OnceLock::from(package),
-                    tree: OnceLock::new(),
-                    kinds: OnceLock::new(),
-                    parts: OnceLock::new(),
-                    origin: self.origin().cloned(),
-                    flat: Some(republished),
-                })))
+                // Automatic styles are shared by content.xml and styles.xml in
+                // the projection. An edit to just one copy leaves the other stale.
+                Self::from_flat_document(republished, self.origin().cloned())
             },
             None => Self::from_package_with_options(
                 package,
