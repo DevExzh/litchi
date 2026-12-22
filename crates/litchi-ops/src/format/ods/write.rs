@@ -623,7 +623,7 @@ fn set_sheet(
         },
         "an ODS layout edit requires one sheet, row or column",
     )?;
-    let changes = Changes::parse(file, target, props, Operation::Set)?;
+    let mut changes = Changes::parse(file, target, props, Operation::Set)?;
     if target == LayoutTarget::Sheet {
         changes.check_visibility(file, position as usize)?;
     }
@@ -632,6 +632,7 @@ fn set_sheet(
         .get(position as usize)
         .ok_or_else(super::node::missing_sheet)?
         .name;
+    changes.omit_equal_ranges(file, position as usize, current);
     let name = changes.name.as_ref().unwrap_or(current);
     let mut edit = file.leaf_edit()?;
     if current != name {

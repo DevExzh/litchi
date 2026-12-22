@@ -25,21 +25,24 @@ enum Key {
     Direction,
     Protect,
     Print,
+    Filter,
     Size,
     Optimal,
     DefaultStyle,
     Grid,
 }
 use Key::{
-    DefaultStyle, Direction, Freeze, Grid, Hidden, Name, Optimal, Print, Protect, Size, TabColor,
-    Zoom,
+    DefaultStyle, Direction, Filter, Freeze, Grid, Hidden, Name, Optimal, Print, Protect, Size,
+    TabColor, Zoom,
 };
 
 const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
     Entry {
         spec: PropSpec::new(name, ty),
         access: match key {
-            Name | Hidden | TabColor | Size | Optimal | DefaultStyle => Access::SetAndAdd(key),
+            Name | Hidden | Filter | TabColor | Size | Optimal | DefaultStyle => {
+                Access::SetAndAdd(key)
+            },
             _ => Access::Set(key),
         },
         constraint: match key {
@@ -51,11 +54,11 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
             },
             _ => Constraint::None,
         },
-        clear: matches!(key, DefaultStyle | TabColor),
+        clear: matches!(key, DefaultStyle | TabColor | Filter | Print),
     }
 }
 static DIRECTION: Tokens = Tokens::new("direction", &["rtl", "ltr"], &[]);
-static SHEET: Table<Key, 11, 0> = Table::new(
+static SHEET: Table<Key, 12, 0> = Table::new(
     [
         entry("name", ValueType::Text, Name),
         entry("zoom", ValueType::Int, Zoom),
@@ -72,6 +75,7 @@ static SHEET: Table<Key, 11, 0> = Table::new(
         entry("direction", ValueType::Token(&DIRECTION), Direction),
         entry("protect", ValueType::Bool, Protect),
         entry("printArea", ValueType::Text, Print),
+        entry("autoFilter", ValueType::Text, Filter),
     ],
     [],
 );
@@ -166,6 +170,9 @@ impl Ods {
                     7 if style?.hidden? => Value::Token("hidden"),
                     8 if style?.rtl? => Value::Token("rtl"),
                     9 => Value::Bool(layout.sheet(s).0?),
+                    11 => Value::Text(Cow::Owned(features::rect_label(
+                        layout.auto_filter(&data.name)?.range,
+                    ))),
                     10 => Value::Text(Cow::Owned(features::ranges(&sf::layout::print_ranges(
                         layout.sheet(s).1?,
                     )?))),
@@ -202,6 +209,7 @@ impl Ods {
 pub(super) struct Changes {
     pub(super) name: Option<String>,
     layout: Layout,
+    filter: Option<Option<sf::Rect>>,
     view: sf::ViewChange,
 }
 
@@ -226,6 +234,13 @@ impl Changes {
                     .with_property_wire(name.to_owned())
             })?;
             let value = match (entry.spec.name, value.as_text()) {
+                ("autoFilter" | "printArea", Some(s))
+                    if s.trim().is_empty()
+                        || s.trim().eq_ignore_ascii_case("none")
+                        || s.trim().eq_ignore_ascii_case("false") =>
+                {
+                    &PropValue::Null
+                },
                 ("style" | "tabColor", Some("")) => &PropValue::Null,
                 ("tabColor", Some(s)) if s.eq_ignore_ascii_case("none") => &PropValue::Null,
                 _ => value,
@@ -241,13 +256,22 @@ impl Changes {
                         (TabColor, None) => edit.tab_color = Some(String::new()),
                         (Direction, Some(Scalar::Token(s))) => edit.rtl = Some(s == "rtl"),
                         (Protect, Some(Scalar::Bool(b))) => edit.protected = Some(b),
-                        (Print, Some(Scalar::Text(s))) => {
-                            edit.print = Some(if s.eq_ignore_ascii_case("none") {
-                                Vec::new()
-                            } else {
-                                feature_write::parse_ranges("printArea", s)?
-                            })
+                        (Filter, _) if changes.filter.is_some() => return Err(duplicate()),
+                        (Filter, Some(Scalar::Text(s))) => {
+                            changes.filter =
+                                Some(Some(feature_write::parse_rect(s).ok_or_else(|| {
+                                    Error::new(Code::InvalidValue, "expected an A1 filter range")
+                                })?))
                         },
+                        (Filter, None) => changes.filter = Some(None),
+                        (Print, _) if edit.print.is_some() => return Err(duplicate()),
+                        (Print, Some(Scalar::Text(s))) => {
+                            edit.print = Some(feature_write::parse_ranges(
+                                "printArea",
+                                &s.replace(',', " "),
+                            )?)
+                        },
+                        (Print, None) => edit.print = Some(Vec::new()),
                         (Size, Some(Scalar::Length(l))) => {
                             edit.size_cm = Some(l.emu() as f64 / 360_000.)
                         },
@@ -297,6 +321,21 @@ impl Changes {
         Ok(changes)
     }
 
+    pub(super) fn omit_equal_ranges(&mut self, file: &Ods, sheet: usize, name: &str) {
+        let Some(index) = file.layout_index() else {
+            return;
+        };
+        if self.filter == Some(index.auto_filter(name).map(|f| f.range)) {
+            self.filter = None;
+        }
+        if let Some(print) = &self.layout.print {
+            let current = index.sheet(sheet).1.and_then(sf::layout::print_ranges);
+            if current.as_deref().unwrap_or_default() == print {
+                self.layout.print = None
+            }
+        }
+    }
+
     pub(super) fn check_visibility(&self, file: &Ods, position: usize) -> Result<()> {
         if self.layout.hidden == Some(true)
             && !file.worksheets()?.iter().enumerate().any(|(i, sheet)| {
@@ -335,10 +374,21 @@ impl Changes {
                 )
             })?;
         }
+        if let Some(range) = self.filter {
+            edit.set_sheet_auto_filter(sheet, range)
+                .map_err(|e| write::odf_leaf(e, Code::UnsupportedCapability))?;
+        }
         if self.view != sf::ViewChange::default() {
             edit.set_sheet_view(sheet, &self.view)
                 .map_err(|e| write::odf_leaf(e, Code::UnsupportedCapability))?;
         }
         Ok(())
     }
+}
+
+fn duplicate() -> Error {
+    Error::new(
+        Code::InvalidArgument,
+        "a worksheet range setting was assigned twice",
+    )
 }

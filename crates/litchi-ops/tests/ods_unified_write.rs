@@ -1792,3 +1792,6 @@ mod links_and_merges;
 
 #[path = "ods_unified_write/runs.rs"]
 mod runs;
+
+#[path = "ods_unified_write/sheet_ranges.rs"]
+mod sheet_ranges;

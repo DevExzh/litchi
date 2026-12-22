@@ -341,7 +341,15 @@
         },
         "printArea": {
           "type": "string",
+          "clearable": true,
           "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
           "set": true,
           "get": true
         }

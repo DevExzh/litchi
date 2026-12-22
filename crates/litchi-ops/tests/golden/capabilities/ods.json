@@ -455,6 +455,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

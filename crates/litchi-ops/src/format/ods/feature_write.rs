@@ -2178,6 +2178,9 @@ fn set_autofilter(
             range = filter_range(name, &arg.text().unwrap_or_default())?;
         }
     }
+    if range == current.range {
+        return finish(file, file.leaf_edit()?, 0, limits);
+    }
     let name = sheet_name(file, sheet)?;
     publish(file, limits, |edit| {
         edit.set_sheet_auto_filter(&name, Some(range))
