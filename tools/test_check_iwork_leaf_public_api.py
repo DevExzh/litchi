@@ -204,14 +204,16 @@ def import_violations(
             continue
         if statement.startswith(tuple(f"use {child}::" for child in children)):
             continue
-        base = None
-        if statement.startswith(("use super::", "pub use super::")):
-            base, rest = module[:-1], statement.split("super::", 1)[1]
-        elif statement.startswith(("use crate::", "pub use crate::")):
-            base, rest = (), statement.split("crate::", 1)[1]
-        if base is not None:
-            target = base + tuple(part.strip("{};, ") for part in rest.split("::")[:-1])
-            if target and any(target == other[: len(target)] for other in allowed):
+        if statement.startswith("use crate::"):
+            # The crate root also holds the wire modules, so the path must name
+            # an allowed module in full; only its last segment may be a group.
+            path, _, names = statement.removeprefix("use crate::").rpartition("::")
+            if tuple(path.split("::")) in allowed and names:
+                continue
+        elif statement.startswith(("use super::", "pub use super::")):
+            path = statement.split("super::", 1)[1].split("::")[:-1]
+            target = (*module[:-1], *(part.strip("{};, ") for part in path))
+            if any(target == other[: len(target)] for other in allowed):
                 continue
         failures.append(f"{source}: unexpected import or module `{statement}`")
     return failures
@@ -344,7 +346,14 @@ class IworkLeafPublicApiGateTests(unittest.TestCase):
         private = "mod part;\nuse part::Part;\n"
         for parent, child, expected in (
             (private, "use std::fmt;\nuse crate::table::cell::value::Value;\n", 0),
+            (private, "use crate::table::cell::value::{FiniteF64, Value};\n", 0),
+            (private, "use super::Table;\n", 0),
             (private, "use crate::wire::RawWireField;\n", 1),
+            (private, "use crate::RawWireField;\n", 1),
+            (private, "use crate::*;\n", 1),
+            (private, "use crate::table::Other;\n", 1),
+            (private, "use crate::{table::cell::value::Value, wire};\n", 1),
+            (private, "use crate::table::{cell::value::Value, Other};\n", 1),
             (private, "use super::super::cell::value::Value;\n", 1),
             (private, "use litchi_iwa_protos::Archive;\n", 1),
             (private, "pub use litchi_iwa_protos::Archive;\n", 1),
