@@ -140,6 +140,16 @@ OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
 When adding a DOC paragraph, supply non-empty `text` for character formatting.
 Layout settings alone also work on an empty paragraph.
 
+For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
+cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
+`bottom` and `border.left` to `single;8;336699` for a one-point blue
+border. Border widths are in eighths of a point. Use `height` on the row
+for a minimum height or `height.exact` for a fixed height. Bare distances
+are twips. On the table, `colWidths` takes comma-separated widths, one
+per cell in each row. A table `style` must already exist in the document.
+Edits require top-level rows with inline formatting. Nested or vertically
+merged rows and rows that need external formatting storage can be refused.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
