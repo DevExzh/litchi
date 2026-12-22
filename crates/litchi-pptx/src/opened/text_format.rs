@@ -227,6 +227,8 @@ pub enum ShapeFill {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
     strict: bool,
+    // Shape-wide formatting keeps the existing attribute order.
+    broadcast: bool,
     // Set during staging on run text in a body whose runs the same batch
     // splits: the replacement must not discard markup a split would refuse.
     keep_markup: bool,
@@ -240,6 +242,8 @@ pub struct TextProperties<'a> {
     latin: Option<Option<&'a str>>,
     character: CharacterFormat<'a>,
     paragraph: ParagraphFormat,
+    tabs: Option<&'a [(i32, litchi_drawingml::text::TabAlignment)]>,
+    paragraph_language: Option<Option<&'a str>>,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
     align: Option<Option<Alignment>>,
@@ -355,6 +359,24 @@ impl<'a> TextProperties<'a> {
         self.paragraph = value;
         self
     }
+    /// Set the paragraph's default language (`a:defRPr@lang`) or remove its override.
+    #[must_use]
+    pub const fn with_paragraph_language(mut self, value: Option<&'a str>) -> Self {
+        self.paragraph_language = Some(value);
+        self
+    }
+
+    /// Replace custom stops with up to 32 distinct positions in ascending EMU order.
+    /// An empty slice removes the local tab list.
+    #[must_use]
+    pub const fn with_tab_stops(
+        mut self,
+        stops: &'a [(i32, litchi_drawingml::text::TabAlignment)],
+    ) -> Self {
+        self.tabs = Some(stops);
+        self
+    }
+
     /// Set or remove `a:pPr@algn` on every addressed paragraph.
     #[must_use]
     pub const fn with_align(mut self, value: Option<Alignment>) -> Self {
@@ -486,7 +508,10 @@ impl<'a> TextProperties<'a> {
     }
 
     fn has_paragraph_properties(&self) -> bool {
-        self.align.is_some() || self.paragraph != ParagraphFormat::default()
+        self.align.is_some()
+            || self.paragraph != ParagraphFormat::default()
+            || self.tabs.is_some()
+            || self.paragraph_language.is_some()
     }
     fn has_body_properties(&self) -> bool {
         self.text.is_some()
@@ -1104,6 +1129,8 @@ fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
     if properties.text.is_some()
         && (properties.character != CharacterFormat::default()
             || properties.paragraph != ParagraphFormat::default()
+            || properties.tabs.is_some()
+            || properties.paragraph_language.is_some()
             || properties.frame != TextFrameFormat::default()
             || properties.drawing != DrawingFormat::default()
             || !properties.borders.is_empty())
@@ -1195,6 +1222,21 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     }
     properties.character.validate()?;
     properties.paragraph.validate()?;
+    if properties
+        .tabs
+        .is_some_and(|tabs| tabs.len() > 32 || tabs.windows(2).any(|w| w[0].0 >= w[1].0))
+    {
+        return Err(invalid_property_value(
+            "expected at most 32 tab stops in strictly increasing order",
+        ));
+    }
+    if properties.paragraph_language.is_some() {
+        CharacterFormat {
+            language: properties.paragraph_language,
+            ..Default::default()
+        }
+        .validate()?;
+    }
     if properties.has_paragraph_properties()
         && matches!(
             edit.target,
@@ -2863,14 +2905,8 @@ fn rewrite_scoped_paragraph(
         let name = qualified(&prefix, "pPr");
         let empty = [b"<", name.as_slice(), b"/>"].concat();
         let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
-        let after = paragraph_format::rewrite(
-            before,
-            root(before)?.prefix(before),
-            properties.align,
-            &properties.paragraph,
-            properties.strict,
-            scope,
-        )?;
+        let after =
+            paragraph_format::rewrite(before, root(before)?.prefix(before), properties, scope)?;
         if before != after {
             if let Some(ppr) = ppr {
                 splices.replace(ppr.span.clone(), after);
@@ -3119,12 +3155,16 @@ fn rewrite_body(
             splices.replace(target.span.clone(), replaced);
         },
         None => {
+            let broadcast = TextProperties {
+                broadcast: true,
+                ..*properties
+            };
             for target in paragraphs {
                 let replaced = rewrite_scoped_paragraph(
                     &body[target.span.clone()],
                     None,
                     None,
-                    properties,
+                    &broadcast,
                     scope.as_deref(),
                 )?;
                 splices.replace(target.span.clone(), replaced);
@@ -4353,8 +4393,13 @@ mod property_rewrite_tests {
             list: Some(Some(ListStyle::Character('\u{2022}'))),
             ..ParagraphFormat::default()
         };
-        let rewritten =
-            super::paragraph_format::rewrite(ppr, b"a", None, &format, false, None).unwrap();
+        let rewritten = super::paragraph_format::rewrite(
+            ppr,
+            b"a",
+            &TextProperties::default().with_paragraph_format(format),
+            None,
+        )
+        .unwrap();
         let text = std::str::from_utf8(&rewritten).unwrap();
         assert_eq!(
             text,
@@ -4366,8 +4411,13 @@ mod property_rewrite_tests {
             ))),
             ..ParagraphFormat::default()
         };
-        let rewritten =
-            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false, None).unwrap();
+        let rewritten = super::paragraph_format::rewrite(
+            ppr,
+            b"a",
+            &TextProperties::default().with_paragraph_format(numbered),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             std::str::from_utf8(&rewritten).unwrap(),
             r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#

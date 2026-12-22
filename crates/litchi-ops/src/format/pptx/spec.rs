@@ -858,6 +858,8 @@ props! {
         SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
         Size = "size": FONT_SIZE,
         List = "list": ValueType::Text,
+        Tabs = "tabs": ValueType::List,
+        Lang = "lang": ValueType::Text,
     }
 }
 
@@ -1893,6 +1895,10 @@ pub(super) enum TextSetter {
     AutoFit,
     FontScale,
     LineReduction,
+    Level,
+    Tabs,
+    ParagraphLang,
+    ParagraphSpacing,
     Indent,
     MarginLeft,
     MarginRight,
@@ -1990,7 +1996,9 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
         | TextSetter::FontLatin
         | TextSetter::FontEa
         | TextSetter::FontCs
-        | TextSetter::Lang => Constraint::NotEmpty,
+        | TextSetter::Lang
+        | TextSetter::ParagraphLang => Constraint::NotEmpty,
+        TextSetter::Level => Constraint::Int { min: 0, max: 8 },
         TextSetter::Padding | TextSetter::Margin(_) => Constraint::Length {
             min: Length::from_emu(0),
             max: Length::from_emu(i32::MAX as i64),
@@ -2142,12 +2150,19 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
     let mut index = 0;
     while index < PARAGRAPH_PROPS.len() {
         let spec = PARAGRAPH_PROPS[index];
-        entries[index] = if index == ParagraphKey::Align as usize {
-            text_add_entry(spec, TextSetter::Align)
-        } else if index == ParagraphKey::Size as usize {
-            text_add_entry(spec, TextSetter::Size)
-        } else {
-            Entry::read(spec)
+        use ParagraphKey as Key;
+        entries[index] = match Key::ALL[index] {
+            Key::Align => text_add_entry(spec, TextSetter::Align),
+            Key::Size => text_add_entry(spec, TextSetter::Size),
+            Key::Level => text_add_entry(spec, TextSetter::Level),
+            Key::MarginLeft => text_add_entry(spec, TextSetter::MarginLeft),
+            Key::MarginRight => text_add_entry(spec, TextSetter::MarginRight),
+            Key::Indent => text_add_entry(spec, TextSetter::Indent),
+            Key::List => text_add_entry(spec, TextSetter::List),
+            Key::Lang => text_add_entry(spec, TextSetter::ParagraphLang),
+            Key::Tabs => text_add_entry(spec, TextSetter::Tabs),
+            Key::LineSpacing => text_add_entry(spec, TextSetter::ParagraphSpacing),
+            Key::Direction | Key::SpaceBefore | Key::SpaceAfter => Entry::read(spec),
         };
         index += 1;
     }
@@ -2168,7 +2183,19 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
     entries
 }
 /// OfficeCLI's paragraph aliases of writable properties (`paragraph.json`).
-const PARAGRAPH_WRITE_ALIASES: [crate::registry::Alias; 2] = [
+const PARAGRAPH_WRITE_ALIASES: [crate::registry::Alias; 5] = [
+    crate::registry::Alias {
+        name: "bullet",
+        entry: ParagraphKey::List as usize,
+    },
+    crate::registry::Alias {
+        name: "tablist",
+        entry: ParagraphKey::Tabs as usize,
+    },
+    crate::registry::Alias {
+        name: "lang.latin",
+        entry: ParagraphKey::Lang as usize,
+    },
     crate::registry::Alias {
         name: "alignment",
         entry: ParagraphKey::Align as usize,
@@ -2178,10 +2205,10 @@ const PARAGRAPH_WRITE_ALIASES: [crate::registry::Alias; 2] = [
         entry: ParagraphKey::Align as usize,
     },
 ];
-pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
+pub(super) static PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     TextSetter,
     PARAGRAPH_WRITE_COUNT,
-    2,
+    5,
 > = crate::registry::Table::new(paragraph_write_entries(), PARAGRAPH_WRITE_ALIASES);
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
 

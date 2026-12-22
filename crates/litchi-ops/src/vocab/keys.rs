@@ -915,7 +915,7 @@ pub const LABEL_ROTATION: PropKey<f64> = PropKey::new("labelRotation");
 /// `labelfont` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LABELFONT: PropKey<Text> = PropKey::new("labelfont");
 
-/// `lang` (string): placeholder, run, shape in pptx.
+/// `lang` (string): paragraph, placeholder, run, shape in pptx.
 pub const LANG: PropKey<Text> = PropKey::new("lang");
 
 /// `language` (string): metadata in odm, odt, oth.
@@ -1782,7 +1782,7 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): paragraph in docx.
+/// `tabs` (list): paragraph in docx, pptx.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
@@ -6623,6 +6623,10 @@ pub mod paragraph {
     /// Declared by doc, docx.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
+    /// `lang` (string), scoped to the `paragraph` element.
+    /// Declared by pptx.
+    pub const LANG: PropKey<Text> = PropKey::new("lang");
+
     /// `leftChars` (int), scoped to the `paragraph` element.
     /// Declared by docx.
     pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
@@ -6651,7 +6655,7 @@ pub mod paragraph {
     /// Declared by ppt, pptx.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
-    /// `marginRight` (length, read only), scoped to the `paragraph` element.
+    /// `marginRight` (length), scoped to the `paragraph` element.
     /// Declared by pptx.
     pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
@@ -6804,7 +6808,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.

@@ -5489,29 +5489,49 @@
         },
         "level": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": 0,
+            "max": 8
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": -51206400,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -5526,8 +5546,9 @@
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
@@ -5554,8 +5575,35 @@
         },
         "list": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "bullet"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "aliases": [
+            "tablist"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
+          "aliases": [
+            "lang.latin"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "text": {

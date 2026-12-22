@@ -49,7 +49,11 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     };
     // Paragraph properties are owned by paragraphs and their property
     // blocks; run properties also by runs and their property blocks.
-    let owners: &[&[u8]] = if crate::format::pptx::spec::RUN_WRITE_TABLE
+    let owners: &[&[u8]] = if matches!(node.item(), Item::Paragraph(_)) && spec.name == "lang" {
+        &[b"p", b"pPr", b"defRPr"]
+    } else if spec.name == "tabs" {
+        &[b"p", b"pPr", b"tabLst", b"tab"]
+    } else if crate::format::pptx::spec::RUN_WRITE_TABLE
         .resolve(spec.name)
         .is_ok()
     {

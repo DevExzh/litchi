@@ -69,6 +69,8 @@ pub(super) fn classify(target: &TargetArg<'_>) -> Option<TextKind> {
     kinds.all(|kind| kind == Some(first)).then_some(first)
 }
 
+pub(super) type Tab = (i32, litchi_drawingml::text::TabAlignment);
+
 /// Admitted rich text assignments, owned so they outlive the props borrow.
 #[derive(Clone, Default)]
 pub(in crate::format::pptx) struct TextValues {
@@ -84,6 +86,8 @@ pub(in crate::format::pptx) struct TextValues {
     language: Option<Option<String>>,
     character: CharacterFormat<'static>,
     paragraph: ParagraphFormat,
+    paragraph_language: Option<Option<String>>,
+    tabs: Option<Box<[Tab]>>,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
     align: Option<Option<Alignment>>,
@@ -221,6 +225,8 @@ impl TextValues {
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
             || self.paragraph != ParagraphFormat::default()
+            || self.paragraph_language.is_some()
+            || self.tabs.is_some()
             || self.character() != CharacterFormat::default()
     }
 
@@ -341,6 +347,8 @@ impl TextValues {
             .saturating_add(text(&self.east_asian))
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
+            .saturating_add(text(&self.paragraph_language))
+            .saturating_add(self.tabs.as_deref().map_or(0, size_of_val))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
@@ -354,6 +362,12 @@ impl TextValues {
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)
             .with_paragraph_format(self.paragraph);
+        if let Some(lang) = &self.paragraph_language {
+            properties = properties.with_paragraph_language(lang.as_deref());
+        }
+        if let Some(tabs) = &self.tabs {
+            properties = properties.with_tab_stops(tabs);
+        }
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
         }
@@ -421,6 +435,9 @@ impl TextValues {
             TextSetter::FontEa => self.east_asian.is_some(),
             TextSetter::FontCs => self.complex_script.is_some(),
             TextSetter::Lang => self.language.is_some(),
+            TextSetter::ParagraphLang => self.paragraph_language.is_some(),
+            TextSetter::Tabs => self.tabs.is_some(),
+            TextSetter::Level => self.paragraph.level.is_some(),
             TextSetter::Spacing => self.character.spacing.is_some(),
             TextSetter::Kern => self.character.kerning.is_some(),
             TextSetter::Cap => self.character.caps.is_some(),
@@ -430,7 +447,9 @@ impl TextValues {
             TextSetter::MarginLeft => self.paragraph.margin_left.is_some(),
             TextSetter::MarginRight => self.paragraph.margin_right.is_some(),
             TextSetter::Direction => self.paragraph.rtl.is_some(),
-            TextSetter::LineSpacing => self.paragraph.line_spacing.is_some(),
+            TextSetter::LineSpacing | TextSetter::ParagraphSpacing => {
+                self.paragraph.line_spacing.is_some()
+            },
             TextSetter::SpaceBefore => self.paragraph.space_before.is_some(),
             TextSetter::SpaceAfter => self.paragraph.space_after.is_some(),
             TextSetter::List => self.paragraph.list.is_some(),
@@ -630,7 +649,8 @@ impl TextValues {
             | TextSetter::FontLatin
             | TextSetter::FontEa
             | TextSetter::FontCs
-            | TextSetter::Lang => {
+            | TextSetter::Lang
+            | TextSetter::ParagraphLang => {
                 let face = match value {
                     Some(Scalar::Text(face)) => Some(owned(face)?),
                     None => None,
@@ -643,6 +663,7 @@ impl TextValues {
                     },
                     TextSetter::FontEa => self.east_asian = Some(face),
                     TextSetter::FontCs => self.complex_script = Some(face),
+                    TextSetter::ParagraphLang => self.paragraph_language = Some(face),
                     _ => self.language = Some(face),
                 }
                 for script in [&self.latin, &self.east_asian, &self.complex_script]
@@ -695,6 +716,16 @@ impl TextValues {
                     _ => unreachable!("registry value type"),
                 });
             },
+            TextSetter::Level => {
+                self.paragraph.level = Some(match value {
+                    Some(Scalar::Int(level)) => {
+                        Some(u8::try_from(level).map_err(|_| invalid_format())?)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Tabs => self.tabs = Some(tab_stops(value)?),
             TextSetter::Indent => {
                 self.paragraph.indent = Some(match value {
                     Some(Scalar::Length(length)) => {
@@ -729,9 +760,9 @@ impl TextValues {
                     _ => unreachable!("registry value type"),
                 });
             },
-            TextSetter::LineSpacing => {
+            TextSetter::LineSpacing | TextSetter::ParagraphSpacing => {
                 self.paragraph.line_spacing = Some(match value {
-                    Some(Scalar::Text(s)) => Some(line_spacing(s)?),
+                    Some(Scalar::Text(s)) => Some(line_spacing(s.trim(), setter)?),
                     None => None,
                     _ => unreachable!("registry value type"),
                 });
@@ -954,8 +985,63 @@ fn baseline(value: &str) -> Result<i32> {
     }
 }
 
-fn line_spacing(value: &str) -> Result<Spacing> {
-    let value = value.trim();
+fn tab_stops(value: Option<Scalar<'_>>) -> Result<Box<[Tab]>> {
+    use crate::value::Length;
+    use litchi_drawingml::text::TabAlignment;
+    let invalid = || {
+        error(
+            Code::InvalidValue,
+            "expected up to 32 distinct tab stops such as 720:center,1in:r",
+        )
+    };
+    let mut stops = Vec::new();
+    let mut push = |s: &str| -> Result<()> {
+        if stops.len() == 32 {
+            return Err(invalid());
+        }
+        let (pos, align) = s.trim().split_once(':').unwrap_or((s.trim(), "start"));
+        let length = match pos.parse::<i32>() {
+            Ok(twips @ -31_680..=31_680) => Length::from_twips(twips),
+            Ok(_) => return Err(invalid()),
+            Err(_) => Length::parse(pos).map_err(|_| invalid())?,
+        };
+        let align = match align {
+            "start" | "left" | "l" => TabAlignment::Left,
+            "center" | "ctr" => TabAlignment::Center,
+            "right" | "end" | "r" => TabAlignment::Right,
+            "decimal" | "dec" => TabAlignment::Decimal,
+            _ => return Err(invalid()),
+        };
+        stops.push((i32::try_from(length.emu()).map_err(|_| invalid())?, align));
+        Ok(())
+    };
+    match value {
+        None => {},
+        Some(Scalar::Text(text)) => text.split(',').try_for_each(push)?,
+        Some(Scalar::List(items)) => items.iter().try_for_each(|s| push(s))?,
+        _ => return Err(invalid()),
+    }
+    stops.sort_unstable_by_key(|t| t.0);
+    if stops.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(invalid());
+    }
+    Ok(stops.into_boxed_slice())
+}
+
+fn line_spacing(value: &str, setter: TextSetter) -> Result<Spacing> {
+    // Paragraphs also accept Word's physical units and uppercase suffixes.
+    let paragraph = setter == TextSetter::ParagraphSpacing;
+    if paragraph
+        && let Some(unit) = value.get(value.len().saturating_sub(2)..)
+        && ["in", "cm", "pt"]
+            .iter()
+            .any(|u| unit.eq_ignore_ascii_case(u))
+    {
+        let length = crate::value::Length::parse(value).map_err(|_| invalid_format())?;
+        return Ok(Spacing::Points(
+            scaled(length.points(), 100.0, 0, 158_400)? as u32
+        ));
+    }
     if let Some(points) = value.strip_suffix("pt") {
         return Ok(Spacing::Points(scaled(
             litchi_drawingml::lexical::number(points).map_err(|_| invalid_format())?,
@@ -964,14 +1050,22 @@ fn line_spacing(value: &str) -> Result<Spacing> {
             158_400,
         )? as u32));
     }
+    let minimum = i32::from(paragraph);
     if value.ends_with('%') {
-        return Ok(Spacing::Percent(percent_input(value, 0, 13_200_000)? as u32));
+        return Ok(Spacing::Percent(
+            percent_input(value, minimum, 13_200_000)? as u32
+        ));
     }
-    let amount = value.strip_suffix('x').unwrap_or(value);
+    let amount = if paragraph {
+        value.strip_suffix(['x', 'X'])
+    } else {
+        value.strip_suffix('x')
+    }
+    .unwrap_or(value);
     Ok(Spacing::Percent(scaled(
         litchi_drawingml::lexical::number(amount).map_err(|_| invalid_format())?,
         100_000.0,
-        0,
+        minimum,
         13_200_000,
     )? as u32))
 }

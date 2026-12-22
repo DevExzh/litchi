@@ -920,6 +920,7 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
                 | b"headEnd"
                 | b"tailEnd"
         ),
+        b"tabLst" => name == b"tab",
         b"custDash" => name == b"ds",
         b"buBlip" => name == b"blip",
         // Ordinary gradient and pattern paint. Their extension lists stay
@@ -952,6 +953,8 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         },
         b"buAutoNum" => matches!(key, b"type" | b"startAt"),
         b"buChar" => key == b"char",
+        b"tab" => matches!(key, b"pos" | b"algn"),
+        b"defRPr" => key == b"lang",
         b"prstDash" | b"spcPts" | b"spcPct" | b"srgbClr" | b"schemeClr" | b"prstClr" => {
             key == b"val"
         },
@@ -996,8 +999,16 @@ pub(super) fn change(
     new: Option<&[u8]>,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<()> {
+    // Tab stops and default run properties are checked only when explicitly
+    // assigned. A list edit does not consume either slot.
+    fn assigned_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]> {
+        match (parent, name) {
+            (b"pPr", b"tabLst" | b"defRPr") => Some(name),
+            _ => slot(parent, name, Drawing),
+        }
+    }
     let previous = old
-        .map(|n| slot(parent, n.local(xml), Drawing).ok_or_else(ambiguous))
+        .map(|n| assigned_slot(parent, n.local(xml)).ok_or_else(ambiguous))
         .transpose()?;
     if let Some(new) = new {
         // A generated value without a declaration resolves its name in the
@@ -1036,7 +1047,7 @@ pub(super) fn change(
                 (value.local(new), visible)
             },
         };
-        let next = slot(parent, local, Drawing).ok_or_else(ambiguous)?;
+        let next = assigned_slot(parent, local).ok_or_else(ambiguous)?;
         if previous.is_some_and(|p| p != next) {
             return Err(ambiguous());
         }

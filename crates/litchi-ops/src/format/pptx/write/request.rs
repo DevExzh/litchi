@@ -51,6 +51,23 @@ struct Rules {
 const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
 const CLICK: &[&str] = &["link", "tooltip"];
 const REPLACEMENT_RULES: &[Rules] = &[
+    Rules {
+        kinds: &[Kind::Paragraph],
+        rules: &[Rule::Covers(
+            "text",
+            &[
+                "level",
+                "marginLeft",
+                "marginRight",
+                "indent",
+                "lineSpacing",
+                "list",
+                "tabs",
+                "lang",
+            ],
+            Code::UnsupportedProperty,
+        )],
+    },
     // A group click is a separate operation. Warning mode must never retry
     // it on its own after dropping a requested group frame assignment.
     Rules {
@@ -304,6 +321,15 @@ impl Field<'_> {
     }
 
     fn bytes(&self) -> Result<usize> {
+        if self.key == "tabs" {
+            let count = match self.value {
+                PropValue::List(items) => items.len(),
+                PropValue::Text(text) => text.split(',').count(),
+                PropValue::Null => 0,
+                _ => 1,
+            };
+            return Ok(count.saturating_mul(size_of::<text::Tab>()));
+        }
         self.with_text(|text| {
             Ok(text.map_or(0, |input| {
                 if self.key == "adj" {
@@ -575,7 +601,7 @@ impl Request {
                     format = true;
                     if matches!(
                         key,
-                        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj" | "tabs"
                     ) {
                         self.add(Owner::Body, bytes);
                     }
@@ -640,7 +666,7 @@ impl Request {
                         format = true;
                         if matches!(
                             k,
-                            "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                            "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj" | "tabs"
                         ) {
                             self.add(Owner::Body, bytes);
                         }

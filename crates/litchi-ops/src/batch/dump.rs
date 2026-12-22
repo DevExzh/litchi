@@ -1868,8 +1868,49 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
+        #[cfg(feature = "pptx")]
+        let mut warned = false;
         for shape in children(&child) {
             let shape = shape?;
+            // Presentation replay replaces the whole text body. Per-paragraph
+            // sets after that replacement would repeatedly rebuild the slide.
+            #[cfg(feature = "pptx")]
+            if !warned
+                && format == FileFormat::Pptx
+                && matches!(
+                    shape.kind(),
+                    ElementKind::Shape
+                        | ElementKind::Title
+                        | ElementKind::Placeholder
+                        | ElementKind::Notes
+                )
+                && children(&shape).flatten().any(|node| {
+                    let Some(p) = node.as_pptx().and_then(|n| n.paragraph()) else {
+                        return false;
+                    };
+                    let props = &p.properties;
+                    props.level.is_some()
+                        || props.indent.is_some()
+                        || props.margin_left.is_some()
+                        || props.margin_right.is_some()
+                        || props.line_spacing.is_some()
+                        || props.bullet.is_some()
+                        || props.tab_stops.is_some()
+                        || props
+                            .default_run
+                            .as_ref()
+                            .is_some_and(|r| r.language.is_some())
+                })
+            {
+                warned = true;
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump cannot preserve individual paragraph formatting on {}",
+                        child.positional_path()
+                    ),
+                ));
+            }
             match shape.kind() {
                 ElementKind::Title | ElementKind::Placeholder => {
                     let kind = placeholder_type(&shape)?.unwrap_or_default();
