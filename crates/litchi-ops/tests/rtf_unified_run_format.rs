@@ -983,3 +983,6 @@ mod resources;
 
 #[path = "rtf_unified_run_format/replay.rs"]
 mod replay;
+
+#[path = "rtf_unified_run_format/paragraph.rs"]
+mod paragraph;

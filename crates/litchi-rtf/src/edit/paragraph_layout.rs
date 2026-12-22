@@ -146,6 +146,12 @@ impl ParagraphLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstLine {
+    Exact(i32),
+    ClearHanging,
+}
+
 /// Typed partial update for dependency-free local paragraph layout.
 ///
 /// An omitted field is preserved. Supplying zero for spacing or indentation,
@@ -156,7 +162,7 @@ pub struct ParagraphLayoutPatch {
     space_after: Option<i32>,
     left_indent: Option<i32>,
     right_indent: Option<i32>,
-    first_line_indent: Option<i32>,
+    first_line_indent: Option<FirstLine>,
     keep_together: Option<bool>,
     keep_with_next: Option<bool>,
     page_break_before: Option<bool>,
@@ -240,7 +246,14 @@ impl ParagraphLayoutPatch {
 
     #[must_use]
     pub const fn with_first_line_indent(mut self, twips: i32) -> Self {
-        self.first_line_indent = Some(twips);
+        self.first_line_indent = Some(FirstLine::Exact(twips));
+        self
+    }
+
+    /// Remove a hanging indent while retaining a positive first-line indent.
+    #[must_use]
+    pub const fn clear_hanging_indent(mut self) -> Self {
+        self.first_line_indent = Some(FirstLine::ClearHanging);
         self
     }
 
@@ -403,7 +416,10 @@ impl ParagraphLayoutPatch {
             layout.right_indent = value;
         }
         if let Some(value) = self.first_line_indent {
-            layout.first_line_indent = value;
+            layout.first_line_indent = match value {
+                FirstLine::Exact(twips) => twips,
+                FirstLine::ClearHanging => layout.first_line_indent.max(0),
+            };
         }
         if let Some(value) = self.keep_together {
             layout.keep_together = value;

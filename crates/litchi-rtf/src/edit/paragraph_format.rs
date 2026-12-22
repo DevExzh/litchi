@@ -5,11 +5,15 @@ use super::{Commit, Error, Package};
 
 pub(super) fn paragraph_start(
     group: &mut super::BoundedVec,
+    source: &Package,
     alignment: Option<crate::Alignment>,
     layout: super::ParagraphLayoutPatch,
 ) -> Result<super::ParagraphLayout, Error> {
     group.append(br"{\pard\plain\uc1")?;
-    let default = crate::types::Paragraph::default();
+    let default = crate::types::Paragraph {
+        widow_control: source.model().document_widow_control,
+        ..crate::types::Paragraph::default()
+    };
     let before = super::ParagraphLayout::from_raw(&default);
     let mut after = before;
     layout.apply(&mut after);
@@ -61,7 +65,7 @@ impl super::RunTables {
         let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
         let mut expected = Vec::with_capacity(paragraphs.len());
         for &(align, layout) in paragraphs {
-            expected.push(paragraph_start(&mut body, align, layout)?);
+            expected.push(paragraph_start(&mut body, &source, align, layout)?);
             body.append(br"\par}")?;
         }
         let output = super::splice_body(bytes, at..at, &body.bytes, source.limits())?;

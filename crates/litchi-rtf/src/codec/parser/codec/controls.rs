@@ -1946,6 +1946,11 @@ impl Parser<'_> {
                 self.current_state_mut()?.formatting.associated.language = Some(language);
                 return Ok(());
             },
+            ControlWord::DocumentWidowControl(enabled) => {
+                self.document_widow_control = *enabled;
+                self.current_state_mut()?.paragraph.widow_control = *enabled;
+                return Ok(());
+            },
             ControlWord::LeftToRightDocument => {
                 self.document_direction = Some(TextDirection::LeftToRight);
                 return Ok(());
@@ -2325,7 +2330,10 @@ impl Parser<'_> {
             },
             ControlWord::Pard => {
                 // Reset to default paragraph properties
-                state.paragraph = Paragraph::default();
+                state.paragraph = Paragraph {
+                    widow_control: self.document_widow_control,
+                    ..Paragraph::default()
+                };
                 state.paragraph_border_side = None;
                 state.paragraph_border_seen = 0;
                 state.drop_cap_kind = None;
@@ -2406,6 +2414,7 @@ impl Parser<'_> {
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
             ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,
+            ControlWord::NoWidowControl(_) => state.paragraph.widow_control = false,
             ControlWord::ParagraphNoLineNumbering(param) => {
                 require_parameterless(*param, "noline")?;
                 state.paragraph.no_line_numbering = true;

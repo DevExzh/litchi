@@ -1164,6 +1164,7 @@ pub(in crate::codec::lexer::codec) fn match_control_word<'a>(
         "keepn" => ControlWord::KeepNext,
         "sbys" => ControlWord::SideBySide(param_bool),
         "pagebb" => ControlWord::PageBreakBefore(param_bool),
+        "widowctrl" => ControlWord::DocumentWidowControl(param_bool),
         "widctlpar" => ControlWord::WidowControl,
         "nowidctlpar" => ControlWord::NoWidowControl(param),
         "dropcapli" => ControlWord::DropCapLines(value(param, 0, repair)),

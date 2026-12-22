@@ -224,7 +224,7 @@ impl super::Edit {
         if terminate {
             group.append(br"\par")?;
         }
-        let after = paragraph_start(&mut group, alignment, layout)?;
+        let after = paragraph_start(&mut group, &source, alignment, layout)?;
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.
         group.append(b"{")?;
