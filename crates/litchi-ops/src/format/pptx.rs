@@ -168,6 +168,7 @@ static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec;
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "shape",
+    "connector",
     "chart",
     "smartart",
     "node",

@@ -299,6 +299,7 @@ struct Scanner<'x> {
     prefixes: Prefixes,
     root: RootPhase,
     body_end: Option<usize>,
+    settings_tag: Option<Range<usize>>,
     /// The content of `office:automatic-styles`, indexed on demand.
     styles_range: Option<Range<usize>>,
     styles_insertion: StylesInsertion,
@@ -329,6 +330,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
         prefixes: Prefixes::default(),
         root: RootPhase::Prolog,
         body_end: None,
+        settings_tag: None,
         styles_range: None,
         styles_insertion: StylesInsertion::None,
     };
@@ -337,6 +339,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
         pages: scanner.pages,
         prefixes: scanner.prefixes,
         body_end: scanner.body_end,
+        settings_tag: scanner.settings_tag,
         len: xml.len(),
         styles_range: scanner.styles_range,
         styles_insertion: scanner.styles_insertion,
@@ -543,6 +546,9 @@ impl Scanner<'_> {
         if ns == Some(DRAW_NS) && local == b"page" && parent == Some(Frame::Body) {
             self.open_page(element, start, end, empty)?;
             return Ok(Frame::Page);
+        }
+        if parent == Some(Frame::Body) && ns == Some(PRESENTATION_NS) && local == b"settings" {
+            self.settings_tag = Some(start..end);
         }
         if parent == Some(Frame::Page) {
             if ns == Some(PRESENTATION_NS) && local == b"notes" {

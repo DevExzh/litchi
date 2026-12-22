@@ -567,6 +567,15 @@ pub fn rebuild_package_with_xml_splices(
     publications: Vec<XmlSplicePublication>,
     output_limit: usize,
 ) -> Result<Vec<u8>> {
+    rebuild_splices(source, publications, output_limit, None)
+}
+
+pub(crate) fn rebuild_splices(
+    source: &OwnedPackage,
+    publications: Vec<XmlSplicePublication>,
+    output_limit: usize,
+    content_version: Option<&str>,
+) -> Result<Vec<u8>> {
     let mut paths = HashSet::with_capacity(publications.len());
     for publication in &publications {
         if !publication.belongs_to(source) {
@@ -579,6 +588,9 @@ pub fn rebuild_package_with_xml_splices(
 
     let mut writer =
         PackageWriter::new_bounded(output_limit, crate::core::StreamingArchiveLimits::default());
+    if let Some(version) = content_version {
+        writer.use_content_version(version);
+    }
     writer.set_mimetype(&source.mimetype()?)?;
     for publication in publications {
         publication.publish(&mut writer)?;

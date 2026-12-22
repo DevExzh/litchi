@@ -1886,6 +1886,14 @@ impl<W: Write> PackageWriter<W> {
         Ok(())
     }
 
+    /// A manifest without a declared version inherits this value. An
+    /// explicit version on the source manifest still takes precedence.
+    pub(crate) fn use_content_version(&mut self, version: &str) {
+        if matches!(version, "1.0" | "1.1" | "1.2" | "1.3" | "1.4") {
+            version.clone_into(&mut self.manifest_version);
+        }
+    }
+
     fn inherit_manifest_version(&mut self, source: &OwnedPackage) -> Result<()> {
         let bytes = source
             .get_file("META-INF/manifest.xml")

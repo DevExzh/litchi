@@ -549,6 +549,7 @@ enum PropValues<'a> {
     None,
     Root {
         slides: usize,
+        file: &'a Odp,
         metadata: Option<Box<litchi_core::Metadata>>,
     },
     Slide {
@@ -557,7 +558,12 @@ enum PropValues<'a> {
     },
     /// An object, with its text story for the shared character
     /// formatting read on demand.
-    Object(&'a Object, Option<&'a Story>, &'a Odp),
+    Object(
+        &'a Object,
+        Option<&'a Story>,
+        &'a Odp,
+        std::cell::OnceCell<Option<litchi_odp::scene::parts::GraphicProperties<'a>>>,
+    ),
     /// A paragraph or run with the character properties its style chain
     /// resolves to.
     Paragraph(
@@ -597,6 +603,7 @@ impl<'a> Props<'a> {
         let values = match &node.item {
             Item::Presentation => PropValues::Root {
                 slides: scene.pages().len(),
+                file: node.file,
                 metadata: node.file.metadata()?.map(Box::new),
             },
             Item::Slide(page) => match scene.page(*page) {
@@ -616,7 +623,7 @@ impl<'a> Props<'a> {
                 }),
             Item::Object(..) => node.object().map_or(PropValues::None, |object| {
                 let story = node.own_story().and_then(|story| scene.story(&story));
-                PropValues::Object(object, story, node.file)
+                PropValues::Object(object, story, node.file, std::cell::OnceCell::new())
             }),
             Item::ShapeLink(_) | Item::RunLink(..) => {
                 let (link, tooltip) = link_values(node)?;
@@ -724,14 +731,35 @@ impl<'a> Props<'a> {
         let owned = |value: Option<String>| value.map(|value| Value::Text(Cow::Owned(value)));
         match &self.values {
             PropValues::None => None,
-            PropValues::Root { slides, metadata } => match key {
+            PropValues::Root {
+                slides,
+                metadata,
+                file,
+            } => match key {
                 "slideCount" => Some(count(*slides)),
                 "title" => owned(metadata.as_ref()?.title.clone()),
                 "author" => owned(metadata.as_ref()?.author.clone()),
                 "subject" => owned(metadata.as_ref()?.subject.clone()),
                 "keywords" => Value::owned_list(&metadata.as_ref()?.keywords),
                 "description" => owned(metadata.as_ref()?.description.clone()),
-                _ => None,
+                "lastModifiedBy" => owned(metadata.as_ref()?.last_modified_by.clone()),
+                _ => {
+                    let &(attr, _) =
+                        super::spec::SHOW.get(index.checked_sub(super::spec::ROOT.len())?)?;
+                    let value = file
+                        .scene()
+                        .ok()?
+                        .show_attribute(file.content_xml().ok()?, attr)?;
+                    use litchi_odp::scene::ShowAttribute::*;
+                    match attr {
+                        StartPage | Pause => owned(Some(value)),
+                        _ => match value.as_str() {
+                            "true" | "1" | "enabled" => Some(Value::Bool(attr != ForceManual)),
+                            "false" | "0" | "disabled" => Some(Value::Bool(attr == ForceManual)),
+                            _ => None,
+                        },
+                    }
+                },
             },
             PropValues::Slide { page, number } => match key {
                 "name" => text(page.name()),
@@ -741,7 +769,62 @@ impl<'a> Props<'a> {
                 "master" => text(page.master_page()),
                 _ => None,
             },
-            PropValues::Object(object, story, file) => match object_value(object, key) {
+            PropValues::Object(object, _, file, graphic)
+                if matches!(self.kind, Kind::Shape | Kind::Placeholder)
+                    && index >= super::spec::SHAPE_BASE.len() =>
+            {
+                let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
+                let style = graphic.get_or_init(|| {
+                    object.style_name()?;
+                    file.scene().ok()?.graphic_properties(
+                        file.content_xml().ok()?,
+                        file.automatic_styles().ok()?,
+                        object,
+                    )
+                });
+                super::graphic::read(style.as_ref()?, attr)
+            },
+            PropValues::Object(object, _, file, _)
+                if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>
+            {
+                let (local, spec) = super::spec::ENDPOINTS[index - super::spec::GROUP_PROPS.len()];
+                let scene = file.scene().ok()?;
+                let xml = file.content_xml().ok()?;
+                let get = |attr| scene.connector_attribute(xml, object, attr);
+                let value = get(local);
+                // ODF 1.3 Part 3 §§19.187, 19.229.2. Rectangular glue points
+                // run clockwise from the top. PPTX counts left before right.
+                if local == "type" {
+                    let shape = match value.as_deref() {
+                        Some("line") => "straight",
+                        Some("curve") => "curve",
+                        None if object.kind() == ObjectKind::Line => "straight",
+                        Some("standard" | "lines") | None => "elbow",
+                        _ => return None,
+                    };
+                    return text(Some(shape));
+                }
+                if matches!(spec.ty, crate::value::ValueType::Int) {
+                    let idx = match value {
+                        Some(value) => value.parse::<u32>().ok()?,
+                        None => {
+                            get(if local == "start-glue-point" {
+                                "start-shape"
+                            } else {
+                                "end-shape"
+                            })?;
+                            0
+                        },
+                    };
+                    return Some(Value::Int(i64::from(match idx {
+                        1 => 3,
+                        3 => 1,
+                        other => other,
+                    })));
+                }
+                owned(value)
+            },
+            PropValues::Object(object, story, file, _) => match object_value(object, key) {
                 Some(value) => Some(value),
                 None if CHARACTER_KEYS.contains(&key) => self.shared(file, (*story)?, key),
                 None => None,
@@ -921,8 +1004,8 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
         "placeholderType" => text(object.class()),
         "isTitle" => Some(Value::Bool(object.class() == Some("title"))),
         "source" => text(object.href()),
-        "x" => length(object.x()),
-        "y" => length(object.y()),
+        "x" => length(object.translation().map(|xy| xy[0]).or_else(|| object.x())),
+        "y" => length(object.translation().map(|xy| xy[1]).or_else(|| object.y())),
         "width" => length(object.width()),
         "height" => length(object.height()),
         "zorder" => object

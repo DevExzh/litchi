@@ -41,6 +41,7 @@ impl Pptx {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         super::write::request::Request::for_add(Kind::Shape, node.props(), limits)?;
         let mut text = None;
+        let mut name = None;
         let mut geometry = [None; 4];
         // Run and paragraph formatting of the new body (`size`, `bold`, ...).
         let mut format = TextValues::default();
@@ -52,6 +53,12 @@ impl Pptx {
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
+                    ShapeSetter::Name => {
+                        let Some(Scalar::Text(value)) = scalar else {
+                            unreachable!("shape name coercion")
+                        };
+                        name = Some(super::frame::identity(value, limits)?);
+                    },
                     ShapeSetter::Text => {
                         if text.is_some() {
                             return Err(error(
@@ -94,7 +101,7 @@ impl Pptx {
                             ShapeSetter::Y => (1, "y"),
                             ShapeSetter::Width => (2, "width"),
                             ShapeSetter::Height => (3, "height"),
-                            ShapeSetter::Text | ShapeSetter::Format(_) | ShapeSetter::Click(_) => {
+                            _ => {
                                 unreachable!("text, formatting and clicks are matched above")
                             },
                         };
@@ -150,8 +157,8 @@ impl Pptx {
         };
         let link = click.for_add(self.slides_in_catalog()?)?;
         let (target, proof, after, ordinal, id) = match &source {
-            // A click action needs the eager editor's hyperlink verbs.
-            Editable::Source(package) if link.is_none() => {
+            // Names and click actions need the eager editor.
+            Editable::Source(package) if link.is_none() && name.is_none() => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
@@ -203,6 +210,9 @@ impl Pptx {
                 if !format.is_empty() {
                     edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
                 }
+                if let Some(name) = &name {
+                    edit.set_shape_name(slide, scene_index.get(), name)?;
+                }
                 if let Some(link) = &link {
                     let _ = edit.set_shape_hyperlink(slide, scene_index.get(), Some(link))?;
                 }
@@ -229,7 +239,9 @@ impl Pptx {
                 source,
                 target,
                 proof,
-                1 + usize::from(!format.is_empty()) + usize::from(link.is_some()),
+                1 + usize::from(!format.is_empty())
+                    + usize::from(link.is_some())
+                    + usize::from(name.is_some()),
             ),
             path,
         ))

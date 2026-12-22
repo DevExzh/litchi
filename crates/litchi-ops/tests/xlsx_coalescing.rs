@@ -377,6 +377,46 @@ fn best_effort_isolates_each_item_and_preserves_wire_indices() {
 }
 
 #[test]
+fn best_effort_snapshot_limit_is_repeatable_across_fresh_opens() {
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+    let title = batch_set(
+        "/",
+        Props::new().with(litchi_ops::Key::wire("title"), "Updated"),
+    );
+    let cell = batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), 42));
+    let mode = BatchMode::BestEffort;
+    // Leave one byte for the cell edit so its preflight reports the
+    // workbook charge after comparing the metadata edit's endpoints.
+    let first = open_owner(bytes, false).batch([&title], mode).unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(first.diagnostics().snapshot_bytes() + 1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = litchi_ops::EditOptions::new().semantic_limits(limits);
+    let run = || {
+        let error = open_owner(bytes, false)
+            .batch_with_options([&title, &cell], mode, options)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(error.item(), Some(1));
+        assert!(matches!(
+            error.leaf(),
+            Source::Transaction(TransactionError::Limit {
+                kind: LimitKind::SnapshotBytes,
+                maximum: 1,
+                ..
+            })
+        ));
+        error.message().to_owned()
+    };
+    let expected = run();
+    for _ in 0..16 {
+        assert_eq!(run(), expected);
+    }
+}
+
+#[test]
 fn coalescing_limits_are_checked_before_native_publication() {
     let bytes = fixture();
     for eager in [false, true] {
