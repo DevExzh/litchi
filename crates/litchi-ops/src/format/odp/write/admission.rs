@@ -11,7 +11,7 @@ use crate::{
     value::{Length, Scalar},
 };
 use litchi_core::FileFormat;
-use litchi_odp::scene::TextPropertyUpdate;
+
 /// A font size as ODF points (`18pt`, `10.5pt`).
 fn points(length: Length) -> litchi_odf_common::value::Length {
     // Rounded to four decimals, as the size is written in points.
@@ -270,7 +270,19 @@ pub(super) fn admit(
         && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
     {
         values.reads_style = true;
-        values.format = TextPropertyUpdate::default();
+        // Changing the text area's writing mode replaces the value a
+        // paragraph may inherit. Keep an explicit direction in that case.
+        let mut requested = std::mem::take(&mut values.format);
+        if values
+            .graphic
+            .iter()
+            .any(|(key, _)| *key == litchi_odf_common::drawing::GraphicAttribute::WritingMode)
+        {
+            requested
+                .attributes
+                .retain(|(key, _)| *key == litchi_odp::scene::TextAttribute::WritingMode);
+            values.format.attributes = requested.attributes;
+        }
     }
     Ok(values)
 }
