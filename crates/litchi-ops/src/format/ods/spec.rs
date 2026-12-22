@@ -742,7 +742,7 @@ const fn operation_gap(
 /// Write families that remain element- or property-level gaps. The
 /// integrated verbs are listed by [`SETTABLE`], [`ADDABLE`] and
 /// [`REMOVABLE`]; these rows keep the rest visible.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
     operation_gap(
         "get",
         "metadata",
@@ -796,6 +796,12 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "namedrange",
         "scope",
         "a named range's scope is fixed once added; named expressions are retargeted through `ref` and are not added",
+    ),
+    operation_gap(
+        "set",
+        "sheet",
+        "flat-view",
+        "freeze, zoom and gridlines require a packaged ODS settings.xml part. Flat spreadsheets retain their original view",
     ),
     operation_gap(
         "set",

@@ -301,6 +301,7 @@
         "tabColor": {
           "type": "color",
           "colorContext": "spreadsheet",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2541,6 +2542,15 @@
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "a named range's scope is fixed once added; named expressions are retargeted through `ref` and are not added"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "sheet",
+      "context": "flat-view",
+      "code": "unsupported_capability",
+      "followUp": "ODS adapter follow-up",
+      "reason": "freeze, zoom and gridlines require a packaged ODS settings.xml part. Flat spreadsheets retain their original view"
     },
     {
       "subject": "operation",

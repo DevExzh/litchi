@@ -2440,6 +2440,15 @@
     {
       "subject": "operation",
       "verb": "set",
+      "element": "sheet",
+      "context": "flat-view",
+      "code": "unsupported_capability",
+      "followUp": "ODS adapter follow-up",
+      "reason": "freeze, zoom and gridlines require a packaged ODS settings.xml part. Flat spreadsheets retain their original view"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
       "element": "workbook",
       "context": "flat-odf",
       "code": "unsupported_capability",

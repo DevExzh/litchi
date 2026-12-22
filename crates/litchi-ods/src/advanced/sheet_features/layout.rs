@@ -46,7 +46,7 @@ impl Target {
 /// Changes to one table or line. Absent fields preserve the source.
 #[derive(Default, Debug, PartialEq)]
 pub struct Layout {
-    /// Tab colour as #RRGGBB.
+    /// Tab colour as #RRGGBB. An empty string clears the colour.
     pub tab_color: Option<String>,
     /// Right-to-left table layout.
     pub rtl: Option<bool>,
@@ -194,7 +194,11 @@ fn derive(
     let (size, optimal) = target.dimensions();
     let flag = |v| if v { "true" } else { "false" };
     if let Some(color) = &changes.tab_color {
-        props = set_attr(&props, "table:tab-color", Some(color))?;
+        props = set_attr(
+            &props,
+            "table:tab-color",
+            (!color.is_empty()).then_some(color),
+        )?;
     }
     if let Some(rtl) = changes.rtl {
         props = set_attr(
@@ -255,7 +259,7 @@ pub(crate) fn set(
     max: usize,
 ) -> Result<Vec<u8>> {
     if target == Target::Sheet {
-        super::super::validate_color(changes.tab_color.as_deref())?;
+        super::super::validate_color(changes.tab_color.as_deref().filter(|s| !s.is_empty()))?;
         if changes.size_cm.is_some() || changes.optimal.is_some() || changes.default_style.is_some()
         {
             return invalid("row or column layout on an ODS sheet");

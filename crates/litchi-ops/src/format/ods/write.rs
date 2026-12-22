@@ -383,11 +383,9 @@ impl Ods {
 }
 
 fn is_sheet_property(props: &Props<'_>) -> bool {
-    props.iter().any(|(key, _)| {
-        super::layout::SHEET_PROPS
-            .iter()
-            .any(|p| p.access.set && key.eq_ignore_ascii_case(p.name))
-    })
+    props
+        .iter()
+        .any(|(key, _)| super::layout::is_sheet_key(key.as_str()))
 }
 
 /// Resolve a path or a scoped query into owned targets.
@@ -1101,6 +1099,9 @@ fn set_sheet(
         "an ODS layout edit requires one sheet, row or column",
     )?;
     let changes = Changes::parse(file, target, props, Operation::Set)?;
+    if target == LayoutTarget::Sheet {
+        changes.check_visibility(file, position as usize)?;
+    }
     let current = &file
         .worksheets()?
         .get(position as usize)

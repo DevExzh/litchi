@@ -6,7 +6,7 @@ use super::{Ods, OdsOwner, feature_write, features, settings, write};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::spec as workbook;
 use crate::node::{Value, spec::PropSpec};
-use crate::props::Props;
+use crate::props::{PropValue, Props};
 use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::value::{ColorContext, Length, Scalar, Tokens, ValueType};
 use litchi_core::FileFormat;
@@ -51,7 +51,7 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
             },
             _ => Constraint::None,
         },
-        clear: matches!(key, DefaultStyle),
+        clear: matches!(key, DefaultStyle | TabColor),
     }
 }
 static DIRECTION: Tokens = Tokens::new("direction", &["rtl", "ltr"], &[]);
@@ -75,6 +75,14 @@ static SHEET: Table<Key, 11, 0> = Table::new(
     ],
     [],
 );
+
+#[inline(never)]
+pub(super) fn is_sheet_key(key: &str) -> bool {
+    SHEET
+        .lookup(key)
+        .is_some_and(|(_, entry)| entry.readable().access.set)
+}
+
 const fn line(size: &'static str, add: bool) -> Table<Key, 4, 0> {
     const fn prop(name: &'static str, ty: ValueType, key: Key, add: bool) -> Entry<Key> {
         let mut e = entry(name, ty, key);
@@ -99,7 +107,30 @@ pub(super) static SHEET_PROPS: &[PropSpec] = &SHEET.readable();
 pub(super) static ROW_PROPS: &[PropSpec] = &ROW.readable();
 pub(super) static COLUMN_PROPS: &[PropSpec] = &COLUMN.readable();
 
+impl super::node::Node<'_> {
+    pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
+        let sheet = self.sheet()?;
+        Ok(self
+            .file()
+            .layout_index()
+            .is_some_and(|idx| idx.has_line_attributes(self.sheet_position() as usize))
+            || sheet
+                .rows
+                .iter()
+                .any(|r| r.style_name.is_some() || r.default_cell_style_name.is_some()))
+    }
+}
+
 impl Ods {
+    fn layout_index(&self) -> Option<&litchi_ods::worksheet::LayoutIndex> {
+        Some(match self.owner() {
+            OdsOwner::Eager { workbook, .. } => workbook.layout_index(),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.layout_index().ok()?,
+            OdsOwner::Flat(flat) => flat.layout_index(),
+        })
+    }
+
     fn layout_style(&self, target: Target, name: Option<&str>) -> Option<&Layout> {
         let name = name?;
         self.cache()
@@ -125,12 +156,7 @@ impl Ods {
                 _ => {},
             }
         }
-        let layout = match self.owner() {
-            OdsOwner::Eager { workbook, .. } => workbook.layout_index(),
-            #[cfg(any(unix, windows))]
-            OdsOwner::Source { spreadsheet, .. } => spreadsheet.layout_index().ok()?,
-            OdsOwner::Flat(flat) => flat.layout_index(),
-        };
+        let layout = self.layout_index()?;
         let (name, hidden, default) = match target {
             Target::Sheet => {
                 let style = self.layout_style(target, data.style_name.as_deref());
@@ -199,6 +225,11 @@ impl Changes {
                 e.with_format(FileFormat::Ods)
                     .with_property_wire(name.to_owned())
             })?;
+            let value = match (entry.spec.name, value.as_text()) {
+                ("style" | "tabColor", Some("")) => &PropValue::Null,
+                ("tabColor", Some(s)) if s.eq_ignore_ascii_case("none") => &PropValue::Null,
+                _ => value,
+            };
             entry
                 .prepare(op, value, |k, v| {
                     match (k, v) {
@@ -207,6 +238,7 @@ impl Changes {
                         (TabColor, Some(Scalar::Color(c))) => {
                             edit.tab_color = Some(feature_write::rgb("tabColor", &c)?)
                         },
+                        (TabColor, None) => edit.tab_color = Some(String::new()),
                         (Direction, Some(Scalar::Token(s))) => edit.rtl = Some(s == "rtl"),
                         (Protect, Some(Scalar::Bool(b))) => edit.protected = Some(b),
                         (Print, Some(Scalar::Text(s))) => {
@@ -263,6 +295,26 @@ impl Changes {
             .with_format(FileFormat::Ods));
         }
         Ok(changes)
+    }
+
+    pub(super) fn check_visibility(&self, file: &Ods, position: usize) -> Result<()> {
+        if self.layout.hidden == Some(true)
+            && !file.worksheets()?.iter().enumerate().any(|(i, sheet)| {
+                i != position
+                    && file
+                        .layout_style(Target::Sheet, sheet.style_name.as_deref())
+                        .and_then(|s| s.hidden)
+                        != Some(true)
+            })
+        {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "at least one ODS sheet must stay visible",
+            )
+            .with_property_wire("hidden")
+            .with_format(FileFormat::Ods));
+        }
+        Ok(())
     }
 
     pub(super) fn apply(
