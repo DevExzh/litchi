@@ -7,6 +7,8 @@
 //! read. Every other value is the one native element the path selected,
 //! shared behind an `Arc` so cloning a node never copies document content.
 
+mod table;
+
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
@@ -452,22 +454,6 @@ impl<'f> Node<'f> {
             .then(|| Position::new(steps.positions[1]))
     }
 
-    /// Recover the owning table and coordinates without cloning its rows.
-    pub(super) fn cell_owner(&self) -> Result<Option<(litchi_doc::Table, usize, u8)>> {
-        let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {
-            return Ok(None);
-        };
-        let Some(table) = self
-            .doc
-            .reader()?
-            .body_blocks()?
-            .table(Position::new(table))?
-        else {
-            return Ok(None);
-        };
-        Ok(u8::try_from(cell).ok().map(|col| (table, row, col)))
-    }
-
     /// The node's own position among its kind's siblings.
     pub(crate) fn own_position(&self) -> Option<Position> {
         let len = self.steps.len();
@@ -846,100 +832,9 @@ impl<'a> NodeProps<'a> {
                     .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                 _ => None,
             },
-            Self::Table(table) => match index {
-                3 => Some(Value::Token(
-                    match uniform(table, |p| Some(p.justification))? {
-                        litchi_doc::parts::tap::TableJustification::Left => "left",
-                        litchi_doc::parts::tap::TableJustification::Center => "center",
-                        litchi_doc::parts::tap::TableJustification::Right => "right",
-                    },
-                )),
-                4 => uniform(table, |p| p.preferred_indent).map(super::parts::width_value),
-                6 => Some(Value::Int(i64::from(uniform(table, |p| {
-                    Some(p.cell_spacing?.width)
-                })?))),
-                2 => {
-                    let p = table.properties()?;
-                    p.preferred_width
-                        .map(super::parts::width_value)
-                        .or_else(|| {
-                            let width = i32::from(*p.cell_boundaries.last()?)
-                                - i32::from(*p.cell_boundaries.first()?);
-                            (width >= 0).then(|| Value::Text(Cow::Owned(format!("{width}dxa"))))
-                        })
-                },
-                0 => table
-                    .row_count()
-                    .ok()
-                    .and_then(|count| i64::try_from(count).ok())
-                    .map(Value::Int),
-                1 => table
-                    .column_count()
-                    .ok()
-                    .and_then(|count| i64::try_from(count).ok())
-                    .map(Value::Int),
-                _ => None,
-            },
-            Self::Row(row) => match index {
-                0 => Some(Value::Bool(row.is_header())),
-                1 => Some(Value::Length(Length::from_twips(
-                    i32::from(row.height()?).abs(),
-                ))),
-                3 => Some(Value::Bool(!row.properties()?.allow_row_break)),
-                4 => Some(Value::Token(if row.height()? < 0 {
-                    "exact"
-                } else {
-                    "atLeast"
-                })),
-                _ => None,
-            },
-            Self::Cell(cell, grid_width) => match index {
-                5 => Some(Value::Token(match cell.vertical_alignment()? {
-                    litchi_doc::parts::tap::VerticalAlignment::Top => "top",
-                    litchi_doc::parts::tap::VerticalAlignment::Center => "center",
-                    litchi_doc::parts::tap::VerticalAlignment::Bottom => "bottom",
-                })),
-                6 => Some(Value::Int(i64::from(cell.padding_top()?))),
-                7 => Some(Value::Int(i64::from(cell.padding_left()?))),
-                8 => Some(Value::Int(i64::from(cell.padding_bottom()?))),
-                9 => Some(Value::Int(i64::from(cell.padding_right()?))),
-                10 => cell.no_wrap().map(Value::Bool),
-                12 => cell.fit_text().map(Value::Bool),
-                13 => {
-                    use litchi_doc::parts::tap::TextDirection as Flow;
-                    Some(Value::Token(match cell.properties()?.text_direction {
-                        Flow::LrTb => "lrTb",
-                        Flow::TbRl => "tbRl",
-                        Flow::BtLr => "btLr",
-                        _ => return None,
-                    }))
-                },
-                2 => cell
-                    .properties()
-                    .and_then(|p| p.preferred_width)
-                    .map(super::parts::width_value)
-                    .or_else(|| grid_width.map(|w| Value::Text(Cow::Owned(format!("{w}dxa"))))),
-                3 => {
-                    use litchi_doc::parts::tap::VerticalMergeStatus as M;
-                    match cell.vertical_merge_status()? {
-                        M::None => None,
-                        M::First => Some(Value::Token("restart")),
-                        M::Merged => Some(Value::Token("continue")),
-                    }
-                },
-                4 => {
-                    use litchi_doc::parts::tap::CellMergeStatus as M;
-                    match cell.properties()?.merge_status {
-                        M::None => None,
-                        M::First => Some(Value::Token("restart")),
-                        M::Merged => Some(Value::Token("continue")),
-                    }
-                },
-                1 => cell
-                    .background_color()
-                    .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
-                _ => None,
-            },
+            Self::Table(table) => table::table_value(table, index),
+            Self::Row(row) => table::row_value(row, index),
+            Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),
             Self::HeaderFooter(story) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
                 _ => None,
@@ -1081,15 +976,4 @@ impl<'f> Project<'f> for Node<'f> {
     fn children(&self, _: &ViewOptions) -> ViewChildren<'_, 'f> {
         self.children()
     }
-}
-
-/// Report a row property at table scope only when every row supplies it.
-fn uniform<T: PartialEq>(
-    table: &litchi_doc::Table,
-    field: impl Fn(&litchi_doc::parts::tap::TableProperties) -> Option<T>,
-) -> Option<T> {
-    let mut rows = table.iter_rows();
-    let first = field(rows.next()?.properties()?)?;
-    rows.all(|row| row.properties().and_then(&field).as_ref() == Some(&first))
-        .then_some(first)
 }
