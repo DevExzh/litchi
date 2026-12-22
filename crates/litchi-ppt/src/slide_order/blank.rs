@@ -460,38 +460,67 @@ fn corrupted(message: &str) -> Error {
     PackageError::Corrupted(message.into()).into()
 }
 
-/// Change the shape counts of a single-cluster drawing. Never recycle a
-/// removed cell's identity. A producer can reserve more IDs than it uses.
+pub(super) enum Resize<'a> {
+    /// The caller checks the live drawing inventory before and after insertion.
+    AppendShape,
+    /// A structural table edit still needs a single contiguous cluster.
+    Table(&'a std::collections::BTreeSet<u32>, i32),
+}
+
+/// Never recycle a removed shape's identity. A producer can reserve more
+/// IDs than it uses.
 pub(super) fn resize_drawing(
     document: &[u8],
     drawing_id: u32,
-    ids: &std::collections::BTreeSet<u32>,
-    delta: i32,
-    element: &'static str,
+    change: Resize<'_>,
 ) -> Result<(Vec<u8>, u32)> {
     let refusal = || {
         Error::Refused(Refusal::UnsupportedElement {
-            element,
-            reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
+            element: match change {
+                Resize::Table(..) => "table",
+                Resize::AppendShape => "drawing",
+            },
+            reason: "the drawing needs an available shape identifier cluster",
         })
     };
     let mut group = drawing_group(document)?;
     let mut candidates = group
         .clusters
-        .iter_mut()
+        .iter()
         .enumerate()
+        .rev()
         .filter(|(_, (id, _))| *id == drawing_id);
-    let (index, (_, used)) = candidates.next().ok_or_else(refusal)?;
-    if drawing_id == 0 || candidates.next().is_some() || *used > CLUSTER_SIZE {
+    let (mut index, &(_, used)) = candidates.next().ok_or_else(refusal)?;
+    if drawing_id == 0 || used > CLUSTER_SIZE {
         return Err(refusal());
     }
-    let base = u32::try_from(index + 1)
+    let mut base = u32::try_from(index + 1)
         .ok()
         .and_then(|n| n.checked_mul(CLUSTER_SIZE))
         .ok_or_else(refusal)?;
-    if ids.iter().any(|&id| id < base || id - base >= *used) {
-        return Err(refusal());
-    }
+    let delta = match change {
+        Resize::Table(ids, delta) => {
+            if candidates.next().is_some() || ids.iter().any(|&id| id < base || id - base >= used) {
+                return Err(refusal());
+            }
+            delta
+        },
+        Resize::AppendShape => {
+            // [MS-ODRAW] 2.2.46–47. Extend the last cluster for this drawing.
+            // A new IDCL advances cidcl, but does not add another drawing.
+            if used == CLUSTER_SIZE {
+                base = group
+                    .next_cluster()
+                    .checked_mul(CLUSTER_SIZE)
+                    .filter(|&n| n >= group.spid_max && n < MAX_SPID - 1)
+                    .ok_or_else(refusal)?;
+                index = group.clusters.len();
+                group.clusters.push((drawing_id, 0));
+            }
+            1
+        },
+    };
+    let used = &mut group.clusters[index].1;
     let first = base.checked_add(*used).ok_or_else(refusal)?;
     if delta > 0 {
         *used = used

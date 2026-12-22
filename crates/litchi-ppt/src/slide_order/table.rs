@@ -952,9 +952,7 @@ fn rewrite(
     let (updated, mut next) = blank::resize_drawing(
         document,
         u32::from(wire::record_instance(fdg)?),
-        &ids,
-        delta,
-        "table",
+        blank::Resize::Table(&ids, delta),
     )?;
     for id in removed {
         ids.remove(&id);
