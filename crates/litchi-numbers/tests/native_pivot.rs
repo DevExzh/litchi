@@ -16,10 +16,10 @@ use litchi_numbers::formula::{BinaryOperator, CachedValue, Expression};
 use litchi_numbers::table::At;
 use litchi_numbers::table::cells::{DependencyKind, Error as CellError, Input, Refusal, Storage};
 
+use litchi_iwa_protos::Message as _;
 use litchi_numbers::Package;
 use litchi_numbers::table::pivot::{Aggregate, Category};
 use litchi_numbers_wire::{BncCell, CachedScalar, ListKind};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -75,7 +75,7 @@ fn member(source: &[u8], name: &str) -> TestResult<Archive> {
 /// The BNC cell of the pivot tile at `(row, column)`.
 fn pivot_cell(source: &[u8], row: u32, column: usize) -> TestResult<BncCell> {
     let archive = member(source, PIVOT_TILE)?;
-    let tile = tst::Tile::decode(archive.objects[0].messages[0].data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(archive.objects[0].messages[0].data.as_slice())?;
     let row = tile
         .row_infos
         .iter()
@@ -99,7 +99,8 @@ fn pivot_cell(source: &[u8], row: u32, column: usize) -> TestResult<BncCell> {
 /// `(formula list key, summary-function code)` of every native pivot formula.
 fn formula_codes(source: &[u8]) -> TestResult<Vec<(u32, u32)>> {
     let archive = member(source, FORMULA_LIST)?;
-    let list = tst::TableDataList::decode(archive.objects[0].messages[0].data.as_slice())?;
+    let list =
+        tst::TableDataList::decode_from_slice(archive.objects[0].messages[0].data.as_slice())?;
     let mut codes = Vec::new();
     for entry in &list.entries {
         let formula = entry
@@ -228,7 +229,7 @@ fn dependency_edges(
     (row, column): (u32, u32),
 ) -> TestResult<Vec<(u32, u32, u32)>> {
     for (_, data) in engine_messages(source, 4_009)? {
-        let tile = tsce::CellRecordTileArchive::decode(data.as_slice())?;
+        let tile = tsce::CellRecordTileArchive::decode_from_slice(data.as_slice())?;
         if tile.internal_owner_id != owner {
             continue;
         }
@@ -263,7 +264,8 @@ fn cell_category(
         .find_map(|(kind, key)| (kind == ListKind::Formula).then_some(key))
         .ok_or_else(|| io::Error::other("no formula key"))?;
     let archive = member(source, FORMULA_LIST)?;
-    let list = tst::TableDataList::decode(archive.objects[0].messages[0].data.as_slice())?;
+    let list =
+        tst::TableDataList::decode_from_slice(archive.objects[0].messages[0].data.as_slice())?;
     let entry = list
         .entries
         .iter()

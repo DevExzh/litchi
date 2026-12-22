@@ -3,13 +3,13 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsp, tswp};
 use litchi_pages::{
     DEFAULT_MAX_TEXT_BYTES, Document, DocumentStats, Error as SemanticError, LimitKind,
     MAX_DOCUMENT_PROPERTIES_BYTES, MAX_SECTIONS, OpenOptions, Package, PackageError,
     SemanticLimitKind, SemanticLimits, SourceLimitKind, SourceLimits, Stats,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

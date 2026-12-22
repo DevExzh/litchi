@@ -1176,9 +1176,10 @@ fn apply_resource(workbook: &mut Vec<u8>, resource: &super::ResourceChange) -> R
         index,
         payload,
         insert,
+        extension,
     } = resource
     {
-        apply_xf_resource(workbook, *index, payload, *insert)?;
+        apply_xf_resource(workbook, *index, payload, *insert, extension.as_ref())?;
     }
     Ok(())
 }
@@ -1779,6 +1780,7 @@ fn apply_xf_resource(
     index: StyleIndex,
     payload: &[u8],
     insert: bool,
+    extension: Option<&crate::XfExt>,
 ) -> Result<()> {
     super::validate_xf_payload(payload)?;
     let globals = workbook_globals(workbook)?;
@@ -1832,6 +1834,17 @@ fn apply_xf_resource(
                 .to_le_bytes(),
         );
         record.extend_from_slice(payload);
+        if let Some(extension) = extension {
+            let end = globals
+                .iter()
+                .rev()
+                .find(|r| r.kind == crate::xf_ext::XF_EXT_RECORD_TYPE)
+                .ok_or(Error::Eof("XFExt table"))?
+                .end;
+            let mut bytes = Vec::new();
+            crate::writer::biff::write_xf_ext(&mut bytes, extension)?;
+            replace_range_and_adjust_bounds(workbook, end, end, &bytes)?;
+        }
         replace_range_and_adjust_bounds(workbook, last.end, last.end, &record)?;
         return refresh_xfcrc(workbook);
     }
@@ -1861,6 +1874,20 @@ fn apply_xf_resource(
             "edit cells",
             "XF inverse resource remains referenced by a cell",
         ));
+    }
+    if let Some(extension) = extension {
+        let mut bytes = Vec::new();
+        crate::writer::biff::write_xf_ext(&mut bytes, extension)?;
+        let record = globals
+            .iter()
+            .find(|r| {
+                r.kind == crate::xf_ext::XF_EXT_RECORD_TYPE && workbook[r.start..r.end] == bytes
+            })
+            .ok_or(Error::PatchConflict {
+                operation: "edit cells",
+                reason: "XFExt inverse payload is stale",
+            })?;
+        replace_range_and_adjust_bounds(workbook, record.start, record.end, &[])?;
     }
     replace_range_and_adjust_bounds(workbook, last.start, last.end, &[])?;
     refresh_xfcrc(workbook)
@@ -6274,7 +6301,7 @@ mod tests {
         let mut at_limit = globals(4050);
         let original = at_limit.clone();
         assert!(matches!(
-            apply_xf_resource(&mut at_limit, StyleIndex(4050), &[0; 20], true),
+            apply_xf_resource(&mut at_limit, StyleIndex(4050), &[0; 20], true, None),
             Err(Error::TooMany { limit: 4050, .. })
         ));
         assert_eq!(at_limit, original);
@@ -6283,7 +6310,7 @@ mod tests {
         stale[16 * 24 + 20] = 1;
         let original = stale.clone();
         assert!(matches!(
-            apply_xf_resource(&mut stale, StyleIndex(16), &[0; 20], true),
+            apply_xf_resource(&mut stale, StyleIndex(16), &[0; 20], true, None),
             Err(Error::Refused(r)) if r.kind() == RefusalKind::UnsupportedContent
         ));
         assert_eq!(stale, original);

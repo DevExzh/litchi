@@ -12,6 +12,7 @@ use litchi_iwa_common::wire::{
     WireView, append_length_delimited_field, patch_length_delimited_field,
 };
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::cell::{
     Value,
@@ -20,7 +21,6 @@ use litchi_numbers::cell::{
 use litchi_numbers::table::cells::Storage;
 use litchi_numbers::{At, Package};
 use litchi_numbers_wire::{BncCell, CachedScalar, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -116,7 +116,7 @@ fn native_date_cell(source: &[u8]) -> TestResult<Vec<u8>> {
         .flat_map(|object| object.messages.iter())
         .filter(|message| message.type_ == 6_002)
         .find_map(|message| {
-            tst::Tile::decode(message.data.as_slice())
+            tst::Tile::decode_from_slice(message.data.as_slice())
                 .ok()
                 .filter(|tile| {
                     tile.row_infos

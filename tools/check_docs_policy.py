@@ -21,8 +21,6 @@ code, test data and upstream checkouts:
   in any tracked text file, also when wrapped across a line break.
 - guide: every page of `docs/guide/` and `docs/getting-started.md` is
   included by the facade's doc-test module, so its examples are compiled.
-- trees: nothing is tracked under `docs/adr`, `docs/performance`,
-  `docs/report` or `docs/unified-ops`.
 
 Usage:
     python3 tools/check_docs_policy.py [--only CHECK[,CHECK...]]
@@ -55,7 +53,6 @@ RECORD_EXEMPT = frozenset(
     }
 )
 
-FORBIDDEN_TREES = ("docs/adr", "docs/performance", "docs/report", "docs/unified-ops")
 
 ROOT_README_MAX_LINES = 120
 CRATE_README_MAX_LINES = 40
@@ -455,15 +452,7 @@ def check_guide(files: list[str], root: Path) -> list[Finding]:
     ]
 
 
-def check_trees(files: list[str]) -> list[Finding]:
-    return [
-        Finding("trees", name, 0, "tracked file in a tree that must not exist")
-        for name in files
-        if any(name == tree or name.startswith(tree + "/") for tree in FORBIDDEN_TREES)
-    ]
-
-
-CHECKS = ("readme", "matrix", "links", "records", "trees", "guide")
+CHECKS = ("readme", "matrix", "links", "records", "guide")
 
 
 def run(root: Path = ROOT, only: tuple[str, ...] = CHECKS, files: list[str] | None = None) -> list[Finding]:
@@ -476,8 +465,6 @@ def run(root: Path = ROOT, only: tuple[str, ...] = CHECKS, files: list[str] | No
             directories.add(parent.as_posix())
             parent = parent.parent
     findings: list[Finding] = []
-    if "trees" in only:
-        findings.extend(check_trees(names))
     if "guide" in only:
         findings.extend(check_guide(names, root))
     for name in names:

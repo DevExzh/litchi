@@ -514,6 +514,16 @@ impl Xlsb {
                 }
             },
         }
+        if let Some(f) = &changes.formatting {
+            f.check_binary(
+                summary,
+                changes
+                    .title
+                    .as_ref()
+                    .map_or(summary.title.is_some(), Option::is_some),
+                changes.legend.unwrap_or(summary.legend).is_some(),
+            )?;
+        }
         if kind == Kind::Axis
             || (props.len() == 1
                 && props
@@ -548,6 +558,9 @@ impl Xlsb {
                 }
                 if let Some(legend) = changes.legend {
                     editor.set_legend(legend)?;
+                }
+                if let Some(change) = changes.formatting {
+                    editor.format(&change.format)?;
                 }
                 Ok(())
             };

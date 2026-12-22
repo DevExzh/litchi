@@ -53,6 +53,7 @@ pub struct CellAppearance {
     /// Font attributes.
     pub font: FontChange,
     /// An Excel number format code, or `General` for the default.
+    /// Excel displays the built-in `m/d/yyyy` (ID 14) as the system short date.
     pub number_format: Option<String>,
     /// Alignment, borders, fill and protection to apply with the change.
     pub format: FormatChange,
@@ -143,7 +144,11 @@ impl Edit {
             .flatten()
         {
             if !styles.palette.palette_colors().contains(&color) {
-                return Err(invalid("the fill color is outside the workbook palette"));
+                return Err(Error::Refused(litchi_core::edit::Refusal::new(
+                    RefusalKind::InvalidValue,
+                    "set cell fill",
+                    "the fill color is outside the workbook palette",
+                )));
             }
         }
         let mut references =

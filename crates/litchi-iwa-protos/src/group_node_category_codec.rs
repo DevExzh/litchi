@@ -429,7 +429,7 @@ fn decode_group_node_with_options(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::*;
     use crate::tst;
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_child_order_and_matches_prost_last_wins() -> Result<(), Box<dyn std::error::Error>>
+    fn preserves_child_order_and_matches_native_last_wins() -> Result<(), Box<dyn std::error::Error>>
     {
         let mut first_cell_value = varint_field(1, 2);
         first_cell_value.extend(length_delimited_field(2, &varint_field(1, 1)));
@@ -509,7 +509,7 @@ mod tests {
         source.extend(length_delimited_field(7, &first_cell_value));
         source.extend(length_delimited_field(7, &last_cell_value));
 
-        let native = tst::group_by_archive::GroupNodeArchive::decode(source.as_slice())?;
+        let native = tst::group_by_archive::GroupNodeArchive::decode_from_slice(source.as_slice())?;
         assert_eq!((native.group_uid.lower, native.group_uid.upper), (7, 2));
         assert_eq!(
             native

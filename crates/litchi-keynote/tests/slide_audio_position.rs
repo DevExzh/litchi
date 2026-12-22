@@ -10,10 +10,10 @@ use std::{collections::BTreeSet, env, fs, io, path::PathBuf};
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp};
 use litchi_keynote::slide::media::{Point, Size};
 use litchi_keynote::{MovieSelector, OpenOptions, Package, SemanticLimits, SlideSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -90,7 +90,7 @@ fn movie_archive(archives: &[(String, Archive)], identifier: u64) -> Option<tsd:
         archive.object(identifier).and_then(|object| {
             object.messages.iter().find_map(|message| {
                 (message.type_ == MOVIE_MESSAGE_TYPE)
-                    .then(|| tsd::MovieArchive::decode(message.data.as_slice()).ok())
+                    .then(|| tsd::MovieArchive::decode_from_slice(message.data.as_slice()).ok())
                     .flatten()
             })
         })
@@ -107,7 +107,7 @@ fn native_slide_media_ids_from_archives(archives: &[(String, Archive)]) -> TestR
                 if message.type_ != SLIDE_MESSAGE_TYPE {
                     continue;
                 }
-                let Ok(slide) = kn::SlideArchive::decode(message.data.as_slice()) else {
+                let Ok(slide) = kn::SlideArchive::decode_from_slice(message.data.as_slice()) else {
                     continue;
                 };
                 let media = slide
@@ -203,7 +203,9 @@ fn comment_archive(
         archive.object(identifier).and_then(|object| {
             object.messages.iter().find_map(|message| {
                 (message.type_ == COMMENT_STORAGE_MESSAGE_TYPE)
-                    .then(|| tsd::CommentStorageArchive::decode(message.data.as_slice()).ok())
+                    .then(|| {
+                        tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice()).ok()
+                    })
                     .flatten()
             })
         })
@@ -491,7 +493,7 @@ fn mutate_audio_movie(
         .iter_mut()
         .find(|message| message.type_ == MOVIE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("first audio movie message is missing"))?;
-    let mut movie = tsd::MovieArchive::decode(message.data.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(message.data.as_slice())?;
     edit(&mut movie)?;
     message.data = movie.encode_to_vec();
     replace_component(source, &component_name, &archive)
@@ -574,7 +576,7 @@ fn mutate_package_metadata(
         .iter_mut()
         .find(|message| message.type_ == PACKAGE_METADATA_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("native package metadata payload is missing"))?;
-    let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     edit(&mut metadata)?;
     message.data = metadata.encode_to_vec();
     replace_component(source, &component_name, &archive)

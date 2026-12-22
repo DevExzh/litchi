@@ -1817,8 +1817,8 @@ mod tests {
     use litchi_iwa_archive::{Limits, package::Catalog};
     use litchi_iwa_common::wire::append_length_delimited_field;
     use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{tn, tsd, tsp, tst};
-    use prost::Message as _;
 
     use super::{
         Error, LimitKind, Package, Refusal, TransactionBudget, decode_title_with_budget,

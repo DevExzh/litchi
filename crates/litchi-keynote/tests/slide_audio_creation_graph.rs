@@ -2,7 +2,7 @@
 //!
 //! The public transaction is selector-first and archive-free.  This test keeps
 //! the native inspection on the fixture side of the integration boundary and
-//! uses the generated Prost types only as a differential oracle for the exact
+//! uses the generated Buffa types only as a differential oracle for the exact
 //! graph Keynote expects.
 
 use std::{
@@ -17,9 +17,9 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd, tsp, tss};
 use litchi_keynote::{Package, SlideSelector, slide::audio::Options};
-use prost::Message as _;
 use sha1::{Digest as _, Sha1};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -184,7 +184,7 @@ fn native_metadata(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
         .find(|message| message.type_ == PACKAGE_METADATA_MESSAGE_TYPE)
         .map(|message| message.data)
         .ok_or_else(|| io::Error::other("missing native PackageMetadata"))?;
-    Ok(tsp::PackageMetadata::decode(payload.as_slice())?)
+    Ok(tsp::PackageMetadata::decode_from_slice(payload.as_slice())?)
 }
 
 fn metadata_component(
@@ -326,7 +326,7 @@ fn mutate_package_metadata(
         .get_mut(object_index)
         .and_then(|object| object.messages.get_mut(message_index))
         .ok_or_else(|| io::Error::other("native PackageMetadata payload is missing"))?;
-    let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     edit(&mut metadata)?;
     message.data = metadata.encode_to_vec();
     replace_component(source, &component_name, &archive)
@@ -509,10 +509,10 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
     let build_id = created_builds[0];
     let chunk_id = created_chunks[0];
 
-    let source_slide = kn::SlideArchive::decode(
+    let source_slide = kn::SlideArchive::decode_from_slice(
         object_message(NATIVE_SOURCE, SLIDE_COMPONENT, SLIDE_MESSAGE_TYPE)?.as_slice(),
     )?;
-    let candidate_slide = kn::SlideArchive::decode(
+    let candidate_slide = kn::SlideArchive::decode_from_slice(
         object_message(&candidate, SLIDE_COMPONENT, SLIDE_MESSAGE_TYPE)?.as_slice(),
     )?;
     assert_eq!(
@@ -552,7 +552,7 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
             .collect::<Vec<_>>()
     );
 
-    let movie = tsd::MovieArchive::decode(
+    let movie = tsd::MovieArchive::decode_from_slice(
         object_message(&candidate, movie_id, MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     let movie_data_id = movie
@@ -606,11 +606,12 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
     assert_eq!((size.width, size.height), (0.0, 0.0));
     assert_eq!(geometry.flags, Some(3));
     assert_eq!(geometry.angle, Some(0.0));
-    let document = kn::DocumentArchive::decode(object_message(NATIVE_SOURCE, 1, 1)?.as_slice())?;
-    let show = kn::ShowArchive::decode(
+    let document =
+        kn::DocumentArchive::decode_from_slice(object_message(NATIVE_SOURCE, 1, 1)?.as_slice())?;
+    let show = kn::ShowArchive::decode_from_slice(
         object_message(NATIVE_SOURCE, document.show.identifier, 2)?.as_slice(),
     )?;
-    let stylesheet = tss::StylesheetArchive::decode(
+    let stylesheet = tss::StylesheetArchive::decode_from_slice(
         object_message(NATIVE_SOURCE, show.stylesheet.identifier, 401)?.as_slice(),
     )?;
     let source_style = stylesheet
@@ -647,7 +648,7 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
         assert!(object_message(&candidate, identifier, STANDIN_MESSAGE_TYPE)?.is_empty());
     }
 
-    let build = kn::BuildArchive::decode(
+    let build = kn::BuildArchive::decode_from_slice(
         object_message(&candidate, build_id, BUILD_MESSAGE_TYPE)?.as_slice(),
     )?;
     assert_eq!(
@@ -696,7 +697,7 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
         (0, 0),
         "created build must have a nonzero metadata UUID"
     );
-    let chunk = kn::BuildChunkArchive::decode(
+    let chunk = kn::BuildChunkArchive::decode_from_slice(
         object_message(&candidate, chunk_id, BUILD_CHUNK_MESSAGE_TYPE)?.as_slice(),
     )?;
     assert_eq!(
@@ -732,10 +733,10 @@ fn fresh_audio_matches_native_graph_and_preserves_unrelated_source_payloads() ->
         Some(1)
     );
 
-    let source_node = kn::SlideNodeArchive::decode(
+    let source_node = kn::SlideNodeArchive::decode_from_slice(
         object_message(NATIVE_SOURCE, SLIDE_NODE, SLIDE_NODE_MESSAGE_TYPE)?.as_slice(),
     )?;
-    let candidate_node = kn::SlideNodeArchive::decode(
+    let candidate_node = kn::SlideNodeArchive::decode_from_slice(
         object_message(&candidate, SLIDE_NODE, SLIDE_NODE_MESSAGE_TYPE)?.as_slice(),
     )?;
     let expected_event_count = u32::try_from(candidate_slide.builds.len())?;
@@ -1021,7 +1022,7 @@ fn fresh_audio_uses_metadata_component_identity_and_rejects_duplicate_locator_at
         BTreeSet::from([movie_id, created_standins[0], created_standins[1], build_id,])
     );
 
-    let movie = tsd::MovieArchive::decode(
+    let movie = tsd::MovieArchive::decode_from_slice(
         object_message(&candidate, movie_id, MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     let movie_data_id = movie
@@ -1146,7 +1147,7 @@ fn audio_position_validates_build_payload_before_admitting_its_header_edge() -> 
     let object = forged_archive
         .object_mut(build_id)
         .ok_or_else(|| io::Error::other("missing build"))?;
-    let mut build = kn::BuildArchive::decode(object.messages[0].data.as_slice())?;
+    let mut build = kn::BuildArchive::decode_from_slice(object.messages[0].data.as_slice())?;
     build.drawable = Some(tsp::Reference {
         identifier: SLIDE_NODE,
         ..Default::default()

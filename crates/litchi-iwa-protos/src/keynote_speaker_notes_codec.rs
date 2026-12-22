@@ -1103,7 +1103,7 @@ fn take_exact<'source>(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::{
         DecodeOptions, NoteOwnerSnapshot, SlideNotesOwnerSnapshot, WireResourceLimit,
@@ -1151,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_slide_and_note_match_borrowed_projection()
+    fn canonical_native_slide_and_note_match_borrowed_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut native_slide = slide(Some("Agenda 🚀"), Some(42));
         native_slide.title_placeholder = Some(reference(51));
@@ -1435,7 +1435,7 @@ mod tests {
     }
 
     fn strict_work_for_slide(source: &[u8]) -> Result<usize, Box<dyn std::error::Error>> {
-        let native = kn::SlideArchive::decode(source)?;
+        let native = kn::SlideArchive::decode_from_slice(source)?;
         let style = native.style.encode_to_vec();
         let transition = native.transition.encode_to_vec();
         let attributes = native.transition.attributes.encode_to_vec();

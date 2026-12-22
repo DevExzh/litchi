@@ -364,8 +364,8 @@ mod tests {
         use litchi_iwa_archive::package::{Catalog, EntryEdit};
         use litchi_iwa_archive::{ComponentCatalog, Limits};
         use litchi_iwa_core::{ArchiveObject, RawMessage, SnappyStream};
+        use litchi_iwa_protos::Message as _;
         use litchi_iwa_protos::{kn, tsp};
-        use prost::Message as _;
 
         fn reference(identifier: u64) -> tsp::Reference {
             tsp::Reference {
@@ -403,7 +403,7 @@ mod tests {
                     if message.type_ != 2 {
                         continue;
                     }
-                    let mut show = kn::ShowArchive::decode(message.data.as_slice())?;
+                    let mut show = kn::ShowArchive::decode_from_slice(message.data.as_slice())?;
                     for _ in 0..EXTRA_SLIDES {
                         let node_identifier = next_identifier;
                         let slide_identifier = next_identifier

@@ -5,6 +5,7 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, MessageInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp};
 use litchi_keynote::slide::media::{
     Point, Size,
@@ -13,7 +14,6 @@ use litchi_keynote::slide::media::{
 use litchi_keynote::{
     OpenOptions, Package, SourceLimits, slide::movie::geometry::Error as SlideMovieGeometryError,
 };
-use prost::Message as _;
 
 const DOCUMENT: &str = "Index/Document.iwa";
 const METADATA: &str = "Index/Metadata.iwa";
@@ -340,7 +340,7 @@ fn with_metadata(source: &[u8], edit: impl FnOnce(&mut tsp::PackageMetadata)) ->
     let object = archive
         .object_mut(300)
         .ok_or_else(|| io::Error::other("metadata object"))?;
-    let mut metadata = tsp::PackageMetadata::decode(object.messages[0].data.as_slice())?;
+    let mut metadata = tsp::PackageMetadata::decode_from_slice(object.messages[0].data.as_slice())?;
     edit(&mut metadata);
     object.messages[0].data = metadata.encode_to_vec();
     replace_metadata(source, archive)
@@ -412,7 +412,7 @@ fn with_foreign_z_order(source: &[u8]) -> R<Vec<u8>> {
         .iter_mut()
         .find(|message| message.type_ == 5)
         .ok_or_else(|| io::Error::other("slide message"))?;
-    let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+    let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
     payload.owned_drawables.push(r(900));
     payload.drawables_z_order.push(r(900));
     message.data = payload.encode_to_vec();
@@ -424,7 +424,7 @@ fn with_foreign_z_order(source: &[u8]) -> R<Vec<u8>> {
 }
 
 fn with_movie_data_id(source: &[u8], id: u64, data_identifier: u64) -> R<Vec<u8>> {
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(source, id)?.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(movie_payload_at(source, id)?.as_slice())?;
     movie.movie_data = Some(tsp::DataReference {
         identifier: data_identifier,
     });
@@ -529,7 +529,7 @@ fn with_transform_fields(
     flags: Option<u32>,
     angle: Option<f32>,
 ) -> R<Vec<u8>> {
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(source, id)?.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(movie_payload_at(source, id)?.as_slice())?;
     let geometry = movie
         .super_
         .geometry
@@ -541,13 +541,13 @@ fn with_transform_fields(
 }
 
 fn with_original_size(source: &[u8], id: u64, size: Option<tsp::Size>) -> R<Vec<u8>> {
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(source, id)?.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(movie_payload_at(source, id)?.as_slice())?;
     movie.original_size = size;
     with_movie(source, id, movie.encode_to_vec())
 }
 
 fn with_locked_movie(source: &[u8], id: u64) -> R<Vec<u8>> {
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(source, id)?.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(movie_payload_at(source, id)?.as_slice())?;
     movie.super_.locked = Some(true);
     with_movie(source, id, movie.encode_to_vec())
 }
@@ -744,7 +744,7 @@ fn with_movie_payload_reference(
     field_number: u32,
     identifier: u64,
 ) -> R<Vec<u8>> {
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(source, id)?.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(movie_payload_at(source, id)?.as_slice())?;
     let reference = Some(r(identifier));
     match field_number {
         10 => movie.super_.title = reference,
@@ -792,7 +792,7 @@ fn with_invalid_slide_drawable_role(source: &[u8]) -> R<Vec<u8>> {
         .iter_mut()
         .find(|message| message.type_ == SLIDE_TYPE)
         .ok_or_else(|| io::Error::other("slide message"))?;
-    let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+    let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
     payload.owned_drawables.push(r(SLIDE_NODE));
     payload.drawables_z_order.push(r(SLIDE_NODE));
     message.data = payload.encode_to_vec();
@@ -812,7 +812,7 @@ fn with_z_order_only_reference(source: &[u8], target: u64) -> R<Vec<u8>> {
         .iter_mut()
         .find(|message| message.type_ == SLIDE_TYPE)
         .ok_or_else(|| io::Error::other("slide message"))?;
-    let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+    let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
     payload.drawables_z_order.push(r(target));
     message.data = payload.encode_to_vec();
     slide.archive_info.message_infos[0]
@@ -1052,13 +1052,13 @@ fn malformed_duplicate_wrong_wire_partial_and_nonfinite_geometry_reject() -> R<(
     let mut wrong = original.clone();
     append_varint_field(&mut wrong, 1, 7)?;
     reject(&with_movie(&source, MOVIES[0], wrong)?)?;
-    let mut partial = tsd::MovieArchive::decode(original.as_slice())?;
+    let mut partial = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
     partial.super_.geometry.as_mut().unwrap().size = None;
     reject(&with_movie(&source, MOVIES[0], partial.encode_to_vec())?)?;
-    let mut missing = tsd::MovieArchive::decode(original.as_slice())?;
+    let mut missing = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
     missing.super_.geometry = None;
     reject(&with_movie(&source, MOVIES[0], missing.encode_to_vec())?)?;
-    let mut nonfinite = tsd::MovieArchive::decode(original.as_slice())?;
+    let mut nonfinite = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
     nonfinite
         .super_
         .geometry
@@ -1159,7 +1159,8 @@ fn unknown_overlong_scalar_and_balanced_group_are_retained_when_ingress_admits()
 #[test]
 fn poster_only_missing_data_and_non_file_sibling_are_refused() -> R<()> {
     let source = source()?;
-    let mut movie = tsd::MovieArchive::decode(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
+    let mut movie =
+        tsd::MovieArchive::decode_from_slice(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
     movie.movie_data = None;
     reject(&with_movie(&source, MOVIES[0], movie.encode_to_vec())?)?;
     reject(&without_entry(&source, "Data/movie.mov")?)?;
@@ -1233,12 +1234,13 @@ fn selectors_and_input_limit_fail_before_publication() -> R<()> {
 #[test]
 fn parent_title_caption_playback_and_media_edges_are_unchanged() -> R<()> {
     let source = source()?;
-    let before = tsd::MovieArchive::decode(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
+    let before =
+        tsd::MovieArchive::decode_from_slice(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
     let commit = Package::from_bytes(&source)?
         .edit_slide_movie_geometry(0usize, 0usize)?
         .set(g(40.0, 50.0, 600.0, 320.0)?)?
         .commit()?;
-    let after = tsd::MovieArchive::decode(
+    let after = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(commit.package())?, MOVIES[0])?.as_slice(),
     )?;
     assert_eq!(after.super_.parent, before.super_.parent);
@@ -1331,7 +1333,7 @@ fn absent_flags_and_angle_read_identity_and_noop_preserves_presence() -> R<()> {
         .set_transform(MovieTransform::identity())?
         .commit()?;
     assert_eq!(bytes(no_op.package())?, source);
-    let archive = tsd::MovieArchive::decode(
+    let archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(no_op.package())?, MOVIES[0])?.as_slice(),
     )?;
     let geometry = archive
@@ -1353,7 +1355,7 @@ fn absent_angle_horizontal_preserves_absence_and_vertical_inserts_half_turn() ->
         .edit_slide_movie_geometry(0usize, 0usize)?
         .flip(MovieFlipAxis::Horizontal)?
         .commit()?;
-    let horizontal_archive = tsd::MovieArchive::decode(
+    let horizontal_archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(horizontal.package())?, MOVIES[0])?.as_slice(),
     )?;
     let horizontal_geometry = horizontal_archive
@@ -1372,7 +1374,7 @@ fn absent_angle_horizontal_preserves_absence_and_vertical_inserts_half_turn() ->
         .edit_slide_movie_geometry(0usize, 0usize)?
         .flip(MovieFlipAxis::Vertical)?
         .commit()?;
-    let vertical_archive = tsd::MovieArchive::decode(
+    let vertical_archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(vertical.package())?, MOVIES[0])?.as_slice(),
     )?;
     let vertical_geometry = vertical_archive
@@ -1404,7 +1406,7 @@ fn explicit_zero_presence_survives_noop_and_geometry_only_change() -> R<()> {
         .commit()?;
     assert_eq!(bytes(no_op.package())?, source);
     assert!(no_op.patch().is_noop());
-    let no_op_archive = tsd::MovieArchive::decode(
+    let no_op_archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(no_op.package())?, MOVIES[0])?.as_slice(),
     )?;
     let no_op_geometry = no_op_archive
@@ -1419,7 +1421,7 @@ fn explicit_zero_presence_survives_noop_and_geometry_only_change() -> R<()> {
         .edit_slide_movie_geometry(0usize, 0usize)?
         .set(g(12.0, 34.0, 400.0, 250.0)?)?
         .commit()?;
-    let geometry_only_archive = tsd::MovieArchive::decode(
+    let geometry_only_archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(geometry_only.package())?, MOVIES[0])?.as_slice(),
     )?;
     let geometry_only_geometry = geometry_only_archive
@@ -1436,7 +1438,7 @@ fn explicit_zero_presence_survives_noop_and_geometry_only_change() -> R<()> {
 fn unknown_flag_bits_and_top_level_flags_survive_reflection_toggle() -> R<()> {
     let source = with_transform_fields(&source()?, MOVIES[0], Some(0x8000_0024), Some(17.5))?;
     let before_archive =
-        tsd::MovieArchive::decode(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
+        tsd::MovieArchive::decode_from_slice(movie_payload_at(&source, MOVIES[0])?.as_slice())?;
     let before_geometry = before_archive
         .super_
         .geometry
@@ -1452,7 +1454,7 @@ fn unknown_flag_bits_and_top_level_flags_survive_reflection_toggle() -> R<()> {
         .edit_slide_movie_geometry(0usize, 0usize)?
         .flip(MovieFlipAxis::Horizontal)?
         .commit()?;
-    let after_archive = tsd::MovieArchive::decode(
+    let after_archive = tsd::MovieArchive::decode_from_slice(
         movie_payload_at(&bytes(commit.package())?, MOVIES[0])?.as_slice(),
     )?;
     let after_geometry = after_archive
@@ -1645,7 +1647,7 @@ fn malformed_transform_duplicate_wrong_wire_and_nonfinite_angle_reject() -> R<()
     append_varint_field(&mut wrong_wire, 4, 9)?;
     reject(&with_geometry_extra(&source, MOVIES[0], &wrong_wire)?)?;
 
-    let mut nonfinite = tsd::MovieArchive::decode(original.as_slice())?;
+    let mut nonfinite = tsd::MovieArchive::decode_from_slice(original.as_slice())?;
     nonfinite
         .super_
         .geometry

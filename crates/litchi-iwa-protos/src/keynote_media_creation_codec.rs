@@ -3,7 +3,7 @@
 //! A Keynote media object has a large generated `TSD.MovieArchive` type, but a
 //! newly authored audio/movie object only needs a small, stable subset of its
 //! fields.  This module keeps that authoring surface typed and format-neutral,
-//! then encodes a private Buffa view directly.  The native generated Prost
+//! then encodes a private Buffa view directly.  The native generated Buffa
 //! graph is used only by the test-only differential oracle.
 
 use std::fmt;
@@ -920,7 +920,7 @@ fn media_view(write: &MediaArchiveWrite) -> buffa_tsd::MovieArchiveView<'static>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn geometry() -> Geometry {
         Geometry::new(

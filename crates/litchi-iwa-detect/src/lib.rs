@@ -2057,8 +2057,8 @@ mod tests {
     use super::*;
     use litchi_iwa_core::{ArchiveObject, RawMessage};
     use litchi_iwa_package::{Entry, EntryStore};
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{kn, tn, tp, tsa, tsk, tsp};
-    use prost::Message;
     use std::io::Cursor;
     use std::sync::atomic::{AtomicU64, Ordering};
 

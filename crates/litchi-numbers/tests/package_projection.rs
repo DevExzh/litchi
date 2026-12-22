@@ -10,9 +10,9 @@ use std::error::Error as StdError;
 use litchi_iwa_archive::Limits as ArchiveLimits;
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsa, tsk, tsp};
 use litchi_numbers::{Error as PackageError, Package, SemanticPath as PackageSemanticPath};
-use prost::Message as _;
 
 const DOCUMENT_MESSAGE_TYPE: u32 = 1;
 const SHEET_MESSAGE_TYPE: u32 = 2;

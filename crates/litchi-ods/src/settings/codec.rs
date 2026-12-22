@@ -90,175 +90,36 @@ pub(crate) fn validate_size(xml: &str) -> Result<()> {
 }
 
 /// Locate the direct ODS spreadsheet host and calculation-settings child.
-///
-/// This standalone path intentionally keeps the historical inline event loop
-/// for latency parity on non-fused callers (settings edits); the fused open
-/// parse drives the equivalent [`LocateHandler`] instead.
 pub(crate) fn locate(xml: &str) -> Result<Location> {
-    if xml.len() > MAX_XML_BYTES {
-        return Err(Error::InvalidFormat(
-            "ODS calculation-settings source exceeds the size limit".to_string(),
-        ));
-    }
-
+    validate_size(xml)?;
     let mut reader = NsReader::from_str(xml);
-    reader.config_mut().check_end_names = true;
-    let mut buffer = Vec::new();
-    let mut stack = Vec::<OpenElement>::new();
-    let mut spreadsheet = None;
-    let mut calculation = None;
-    let mut phase = RootPhase::Prolog;
-    let mut events = 0usize;
-    let mut opaque = false;
-
+    let mut handler = LocateHandler::default();
     loop {
-        events = events
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidFormat("XML event count overflow".to_string()))?;
-        if events > MAX_EVENTS {
+        if handler.events >= MAX_EVENTS {
             return Err(Error::InvalidFormat(
                 "ODS calculation-settings source exceeds the event limit".to_string(),
             ));
         }
-
-        let event_start = position(&reader)?;
+        let start = reader.buffer_position();
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODS content.xml: {error}")))?;
-        let namespace = namespace_kind(&namespace);
-        let event_end = position(&reader)?;
-
-        match event {
-            Event::Start(element) => {
-                if stack.is_empty() {
-                    if phase != RootPhase::Prolog {
-                        return Err(Error::InvalidFormat(
-                            "ODS content.xml has more than one root element".to_string(),
-                        ));
-                    }
-                    phase = RootPhase::Open;
-                }
-                if stack.len() >= MAX_DEPTH {
-                    return Err(Error::InvalidFormat(
-                        "ODS calculation-settings source exceeds the nesting limit".to_string(),
-                    ));
-                }
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(parent, namespace, element.local_name().as_ref());
-                match calculation_member(
-                    kind,
-                    parent,
-                    namespace,
-                    element.local_name().as_ref(),
-                    stack.iter().any(|open| open.kind == Kind::Calculation),
-                ) {
-                    CalculationMember::Owned => validate_attributes(&element, reader.resolver())?,
-                    CalculationMember::Unknown => opaque = true,
-                    CalculationMember::Outside => {},
-                }
-                let qname = qualified_name(&element, kind)?;
-                stack.push(OpenElement {
-                    kind,
-                    start: event_start,
-                    tag_end: event_end,
-                    qname,
-                });
-            },
-            Event::Empty(element) => {
-                if stack.is_empty() {
-                    if phase != RootPhase::Prolog {
-                        return Err(Error::InvalidFormat(
-                            "ODS content.xml has more than one root element".to_string(),
-                        ));
-                    }
-                    phase = RootPhase::Closed;
-                }
-                if stack.len() >= MAX_DEPTH {
-                    return Err(Error::InvalidFormat(
-                        "ODS calculation-settings source exceeds the nesting limit".to_string(),
-                    ));
-                }
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(parent, namespace, element.local_name().as_ref());
-                match calculation_member(
-                    kind,
-                    parent,
-                    namespace,
-                    element.local_name().as_ref(),
-                    stack.iter().any(|open| open.kind == Kind::Calculation),
-                ) {
-                    CalculationMember::Owned => validate_attributes(&element, reader.resolver())?,
-                    CalculationMember::Unknown => opaque = true,
-                    CalculationMember::Outside => {},
-                }
-                let qname = qualified_name(&element, kind)?;
-                let span = Span {
-                    start: event_start,
-                    tag_end: event_end,
-                    end: event_end,
-                    empty: true,
-                    qname,
-                };
-                record(kind, span, &mut spreadsheet, &mut calculation)?;
-            },
-            Event::End(_) => {
-                let open = stack.pop().ok_or_else(|| {
-                    Error::InvalidFormat("unbalanced ODS content.xml elements".to_string())
-                })?;
-                let span = Span {
-                    start: open.start,
-                    tag_end: open.tag_end,
-                    end: event_end,
-                    empty: false,
-                    qname: open.qname,
-                };
-                record(open.kind, span, &mut spreadsheet, &mut calculation)?;
-                if stack.is_empty() {
-                    phase = RootPhase::Closed;
-                }
-            },
-            Event::Comment(_) | Event::PI(_)
-                if stack.iter().any(|open| open.kind == Kind::Calculation) =>
-            {
-                opaque = true;
-            },
-            Event::Eof => break,
-            Event::Text(_)
-            | Event::CData(_)
-            | Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {},
+        let kind = namespace_kind(&namespace);
+        handler.on_event(
+            kind,
+            &event,
+            reader.resolver(),
+            reader.decoder(),
+            start,
+            reader.buffer_position(),
+        )?;
+        if matches!(event, Event::Eof) {
+            return handler.finish();
         }
-        buffer.clear();
     }
-
-    let complete = match phase {
-        RootPhase::Prolog | RootPhase::Open => false,
-        RootPhase::Closed => stack.is_empty(),
-    };
-    if !complete {
-        return Err(Error::InvalidFormat(
-            "incomplete ODS content.xml document".to_string(),
-        ));
-    }
-    let spreadsheet = spreadsheet.ok_or_else(|| {
-        Error::InvalidFormat("ODS content.xml has no office:spreadsheet host".to_string())
-    })?;
-    Ok(Location {
-        spreadsheet,
-        calculation,
-        opaque,
-    })
 }
 
-/// Streaming event handler holding the [`locate`] scan state.
-///
-/// The fused open parse ([`crate::open_parse`]) drives one shared tokenizer
-/// through this handler, while [`locate`] keeps its historical inline loop
-/// for latency parity on non-fused callers; both apply the same checks,
-/// limits, and error messages at the same events.
+/// Shared by the fused open parse and the standalone settings editor.
 #[derive(Debug, Default)]
 pub(crate) struct LocateHandler {
     stack: Vec<OpenElement>,
@@ -624,11 +485,6 @@ fn splice(source: &str, start: usize, end: usize, replacement: &str) -> Result<S
     output.push_str(replacement);
     output.push_str(&source[end..]);
     Ok(output)
-}
-
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_error| Error::InvalidFormat("ODS XML position overflows usize".to_string()))
 }
 
 fn position_from(raw: u64) -> Result<usize> {

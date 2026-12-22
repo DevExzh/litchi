@@ -91,14 +91,14 @@ const BASE: &[PropSpec] = &[
 
 const _: () = assert!(CHART_KEYS.len() == BASE.len());
 pub(crate) const CHART_PROPS: &[PropSpec] = &{
-    let mut props = [BASE[0]; BASE.len() + shared::CHART_EXTRA_PROPS.len()];
+    let mut props = [BASE[0]; BASE.len() + shared::EXTRA_COUNT];
     let mut i = 0;
     while i < BASE.len() {
         props[i] = BASE[i];
         i += 1;
     }
     while i < props.len() {
-        let mut spec = shared::CHART_EXTRA_PROPS[i - BASE.len()].1;
+        let mut spec = shared::extra(i - BASE.len()).1;
         spec.access.set = true;
         props[i] = spec;
         i += 1;
@@ -189,12 +189,9 @@ pub(super) fn assign(
                         };
                         changes.set_axis(axis(Role::Value)?, key, v)?;
                     },
-                    None => changes.format(
-                        summary,
-                        shared::CHART_EXTRA_PROPS[i - BASE.len()].0,
-                        spec.name,
-                        v,
-                    )?,
+                    None => {
+                        changes.format(summary, shared::extra(i - BASE.len()).0, spec.name, v)?
+                    },
                     _ => {
                         return Err(Error::new(
                             Code::UnsupportedProperty,
@@ -278,8 +275,8 @@ impl ChartItem {
     pub(super) fn value(&self, kind: Kind, index: usize) -> Option<Value<'_>> {
         let summary = self.summary().ok()?;
         match kind {
-            Kind::Chart if index >= BASE.len() => {
-                summary.format(shared::CHART_EXTRA_PROPS.get(index - BASE.len())?.0)
+            Kind::Chart if (BASE.len()..CHART_PROPS.len()).contains(&index) => {
+                summary.format(shared::extra(index - BASE.len()).0)
             },
             Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => summary
