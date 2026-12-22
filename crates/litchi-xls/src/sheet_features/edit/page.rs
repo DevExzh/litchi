@@ -1,0 +1,494 @@
+//! BIFF8 sheet-local print names and primary page settings.
+
+use super::settings::{continued, globals, unique, unsupported};
+use super::{
+    Area, Edit, Error, Globals, RefusalKind, Result, encode, names, read, refused, stream, u16_at,
+};
+use crate::protection::{OBJECTPROTECT_TYPE, PASSWORD_TYPE, PROTECT_TYPE, SCENPROTECT_TYPE};
+use crate::sheet_ext::SHEET_EXT_RECORD_TYPE;
+use stream::{LBL, Raw};
+
+const PRINT_AREA: u8 = 6;
+const PRINT_TITLES: u8 = 7;
+// Lbl has a 16-byte prefix. The formula needs a three-byte PtgMemFunc,
+// eleven bytes per area and one PtgUnion between consecutive areas.
+const MAX_AREAS: usize = (8224 - 16 - 3 + 1) / 12;
+const HEADER: u16 = 0x14;
+const FOOTER: u16 = 0x15;
+
+fn invalid(message: &'static str) -> Error {
+    refused(RefusalKind::InvalidValue, message)
+}
+
+/// Primary worksheet print settings. Title bands are zero-based and inclusive.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct PrintSettings {
+    /// Rectangular print areas.
+    pub areas: Vec<Area>,
+    /// Tab color as an opaque RGB value.
+    pub tab_color: Option<crate::Color>,
+    /// Repeated rows.
+    pub rows: Option<(u16, u16)>,
+    /// Repeated columns.
+    pub columns: Option<(u16, u16)>,
+    /// Header text including Excel formatting codes.
+    pub header: String,
+    /// Footer text including Excel formatting codes.
+    pub footer: String,
+}
+
+/// Worksheet page changes. Omitted fields keep their current value.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct PageChange {
+    /// An empty list clears the print area.
+    pub areas: Option<Vec<Area>>,
+    /// Tab color. The inner None clears the color.
+    pub tab_color: Option<Option<crate::Color>>,
+    /// Zero-based inclusive repeated rows. The inner None clears the band.
+    pub rows: Option<Option<(u16, u16)>>,
+    /// Zero-based inclusive repeated columns. The inner None clears the band.
+    pub columns: Option<Option<(u16, u16)>>,
+    /// Primary header text. Empty clears it.
+    pub header: Option<String>,
+    /// Primary footer text. Empty clears it.
+    pub footer: Option<String>,
+    /// Protect the grid, scenarios and objects together.
+    pub protect: Option<bool>,
+    password: Option<u16>,
+}
+
+impl PageChange {
+    /// Set the legacy sheet verifier. An empty password removes it.
+    ///
+    /// # Errors
+    /// Refuses NUL, non-ASCII text and passwords longer than 15 characters.
+    pub fn set_password(&mut self, password: &str) -> Result<()> {
+        if !password.is_ascii() || password.contains('\0') || password.len() > 15 {
+            return Err(invalid("expected at most 15 ASCII password characters"));
+        }
+        self.password = Some(crate::Builder::hash_password(password));
+        Ok(())
+    }
+}
+
+fn print_code(p: &[u8]) -> Option<u8> {
+    (p.len() >= 16 && p[0] & 0x20 != 0 && p[3] == 1 && matches!(p[15], PRINT_AREA | PRINT_TITLES))
+        .then(|| p[15])
+}
+
+// Excel stores a single PtgArea3d or a PtgMemFunc wrapping a union of areas.
+fn decode(p: &[u8], bytes: &[u8], g: &Globals, sheet: usize) -> Option<Vec<Area>> {
+    let mut tokens = p.get(16 + usize::from(p[14] & 1)..)?;
+    if tokens.len() != usize::from(u16_at(p, 4)) {
+        return None;
+    }
+    if let [0x29, lo, hi, body @ ..] = tokens {
+        if usize::from(u16::from_le_bytes([*lo, *hi])) != body.len() {
+            return None;
+        }
+        tokens = body;
+    }
+    let links = g.records[g.first(stream::EXTERN_SHEET)?].payload(bytes);
+    let xti = usize::from(u16_at(tokens, 1));
+    let link = links.get(2 + 6 * xti..8 + 6 * xti)?;
+    let book = g
+        .records
+        .iter()
+        .filter(|r| r.kind == stream::SUP_BOOK)
+        .nth(usize::from(u16_at(link, 0)))?;
+    if u16_at(book.payload(bytes), 2) != 0x401
+        || [2, 4]
+            .iter()
+            .any(|&i| usize::from(u16_at(link, i)) != sheet)
+    {
+        return None;
+    }
+    let mut areas = Vec::new();
+    loop {
+        let area = read::area3d(tokens)?;
+        if usize::from(u16_at(tokens, 1)) != xti
+            || u16_at(tokens, 7) > 255
+            || u16_at(tokens, 9) > 255
+            || area.first_row > area.last_row
+            || area.first_column > area.last_column
+        {
+            return None;
+        }
+        tokens = &tokens[11..];
+        if !areas.is_empty() {
+            tokens = tokens.strip_prefix(&[0x10])?;
+        }
+        areas.push(area);
+        if tokens.is_empty() {
+            return Some(areas);
+        }
+    }
+}
+
+fn titles(areas: &[Area]) -> Option<PrintSettings> {
+    let mut bands = PrintSettings::default();
+    for a in areas {
+        if (a.first_column, a.last_column) == (0, 255) && bands.rows.is_none() {
+            bands.rows = Some((a.first_row, a.last_row));
+        } else if (a.first_row, a.last_row) == (0, u16::MAX) && bands.columns.is_none() {
+            bands.columns = Some((a.first_column, a.last_column));
+        } else {
+            return None;
+        }
+    }
+    Some(bands)
+}
+
+impl PrintSettings {
+    pub(in crate::sheet_features) fn read(
+        bytes: &[u8],
+        g: &Globals,
+        sheet: usize,
+        records: &[Raw],
+    ) -> Self {
+        let mut out = Self::default();
+        for r in g.records.iter().filter(|r| r.kind == LBL) {
+            let p = r.payload(bytes);
+            if usize::from(u16_at(p, 8)) != sheet + 1 {
+                continue;
+            }
+            if let Some(code) = print_code(p)
+                && let Some(areas) = decode(p, bytes, g, sheet)
+            {
+                if code == PRINT_AREA {
+                    out.areas = areas;
+                } else if let Some(bands) = titles(&areas) {
+                    out.rows = bands.rows;
+                    out.columns = bands.columns;
+                }
+            }
+        }
+        for r in records.iter().take_while(|r| r.kind != stream::DIMENSIONS) {
+            let slot = match r.kind {
+                HEADER => &mut out.header,
+                FOOTER => &mut out.footer,
+                _ => continue,
+            };
+            *slot = crate::page_setup::parse_header_footer(r.payload(bytes), r.kind)
+                .unwrap_or_default();
+        }
+        if let Some(r) = records.iter().find(|r| r.kind == SHEET_EXT_RECORD_TYPE)
+            && let Ok(ext) = crate::SheetExt::parse(r.payload(bytes))
+            && let Some(index) = ext.tab_color()
+        {
+            out.tab_color = ext
+                .optional()
+                .filter(|opt| {
+                    opt.tab_color_12() == Some(index) && stream::u32_at(opt.color(), 0) == 2
+                })
+                .map(|opt| crate::Color::new(opt.color()[4], opt.color()[5], opt.color()[6]))
+                .or_else(|| read::palette(bytes, g).color(index.into()));
+        }
+        out
+    }
+}
+
+fn tab_color(
+    bytes: &mut Vec<u8>,
+    g: &Globals,
+    layout: &stream::Sheet,
+    color: Option<crate::Color>,
+) -> Result<()> {
+    let old = unique(&layout.records, SHEET_EXT_RECORD_TYPE)?;
+    if old.is_some_and(|r| r.start < layout.records[layout.dimensions].end) {
+        return Err(unsupported("misplaced SheetExt record"));
+    }
+    let at = old.map_or_else(
+        || layout.records[layout.before_rank(20, &[])].start,
+        |r| r.start,
+    );
+    let mut out = Vec::new();
+    let mut payload = if let Some(r) = old {
+        crate::SheetExt::parse(r.payload(bytes))?;
+        r.payload(bytes).to_vec()
+    } else {
+        crate::SheetExt::from_tab_color(None).to_payload()
+    };
+    if let Some(c) = color {
+        // Keep the closest legacy palette entry alongside the exact RGB.
+        let distance = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+        let palette = read::palette(bytes, g);
+        let (i, nearest) = palette
+            .palette_colors()
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, p)| {
+                distance(c.red(), p.red())
+                    + distance(c.green(), p.green())
+                    + distance(c.blue(), p.blue())
+            })
+            .ok_or_else(|| unsupported("missing palette"))?;
+        let index = 8 + i as u8;
+        payload[16] = (payload[16] & 0x80) | index;
+        if *nearest != c || payload.len() == 40 {
+            // Preserve the calculation and publishing flags in SheetExtOptional.
+            if payload.len() == 20 {
+                payload[12] = 40;
+                payload.extend([0x80, 0, 0, 0]);
+            }
+            payload[20] = (payload[20] & 0x80) | index;
+            payload.truncate(24);
+            encode::cf_color(
+                &mut payload,
+                u32::from_be_bytes([0, c.red(), c.green(), c.blue()]),
+            );
+        }
+        out = stream::record(SHEET_EXT_RECORD_TYPE, &payload)?;
+    } else if payload.len() == 40 && (payload[20] & 0x80 != 0x80 || payload[21..24] != [0, 0, 0]) {
+        payload[16] |= 0x7f;
+        payload[20] |= 0x7f;
+        payload[24..].fill(0);
+        out = stream::record(SHEET_EXT_RECORD_TYPE, &payload)?;
+    }
+    stream::splice(bytes, at, old.map_or(at, |r| r.end), &out)?;
+    Ok(())
+}
+
+fn write_name(bytes: &mut Vec<u8>, sheet: usize, code: u8, change: &PageChange) -> Result<()> {
+    let g = globals(bytes)?;
+    let itab = u16::try_from(sheet + 1).map_err(|_| invalid("invalid worksheet index"))?;
+    if unique(&g.records, PROTECT_TYPE)?.is_some_and(|r| u16_at(r.payload(bytes), 0) != 0) {
+        return Err(refused(
+            RefusalKind::Protected,
+            "the workbook structure is protected",
+        ));
+    }
+    let mut old = None;
+    let mut count = 0;
+    let mut bands = PrintSettings::default();
+    for (i, r) in g.records.iter().enumerate().filter(|(_, r)| r.kind == LBL) {
+        count += 1;
+        let p = r.payload(bytes);
+        if print_code(p) != Some(code) || u16_at(p, 8) != itab {
+            continue;
+        }
+        if old.is_some()
+            || p[0] & 0x0e != 0
+            || p.len() != 16 + usize::from(p[14] & 1) + usize::from(u16_at(p, 4))
+            || continued(&g.records, i)
+            || g.records
+                .get(i + 1)
+                .is_some_and(|r| names::companion(r.kind))
+        {
+            return Err(unsupported("ambiguous or extended print name"));
+        }
+        old = Some((i, *r));
+        if code == PRINT_TITLES {
+            bands = decode(p, bytes, &g, sheet)
+                .and_then(|a| titles(&a))
+                .ok_or_else(|| unsupported("unsupported print title formula"))?;
+        }
+    }
+    let mut repeat = Vec::new();
+    let areas = if code == PRINT_AREA {
+        change.areas.as_deref().unwrap_or_default()
+    } else {
+        if let Some((a, b)) = change.columns.unwrap_or(bands.columns) {
+            repeat.push(Area {
+                first_row: 0,
+                last_row: u16::MAX,
+                first_column: a,
+                last_column: b,
+            });
+        }
+        if let Some((a, b)) = change.rows.unwrap_or(bands.rows) {
+            repeat.push(Area {
+                first_row: a,
+                last_row: b,
+                first_column: 0,
+                last_column: 255,
+            });
+        }
+        &repeat
+    };
+    if areas.is_empty() {
+        if let Some((i, r)) = old {
+            // PtgName addresses user names by their one-based Lbl ordinal.
+            if g.records[i + 1..]
+                .iter()
+                .any(|r| r.kind == LBL && print_code(r.payload(bytes)).is_none())
+            {
+                return Err(unsupported(
+                    "removing this print name would renumber other defined names",
+                ));
+            }
+            stream::splice(bytes, r.start, r.end, &[])?;
+        }
+        return Ok(());
+    }
+    if areas.len() > MAX_AREAS
+        || areas.iter().any(|a| {
+            a.first_row > a.last_row || a.first_column > a.last_column || a.last_column > 255
+        })
+    {
+        return Err(invalid("invalid BIFF8 print range"));
+    }
+    if old.is_none() && count >= 65535 {
+        return Err(invalid("too many defined names"));
+    }
+    if let Some(r) = unique(&g.records, stream::EXTERN_SHEET)? {
+        let p = r.payload(bytes);
+        if p.len() != 2 + 6 * usize::from(u16_at(p, 0)) {
+            return Err(unsupported("invalid ExternSheet"));
+        }
+    }
+    // Keep existing name flags and the original compressed or wide identifier.
+    let mut payload = if let Some((_, r)) = old {
+        let p = r.payload(bytes);
+        p[..16 + usize::from(p[14] & 1)].to_vec()
+    } else {
+        let mut header = vec![0; 16];
+        header[0] = 0x20;
+        header[3] = 1;
+        header[8..10].copy_from_slice(&itab.to_le_bytes());
+        header[15] = code;
+        header
+    };
+    let (xti, changed) = Edit::internal_xti(bytes, sheet)?;
+    let g = if changed { globals(bytes)? } else { g };
+    let mut tokens = Vec::new();
+    if areas.len() > 1 {
+        tokens.push(0x29);
+        tokens.extend(((areas.len() * 12 - 1) as u16).to_le_bytes());
+    }
+    for (i, area) in areas.iter().enumerate() {
+        tokens.extend(encode::area3d(xti, *area));
+        if i != 0 {
+            tokens.push(0x10);
+        }
+    }
+    payload[4..6].copy_from_slice(&(tokens.len() as u16).to_le_bytes());
+    payload.extend(tokens);
+    let new = stream::record(LBL, &payload)?;
+    let pos = g.records.iter().find(|r| {
+        r.kind == LBL
+            && print_code(r.payload(bytes)) == Some(code)
+            && u16_at(r.payload(bytes), 8) == itab
+    });
+    let at = names::append_position(&g)?;
+    stream::splice(
+        bytes,
+        pos.map_or(at, |r| r.start),
+        pos.map_or(at, |r| r.end),
+        &new,
+    )?;
+    Ok(())
+}
+
+impl Edit {
+    /// Apply print ranges, primary page text and protection to one worksheet.
+    ///
+    /// # Errors
+    /// Returns a typed refusal for unsupported name formulas, ambiguous records,
+    /// out-of-grid references or conflicting protection settings.
+    pub fn set_sheet_page(&mut self, sheet: usize, change: &PageChange) -> Result<()> {
+        let next = self.next_operation()?;
+        self.ensure_ready()?;
+        let g = globals(&self.stream)?;
+        let layout = stream::Sheet::parse(&self.stream, g.worksheet(sheet)?)?;
+        let records = &layout.records[..layout.dimensions];
+        let mut bytes = self.stream.clone();
+        if let Some(color) = change.tab_color {
+            tab_color(&mut bytes, &g, &layout, color)?;
+        }
+        let mut changes = Vec::new();
+        if change.protect.is_some() || change.password.is_some() {
+            let current = unique(records, PROTECT_TYPE)?;
+            let on = current.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0);
+            let was_password = unique(records, PASSWORD_TYPE)?;
+            let password = change
+                .password
+                .unwrap_or_else(|| was_password.map_or(0, |r| u16_at(r.payload(&bytes), 0)));
+            let enabled = change.protect.unwrap_or(on || password != 0);
+            if !enabled && change.password.is_some_and(|p| p != 0) {
+                return Err(invalid("a password requires sheet protection"));
+            }
+            let mut replacement = Vec::new();
+            if enabled {
+                for kind in [PROTECT_TYPE, SCENPROTECT_TYPE, OBJECTPROTECT_TYPE] {
+                    if !on
+                        || change.protect == Some(true)
+                        || kind == PROTECT_TYPE
+                        || unique(records, kind)?.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0)
+                    {
+                        replacement.extend(stream::record(kind, &1u16.to_le_bytes())?);
+                    }
+                }
+                if password != 0 {
+                    replacement.extend(stream::record(PASSWORD_TYPE, &password.to_le_bytes())?);
+                }
+            }
+            let mut at = records
+                .iter()
+                .find(|r| matches!(r.kind, 0x55 | 0x7d | 0xae | 0x90 | 0x9b | 0x9d))
+                .map_or(layout.records[layout.dimensions].start, |r| r.start);
+            for r in records.iter().rev().filter(|r| {
+                matches!(
+                    r.kind,
+                    PROTECT_TYPE | SCENPROTECT_TYPE | OBJECTPROTECT_TYPE | PASSWORD_TYPE
+                )
+            }) {
+                unique(records, r.kind)?;
+                at = r.start;
+                changes.push((r.start, r.end, Vec::new()));
+            }
+            changes.push((at, at, replacement));
+        }
+        for (kind, text) in [(FOOTER, &change.footer), (HEADER, &change.header)] {
+            if let Some(text) = text {
+                if text.contains('\0') || text.encode_utf16().count() > 255 {
+                    return Err(invalid(
+                        "header and footer allow up to 255 UTF-16 units without NUL",
+                    ));
+                }
+                let old = unique(records, kind)?;
+                let at = if let Some(record) = old {
+                    record.start
+                } else {
+                    records
+                        .iter()
+                        .rev()
+                        .find(|r| {
+                            matches!(
+                                r.kind,
+                                stream::WS_BOOL
+                                    | stream::SYNC
+                                    | stream::LPR
+                                    | stream::HORIZONTAL_PAGE_BREAKS
+                                    | stream::VERTICAL_PAGE_BREAKS
+                            ) || (kind == FOOTER && r.kind == HEADER)
+                        })
+                        .ok_or_else(|| unsupported("missing worksheet globals"))?
+                        .end
+                };
+                let mut out = Vec::new();
+                if !text.is_empty() || records.iter().any(|r| r.kind == 0xa1) {
+                    crate::writer::biff::write_header_footer(&mut out, kind, text)?;
+                }
+                changes.push((at, old.map_or(at, |r| r.end), out));
+            }
+        }
+        // Offsets belong to the original worksheet. At a shared insertion
+        // point apply protection, footer and header in reverse wire order.
+        changes.sort_by_key(|(start, end, _)| std::cmp::Reverse((*start, *end)));
+        for (start, end, record) in changes {
+            stream::splice(&mut bytes, start, end, &record)?;
+        }
+        if change.areas.is_some() {
+            write_name(&mut bytes, sheet, PRINT_AREA, change)?;
+        }
+        if change.rows.is_some() || change.columns.is_some() {
+            write_name(&mut bytes, sheet, PRINT_TITLES, change)?;
+        }
+        self.stream = bytes;
+        self.operations = next;
+        Ok(())
+    }
+}
