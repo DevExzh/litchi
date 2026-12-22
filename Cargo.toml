@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# A plain `cargo build` or `cargo test` leaves out the benchmarks (litchi-bench)
+# and the Python extension (pyo3-litchi). `--workspace` or `-p` selects them.
+default-members = ["crates/litchi", "crates/litchi-[!b]*", "crates/litchi-b[!e]*", "crates/soapberry-zip", "crates/xml-*"]
 # These vendored path dependencies are inputs to workspace members, not
 # validation members themselves. Keep their optional and dev-only dependency
 # graphs out of workspace-wide metadata while retaining direct path identity.
@@ -175,12 +178,16 @@ serde         = { version = "1.0.230", features = ["derive"] }
 serde-saphyr  = { version = "2.2.0", default-features = false, features = ["serialize"] }
 # `float_roundtrip`: correctly rounded decimal-to-f64 parsing, so a JSON number
 # (batch payloads, property values) round-trips exactly.
-serde_json    = { version = "1.0.157", features = ["float_roundtrip"] }
+# `raw_value`: set here, not in the crates that need it, so that every feature
+# selection builds the same serde_json and does not rebuild litchi-core.
+serde_json    = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 sha1          = { version = "0.11.0", features = ["zeroize"] }
 sha2          = "0.11.2"
 signature     = "3.0.0"
 siphasher     = { version = "1.0.4", default-features = false }
-smallvec      = "1.16.6"
+# `const_generics` comes with `url` in some feature selections; set it for all,
+# so that they share one build of smallvec and litchi-core.
+smallvec      = { version = "1.16.6", features = ["const_generics"] }
 snap          = "1.1.2"
 soapberry-zip       = { version = "0.1.0", path = "crates/soapberry-zip" }
 statrs        = { version = "0.19.1", default-features = false }
@@ -201,12 +208,24 @@ zerocopy-derive = "0.8.66"
 zeroize       = "1.9.2"
 zip           = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# Backtraces need only file names and lines, and only for the workspace's own
+# crates. Full debug information triples the size of the large crates and adds
+# about 40% to their compile time. For a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=full. The test profile inherits these settings.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = true
 panic = "abort"
 # One codegen unit lets fat LTO see every function together: the release
-# CLI binary is about 4% smaller, faults fewer pages and starts faster,
-# for a few percent more clean build time.
+# CLI binary is about 4% smaller, faults fewer pages and starts faster.
+# The price is the link: fat LTO optimizes the whole program on one core
+# after every change, however small, which takes minutes for the CLI. Use the
+# `release-fast` profile while you iterate.
 codegen-units = 1
 
 [profile.release.package.litchi-cli]
@@ -217,9 +236,17 @@ opt-level = 3
 strip = true
 codegen-units = 1
 
+# An optimized build for iteration: ThinLTO links on several cores, but the
+# binary is larger. Judge size and performance on `release` or `profiling`.
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
+# The same optimization as `release`, with the line tables a profiler needs.
 [profile.profiling]
 inherits = "release"
-debug = true
+debug = "line-tables-only"
 
 # Package overrides take precedence over the profile's own strip setting.
 [profile.profiling.package.litchi-cli]
