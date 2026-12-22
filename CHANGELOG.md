@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPTX users can style and size tables on insertion, merge cells, set text wrapping and diagonal borders, and attach connectors to drawing sites.
+- ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can style and size tables on insertion, merge cells, set text wrapping and diagonal borders, and attach connectors to drawing sites.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
@@ -1195,6 +1196,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
+- Updated `serde_json` and the Calamine benchmark reader to fix vulnerabilities in JSON and spreadsheet parsing, and reduced unused dependency features.
 - Passwords never pass through `OpenOptions`: an encrypted file stays
   `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.

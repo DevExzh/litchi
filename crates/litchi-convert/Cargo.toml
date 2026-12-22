@@ -29,7 +29,6 @@ slide = [
     "dep:litchi-ppt",
     "litchi-ppt/equation",
     "dep:litchi-pptx",
-    "dep:litchi-slide",
 ]
 # OpenDocument Text and Rich Text Format within the word family.
 odt = [
@@ -73,7 +72,6 @@ litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
 litchi-rtf      = { workspace = true, optional = true }
 litchi-sheet    = { workspace = true, optional = true }
-litchi-slide    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }

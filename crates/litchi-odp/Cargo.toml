@@ -14,7 +14,6 @@ encryption = ["litchi-odf-common/encryption"]
 sign = ["litchi-odf-common/sign"]
 
 [dependencies]
-chrono = { workspace = true }
 litchi-core = { workspace = true }
 litchi-odf-common = { workspace = true }
 quick-xml = { workspace = true }
@@ -23,6 +22,7 @@ xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+chrono = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]
