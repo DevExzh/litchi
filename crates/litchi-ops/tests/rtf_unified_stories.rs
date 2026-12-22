@@ -892,3 +892,73 @@ fn implicit_default_style_keeps_nested_destinations_and_explicit_resets() {
         Some("false")
     );
 }
+
+#[test]
+fn style_font_must_preserve_the_encoded_name() {
+    use litchi_ops::Key;
+    let bytes = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfimport/data/tdf148544.rtf"
+    );
+    let source = open_bytes(bytes.as_slice()).unwrap();
+    let path = "/styles/Formularüberschrift";
+    for name in ["Arial Cyr", "Arial Greek"] {
+        let error = source
+            .set(path, props! {Key::wire("font") => name})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("style name"), "{error}");
+        assert!(error.to_string().contains("style name"), "{error}");
+    }
+    assert_eq!(source.to_bytes().unwrap(), bytes.as_slice());
+    let changed = source
+        .set(path, props! {Key::wire("font") => "Arial CE"})
+        .unwrap();
+    let saved = changed.to_bytes().unwrap();
+    let expected = std::str::from_utf8(bytes).unwrap().replacen(
+        r"Formular\'fcberschrift;",
+        r"\f331 Formular\'fcberschrift;",
+        1,
+    );
+    assert_eq!(saved.as_slice(), expected.as_bytes());
+    let reopened = open_bytes(saved).unwrap();
+    assert_eq!(
+        property(&reopened, path, "font").as_deref(),
+        Some("Arial CE")
+    );
+}
+
+#[test]
+fn style_charset_check_distinguishes_bytes_from_unicode_and_fallbacks() {
+    use litchi_ops::Key;
+    let file = open_bytes(br"{\rtf1\ansi\ansicpg950{\fonttbl{\f0\fcharset136 Chinese;}{\f9\fcharset0 Arial;}}{\stylesheet{\s5\f0 \'bc\'d0\'c3\'44;}{\s7\f0\uc2 \u27161\'bc\'d0\u-26548\'c3\'44U;}}Body}").unwrap();
+    let font = props! {Key::wire("font")=>"Arial"};
+    assert_eq!(
+        file.set("/styles/標題", font.clone()).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    let edited = file
+        .set("/styles/標題", props! {Key::wire("italic")=>true})
+        .unwrap();
+    let changed = edited.set("/styles/標題U", font).unwrap();
+    assert_eq!(
+        property(&changed, "/styles/標題U", "font").as_deref(),
+        Some("Arial")
+    );
+}
+
+#[test]
+fn raw_style_name_bytes_are_checked_and_transport_errors_are_specific() {
+    use litchi_ops::Key;
+    let raw = r"{\rtf1\ansi\ansicpg65001{\fonttbl{\f0\cpg65001 Unicode;}{\f1\fcharset0 Western;}}{\stylesheet{\s1\f0 Café;}}Body}";
+    let doc = open_bytes(raw.as_bytes()).unwrap();
+    let error = doc
+        .set("/styles/Café", props! {Key::wire("font")=>"Western"})
+        .unwrap_err();
+    assert!(error.message().contains("style name"), "{error}");
+    let file = open_bytes(b"{\\rtf1\\ansi{\\stylesheet{\\s1 Caf\xe9;}}Body}").unwrap();
+    let error = file
+        .set("/styles/Café", props! {Key::wire("italic")=>true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(error.message().contains("UTF-8"), "{error}");
+}

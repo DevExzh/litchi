@@ -15609,10 +15609,9 @@ impl Patch {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
         if self.changes.len() == 0 && !self.is_noop() {
-            // An information-group edit changes the source without a body
-            // change the durable vocabulary describes.
+            // Source-bound header edits have no durable body operation.
             return Err(litchi_core::patch::PatchError::InvalidText {
-                field: "RTF information-group patches are source-bound",
+                field: "RTF information-group and stylesheet edits are source-bound",
             });
         }
         if self

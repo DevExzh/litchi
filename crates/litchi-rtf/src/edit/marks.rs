@@ -1421,12 +1421,29 @@ impl Package {
             return Ok(Commit::new(self.clone(), self.clone(), 1, Vec::new()));
         }
         super::ensure_changed_publication_allowed(self)?;
-        let bytes = self
-            .source_bytes()
-            .filter(|b| !crate::compressed::is_compressed_rtf(b))
-            .ok_or_else(invalid)?;
-        let input = std::str::from_utf8(bytes).map_err(|_| invalid())?;
-        let offset = style_name_offset(self, input, style)?;
+        let bytes = self.source_bytes().ok_or(Error::unsupported_operation(
+            "snapshot has no exact RTF source",
+        ))?;
+        if crate::compressed::is_compressed_rtf(bytes) {
+            return Err(Error::unsupported_source(
+                "RTF style edits require uncompressed input",
+            ));
+        }
+        let input = std::str::from_utf8(bytes).map_err(|_| {
+            Error::unsupported_source("RTF style edits require ASCII or UTF-8 source bytes")
+        })?;
+        let font = patch
+            .font
+            .map(|slot| {
+                self.model()
+                    .font_table()
+                    .get(slot.get() - 1)
+                    .ok_or(Error::unsupported_source(
+                        "the selected style font is missing from the RTF font table",
+                    ))
+            })
+            .transpose()?;
+        let offset = style_name_offset(self, input, style, font)?;
         let controls = super::encoded_run_format_controls(patch, self.limits())?;
         let after = super::splice_body(bytes, offset..offset, &controls, self.limits())?;
         let candidate = Package::from_bytes_with_options(&after, self.options())?;
@@ -1454,6 +1471,7 @@ fn style_name_offset(
     package: &Package,
     input: &str,
     style: &crate::style::Style<'_>,
+    font: Option<&crate::types::Font<'_>>,
 ) -> Result<usize, Error> {
     use crate::lexer::ControlWord as C;
     use crate::style::Kind;
@@ -1493,22 +1511,119 @@ fn style_name_offset(
     if entries.next().is_some() {
         return Err(invalid());
     }
+    if let Some(font) = font {
+        check_style_name_encoding(&source, sheet, entry, font)?;
+    }
     // Insert after the last declaration but before the name. A nested
     // extension group may contain text of its own.
-    let mut depth = 0usize;
-    (entry.open + 1..entry.close)
-        .find_map(|i| {
-            match source.tokens.get(i)? {
+    source
+        .direct_tokens(entry.open + 1..entry.close)
+        .find_map(|(token, span)| match token {
+            Token::Text(text) if text.trim().is_empty() => None,
+            Token::Text(_) | Token::Control(C::Unicode(_)) => Some(span.start),
+            _ => None,
+        })
+        .filter(|&offset| offset >= entry.word_span.end)
+        .ok_or_else(invalid)
+}
+
+impl<'s> Source<'s> {
+    fn direct_tokens(
+        &self,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = (&Token<'s>, &Range<usize>)> {
+        let mut depth = 0usize;
+        range.filter_map(move |i| {
+            let token = self.tokens.get(i)?;
+            match token {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => depth = depth.saturating_sub(1),
-                Token::Text(text) if text.trim().is_empty() => {},
-                Token::Text(_) | Token::Control(C::Unicode(_)) if depth == 0 => {
-                    return Some(source.spans.get(i)?.start);
-                },
+                _ if depth == 0 => return Some((token, self.spans.get(i)?)),
                 _ => {},
             }
             None
         })
-        .filter(|&offset| offset >= entry.word_span.end)
-        .ok_or_else(invalid)
+    }
+}
+
+// Writer decodes style names in the selected font's code page. The RTF
+// parser uses the document encoding, so its usual readback cannot detect
+// this change. Compare only the byte text, excluding Unicode fallbacks.
+fn check_style_name_encoding(
+    source: &Source<'_>,
+    sheet: &Group,
+    entry: &Group,
+    font: &crate::types::Font<'_>,
+) -> Result<(), Error> {
+    use crate::codec::parser::{SourceTextEncoding, control_symbol_text};
+    use crate::lexer::ControlWord as C;
+
+    let incompatible = || {
+        Error::unsupported_source("choose a font whose character set preserves the RTF style name")
+    };
+    let mut encoding = SourceTextEncoding::default();
+    let mut skip = 1usize;
+    let root = source.groups.first().ok_or_else(incompatible)?;
+    for (token, _) in source.direct_tokens(root.open + 1..sheet.open) {
+        if let Token::Control(control) = token {
+            encoding = encoding.with_control(control)?;
+            if let C::UnicodeSkip(n) = control {
+                skip = (*n).max(0) as usize;
+            }
+        }
+    }
+
+    let mut fallback = 0usize;
+    for (token, span) in source.direct_tokens(entry.open + 1..entry.close) {
+        match token {
+            Token::Control(C::UnicodeSkip(n)) => skip = (*n).max(0) as usize,
+            Token::Control(C::Unicode(_)) => fallback = fallback.saturating_add(skip),
+            Token::Control(c) if control_symbol_text(c).is_some() => {
+                fallback = fallback.saturating_sub(1)
+            },
+            Token::Text(text) => {
+                // Escaped bytes are already one scalar per byte. Literal bytes
+                // still have their original spelling in the source span.
+                let raw;
+                let mut text = text.as_ref();
+                if !text.is_ascii()
+                    && !source
+                        .bytes()
+                        .get(span.clone())
+                        .is_some_and(<[u8]>::is_ascii)
+                {
+                    raw = text.bytes().map(char::from).collect::<String>();
+                    text = &raw;
+                }
+                while fallback > 0
+                    && let Some(c) = text.chars().next()
+                {
+                    fallback -= 1;
+                    text = &text[c.len_utf8()..];
+                }
+                let (name, end) = text
+                    .split_once(';')
+                    .map_or((text, false), |(name, _)| (name, true));
+                if !name.is_ascii() {
+                    let page = font.charset.and_then(crate::FontCharset::page);
+                    if (font.charset.is_some() && page.is_none())
+                        || (page.is_some() && font.code_page.is_some() && page != font.code_page)
+                        || encoding
+                            .decode_source_run(name, None)
+                            .map_err(|_| incompatible())?
+                            != encoding
+                                .decode_source_run(name, Some(font))
+                                .map_err(|_| incompatible())?
+                    {
+                        return Err(incompatible());
+                    }
+                }
+                if end {
+                    break;
+                }
+            },
+            _ => fallback = 0,
+        }
+    }
+    Ok(())
 }

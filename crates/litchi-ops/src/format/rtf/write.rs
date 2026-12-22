@@ -531,7 +531,13 @@ pub(crate) fn set_with_limits<'p, 'v>(
             .0
             .package
             .set_style_format(Position::new(index), patch)
-            .map_err(Error::from)?;
+            .map_err(|error| match &error {
+                litchi_rtf::edit::Error::Refused(reason) => {
+                    let hint = reason.reason();
+                    Error::from(error).with_suggestion(hint)
+                },
+                _ => Error::from(error),
+            })?;
         return publish_format(file, native, limits);
     }
     let mut before_text_bytes = 0usize;
