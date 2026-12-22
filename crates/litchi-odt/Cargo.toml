@@ -23,12 +23,14 @@ litchi-odf-common = { workspace = true, default-features = false }
 memchr = { workspace = true }
 phf = { workspace = true }
 quick-xml = { workspace = true }
-same-file = { workspace = true }
 serde_json = { workspace = true }
 soapberry-zip = { workspace = true }
 tempfile = { workspace = true }
 xml-minifier = { workspace = true, default-features = false }
 zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+same-file = { workspace = true }
 
 [dev-dependencies]
 flate2 = { workspace = true }
