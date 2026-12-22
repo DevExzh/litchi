@@ -101,6 +101,7 @@ class Registry:
     keys: Set[str] = field(default_factory=set[str])
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
+    docx_cell: Dict[str, PropertyType] = field(default_factory=dict[str, PropertyType])
     pptx_run: Dict[str, PropertyType] = field(default_factory=dict[str, PropertyType])
     odf_text: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
 
@@ -129,6 +130,11 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:
+                        if schema["format"] == "docx" and kind == "cell":
+                            registry.docx_cell.setdefault(name, PropertyType()).add(spec)
+                            # Preserve the spreadsheet border style literals in CellProps.
+                            if name == "border.all":
+                                continue
                         if schema["format"] == "pptx" and kind == "run":
                             registry.pptx_run.setdefault(name, PropertyType()).add(spec)
                             # RunProps.highlight is the published named-color literal type.
@@ -219,6 +225,8 @@ def render_vocabulary(registry: Registry) -> str:
     lines += ["__all__ = [", '    "ElementKind",', '    "ElementKindName",', '    "NodeKindName",']
     lines += ['    "PropertyKey",']
     lines += [f'    "{props_name(kind)}",' for kind in sorted(registry.kinds, key=member_name)]
+    if registry.docx_cell:
+        lines.append('    "DocxCellProps",')
     if registry.pptx_run:
         lines.append('    "PptxRunProps",')
     lines += [f'    "Odf{props_name(kind)}",' for kind in sorted(registry.odf_text)]
@@ -227,6 +235,8 @@ def render_vocabulary(registry: Registry) -> str:
         (props_name(kind), registry.addable.get(kind, {}), f"ElementKind.{member_name(kind)}")
         for kind in sorted(registry.kinds, key=member_name)
     ]
+    if registry.docx_cell:
+        definitions.append(("DocxCellProps", registry.docx_cell, "ElementKind.Cell in DOCX"))
     if registry.pptx_run:
         definitions.append(("PptxRunProps", registry.pptx_run, "ElementKind.Run in PPTX"))
     for kind, props in sorted(registry.odf_text.items()):
@@ -254,6 +264,8 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
     kinds = sorted(registry.add_kinds, key=member_name)
     for index, kind in enumerate(kinds):
         variants = [f"_v.{props_name(kind)}"]
+        if kind == "cell" and registry.docx_cell:
+            variants.append("_v.DocxCellProps")
         if kind == "run" and registry.pptx_run:
             variants.append("_v.PptxRunProps")
         if kind in registry.odf_text:
