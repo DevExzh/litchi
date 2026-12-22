@@ -533,7 +533,9 @@ fn parse_setting(
             if let Some(value) = word_attribute_value(element, b"percent", decoder, resolver)? {
                 settings
                     .values
-                    .set_zoom_percent(atoi_simd::parse::<u32, false, false>(value.as_bytes()).ok());
+                    .set_zoom_percent(litchi_opc::xml_attributes::parse_decimal_u32(
+                        value.as_bytes(),
+                    ));
             }
         },
         b"smartTagType" => {

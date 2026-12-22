@@ -13,11 +13,19 @@ use crate::view::presentation::Slide;
 use crate::{PresentationView, Result};
 
 /// Convert a presentation view, naming its format on every error.
-pub(super) fn convert(view: &PresentationView<'_>, options: &MarkdownOptions) -> Result<String> {
-    convert_in_format(view, options).map_err(|error| super::in_format(error, view.format()))
+pub(super) fn convert(
+    view: &PresentationView<'_>,
+    options: &MarkdownOptions,
+    images: Option<&super::inline::ImageBudget>,
+) -> Result<String> {
+    convert_in_format(view, options, images).map_err(|error| super::in_format(error, view.format()))
 }
 
-fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> Result<String> {
+fn convert_in_format(
+    view: &PresentationView<'_>,
+    options: &MarkdownOptions,
+    images: Option<&super::inline::ImageBudget>,
+) -> Result<String> {
     // Write metadata as YAML front matter if available and enabled
     let metadata_md = if options.include_metadata {
         #[cfg(feature = "yaml")]
@@ -91,6 +99,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     )]
     if let Inner::Pptx(pptx) = view.inner() {
         let mut book = super::workbook::Book::new(options);
+        book.images = images;
         book.push(metadata_md)?;
         let mut number = 0;
         pptx.visit_markdown_slides(|slide, tables| {
@@ -98,7 +107,11 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
             if number > 1 {
                 book.push("\n\n---\n\n")?;
             }
-            write_pptx_slide(&mut book, options, number, &slide, &tables)
+            write_pptx_slide(&mut book, options, number, &slide, &tables)?;
+            if book.exporting_images() {
+                pptx.markdown_images(number - 1, &mut book)?;
+            }
+            Ok(())
         })?;
         return Ok(book.finish());
     }
@@ -123,6 +136,34 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         },
     };
 
+    #[cfg(feature = "odp")]
+    let odp_pictures = if let Some(images) = images
+        && let Inner::Odp(odp) = view.inner()
+        && odp.markdown_has_pictures()
+        && let Ok(xml) = odp.content_xml()
+        && let Ok(scene) = odp.scene()
+    {
+        let inline = if xml.contains("binary-data") {
+            litchi_odf_common::media::positioned_images(xml, None).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Some((images, odp, scene, inline))
+    } else {
+        None
+    };
+
+    #[cfg(feature = "ppt")]
+    let ppt_pictures = if let Some(images) = images
+        && let Inner::Ppt(ppt) = view.inner()
+        && let Ok(deck) = ppt.reader()
+        && (deck.has_pictures() || deck.image_store().ok().flatten().is_some())
+    {
+        Some((images, ppt, deck))
+    } else {
+        None
+    };
+
     // Ordinary conversion is serial, so options never select a global worker
     // pool. Iterate in producer order to retain deterministic output.
     let mut content_md = metadata_md;
@@ -139,9 +180,103 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
             write_slide_text(&mut content_md, body, options);
             content_md.push_str("\n\n");
         }
+
+        #[cfg(feature = "ppt")]
+        if let Some((images, ppt, deck)) = ppt_pictures {
+            if let Ok(Some(slide)) = deck.slide_at(i)
+                && slide.may_have_pictures()
+                && let Ok(shapes) = slide.shapes()
+            {
+                write_ppt_pictures(&mut content_md, images, deck, shapes);
+            }
+            ppt.check_source()?;
+        }
+        #[cfg(feature = "odp")]
+        if let Some((images, odp, scene, inline)) = &odp_pictures
+            && let Some(page) = scene.pages().get(i)
+        {
+            visit_odp_pictures(page.objects(), &mut |shape| {
+                let href = shape.href().unwrap_or_default();
+                let range = shape.range();
+                let at = inline.partition_point(|(offset, _)| *offset < range.start);
+                let member;
+                let bytes = if let Some(data) = inline
+                    .get(at)
+                    .filter(|(offset, _)| range.contains(offset))
+                    .and_then(|(_, image)| image.inline_bytes())
+                {
+                    data
+                } else {
+                    member = litchi_odp::model::Reference::new(href)
+                        .ok()
+                        .and_then(|media| odp.member(media.package_path()?).ok().flatten());
+                    member.as_deref().unwrap_or_default()
+                };
+                let alt = shape
+                    .description()
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| shape.title())
+                    .unwrap_or_default();
+                if let Some(image) = images.picture(href, bytes, alt) {
+                    image.write(&mut content_md);
+                    content_md.push_str("\n\n");
+                }
+            });
+            odp.check_source()?;
+        }
     }
 
     Ok(content_md)
+}
+
+/// Walk the depth-bounded scene in drawing order. Keep payload reads
+/// outside the recursive frame so nested groups use little stack space.
+#[cfg(feature = "odp")]
+fn visit_odp_pictures(
+    objects: &[litchi_odp::scene::Object],
+    visit: &mut dyn FnMut(&litchi_odp::scene::Object),
+) {
+    for shape in objects {
+        if shape.content() == litchi_odp::scene::FrameContent::Image {
+            visit(shape);
+        }
+        if !shape.children().is_empty() {
+            visit_odp_pictures(shape.children(), visit);
+        }
+    }
+}
+
+/// Only slides with an OfficeArt picture property take this path.
+#[cfg(feature = "ppt")]
+fn write_ppt_pictures(
+    out: &mut String,
+    images: &super::inline::ImageBudget,
+    deck: &litchi_ppt::Presentation,
+    shapes: &[litchi_ppt::shapes::ShapeEnum<'static>],
+) {
+    for shape in shapes {
+        if let Some(group) = shape.as_group() {
+            write_ppt_pictures(out, images, deck, group.children());
+        } else if let Some(picture) = shape.as_picture() {
+            let source = picture.blip_id().and_then(|id| {
+                images.cached(&id.get().to_le_bytes(), &mut || {
+                    let file = deck.image(id).ok()??;
+                    let data = file
+                        .file_data_within(images.remaining())
+                        .ok()?
+                        .or_else(|| {
+                            images.exhausted();
+                            None
+                        })?;
+                    images.picture_uri(file.extension(), &data)
+                })
+            });
+            if let Some(image) = images.labeled(source, shape.description().unwrap_or_default()) {
+                image.write(out);
+                out.push_str("\n\n");
+            }
+        }
+    }
 }
 
 /// Interleave blocks in producer order. Only the text before the first

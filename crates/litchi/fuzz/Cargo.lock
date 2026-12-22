@@ -90,16 +90,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
-name = "atoi_simd"
-version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3cdb3708a128e559a30fb830e8a77a5022ee6902806925c216658652b452a44"
-dependencies = [
- "debug_unsafe",
- "rustversion",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -522,12 +512,6 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
-
-[[package]]
-name = "debug_unsafe"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
 name = "der"
@@ -1328,7 +1312,6 @@ dependencies = [
 name = "litchi-docx"
 version = "0.1.0"
 dependencies = [
- "atoi_simd",
  "base64",
  "bitflags",
  "caseless",
@@ -1558,7 +1541,6 @@ name = "litchi-markdown"
 version = "0.1.0"
 dependencies = [
  "litchi-core",
- "phf",
  "pulldown-cmark",
  "serde",
  "serde_json",
@@ -1727,7 +1709,6 @@ dependencies = [
 name = "litchi-odt"
 version = "0.1.0"
 dependencies = [
- "atoi_simd",
  "base64",
  "chrono",
  "fast-float2",
@@ -1789,7 +1770,6 @@ dependencies = [
 name = "litchi-opc"
 version = "0.1.0"
 dependencies = [
- "atoi_simd",
  "itoa",
  "litchi-core",
  "memchr",

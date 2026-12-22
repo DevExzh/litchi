@@ -16,8 +16,9 @@ use std::ops::Range;
 
 use litchi_markdown::{LineBreakStyle, escape};
 
-use super::inline::{NoteKey, Piece};
+use super::inline::{EmbeddedImage, NoteKey, Piece};
 use super::unrepresentable;
+use super::writer::CellPart;
 use crate::Result;
 
 /// The hyperlinks and notes of an RTF document, by body paragraph.
@@ -34,6 +35,9 @@ pub(super) struct RtfContext {
     placed_cells: RefCell<HashSet<usize>>,
     /// What the fields after the last paragraph mark show.
     trailing: Vec<Segment>,
+    trailing_images: String,
+    cell_images: Vec<(usize, EmbeddedImage)>,
+    after_table: RefCell<String>,
 }
 
 /// A part of what a field shows.
@@ -50,26 +54,34 @@ enum Segment {
     },
 }
 
-/// A part of an RTF table cell's content.
-pub(super) enum CellSegment {
-    /// Text with its manual line breaks.
-    Text(String),
-    /// A source paragraph boundary within the cell.
-    ParagraphBreak,
-    /// A hyperlink with its shown text and escaped destination.
-    Link {
-        text: String,
-        destination: String,
-        title: Option<String>,
-    },
-}
-
 /// Something the projection places between the characters of a paragraph.
 enum Insert {
     /// What a field shows.
     Result(Vec<Segment>),
     /// A note reference.
     Note(NoteKey),
+    Image(EmbeddedImage),
+}
+
+fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut [usize]) {
+    for row in table.rows() {
+        for cell in row.cells() {
+            // Body offsets do not distinguish neighbouring cells. Identify
+            // each local position by the first picture anchored there.
+            let mut anchor = None;
+            for picture in cell.picture_references() {
+                if anchor.is_none_or(|(at, _)| at != picture.position) {
+                    anchor = Some((picture.position, picture.index));
+                }
+                if let Some(id) = ids.get_mut(picture.index) {
+                    *id = anchor.map_or(picture.index, |(_, id)| id);
+                }
+            }
+            for nested in cell.nested_tables() {
+                collect_cell_pictures(&nested.table, ids);
+            }
+        }
+    }
 }
 
 impl RtfContext {
@@ -82,10 +94,12 @@ impl RtfContext {
     /// hold, a hyperlink inside another hyperlink and a hyperlink whose shown
     /// text spans lines.
     pub(super) fn new(
-        document: &litchi_rtf::raw::Tree<'_>,
+        rtf: &crate::format::rtf::Rtf,
+        images: &super::inline::ImageBudget,
         style: LineBreakStyle,
         omit_empty: bool,
     ) -> Result<Self> {
+        let document = rtf.document();
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
         let place = |inserts: &mut HashMap<usize, Vec<(usize, Insert)>>,
@@ -219,6 +233,67 @@ impl RtfContext {
                 "Markdown export cannot place an RTF field result in a note it does not export",
             ));
         }
+        let mut trailing_images = String::new();
+        let mut cell_images = Vec::new();
+        if images.export.is_some() {
+            use litchi_rtf::{ImageType, PictureCompatibilityKind};
+            let mut in_cells = Vec::new();
+            if !document.pictures().is_empty() && !document.tables().is_empty() {
+                in_cells.resize(document.pictures().len(), usize::MAX);
+                for table in document.tables() {
+                    collect_cell_pictures(table, &mut in_cells);
+                }
+            }
+            let mut wrappers = document.picture_compatibility_records().iter().peekable();
+            let mut unplaced = document.unplaced_cell_pictures().iter().copied().peekable();
+            let mut preferred = None;
+            for (index, picture) in document.pictures().iter().enumerate() {
+                // Word may follow a preferred picture with an older rendering
+                // of the same object at the very same text offset.
+                let wrapper = wrappers.next_if(|record| record.picture_index == index);
+                let cell = in_cells.get(index).copied().filter(|v| *v != usize::MAX);
+                let Some(position) = cell
+                    .or_else(|| unplaced.next_if_eq(&index).map(|_| usize::MAX))
+                    .or_else(|| rtf.picture_offset(index))
+                    .or_else(|| wrapper.map(|r| r.position))
+                else {
+                    continue;
+                };
+                if wrapper.is_some_and(|r| r.kind == PictureCompatibilityKind::NonShapePicture)
+                    && preferred.take() == Some((cell.is_some(), position))
+                {
+                    continue;
+                }
+                preferred = None;
+                let hint = match picture.image_type {
+                    ImageType::Png => "png",
+                    ImageType::Jpeg => "jpg",
+                    ImageType::Wmf => "wmf",
+                    ImageType::Emf => "emf",
+                    ImageType::Pict => "pict",
+                    ImageType::Dib => "dib",
+                    ImageType::Unknown => "",
+                };
+                if let Some(image) = images.picture(hint, picture.data(), "") {
+                    if !image.is_placeholder()
+                        && wrapper.is_some_and(|r| r.kind == PictureCompatibilityKind::ShapePicture)
+                    {
+                        preferred = Some((cell.is_some(), position));
+                    }
+                    if cell.is_some() {
+                        cell_images.push((index, image));
+                    } else if let Some((index, offset)) = locate(&ranges, position) {
+                        inserts
+                            .entry(index)
+                            .or_default()
+                            .push((offset, Insert::Image(image)));
+                    } else {
+                        image.write(&mut trailing_images);
+                        trailing_images.push_str("\n\n");
+                    }
+                }
+            }
+        }
         for paragraph in inserts.values_mut() {
             paragraph.sort_by_key(|(offset, _)| *offset);
         }
@@ -228,6 +303,9 @@ impl RtfContext {
             cells,
             placed_cells: RefCell::new(HashSet::new()),
             trailing,
+            trailing_images,
+            cell_images,
+            after_table: RefCell::default(),
         })
     }
 
@@ -237,6 +315,8 @@ impl RtfContext {
             && self.notes.is_empty()
             && self.cells.is_empty()
             && self.trailing.is_empty()
+            && self.trailing_images.is_empty()
+            && self.cell_images.is_empty()
     }
 
     /// The pieces of the body paragraph at `index` whose runs show `texts`,
@@ -255,7 +335,10 @@ impl RtfContext {
         let Some(inserts) = self.inserts.get(&index) else {
             return Ok(None);
         };
-        if inserts.iter().any(|(offset, _)| *offset < skip) {
+        if inserts
+            .iter()
+            .any(|(offset, item)| *offset < skip && !matches!(item, Insert::Image(_)))
+        {
             return Err(unrepresentable(
                 "Markdown export cannot keep an RTF hyperlink or note reference inside a list marker",
             ));
@@ -292,70 +375,145 @@ impl RtfContext {
 
     /// The parts of the RTF table cell `cell`: its text, with the results of
     /// the fields in it at their places.
-    pub(super) fn cell_parts(
-        context: Option<&Self>,
-        cell: &litchi_rtf::Cell<'_>,
-    ) -> Vec<CellSegment> {
+    pub(super) fn cell_parts(context: Option<&Self>, cell: &litchi_rtf::Cell<'_>) -> Vec<CellPart> {
+        enum At<'a> {
+            Field(&'a [Segment]),
+            Image(&'a EmbeddedImage),
+            Nested(&'a litchi_rtf::Table<'a>),
+            Break,
+        }
         let text = cell.text();
-        let mut results = Vec::new();
-        if let Some(context) = context {
-            for event in cell.story_events() {
-                if let litchi_rtf::CellStoryEvent::Field(field) = event
-                    && let Some(segments) = context.cells.get(&field.field_index)
+        // Each source already has cell-local positions in order. Merge
+        // them as we render, without allocating and sorting another event list.
+        let mut pictures = cell
+            .picture_references()
+            .iter()
+            .filter_map(|entry| {
+                let context = context?;
+                let index = context
+                    .cell_images
+                    .binary_search_by_key(&entry.index, |p| p.0)
+                    .ok()?;
+                let picture = &context.cell_images[index].1;
+                let merge = cell.merge();
+                if [merge.horizontal, merge.vertical]
+                    .contains(&Some(litchi_rtf::TableCellMergeRole::Continuation))
+                    || !text.is_char_boundary(entry.position)
                 {
-                    context.placed_cells.borrow_mut().insert(field.field_index);
-                    results.push((field.position, Some(segments)));
+                    let mut after = context.after_table.borrow_mut();
+                    picture.write(&mut after);
+                    after.push_str("\n\n");
+                    return None;
                 }
-            }
-        }
-        // A line feed outside a cell paragraph's text range is its closing
-        // paragraph mark. A line feed inside the range is a manual break.
-        for paragraph in cell.paragraphs() {
-            let end = paragraph.text_range().end;
-            if paragraph.has_paragraph_break() && text.as_bytes().get(end) == Some(&b'\n') {
-                results.push((end, None));
-            }
-        }
-        results.sort_by_key(|(position, _)| *position);
+                Some((entry.position, At::Image(picture)))
+            })
+            .peekable();
+        let mut events = cell
+            .story_events()
+            .iter()
+            .filter_map(|event| {
+                let context = context?;
+                match *event {
+                    litchi_rtf::CellStoryEvent::Field(field) => {
+                        let segments = context.cells.get(&field.field_index)?;
+                        context.placed_cells.borrow_mut().insert(field.field_index);
+                        Some((field.position, At::Field(segments)))
+                    },
+                    litchi_rtf::CellStoryEvent::NestedTable(index)
+                        if !context.cell_images.is_empty() =>
+                    {
+                        let nested = cell.nested_tables().get(index)?;
+                        Some((nested.text_offset, At::Nested(&nested.table)))
+                    },
+                    _ => None,
+                }
+            })
+            .peekable();
+        let mut breaks = cell
+            .paragraphs()
+            .iter()
+            .filter_map(|p| {
+                let at = p.text_range().end;
+                (p.has_paragraph_break() && text.as_bytes().get(at) == Some(&b'\n'))
+                    .then_some((at, At::Break))
+            })
+            .peekable();
         let mut parts = Vec::new();
         let mut current = String::new();
         let mut at = 0usize;
-        for (position, segments) in results {
+        loop {
+            let event = events.peek().map_or(usize::MAX, |e| e.0);
+            let end = breaks.peek().map_or(usize::MAX, |e| e.0);
+            let next = pictures
+                .next_if(|e| e.0 <= event.min(end))
+                .or_else(|| events.next_if(|e| e.0 <= end))
+                .or_else(|| breaks.next());
+            let Some((position, segments)) = next else {
+                break;
+            };
             let position = floor_boundary(text, position.clamp(at, text.len()));
             current.push_str(&text[at..position]);
             at = position;
-            let Some(segments) = segments else {
-                parts.push(CellSegment::Text(std::mem::take(&mut current)));
-                parts.push(CellSegment::ParagraphBreak);
-                at += 1;
-                continue;
-            };
-            for segment in segments {
-                match segment {
-                    Segment::Text(piece) => current.push_str(piece),
-                    Segment::Break => {
-                        parts.push(CellSegment::Text(std::mem::take(&mut current)));
-                        parts.push(CellSegment::ParagraphBreak);
-                    },
-                    Segment::Link {
-                        text,
-                        destination,
-                        title,
-                    } => {
-                        parts.push(CellSegment::Text(std::mem::take(&mut current)));
-                        parts.push(CellSegment::Link {
-                            text: text.clone(),
-                            destination: destination.clone(),
-                            title: title.clone(),
-                        });
-                    },
-                }
+            if !matches!(segments, At::Field(_)) {
+                parts.push(CellPart::Text(std::mem::take(&mut current)));
+            }
+            match segments {
+                At::Image(image) => parts.push(CellPart::Image(image.clone())),
+                At::Nested(table) => {
+                    // A pipe cell has no nested grid. Keep the child cell's
+                    // text around its pictures at the nested table's offset.
+                    for row in table.rows() {
+                        for child in row.cells() {
+                            let nested = Self::cell_parts(context, child);
+                            if nested.iter().any(|p| matches!(p, CellPart::Image(_))) {
+                                parts.extend(nested);
+                            }
+                        }
+                    }
+                },
+                At::Break => {
+                    parts.push(CellPart::ParagraphBreak);
+                    at += 1;
+                },
+                At::Field(segments) => {
+                    for segment in segments {
+                        match segment {
+                            Segment::Text(piece) => current.push_str(piece),
+                            Segment::Break => {
+                                parts.push(CellPart::Text(std::mem::take(&mut current)));
+                                parts.push(CellPart::ParagraphBreak);
+                            },
+                            Segment::Link {
+                                text,
+                                destination,
+                                title,
+                            } => {
+                                parts.push(CellPart::Text(std::mem::take(&mut current)));
+                                parts.push(CellPart::LinkStart {
+                                    destination: destination.clone(),
+                                    title: title.clone(),
+                                });
+                                parts.push(CellPart::Text(text.clone()));
+                                parts.push(CellPart::LinkEnd);
+                            },
+                        }
+                    }
+                },
             }
         }
         current.push_str(&text[at..]);
-        parts.push(CellSegment::Text(current));
-        parts.retain(|part| !matches!(part, CellSegment::Text(text) if text.is_empty()));
+        parts.push(CellPart::Text(current));
+        if parts.len() > 1 {
+            parts.retain(|part| !matches!(part, CellPart::Text(text) if text.is_empty()));
+        }
         parts
+    }
+
+    /// Pictures without a visible cell belong immediately after this table.
+    pub(super) fn finish_table(&self, output: &mut String) {
+        let mut after = self.after_table.borrow_mut();
+        output.push_str(&after);
+        after.clear();
     }
 
     /// Refuse a field result in a table cell that no written cell placed,
@@ -383,6 +541,7 @@ impl RtfContext {
         if !markdown.is_empty() {
             markdown.push_str("\n\n");
         }
+        markdown.push_str(&self.trailing_images);
         markdown
     }
 
@@ -651,6 +810,7 @@ fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
             }
         },
         Insert::Note(key) => pieces.push((run, Piece::Note(*key))),
+        Insert::Image(image) => pieces.push((run, Piece::Image(image.clone()))),
     }
 }
 

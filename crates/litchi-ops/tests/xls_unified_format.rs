@@ -248,6 +248,25 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
 }
 
 #[test]
+fn extended_cell_protection_refusal_identifies_the_format_limitation() {
+    let bytes = std::fs::read("../../test-data/ole/xls/ConditionalFormattingSamples.xls").unwrap();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let err = owner
+            .set(
+                "/sheet[1]/D8",
+                props! {litchi_ops::Key::wire("locked") => false},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(err.property_wire(), Some("protection.locked"));
+        assert!(err.message().contains("protection"), "{err}");
+        assert!(err.suggestion().unwrap().contains("Excel"));
+        assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
 fn hyperlink_cell_keeps_its_stored_protection_when_the_parent_differs() {
     let bytes = include_bytes!("../../../test-data/ole/xls/WithHyperlink.xls");
     for eager in [true, false] {
