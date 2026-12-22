@@ -1,4 +1,4 @@
-use super::super::find::{Scope, Search};
+use super::super::find::{Scope, Search, record};
 use super::{
     CellValue, Chain, Change, Commit, FormulaCachedValue, Input, Iwork, Kind, Owner, Package,
     Result, TargetArg, Targets, commit::commit_table, finish, targets,
@@ -48,6 +48,7 @@ pub(in crate::format::iwork) fn find(
             }
             if !changes.is_empty() {
                 commit_table(&mut chain, sheet, table, changes, &matches)?;
+                record(&mut chain.patches)?;
             }
         }
     }

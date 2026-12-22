@@ -1,4 +1,4 @@
-use super::super::super::find::Search;
+use super::super::super::find::{Search, record};
 use super::{
     Chain, Code, Commit, DRAWABLE, Iwork, Keynote, LeafError, NOTES, Owner, Package, Patch,
     Pending, Result, Role, SlideSelector, TITLE, TableCellValue, TargetArg, Text, element_refusal,
@@ -68,6 +68,7 @@ pub(crate) fn find(
                             .into_parts();
                         push(&mut chain, package, Patch::Text(patch));
                     }
+                    record(&mut chain.patches)?;
                 }
             },
             "run" | "paragraph" => return Err(element_refusal("find", &node)),
@@ -75,7 +76,10 @@ pub(crate) fn find(
         }
         file.check_expansion(node.at())?;
     }
-    pending.flush(&mut chain).map_err(|(error, _)| error)?;
+    if !pending.is_empty() {
+        pending.flush(&mut chain).map_err(|(error, _)| error)?;
+        record(&mut chain.patches)?;
+    }
     finish(
         file,
         chain.changed,

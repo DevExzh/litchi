@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::write::{Commit, bound};
+use super::write::{Commit, LeafPatch, bound};
 use super::{Iwork, Owner};
 use crate::find::{Matcher, Spec};
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -68,9 +68,28 @@ pub(super) struct Change {
     pub(super) spans: Vec<Range<usize>>,
 }
 
+/// Only changed text reaches the native editors. Check each result before
+/// releasing its intermediate archive. The unified patch already retains
+/// both immutable endpoints for exact undo and redo.
+pub(super) fn record(patches: &mut Vec<LeafPatch>) -> Result<()> {
+    if patches.last().is_none_or(LeafPatch::is_noop) {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "a matched text could not be replaced",
+        ));
+    }
+    patches.clear();
+    patches.push(LeafPatch::Replaced);
+    Ok(())
+}
+
 impl Search<'_> {
+    pub(super) fn contains(&self, text: &str) -> bool {
+        self.matcher.find_iter(text).next().is_some()
+    }
+
     pub(super) fn fixed(&self, text: &str) -> Result<()> {
-        if self.matcher.find_iter(text).next().is_some() {
+        if self.contains(text) {
             return Err(Error::new(
                 Code::UnsupportedCapability,
                 "a match touches text that cannot be edited in place",
@@ -83,14 +102,16 @@ impl Search<'_> {
     /// Copy each gap once, translating the UTF-8 offsets to native UTF-16
     /// units as we go. Bound expansion before allocating the output.
     pub(super) fn rewrite(&mut self, source: &str) -> Result<Option<Change>> {
-        self.rewrite_if(source, &mut |_| true)
+        Ok(self.plan(source, None)?.map(|(_, change)| change))
     }
 
-    fn rewrite_if(
+    /// Cells and header slots require complete values. A text storage
+    /// accepts a splice, so copy only the gaps between selected matches.
+    fn plan(
         &mut self,
         source: &str,
-        selected: &mut dyn FnMut(usize) -> bool,
-    ) -> Result<Option<Change>> {
+        mut select: Option<&mut dyn FnMut(usize) -> bool>,
+    ) -> Result<Option<(Range<usize>, Change)>> {
         let mut charge = |bytes: usize| {
             self.staged = self.staged.saturating_add(bytes);
             bound(
@@ -101,11 +122,20 @@ impl Search<'_> {
         };
         let mut text = String::new();
         let mut spans = Vec::<Range<usize>>::new();
+        let mut first = 0;
+        let mut start = 0;
         let mut cursor = 0;
         let mut units = 0;
         for found in self.matcher.find_iter(source) {
-            if !selected(found.start) {
-                continue;
+            if let Some(selected) = &mut select {
+                if !selected(found.start) {
+                    continue;
+                }
+                if spans.is_empty() {
+                    first = found.start;
+                    start = source[..first].encode_utf16().count();
+                    cursor = first;
+                }
             }
             let gap = &source[cursor..found.start];
             charge(
@@ -124,10 +154,14 @@ impl Search<'_> {
         if spans.is_empty() {
             return Ok(None);
         }
-        charge(source.len() - cursor)?;
-        text.push_str(&source[cursor..]);
+        if select.is_none() {
+            charge(source.len() - cursor)?;
+            text.push_str(&source[cursor..]);
+            cursor = source.len();
+        }
         self.count += spans.len();
-        Ok((source != text).then_some(Change { text, spans }))
+        Ok((source[first..cursor] != text)
+            .then_some((start..start + units, Change { text, spans })))
     }
 
     #[cfg(any(feature = "pages", feature = "keynote"))]
@@ -187,21 +221,25 @@ impl Search<'_> {
         for part in text.split(['\u{fffc}', '\u{e}']) {
             let end = start + part.encode_utf16().count();
             let mut scanned = 0;
-            let change = self.rewrite_if(part, &mut |at| {
-                let Some((scope, owner, slot)) = lines else {
-                    return true;
-                };
-                line += part[scanned..at].matches(is_break).count();
-                scanned = at;
-                scope.contains(&(LINE, [owner, slot, line as u32, 0]))
-            })?;
-            if let Some(change) = change {
-                let span = TextSpan::from_utf16_indexes(start, end).map_err(|_| {
-                    Error::new(
-                        Code::LimitExceeded,
-                        "text position exceeds the native limit",
-                    )
-                })?;
+            let change = self.plan(
+                part,
+                Some(&mut |at| {
+                    let Some((scope, owner, slot)) = lines else {
+                        return true;
+                    };
+                    line += part[scanned..at].matches(is_break).count();
+                    scanned = at;
+                    scope.contains(&(LINE, [owner, slot, line as u32, 0]))
+                }),
+            )?;
+            if let Some((range, change)) = change {
+                let span = TextSpan::from_utf16_indexes(start + range.start, start + range.end)
+                    .map_err(|_| {
+                        Error::new(
+                            Code::LimitExceeded,
+                            "text position exceeds the native limit",
+                        )
+                    })?;
                 edits.push((span, change));
             }
             if lines.is_some() {

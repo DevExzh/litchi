@@ -38,6 +38,10 @@ fn replace(file: &File, target: &str, count: usize) -> File {
     assert_eq!(restored.to_bytes().unwrap(), before);
     assert_eq!(file.to_bytes().unwrap(), before);
     let after = commit.file().to_bytes().unwrap();
+    assert_eq!(
+        commit.patch().apply(&restored).unwrap().to_bytes().unwrap(),
+        after
+    );
     assert_eq!(before == after, count == 0);
     open_bytes(after).unwrap()
 }
@@ -208,4 +212,27 @@ fn cross_run_replacement_keeps_the_first_style_and_the_gap() {
     assert_eq!(runs[0].style().bold, Some(true));
     assert_eq!(runs[1].span(), TextSpan::from_utf16_indexes(2, 11).unwrap());
     assert_ne!(runs[1].style().bold, Some(true));
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn protected_note_match_aborts_body_replacement() {
+    let file = read("pages/basic.pages")
+        .set("/body/p[1]", wire_props! {"text" => "draft"})
+        .unwrap()
+        .add(
+            "/body/p[1]",
+            litchi_ops::NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "draft note"),
+        )
+        .unwrap()
+        .file;
+    let before = file.to_bytes().unwrap();
+    assert_eq!(
+        file.replace("/", "draft", "final").unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let scoped = replace(&file, "/body", 1);
+    assert_eq!(text(&scoped, "/body/p[1]"), "🦀");
+    assert_eq!(text(&scoped, "/footnotes/footnote[1]"), "draft note");
 }

@@ -25,6 +25,8 @@ use crate::value::{Scalar, ValueType};
 
 /// One leaf transaction's reversible proof.
 pub(crate) enum LeafPatch {
+    /// A changed replacement, reversible through the commit's exact endpoints.
+    Replaced,
     #[cfg(feature = "pages")]
     Pages(super::pages::Patch),
     #[cfg(feature = "keynote")]
@@ -37,8 +39,9 @@ pub(crate) enum LeafPatch {
 }
 
 impl LeafPatch {
-    fn is_noop(&self) -> bool {
+    pub(super) fn is_noop(&self) -> bool {
         match self {
+            Self::Replaced => false,
             #[cfg(feature = "pages")]
             Self::Pages(patch) => patch.is_noop(),
             #[cfg(feature = "keynote")]

@@ -1,4 +1,4 @@
-use super::super::find::Search;
+use super::super::find::{Search, record};
 use super::{
     BTreeMap, Chain, Commit, HeaderFooterSelector, HeaderKind, Iwork, LeafError, Owner, Package,
     Pages, Patch, Result, TargetArg, check_table_catalog, commit_cells, failure, finish, push,
@@ -69,6 +69,7 @@ pub(in crate::format::iwork) fn find(
                                 .map_err(error)?
                                 .into_parts();
                             push(&mut chain, package, Patch::DrawingText(patch));
+                            record(&mut chain.patches)?;
                         }
                     }
                 } else if lines.is_none() {
@@ -90,14 +91,15 @@ pub(in crate::format::iwork) fn find(
                             .map_err(error)?
                             .into_parts();
                         push(&mut chain, package, Patch::Text(patch));
+                        record(&mut chain.patches)?;
                     }
                 }
             },
             "header" | "footer" => {
                 let before = item.text().unwrap_or_default();
-                let Some(change) = search.rewrite(before)? else {
+                if !search.contains(before) {
                     continue;
-                };
+                }
                 let kind = if row == 0 {
                     HeaderKind::Header
                 } else {
@@ -110,16 +112,21 @@ pub(in crate::format::iwork) fn find(
                     .package
                     .edit_header_footer_text(selector)
                     .map_err(error)?;
-                if edit.before().map_err(error)? == change.text {
-                    // Two templates can name the same storage.
+                // Aliased templates expose one physical header. Count it
+                // only when the original storage is still present.
+                if edit.before().map_err(error)? != before {
                     continue;
                 }
+                let Some(change) = search.rewrite(before)? else {
+                    continue;
+                };
                 edit.set(&change.text).map_err(error)?;
                 let (package, patch) = edit
                     .commit_replacements(&change.spans)
                     .map_err(error)?
                     .into_parts();
                 push(&mut chain, package, Patch::HeaderFooter(patch));
+                record(&mut chain.patches)?;
             },
             "table" | "row" | "footnotes" | "endnotes" => nodes.extend(node.child_nodes()),
             "cell" => {
@@ -142,6 +149,7 @@ pub(in crate::format::iwork) fn find(
     }
     for (table, values) in cells {
         commit_cells(&mut chain, table, values)?;
+        record(&mut chain.patches)?;
     }
     finish(
         file,
