@@ -10,8 +10,8 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 #[cfg(feature = "doc")]
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
-use super::docx::{PackageContext, ParagraphProjection, RunPiece, RunProjection};
-#[cfg(any(feature = "doc", feature = "rtf", feature = "odt"))]
+use super::docx::{Item, PackageContext, ParagraphProjection, RunPiece, RunProjection};
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
@@ -402,7 +402,7 @@ pub(super) enum CellPart {
     #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
-    Math(String),
+    Math(std::rc::Rc<str>),
     #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkStart {
         destination: String,
@@ -412,7 +412,7 @@ pub(super) enum CellPart {
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     Image(EmbeddedImage),
 }
 
@@ -522,8 +522,14 @@ fn cell_parts(
     if let crate::view::document::Cell::Docx(cell) = cell {
         let paragraphs = cell.paragraphs()?;
         let mut pieces = Vec::with_capacity(paragraphs.len());
-        for paragraph in &paragraphs {
-            pieces.push(paragraph.text_and_equations()?);
+        let mut objects = Vec::new();
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            if let Some(projection) = docx.and_then(|package| package.cell_objects(paragraph)) {
+                objects.push((index, projection));
+                pieces.push(Vec::new());
+            } else {
+                pieces.push(paragraph.text_and_equations()?);
+            }
         }
         let math = pieces.iter().flatten().any(|piece| {
             matches!(
@@ -532,12 +538,14 @@ fn cell_parts(
             )
         });
         if !math
+            && objects.is_empty()
             && let Some(links) = docx.and_then(PackageContext::runless_link_relationships)
             && let Some(parts) = runless_links(&paragraphs, links, &cell.text()?)
         {
             return Ok(parts);
         }
-        if math {
+        if math || !objects.is_empty() {
+            let mut objects = objects.into_iter().peekable();
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
                 if index > 0 {
@@ -545,12 +553,21 @@ fn cell_parts(
                     // equations require rendering individual text pieces.
                     parts.push(CellPart::Text("\n".into()));
                 }
+                if let Some((_, projection)) = objects.next_if(|(at, _)| *at == index) {
+                    docx_cell_parts(
+                        &paragraphs[index],
+                        projection,
+                        docx.is_some_and(PackageContext::omit_empty),
+                        &mut parts,
+                    )?;
+                    continue;
+                }
                 for piece in paragraph {
                     parts.push(match piece {
                         litchi_docx::TextPiece::Text(text) => CellPart::Text(text),
                         litchi_docx::TextPiece::Equation(omml)
                         | litchi_docx::TextPiece::MathParagraph(omml) => {
-                            CellPart::Math(equation_latex(&omml)?)
+                            CellPart::Math(equation_latex(&omml)?.into())
                         },
                         _ => continue,
                     });
@@ -615,6 +632,37 @@ fn cell_parts(
     Ok(vec![CellPart::Text(cell.text()?)])
 }
 
+/// Reuse the body projection for a cell paragraph with an OLE equation.
+#[cfg(feature = "docx")]
+fn docx_cell_parts(
+    paragraph: &litchi_docx::Paragraph,
+    projection: ParagraphProjection<'_>,
+    omit_empty: bool,
+    parts: &mut Vec<CellPart>,
+) -> Result<()> {
+    let runs = paragraph.runs()?;
+    projection.visit(&mut |item| {
+        parts.push(match item {
+            Item::Run(index) => CellPart::Text(runs[index].text()?),
+            Item::Text(_, text) => CellPart::Text(text.to_owned()),
+            Item::Break => CellPart::Text("\n".into()),
+            Item::Open(link) => CellPart::LinkStart {
+                destination: link.destination.clone(),
+                title: link.title.clone(),
+            },
+            Item::Close(_) => CellPart::LinkEnd,
+            Item::Omml(omml) => CellPart::Math(equation_latex(omml)?.into()),
+            #[cfg(feature = "markdown-equations")]
+            Item::Math(latex) => CellPart::Math(latex.clone()),
+            Item::Image(image) if omit_empty && image.is_empty() => return Ok(()),
+            Item::Image(image) => CellPart::Image(image.clone().into_embedded()),
+            // Cell notes use the original text projection.
+            Item::Note(_) => return Ok(()),
+        });
+        Ok(())
+    })
+}
+
 /// Append a DOC cell paragraph's projected pieces: text to `text`, which
 /// the other parts end, and the other parts to `parts`.
 #[cfg(feature = "doc")]
@@ -648,7 +696,7 @@ fn doc_cell_parts(
                 })?;
                 flush(text, parts);
                 if let Some(latex) = run.mtef_equation_latex() {
-                    parts.push(CellPart::Math(latex.to_owned()));
+                    parts.push(CellPart::Math(latex.into()));
                 }
             },
             Piece::Break => text.push('\n'),
@@ -1745,127 +1793,53 @@ impl MarkdownWriter {
                 "the DOCX Markdown run projection is not aligned with the paragraph runs",
             ));
         }
-        let mut link_index = 0usize;
         let mut link_start = 0;
-        let mut equations = projection.equations.iter().peekable();
-        // Where the paragraph's content starts, and whether a page or column
-        // break asks the content after it to start a new paragraph.
         let content_start = self.buffer.len();
         let mut paragraph_break = false;
-        // An empty link occupies a boundary, including the one after the final run.
-        let mut runs = runs.iter().zip(&projection.runs);
-        for run_index in 0..=runs.len() {
-            while let Some(equation) =
-                equations.next_if(|equation| equation.before == run_index && !equation.in_link)
-            {
-                self.write_inline_equation(&equation.omml)?;
-            }
-            while let Some(link) = projection.links.get(link_index)
-                && link.start_run == run_index
-                && link.end_run == run_index
-            {
-                self.close_formatting();
-                let start = self.begin_link();
-                self.end_link(start, &link.destination, link.title.as_deref());
-                link_index += 1;
-            }
-            let Some((run, projected)) = runs.next() else {
-                break;
-            };
-            if let Some(link) = projection.links.get(link_index)
-                && link.start_run == run_index
-            {
-                self.close_formatting();
-                link_start = self.begin_link();
-            }
-            while let Some(equation) =
-                equations.next_if(|equation| equation.before == run_index && equation.in_link)
-            {
-                self.write_inline_equation(&equation.omml)?;
-            }
-
-            if paragraph_break
-                && !matches!(projected, RunProjection::Deleted)
-                && !matches!(projected, RunProjection::Pieces(pieces)
-                    if matches!(pieces.first(), Some(RunPiece::ParagraphBreak)))
-            {
+        projection.visit(&mut |item| {
+            if paragraph_break && !matches!(item, Item::Break | Item::Close(_)) {
                 self.close_formatting();
                 if self.buffer.len() > content_start && !self.buffer.ends_with("\n\n") {
                     self.end_block();
                 }
                 paragraph_break = false;
             }
-            match projected {
-                RunProjection::Ordinary if self.options.include_styles => self.write_run(run)?,
-                RunProjection::Ordinary => self.write_literal(&run.text()?),
-                RunProjection::Deleted => {},
-                RunProjection::Pieces(pieces) => {
-                    for piece in pieces {
-                        match piece {
-                            RunPiece::Text(text) => {
-                                if paragraph_break {
-                                    self.close_formatting();
-                                    if self.buffer.len() > content_start
-                                        && !self.buffer.ends_with("\n\n")
-                                    {
-                                        self.end_block();
-                                    }
-                                    paragraph_break = false;
-                                }
-                                if self.options.include_styles {
-                                    self.write_run_text(run, Some(text))?;
-                                } else {
-                                    self.write_literal(text);
-                                }
-                            },
-                            RunPiece::ParagraphBreak => paragraph_break = true,
-                            RunPiece::FieldEnd => {},
-                        }
-                    }
+            match item {
+                Item::Run(index) if self.options.include_styles => {
+                    self.write_run_text(&runs[index], None)?
                 },
-                RunProjection::Images(images) => {
+                Item::Run(index) => self.write_literal(&runs[index].text()?),
+                Item::Text(index, text) if self.options.include_styles => {
+                    self.write_run_text(&runs[index], Some(text))?
+                },
+                Item::Text(_, text) => self.write_literal(text),
+                Item::Break => paragraph_break = true,
+                Item::Open(_) => {
                     self.close_formatting();
-                    for image in images {
-                        if self.omit_empty && image.is_empty() {
-                            continue;
-                        }
-                        // An embedded object whose preview could not be
-                        // resolved degrades to its alt-text placeholder.
+                    link_start = self.begin_link();
+                },
+                Item::Close(link) => {
+                    self.close_formatting();
+                    self.end_link(link_start, &link.destination, link.title.as_deref());
+                },
+                Item::Omml(omml) => self.write_inline_equation(omml)?,
+                #[cfg(feature = "markdown-equations")]
+                Item::Math(latex) => self.write_inline_latex(latex),
+                Item::Image(image) => {
+                    self.close_formatting();
+                    if !self.omit_empty || !image.is_empty() {
                         self.begin_inline_object();
                         image.write(&mut self.buffer);
                     }
                 },
-                RunProjection::Note(key) => {
+                Item::Note(key) => {
                     self.close_formatting();
                     self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
             }
-
-            if let Some(link) = projection.links.get(link_index)
-                && link.start_run < link.end_run
-                && link.end_run == run_index.saturating_add(1)
-            {
-                // A link's equations after its last run stay inside it.
-                while let Some(equation) = equations
-                    .next_if(|equation| equation.before == link.end_run && equation.in_link)
-                {
-                    self.write_inline_equation(&equation.omml)?;
-                }
-                self.close_formatting();
-                self.end_link(link_start, &link.destination, link.title.as_deref());
-                link_index = link_index.saturating_add(1);
-            }
-        }
-        if link_index != projection.links.len() {
-            return Err(invariant(
-                "the DOCX Markdown hyperlink projection is not aligned with the paragraph runs",
-            ));
-        }
-        for equation in equations {
-            self.write_inline_equation(&equation.omml)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Write a DOC paragraph's projected pieces. Text takes its run's
@@ -1937,12 +1911,21 @@ impl MarkdownWriter {
     /// Write an inline equation of a paragraph as inline LaTeX math.
     #[cfg(all(feature = "docx", feature = "markdown-equations"))]
     fn write_inline_equation(&mut self, omml: &str) -> Result<()> {
-        let latex = equation_latex(omml)?;
-        self.close_formatting();
-        let equation = self.format_equation(&latex, true);
-        self.begin_inline_object();
-        self.buffer.push_str(&equation);
+        self.write_inline_latex(&equation_latex(omml)?);
         Ok(())
+    }
+
+    #[cfg(all(feature = "docx", feature = "markdown-equations"))]
+    fn write_inline_latex(&mut self, latex: &str) {
+        self.close_formatting();
+        self.begin_inline_object();
+        let (open, close) = match self.options.equation_style {
+            litchi_markdown::EquationStyle::Dollar => ("$", "$"),
+            litchi_markdown::EquationStyle::LaTeX => (r"\(", r"\)"),
+        };
+        self.buffer.push_str(open);
+        self.buffer.push_str(latex);
+        self.buffer.push_str(close);
     }
 
     /// Without the `equation` feature, an inline equation is refused rather
@@ -2693,7 +2676,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::Image(image) => {
                     let mut markdown = String::new();
                     image.write(&mut markdown);
@@ -2735,7 +2718,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut html);
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::Image(image) => image.write_html(&mut html),
             }
         }
@@ -3501,12 +3484,20 @@ fn docx_code_text(
                 for piece in pieces {
                     match piece {
                         RunPiece::Text(shown) => text.push_str(shown),
+                        RunPiece::Omml(_) => return Err(equation()),
+                        #[cfg(feature = "markdown-equations")]
+                        RunPiece::Math(..) | RunPiece::Pending(_) => return Err(equation()),
+                        RunPiece::Image(_) => {
+                            return Err(unrepresentable(
+                                "Markdown export cannot place a DOCX object in code",
+                            ));
+                        },
                         RunPiece::ParagraphBreak => text.push('\n'),
                         RunPiece::FieldEnd => {},
                     }
                 }
             },
-            RunProjection::Images(_) | RunProjection::Note(_) => {
+            RunProjection::Note(_) => {
                 return Err(unrepresentable(
                     "Markdown export cannot place a DOCX image or note reference in code",
                 ));

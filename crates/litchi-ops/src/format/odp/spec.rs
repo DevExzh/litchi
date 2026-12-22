@@ -316,7 +316,7 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
 ];
 
 /// A table frame.
-pub(crate) const TABLE_PROPS: &[PropSpec] = &[
+pub(super) static TABLE_BASE: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("rows", ValueType::Int),
@@ -352,7 +352,7 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] =
     &extend::<_, { GROUP_PROPS.len() + ENDPOINTS.len() }>(GROUP_PROPS, ENDPOINTS);
 
 /// A table cell.
-pub(crate) const CELL_PROPS: &[PropSpec] = &[
+pub(super) static CELL_BASE: &[PropSpec] = &[
     PropSpec::new("colSpan", ValueType::Int),
     PropSpec::new("rowSpan", ValueType::Int),
     PropSpec::new("bold", ValueType::Bool),
@@ -363,11 +363,17 @@ pub(crate) const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("font", ValueType::Text),
 ];
 
-/// The character properties of paragraphs and runs, and of shapes, table
-/// cells and notes: read through the node's style chain, common styles
-/// included, and written as derived automatic styles.
-pub(crate) const CHARACTER_KEYS: &[&str] =
-    &["bold", "italic", "underline", "size", "color", "font"];
+/// Story formatting in cache order. Each element exposes its own subset.
+pub(crate) const CHARACTER_KEYS: &[&str] = &[
+    "bold",
+    "italic",
+    "underline",
+    "size",
+    "color",
+    "font",
+    "strike",
+    "align",
+];
 
 /// A paragraph: its text is the node text.
 pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
@@ -679,7 +685,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Row, Kind::Col],
             SHAPE_IDS,
             &["/slide[N]/table[N]"],
-            TABLE_PROPS,
+            super::registry::TABLE_PROPS,
         ),
         element(
             Kind::Row,
@@ -699,7 +705,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
-            CELL_PROPS,
+            super::registry::CELL_PROPS,
         ),
         element(
             Kind::Chart,

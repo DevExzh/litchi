@@ -1086,9 +1086,81 @@
         },
         "style": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "width": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "indent": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "colWidths": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.all": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1108,7 +1180,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -1129,6 +1201,30 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height.exact": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cantSplit": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "header": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -1219,13 +1315,151 @@
         "shading": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "valign": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.tl2br": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.tr2bl": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "highlight": {
+          "type": "color",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
