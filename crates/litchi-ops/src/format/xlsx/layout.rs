@@ -3,9 +3,10 @@
 use super::Xlsx;
 use super::spec::write_only;
 use super::write::Commit;
+use crate::format::workbook::settings::DIRECTION;
 use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::transaction::SemanticLimits;
-use crate::value::{Scalar, Tokens, ValueType};
+use crate::value::{Scalar, ValueType};
 use crate::{Code, Error, Props, Result};
 use litchi_core::FileFormat;
 use litchi_xlsx::{page_margins::PageMargin, workbook::settings::SheetLayout};
@@ -23,7 +24,6 @@ pub(super) enum Setter {
     Rows,
     Columns,
 }
-static DIRECTION: Tokens = Tokens::new("sheet direction", &["ltr", "rtl"], &[]);
 
 const fn entry(name: &'static str, setter: Setter) -> Entry<Setter> {
     let ty = match setter {
