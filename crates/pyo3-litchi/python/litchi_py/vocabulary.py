@@ -432,6 +432,7 @@ PropertyKey: TypeAlias = Literal[
     "autoSpaceDE",
     "autoSpaceDN",
     "autoTitleDeleted",
+    "autofit",
     "axis",
     "axisAsDataField",
     "axisColor",
@@ -3138,7 +3139,11 @@ RevisionProps = TypedDict("RevisionProps", {}, total=False)
 RowProps = TypedDict(
     "RowProps",
     {
+        "autofit": bool,
         "cols": int,
+        "height": Union[int, float, str, Length],
+        "hidden": bool,
+        "style": str,
     },
     total=False,
 )
