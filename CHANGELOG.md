@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
+- Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX users can read theme and scheme names and change theme colours and Latin and East Asian fonts. Cached text colours remain unchanged.

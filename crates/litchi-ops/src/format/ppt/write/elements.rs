@@ -966,24 +966,12 @@ pub(super) type FormatSpan = (
     litchi_ppt::text_edit::TextStyle,
 );
 
-/// Select each shape's full UTF-16 range or one paragraph, including its mark.
-pub(super) fn body_formats<'a>(
+pub(super) fn body_values<'a>(
+    file: &Ppt,
     nodes: &[Node<'_>],
     props: &'a Props<'_>,
     limits: &SemanticLimits,
-) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
-    if !props
-        .iter()
-        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
-        || !nodes.iter().all(|n| {
-            matches!(
-                n.property_kind(),
-                Kind::Shape | Kind::Placeholder | Kind::Paragraph | Kind::Cell
-            )
-        })
-    {
-        return Ok(None);
-    }
+) -> Result<(Props<'a>, litchi_ppt::text_edit::TextStyle)> {
     let mut rest = Props::new();
     let mut character = Props::new();
     let mut pf = litchi_ppt::text_edit::ParagraphFormat::default();
@@ -1029,16 +1017,39 @@ pub(super) fn body_formats<'a>(
     }
     // Character ranges are measured on the current text, so a text
     // replacement in the same edit would format characters it then removes.
-    if rest
-        .iter()
-        .any(|(k, _)| k.as_str().eq_ignore_ascii_case("text"))
+    if !nodes.is_empty()
+        && rest
+            .iter()
+            .any(|(k, _)| k.as_str().eq_ignore_ascii_case("text"))
     {
         return Err(invalid(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut format = admit_run(nodes[0].file(), &character, limits)?.style;
+    let mut format = admit_run(file, &character, limits)?.style;
     format.paragraph = pf;
+    Ok((rest, format))
+}
+
+/// Select each shape's full UTF-16 range or one paragraph, including its mark.
+pub(super) fn body_formats<'a>(
+    nodes: &[Node<'_>],
+    props: &'a Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
+    if !props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
+        || !nodes.iter().all(|n| {
+            matches!(
+                n.property_kind(),
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph | Kind::Cell
+            )
+        })
+    {
+        return Ok(None);
+    }
+    let (rest, format) = body_values(nodes[0].file(), nodes, props, limits)?;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),
