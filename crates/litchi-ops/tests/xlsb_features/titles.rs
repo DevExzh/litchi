@@ -128,7 +128,11 @@ fn excel_title_union_keeps_other_defined_names_byte_identical() {
 
     let bytes =
         include_bytes!("../../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb");
-    let book = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let book = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+    ))
+    .unwrap();
     let same = book
         .set("/sheet[1]", props! {Key::wire("printTitleRows")=>"1:1"})
         .unwrap();
@@ -145,4 +149,37 @@ fn excel_title_union_keeps_other_defined_names_byte_identical() {
         formula.contains("$A$1:$E$1048576") && formula.contains("$A$1:$XFD$1"),
         "{formula}"
     );
+}
+
+#[test]
+fn setting_titles_from_a_path_keeps_every_other_part() {
+    fn parts(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        (0..archive.len())
+            .filter_map(|index| {
+                let mut entry = archive.by_index(index).unwrap();
+                let name = entry.name().unwrap().into_owned();
+                if name == "xl/workbook.bin" {
+                    return None;
+                }
+                let mut data = Vec::new();
+                std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+                Some((name, data))
+            })
+            .collect()
+    }
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+    );
+    let book = litchi_ops::open(path).unwrap();
+    let changed = book
+        .set("/sheet[1]", props! {Key::wire("printTitleRows")=>"1:4"})
+        .unwrap();
+    let after = parts(&changed.to_bytes().unwrap());
+    let before = parts(&std::fs::read(path).unwrap());
+    assert_eq!(before.len(), after.len());
+    for (name, data) in before {
+        assert!(after.get(&name) == Some(&data), "changed {name}");
+    }
 }

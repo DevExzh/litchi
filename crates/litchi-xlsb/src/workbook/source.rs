@@ -1282,6 +1282,9 @@ impl SourceBackedWorkbook {
                 .topology(&self.inner.package)
                 .map_err(publication_error)?
                 .to_opc_package()?,
+            // A path-backed edit needs the original archive to publish unchanged
+            // relationship parts with their original XML spelling.
+            None if preserve_run_flags => self.inner.package.to_opc_package_preserving_source()?,
             None => self.inner.package.to_opc_package()?,
         };
         let mut workbook = if preserve_run_flags {
