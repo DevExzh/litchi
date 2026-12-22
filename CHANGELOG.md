@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
@@ -432,6 +433,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_convert::Options::image_limits` now needs the `images` feature (included in `word`, `sheet` and `slide`), and `equation_limits` needs `equations` (included in `word` and `slide`; add it to sheet-only builds). `litchi-imgconv` codecs can be selected one by one, and `extra-formats` no longer enables parallel processing; add `rayon` for it.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.

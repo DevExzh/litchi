@@ -692,6 +692,16 @@ jobs:
           cargo check -p litchi --no-default-features --features xlsb,vba-inspection
           cargo check -p litchi --no-default-features --features xlsx,vba-inspection
 
+      - name: Check minimal media feature boundaries
+        run: |
+          cargo check -p litchi-convert
+          for feature in images equations word sheet slide; do
+            cargo check -p litchi-convert --features "$feature"
+          done
+          for codec in avif dds exr ff hdr ico pnm qoi tga; do
+            cargo check -p litchi-imgconv --features "$codec"
+          done
+
       - name: Check optional OOXML encryption boundaries
         run: |
           set -euo pipefail
