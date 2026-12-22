@@ -1232,7 +1232,7 @@ impl Edit {
     pub(crate) fn format_cell_at(
         &mut self,
         path: &ElementPath,
-        change: impl FnOnce(&mut properties::Cell),
+        change: &mut dyn FnMut(&mut properties::Cell),
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_cell")?;
         let scope = properties::cell_scope(&self.projected, path)?;
@@ -1240,9 +1240,11 @@ impl Edit {
         let current = properties::parse_cell(&before, &scope)?;
         let mut target = current.clone();
         change(&mut target);
-        if target.grid_span != current.grid_span {
-            self.check_cell_span(path, target.grid_span.unwrap_or(1))?;
-        }
+        let width = if target.grid_span != current.grid_span {
+            self.cell_span_width(path, &mut target)?
+        } else {
+            None
+        };
         if matches!(self.projected.conformance, Conformance::Strict)
             && current.borders != target.borders
             && let Some(borders) = &mut target.borders
@@ -1254,7 +1256,7 @@ impl Edit {
                 borders.end = borders.right.take();
             }
         }
-        let Some(after) = properties::splice_cell(&before, &current, &target, &scope)
+        let Some(after) = properties::splice_cell(&before, &current, &target, width, &scope)
             .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
@@ -1273,9 +1275,43 @@ impl Edit {
         let scope = properties::cell_scope(&self.projected, path)?;
         let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
         let strict = matches!(self.projected.conformance, Conformance::Strict);
+        let width = if fit == Some(true) {
+            match properties::parse_cell(&before, &scope)?.width {
+                Some(properties::Width::Twips(n)) if n.0 > 0 => Some((
+                    u32::try_from(n.0).map_err(|_| {
+                        properties::cell_refusal("reduce the cell width before fitting text")
+                    })?,
+                    strict,
+                )),
+                Some(properties::Width::Percent(_)) => {
+                    return Err(properties::cell_refusal(
+                        "change the cell's percentage width to twips before fitting text",
+                    )
+                    .into());
+                },
+                _ => {
+                    return Err(properties::cell_refusal(
+                        "set a positive cell width in twips before fitting text",
+                    )
+                    .into());
+                },
+            }
+        } else {
+            None
+        };
+        let mut apply = |r: &mut properties::Run| {
+            run(r);
+            if fit.is_some() {
+                r.fit_text = width;
+            }
+        };
+        let mode = properties::CellText::Write {
+            paragraph,
+            run: &mut apply,
+            strict,
+        };
         let Some(after) =
-            properties::splice_cell_text(&before, &scope, strict, paragraph, run, fit)
-                .map_err(spliced(Position::new(0)))?
+            properties::cell_text(&before, &scope, mode).map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
@@ -1283,47 +1319,6 @@ impl Edit {
             return Ok(self);
         }
         self.replace_element(path, &before, &Arc::new(after))
-    }
-
-    // Only the last cell can change span without shifting another cell.
-    // Count skipped columns as well as those already occupied by cells.
-    fn check_cell_span(&self, path: &ElementPath, span: u32) -> Result<()> {
-        use ElementStep::{Cell, Row, Table};
-        let [Table(t), Row(r), Cell(c)] = path.steps() else {
-            return Err(not_found());
-        };
-        let (located, scope) = self.element_with_scope(&ElementPath::new([Table(*t)]), b"tbl")?;
-        let xml = self.element_bytes(located)?;
-        let len = u32::try_from(xml.len()).map_err(|_| invalid("table length overflow"))?;
-        let table = crate::Table::from_arc_range_with_context(xml, 0, len, scope.into());
-        let unsupported = || refusal(Refusal::ComplexContent);
-        let columns = table.properties()?.grid.ok_or_else(unsupported)?.len();
-        let row = table.row(r.get())?.ok_or_else(not_found)?;
-        let cells = row.cells()?;
-        let props = row.properties()?;
-        if c.get() + 1 != cells.len() || props.invalid_properties().next().is_some() {
-            return Err(unsupported());
-        }
-        let mut used =
-            u64::from(props.grid_before.unwrap_or(0)) + u64::from(props.grid_after.unwrap_or(0));
-        for (i, cell) in cells.iter().enumerate() {
-            let p = cell.properties()?;
-            if p.vertical_merge.is_some()
-                || p.horizontal_merge.is_some()
-                || p.invalid_properties().next().is_some()
-            {
-                return Err(unsupported());
-            }
-            used += u64::from(if i == c.get() {
-                span
-            } else {
-                p.grid_span.unwrap_or(1)
-            });
-        }
-        if span == 0 || used > columns as u64 {
-            return Err(unsupported());
-        }
-        Ok(())
     }
 
     /// Set layout properties on a direct main-body table or one of its
@@ -1553,9 +1548,34 @@ impl Edit {
                 let paragraph = &before[*start..*end];
                 match scan_text_owner(paragraph, b"p") {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
-                    // A paragraph with no text slot (an empty one) loses
-                    // nothing to a plain replacement; any other paragraph the
-                    // text rewrite refuses holds content it would drop.
+                    Err(Refusal::ComplexRun)
+                        if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
+                    {
+                        let p = element_children(paragraph, b"p", &inherited)?;
+                        if p.children
+                            .iter()
+                            .any(|child| child.2.as_deref() == Some(b"r"))
+                        {
+                            self.plain_paragraph(&layout, &text)?
+                        } else if text.is_empty() {
+                            paragraph.to_vec()
+                        } else {
+                            // Promote the mark's typed properties to the first
+                            // run without copying its tracked changes.
+                            let mark = properties::parse_paragraph(paragraph, &inherited)?.mark;
+                            let mut run = NewRun::new(text);
+                            if let Some(mark) = mark {
+                                run = run.with_properties(*mark);
+                            }
+                            let bytes = run_markup(
+                                p.prefix.as_deref().unwrap_or_default(),
+                                self.projected.conformance,
+                                &run,
+                            )
+                            .map_err(spliced(Position::new(0)))?;
+                            replace_range(paragraph, p.close_start, p.close_start, &bytes)?
+                        }
+                    },
                     Err(_) if is_plain_text_block(paragraph) => {
                         self.plain_paragraph(&layout, &text)?
                     },

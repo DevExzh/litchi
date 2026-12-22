@@ -232,8 +232,13 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Row(row) => Props::Row(Box::new(row.properties()?)),
         Value::Cell(cell) => Props::Cell(Box::new(CellProps {
             direct: cell.properties()?,
-            source: cell,
-            text: OnceLock::new(),
+            // A selected compatibility branch can hide other runs from the
+            // visible cell. Only claim uniformity for proven raw positions.
+            text: if super::nav::load_body(node.docx)?.raw_positions_proven() {
+                cell_text(cell)?
+            } else {
+                CellText::default()
+            },
         })),
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Props::Sdt(Box::new(SdtProps {
@@ -418,7 +423,7 @@ pub(crate) enum Props<'a> {
     },
     Table(Box<TableProps>),
     Row(Box<direct::Row>),
-    Cell(Box<CellProps<'a>>),
+    Cell(Box<CellProps>),
     Sdt(Box<SdtProps>),
     /// A comment, with the handle its anchor is found through.
     Comment(Box<CommentProps>, &'a super::Docx),
@@ -458,12 +463,7 @@ impl<'a> Props<'a> {
             Self::Hyperlink { link, first } => hyperlink(link, first.as_deref(), index),
             Self::Table(table) => table_value(table, index),
             Self::Row(props) => row(props, index),
-            Self::Cell(props) if index >= C_ALIGN => {
-                let values = props
-                    .text
-                    .get_or_init(|| cell_text(props.source).unwrap_or_default());
-                values.get(index - C_ALIGN)?.clone()
-            },
+            Self::Cell(props) if index >= C_ALIGN => props.text.get(index - C_ALIGN)?.clone(),
             Self::Cell(props) => cell(&props.direct, index),
             Self::Sdt(sdt) => sdt_value(sdt, index),
             Self::Comment(comment, docx) => comment_value(docx, comment, index),
@@ -1600,35 +1600,31 @@ const C_TR2BL: usize = index_of(CELL_PROPS, "border.tr2bl");
 const C_ALL: usize = index_of(CELL_PROPS, "border.all");
 const C_ALIGN: usize = index_of(CELL_PROPS, "align");
 type CellText = [Option<NodeValue<'static>>; 10];
-pub(crate) struct CellProps<'a> {
+pub(crate) struct CellProps {
     direct: direct::Cell,
-    source: &'a litchi_docx::Cell,
-    text: OnceLock<CellText>,
+    text: CellText,
 }
 
-// A missing direct value counts as a difference too. Never use a nested
-// table's runs as the outer cell's formatting.
+// A missing direct value counts as a difference too.
 fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
     let mut values = CellText::default();
+    let (paragraphs, runs) = values.split_at_mut(2);
+    let mut first_paragraph = true;
     let mut first_run = true;
-    for (i, p) in cell
-        .blocks()?
-        .iter()
-        .filter_map(|block| block.paragraph())
-        .enumerate()
-    {
-        let direct = p.direct_properties()?;
-        for (slot, index) in values[..2].iter_mut().zip([P_ALIGN, P_DIRECTION]) {
-            let next = paragraph_value(&direct, None, index);
-            if i == 0 {
-                *slot = next;
-            } else if *slot != next {
-                *slot = None;
+    cell.visit_text_properties(
+        &mut |p| {
+            for (slot, index) in paragraphs.iter_mut().zip([P_ALIGN, P_DIRECTION]) {
+                let next = paragraph_value(p, None, index);
+                if first_paragraph {
+                    *slot = next;
+                } else if *slot != next {
+                    *slot = None;
+                }
             }
-        }
-        for r in p.addressable_runs()? {
-            let direct = r.direct_properties()?;
-            for (slot, index) in values[2..].iter_mut().zip([
+            first_paragraph = false;
+        },
+        &mut |r| {
+            for (slot, index) in runs.iter_mut().zip([
                 R_FONT_LATIN,
                 R_SIZE,
                 R_BOLD,
@@ -1638,7 +1634,7 @@ fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
                 R_COLOR,
                 R_HIGHLIGHT,
             ]) {
-                let next = run(&direct, index);
+                let next = run(r, index);
                 if first_run {
                     *slot = next;
                 } else if *slot != next {
@@ -1646,8 +1642,8 @@ fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
                 }
             }
             first_run = false;
-        }
-    }
+        },
+    )?;
     Ok(values)
 }
 

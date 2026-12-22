@@ -34,7 +34,7 @@
 mod cell;
 mod layout;
 
-pub(crate) use cell::{splice_cell, splice_cell_text};
+pub(crate) use cell::{CellText, cell_refusal, cell_text, splice_cell};
 pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
@@ -788,6 +788,18 @@ fn run_changes(current: &Run, target: &Run) -> Result<Vec<Change>, Refusal> {
         &target.shading,
         |shading| Ok(shading_plan(shading)),
     )?;
+    if current.fit_text != target.fit_text {
+        changes.push(Change {
+            local: "fitText",
+            plan: target.fit_text.map(|(n, points)| {
+                single_value(
+                    Kind::Exact,
+                    super::Twips(i64::from(n)).table_width_value(points),
+                )
+            }),
+            holds: Some(&[]),
+        });
+    }
     field(
         &mut changes,
         "vertAlign",
@@ -2353,7 +2365,16 @@ pub(crate) fn splice_run(
     if changes.is_empty() {
         return Ok(None);
     }
-    let output = splice(xml, b"r", "rPr", RUN_ORDER, &[], &[], &changes, inherited)?;
+    let output = splice(
+        xml,
+        b"r",
+        "rPr",
+        RUN_ORDER,
+        &[b"fitText"],
+        &[],
+        &changes,
+        inherited,
+    )?;
     if !same_run(&super::run::parse(&output, inherited)?, target) {
         return Err(
             Error::InvalidFormat("run property splice failed typed readback".into()).into(),

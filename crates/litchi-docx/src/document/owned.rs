@@ -570,14 +570,14 @@ impl<P: Clone> Edit<P> {
     pub fn format_cell_at(
         &mut self,
         path: &super::ElementPath,
-        change: impl FnOnce(&mut crate::properties::Cell),
+        change: &mut dyn FnMut(&mut crate::properties::Cell),
     ) -> Result<&mut Self> {
         self.inner_mut()?.format_cell_at(path, change)?;
         Ok(self)
     }
 
-    /// Format a cell's direct paragraphs and their runs, including hyperlink
-    /// runs. Set `fit` to squeeze each run to the preferred width, clear it
+    /// Format the cell's own paragraphs and runs. In a cell without runs the
+    /// first paragraph mark supplies formatting for future text. Set `fit` to squeeze each run to the preferred width, clear it
     /// with `Some(false)`, or keep run fitting unchanged with `None`.
     ///
     /// # Errors

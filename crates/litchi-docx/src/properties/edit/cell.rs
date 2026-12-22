@@ -1,8 +1,9 @@
 use super::{
-    Change, Children, Kind, Plan, Refusal, SpliceError, border_plan, field, shading_plan,
-    single_value, splice, toggle,
+    Change, Children, Edit, Kind, Node, Plan, Refusal, SpliceError, apply, border_plan,
+    bounded_add, field, scan, shading_plan, single_value, splice, splice_paragraph, splice_run,
+    toggle,
 };
-use crate::properties::{Cell, parse_cell};
+use crate::properties::{Cell, Paragraph, Run, parse_cell};
 
 const EDGES: &[&str] = &[
     "top", "start", "left", "bottom", "end", "right", "insideH", "insideV", "tl2br", "tr2bl",
@@ -12,12 +13,20 @@ pub(crate) fn splice_cell(
     xml: &[u8],
     current: &Cell,
     target: &Cell,
+    width: Option<String>,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     if current == target {
         return Ok(None);
     }
     let mut changes = Vec::new();
+    if let Some(width) = width {
+        changes.push(Change {
+            local: "tcW",
+            plan: Some(super::leaf([super::value("w", Kind::Exact, width)])),
+            holds: None,
+        });
+    }
     field(
         &mut changes,
         "gridSpan",
@@ -111,7 +120,7 @@ pub(crate) fn splice_cell(
 // use different Word prefixes or bind the same prefix to different URIs.
 fn child_scope(
     xml: &[u8],
-    node: &super::Node,
+    node: &Node,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<crate::namespace::NamespaceBindings, SpliceError> {
     let mut reader = quick_xml::reader::NsReader::from_reader(&xml[node.start..node.tag_end]);
@@ -122,85 +131,120 @@ fn child_scope(
     Ok(crate::namespace::resolver_bindings(reader.resolver())?)
 }
 
-/// Stage one cell replacement, regardless of the number of runs. Only the
-/// cell's own paragraphs and their direct and hyperlink runs are editable.
-pub(crate) fn splice_cell_text(
-    xml: &[u8],
-    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
-    strict: bool,
-    paragraph: &mut dyn FnMut(&mut crate::properties::Paragraph),
-    run: &mut dyn FnMut(&mut crate::properties::Run),
-    fit: Option<bool>,
-) -> Result<Option<Vec<u8>>, SpliceError> {
-    use super::{Edit, apply, bounded_add, scan, splice_paragraph, splice_run};
-    use crate::properties::{Width, parse_paragraph, parse_run};
+pub(crate) fn cell_refusal(reason: &'static str) -> crate::Error {
+    crate::Error::refused(Refusal::ComplexContent.kind(), "cell format", reason)
+}
 
-    let tree = scan(xml, b"tc", b"p", &[b"hyperlink"], inherited)?.tree;
-    let width = if fit == Some(true) {
-        match parse_cell(xml, inherited)?.width {
-            Some(Width::Twips(n)) if n.0 > 0 => Some(n.table_width_value(strict)),
-            _ => return Err(Refusal::ComplexContent.into()),
-        }
+pub(crate) enum CellText<'a> {
+    Read {
+        paragraph: &'a mut dyn FnMut(&Paragraph),
+        run: &'a mut dyn FnMut(&Run),
+    },
+    Write {
+        paragraph: &'a mut dyn FnMut(&mut Paragraph),
+        run: &'a mut dyn FnMut(&mut Run),
+        strict: bool,
+    },
+}
+
+const WRAPPERS: &[&[u8]] = &[b"hyperlink", b"ins", b"del", b"smartTag", b"customXml"];
+
+fn wrapper(node: &Node) -> bool {
+    node.word && WRAPPERS.contains(&node.local.as_slice())
+}
+
+fn blocked(node: &Node) -> Option<&'static str> {
+    if node.local.as_slice() == b"AlternateContent" {
+        Some("resolve AlternateContent before formatting the cell text")
+    } else if node.is("sdt") {
+        Some("edit the cell's content control (sdt) separately")
+    } else if node.is("fldSimple") {
+        Some("unlink the cell's simple field (fldSimple) before formatting its text")
+    } else if node.is("customXml") {
+        Some("edit the cell's customXml block or nested wrapper separately")
+    } else if node.is("smartTag") {
+        Some("edit the cell's nested smartTag separately")
+    } else if node.is("ins") || node.is("del") || node.is("moveFrom") || node.is("moveTo") {
+        Some("resolve the cell's nested revisions before formatting its text")
+    } else if node.is("hyperlink") {
+        Some("edit the cell's nested hyperlink separately")
     } else {
         None
+    }
+}
+
+// Prove coverage before visiting any properties. An unsupported wrapper
+// invalidates the entire text projection, even when other runs are direct.
+fn coverage(tree: &Node) -> Result<bool, &'static str> {
+    let mut has_runs = false;
+    for p in &tree.children {
+        if !p.is("p") {
+            if let Some(reason) = blocked(p) {
+                return Err(reason);
+            }
+            continue;
+        }
+        for item in &p.children {
+            for node in inline_children(item) {
+                if let Some(reason) = blocked(node) {
+                    return Err(reason);
+                }
+                has_runs |= node.is("r");
+            }
+        }
+    }
+    Ok(has_runs)
+}
+
+fn inline_children(node: &Node) -> &[Node] {
+    if wrapper(node) {
+        &node.children
+    } else {
+        std::slice::from_ref(node)
+    }
+}
+
+/// Reading and editing use exactly the same physical paragraphs, runs and
+/// original namespace scopes. Nested tables and revision snapshots stay opaque.
+pub(crate) fn cell_text(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    mut mode: CellText<'_>,
+) -> Result<Option<Vec<u8>>, SpliceError> {
+    let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
+    let mut use_mark = match coverage(&tree) {
+        Ok(has_runs) => !has_runs,
+        Err(_) if matches!(mode, CellText::Read { .. }) => return Ok(None),
+        Err(reason) => return Err(cell_refusal(reason).into()),
     };
     let mut edits = Vec::new();
     let mut staged = xml.len();
-    let mut paragraphs = 0;
     for p in tree.children.iter().filter(|node| node.is("p")) {
-        paragraphs += 1;
         let scope = child_scope(xml, p, inherited)?;
         let mut runs = Vec::new();
         for item in &p.children {
-            let link = item.is("hyperlink");
-            let inner = if link {
+            let inner = if wrapper(item) {
                 child_scope(xml, item, &scope)?
             } else {
                 scope.clone()
             };
-            let children = if link {
-                item.children.as_slice()
-            } else {
-                std::slice::from_ref(item)
-            };
-            for r in children.iter().filter(|node| node.is("r")) {
+            for r in inline_children(item).iter().filter(|node| node.is("r")) {
                 let bytes = &xml[r.start..r.end];
-                let current = parse_run(bytes, &inner)?;
-                let mut target = current.clone();
-                run(&mut target);
-                let mut after = splice_run(bytes, &current, &target, &inner)?;
-                if fit.is_some() {
-                    let xml = after.as_deref().unwrap_or(bytes);
-                    // Clearing absent fitting must not create an empty rPr,
-                    // even when the run's literal text contains "fitText".
-                    if width.is_some()
-                        || super::child(&scan(xml, b"r", b"rPr", &[], &inner)?.tree, "rPr")?
-                            .is_some_and(|p| p.children.iter().any(|c| c.is("fitText")))
-                    {
-                        let change = Change {
-                            local: "fitText",
-                            plan: width.clone().map(|w| single_value(Kind::Exact, w)),
-                            holds: Some(&[]),
-                        };
-                        after = Some(splice(
-                            xml,
-                            b"r",
-                            "rPr",
-                            super::RUN_ORDER,
-                            &[b"fitText"],
-                            &[],
-                            &[change],
-                            &inner,
-                        )?);
-                    }
-                }
-                if let Some(bytes) = after {
-                    staged = bounded_add(staged, bytes.len())?;
-                    runs.push(Edit {
-                        start: r.start - p.start,
-                        end: r.end - p.start,
-                        bytes,
-                    });
+                let current = crate::properties::parse_run(bytes, &inner)?;
+                match &mut mode {
+                    CellText::Read { run, .. } => run(&current),
+                    CellText::Write { run, .. } => {
+                        let mut target = current.clone();
+                        run(&mut target);
+                        if let Some(bytes) = splice_run(bytes, &current, &target, &inner)? {
+                            staged = bounded_add(staged, bytes.len())?;
+                            runs.push(Edit {
+                                start: r.start - p.start,
+                                end: r.end - p.start,
+                                bytes,
+                            });
+                        }
+                    },
                 }
             }
         }
@@ -211,21 +255,44 @@ pub(crate) fn splice_cell_text(
             Some(apply(source, runs)?)
         };
         let bytes = edited.as_deref().unwrap_or(source);
-        let current = parse_paragraph(bytes, &scope)?;
-        let mut target = current.clone();
-        paragraph(&mut target);
-        if let Some(bytes) = splice_paragraph(bytes, &current, &target, strict, &scope)?.or(edited)
-        {
-            staged = bounded_add(staged, bytes.len())?;
-            edits.push(Edit {
-                start: p.start,
-                end: p.end,
-                bytes,
-            });
+        let current = crate::properties::parse_paragraph(bytes, &scope)?;
+        match &mut mode {
+            CellText::Read { paragraph, run } => {
+                paragraph(&current);
+                if use_mark && let Some(mark) = &current.mark {
+                    run(mark);
+                }
+            },
+            CellText::Write {
+                paragraph,
+                run,
+                strict,
+            } => {
+                let mut target = current.clone();
+                paragraph(&mut target);
+                if use_mark {
+                    let mut mark = target.mark.take().unwrap_or_default();
+                    run(&mut mark);
+                    if current.mark.is_some() || *mark != Run::default() {
+                        target.mark = Some(mark);
+                    }
+                }
+                if let Some(bytes) =
+                    splice_paragraph(bytes, &current, &target, *strict, &scope)?.or(edited)
+                {
+                    staged = bounded_add(staged, bytes.len())?;
+                    edits.push(Edit {
+                        start: p.start,
+                        end: p.end,
+                        bytes,
+                    });
+                }
+            },
         }
+        use_mark = false;
     }
-    if paragraphs == 0 {
-        return Err(Refusal::ComplexContent.into());
+    if use_mark && matches!(mode, CellText::Write { .. }) {
+        return Err(cell_refusal("add a paragraph before formatting the cell text").into());
     }
     if edits.is_empty() {
         Ok(None)

@@ -392,7 +392,7 @@ fn cell_borders_follow_conformance_and_leave_alternate_content_intact() {
     for (ns, left, right) in [(W, "left", "right"), (STRICT, "start", "end")] {
         let mut edit = tree(ns, &body);
         let original = String::from_utf8(edit.source().xml_bytes().to_vec()).unwrap();
-        edit.format_cell_at(&path, |cell| {
+        edit.format_cell_at(&path, &mut |cell| {
             let b = cell.borders.get_or_insert_default();
             b.left = Some(Border::new(BorderStyle::from_xml("single").unwrap()));
             b.right = b.left;

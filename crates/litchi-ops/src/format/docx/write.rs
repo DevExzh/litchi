@@ -964,7 +964,7 @@ impl WorkEdit {
         }
         if direct {
             let mut result = Ok(());
-            let apply = |cell: &mut Cell| {
+            let mut apply = |cell: &mut Cell| {
                 for a in assignments {
                     let s = a.setter();
                     if !s.cell_text()
@@ -984,7 +984,7 @@ impl WorkEdit {
                 }
             };
             let staged = both!(self, |edit| edit
-                .format_cell_at(path, apply)
+                .format_cell_at(path, &mut apply)
                 .map(|_| ())
                 .map_err(Error::from));
             result.and(staged)?;
@@ -1661,6 +1661,11 @@ fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
             Kind::Paragraph => TargetKind::Paragraph,
             Kind::Run => TargetKind::Run,
             Kind::Hyperlink => TargetKind::Hyperlink,
+            Kind::Cell if !super::nav::load_body(node.docx)?.raw_positions_proven() => {
+                return Err(element::refusal(
+                    "resolve markup compatibility branches (AlternateContent) before editing the cell",
+                ));
+            },
             Kind::Cell => TargetKind::Cell,
             Kind::Table => TargetKind::Table,
             Kind::Row => TargetKind::Row,
