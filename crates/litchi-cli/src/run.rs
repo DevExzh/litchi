@@ -292,33 +292,53 @@ fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8
     });
     export.external_images = args.output.is_some();
     export.omit_empty = !args.keep_empty;
-    if !json {
-        export.warning = Some(|warning| render::warnings(std::slice::from_ref(warning)));
-    }
     export.omit_equation_previews = !args.keep_equation_previews;
     export.convert_image = (!args.no_convert_images).then_some(crate::markdown::convert_image);
-    let output = crate::limits::open(&args.file)?.export_markdown(&options, &export)?;
+    let (output, warnings) =
+        crate::limits::open(&args.file)?.export_markdown_with_warnings(&options, &export)?;
+    if !json {
+        render::warnings(&warnings);
+    }
     if let Some(path) = &args.output {
         let path = crate::markdown::save(path, &output, !args.no_pack, args.force)?;
         if json {
-            render::json(
-                out,
-                &serde_json::json!({
-                    "path": path.display().to_string(),
-                    "format": path.extension().and_then(|ext| ext.to_str()),
-                    "assets": output.assets.len(),
-                }),
-            )?;
+            let result = serde_json::json!({
+                "path": path.display().to_string(),
+                "format": path.extension().and_then(|ext| ext.to_str()),
+                "assets": output.assets.len(),
+            });
+            markdown_json(out, result, &warnings)?;
         } else {
             writeln!(out, "wrote {}", path.display()).map_err(|error| render::io(&error))?;
         }
     } else if json {
-        render::json(out, &output.text)?;
+        markdown_json(out, output.text.into(), &warnings)?;
     } else {
         out.write_all(output.text.as_bytes())
             .map_err(|error| render::io(&error))?;
     }
     Ok(exit::OK)
+}
+
+fn markdown_json(
+    out: &mut impl Write,
+    mut result: serde_json::Value,
+    warnings: &[Error],
+) -> Result<()> {
+    if !warnings.is_empty() {
+        if result.is_string() {
+            let text = result;
+            result = serde_json::json!({});
+            result["text"] = text;
+        }
+        result["warnings"] = serde_json::Value::Array(
+            warnings
+                .iter()
+                .map(|w| serde_json::json!({"code": w.code().as_str(), "error": w.message()}))
+                .collect(),
+        );
+    }
+    render::json(out, &result)
 }
 
 fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {

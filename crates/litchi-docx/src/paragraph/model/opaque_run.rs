@@ -15,7 +15,8 @@ impl OpaqueRunContent {
     }
 
     /// The text of a direct Word shape, empty for a shape without text.
-    /// Returns `None` for other run children, including drawing groups.
+    /// Returns `None` for drawing groups, stories containing more than plain
+    /// text, tabs and breaks, and other run children.
     ///
     /// # Errors
     /// Returns an error for malformed drawing markup or an exceeded parser limit.

@@ -86,23 +86,27 @@ impl File {
                 }
                 .into());
             }
-            let changed = super::changed(&steps)?;
-            let file = match steps.last() {
-                Some(step) if changed => step.after.clone(),
+            let mut chain = super::Steps::default();
+            for step in steps {
+                chain.push(step);
+            }
+            let changed = chain.changed()?;
+            let file = match chain.last {
+                Some(step) if changed => step.after,
                 _ => self.clone(),
             };
             let diagnostics = Diagnostics {
                 changed,
                 operations: 1,
-                commits: steps.len(),
-                leaf_operations: steps.iter().map(|step| step.leaf_operations).sum(),
+                commits: chain.count,
+                leaf_operations: chain.leaf_operations,
                 snapshot_bytes,
             };
             let patch = Patch {
                 inner: Arc::new(History {
                     source: self.clone(),
                     target: file.clone(),
-                    steps,
+                    steps: chain.count,
                     changed,
                 }),
                 inverse: false,
@@ -158,9 +162,6 @@ impl Edit {
                 }
                 .into());
             }
-            self.steps
-                .try_reserve(steps.len())
-                .map_err(|source| Error::Allocation { source })?;
             for step in steps {
                 self.retain_step(step);
             }
