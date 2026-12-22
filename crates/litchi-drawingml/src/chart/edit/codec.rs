@@ -502,18 +502,18 @@ pub(crate) fn set_chart_title(xml: &[u8], title: Option<&TitleText>) -> Result<V
             let drawing = document
                 .namespace_prefix(NamespaceKind::Drawing)
                 .unwrap_or_else(|| b"a".to_vec());
+            let update = Update {
+                xml: &source,
+                doc: &document,
+                worksheet: false,
+            };
             if let Some(node) = node {
                 // An automatic title can already have layout and text properties.
                 let tx = title_text_fragment(&document.prefix(node), &drawing, title);
-                return Update {
-                    xml: &source,
-                    doc: &document,
-                    worksheet: false,
-                }
-                .insert(node, "tx", NamespaceKind::Chart, tx);
+                return update.insert(node, "tx", NamespaceKind::Chart, tx);
             }
             let fragment = title_fragment(&prefix, &drawing, title);
-            insert_before_child(&source, &document, chart, b"plotArea", &fragment)
+            update.insert(chart, "title", NamespaceKind::Chart, fragment)
         },
         (None, None) => Ok(source),
     }

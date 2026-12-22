@@ -647,3 +647,16 @@ fn plot_edits_preserve_unrelated_markup_and_follow_chart_sequences() {
         Package::from_xml(out).unwrap();
     }
 }
+
+#[test]
+fn new_title_precedes_auto_title_deleted() {
+    let xml = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("<c:chart>", r#"<c:chart><c:autoTitleDeleted val="1"/>"#);
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.set_title(Some(TitleText::from_string("Sales")))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains("</c:title><c:autoTitleDeleted"));
+}
