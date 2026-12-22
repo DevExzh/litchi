@@ -1,6 +1,5 @@
 //! One literal search over native iWork text storages and stored text cells.
 
-#[cfg(any(feature = "pages", feature = "keynote"))]
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -14,6 +13,10 @@ use crate::{Code, Error, Result, TargetArg};
 use litchi_keynote::slide::text::is_break;
 #[cfg(feature = "pages")]
 use litchi_pages::section::paragraphs::is_break;
+
+/// One entry per selected node, using the tree's kind and leaf coordinates.
+/// Paragraph searches also index the containing text to visit it only once.
+pub(super) type Scope = HashSet<(u8, [u32; 4])>;
 
 impl Iwork {
     pub(crate) fn find_replace(
@@ -154,22 +157,24 @@ use litchi_keynote::TextSpan;
 use litchi_pages::TextSpan;
 
 #[cfg(any(feature = "pages", feature = "keynote"))]
+const LINE: u8 = 1;
+#[cfg(any(feature = "pages", feature = "keynote"))]
+const STORAGE: u8 = 0;
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
 impl Search<'_> {
     /// Coalesce paragraph selectors by storage before opening an editor.
     /// Pages records (section, line), Keynote (slide, placeholder, line).
-    pub(super) fn paragraphs(
-        nodes: &mut Vec<super::Node<'_>>,
-        position: usize,
-    ) -> std::collections::HashMap<(u32, u32), HashSet<usize>> {
-        let mut groups = std::collections::HashMap::new();
+    pub(super) fn paragraphs(nodes: &mut Vec<super::Node<'_>>, position: usize) -> Scope {
+        let mut groups = Scope::new();
         nodes.retain(|node| {
             if node.kind() != "paragraph" {
                 return true;
             }
             let leaf = node.item().leaf();
-            let key = (leaf[0], if position == 1 { 0 } else { leaf[1] });
-            let group = groups.entry(key).or_insert_with(HashSet::new);
-            group.insert(leaf[position] as usize) && group.len() == 1
+            let slot = if position == 1 { 0 } else { leaf[1] };
+            groups.insert((LINE, [leaf[0], slot, leaf[position], 0]));
+            groups.insert((STORAGE, [leaf[0], slot, 0, 0]))
         });
         groups
     }
@@ -179,7 +184,7 @@ impl Search<'_> {
     pub(super) fn storage(
         &mut self,
         text: &str,
-        lines: Option<&HashSet<usize>>,
+        lines: Option<(&Scope, u32, u32)>,
     ) -> Result<Vec<(TextSpan, Change)>> {
         let mut start = 0;
         let mut line = 0;
@@ -188,10 +193,12 @@ impl Search<'_> {
             let end = start + part.encode_utf16().count();
             let mut scanned = 0;
             let change = self.rewrite_if(part, &mut |at| {
-                let Some(lines) = lines else { return true };
+                let Some((scope, owner, slot)) = lines else {
+                    return true;
+                };
                 line += part[scanned..at].matches(is_break).count();
                 scanned = at;
-                lines.contains(&line)
+                scope.contains(&(LINE, [owner, slot, line as u32, 0]))
             })?;
             if let Some(change) = change {
                 let span = TextSpan::from_utf16_indexes(start, end).map_err(|_| {

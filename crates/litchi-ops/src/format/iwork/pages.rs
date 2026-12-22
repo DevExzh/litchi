@@ -1003,19 +1003,27 @@ pub(super) fn find(
         let item = node.item();
         let [section, line, row, slot] = item.leaf();
         let section = section as usize;
-        let children = || file.kids(node.at()).iter().map(|at| Node::new(file, at));
         match node.kind() {
             "document" => {
-                nodes.extend(children().filter(|child| child.kind() != "section"));
-                for child in children().filter(|child| child.kind() == "section") {
-                    nodes.extend(file.kids(child.at()).iter().map(|at| Node::new(file, at)));
+                for child in node.child_nodes() {
+                    if child.kind() == "section" {
+                        nodes.extend(child.child_nodes());
+                    } else {
+                        nodes.push(child);
+                    }
                 }
             },
             "body" | "section" | "paragraph" => {
                 let whole = node.kind() == "body";
-                let lines = paragraphs.get(&(section as u32, 0));
+                let lines =
+                    (node.kind() == "paragraph").then_some((&paragraphs, section as u32, 0));
                 if whole {
-                    nodes.extend(children().filter(|child| child.kind() == "table"));
+                    check_table_catalog(file)?;
+                    for child in node.child_nodes() {
+                        if child.kind() == "table" {
+                            nodes.push(child);
+                        }
+                    }
                     let (mut boxes, mut shapes) = (0, 0);
                     for (_, attachment) in package.body_attachments()? {
                         let (selector, text) = match attachment {
@@ -1044,7 +1052,7 @@ pub(super) fn find(
                         }
                     }
                 } else if lines.is_none() {
-                    nodes.extend(children());
+                    nodes.extend(node.child_nodes());
                 }
                 let sections = if whole {
                     0..package.sections().len()
@@ -1093,7 +1101,7 @@ pub(super) fn find(
                     .into_parts();
                 push(&mut chain, package, Patch::HeaderFooter(patch));
             },
-            "table" | "row" | "footnotes" | "endnotes" => nodes.extend(children()),
+            "table" | "row" | "footnotes" | "endnotes" => nodes.extend(node.child_nodes()),
             "cell" => {
                 if let Some(text) = search.cell(&node)? {
                     cells

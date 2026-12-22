@@ -1429,7 +1429,8 @@ pub(crate) fn find(
                 }
             },
             "placeholder" | "notes" | "paragraph" if role as usize != DRAWABLE => {
-                let lines = paragraphs.get(&(slide as u32, role));
+                let lines =
+                    (node.kind() == "paragraph").then_some((&paragraphs, slide as u32, role));
                 let text = Text::of(&node)
                     .and_then(|text| text.item(file))
                     .and_then(|item| item.text())

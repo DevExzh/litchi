@@ -1023,32 +1023,32 @@ pub(super) fn find(
     target: &TargetArg<'_>,
     search: &mut super::find::Search<'_>,
 ) -> Result<Commit> {
-    let mut scope = std::collections::HashSet::new();
+    let mut scope = super::find::Scope::new();
     if let Targets::Nodes(nodes) = targets(file, target, search.limits)? {
         for node in nodes {
-            scope.insert((node.kind(), node.item().leaf()));
+            scope.insert((node.kind_ordinal(), node.item().leaf()));
         }
     }
     let mut cells = BTreeMap::<_, Vec<_>>::new();
     for (sheet, page) in package.sheets().iter().enumerate() {
         for (table, grid) in page.tables().enumerate() {
             let (s, t) = (sheet as u32, table as u32);
-            let all = scope.contains(&("workbook", [0; 4]))
-                || scope.contains(&("sheet", [s, 0, 0, 0]))
-                || scope.contains(&("table", [s, t, 0, 0]));
+            let all = scope.contains(&(Kind::Workbook as u8, [0; 4]))
+                || scope.contains(&(Kind::Sheet as u8, [s, 0, 0, 0]))
+                || scope.contains(&(Kind::Table as u8, [s, t, 0, 0]));
             for cell in grid.iter_cells() {
                 let at = cell.position();
                 let (r, c) = (at.row(), at.column());
                 if !all
-                    && !scope.contains(&("cell", [s, t, r, c]))
-                    && !scope.contains(&("row", [s, t, r, 0]))
-                    && !scope.contains(&("col", [s, t, 0, c]))
+                    && !scope.contains(&(Kind::Cell as u8, [s, t, r, c]))
+                    && !scope.contains(&(Kind::Row as u8, [s, t, r, 0]))
+                    && !scope.contains(&(Kind::Column as u8, [s, t, 0, c]))
                 {
                     continue;
                 }
                 if let CellValue::Text(value) = cell.value() {
                     if let Some(change) = search.rewrite(value)? {
-                        let input = Input::text(&change.text).map_err(cells_error)?;
+                        let input = Input::Text(change.text);
                         cells
                             .entry((sheet, table))
                             .or_default()
