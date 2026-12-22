@@ -289,7 +289,15 @@ fn a_partial_shape_projection_never_proves_an_edit_is_done() {
         let file = painted_shape(&xml);
         assert_eq!(value(&file, SHAPE, "gradient"), None);
         assert_eq!(value(&replay_paint(&file, true), SHAPE, "gradient"), None);
-        let saved=file.set(SHAPE,props!{Key::wire("gradient")=>"linear;accent1;accent2;45",Key::wire("opacity")=>0.5}).unwrap();
+        let saved = file
+            .set(
+                SHAPE,
+                props! {
+                    Key::wire("gradient") => "linear;accent1;accent2;45",
+                    Key::wire("opacity") => 0.5
+                },
+            )
+            .unwrap();
         assert_eq!(
             value(&saved, SHAPE, "gradient").as_deref(),
             Some("linear;accent1;accent2;45")
@@ -325,7 +333,16 @@ fn changing_the_paint_keeps_a_requested_opacity_even_when_it_was_already_set() {
         value(&file, SHAPE, "gradient").as_deref(),
         Some("linear;FFFFFF;000000;111111;0")
     );
-    let saved=file.set(SHAPE,props!{Key::wire("fill")=>"FF0000",Key::wire("gradient")=>"none",Key::wire("opacity")=>0.5}).unwrap();
+    let saved = file
+        .set(
+            SHAPE,
+            props! {
+                Key::wire("fill") => "FF0000",
+                Key::wire("gradient") => "none",
+                Key::wire("opacity") => 0.5
+            },
+        )
+        .unwrap();
     assert_eq!(value(&saved, SHAPE, "opacity").as_deref(), Some("0.5"));
     assert_eq!(value(&saved, SHAPE, "gradient"), None);
 }
@@ -371,5 +388,60 @@ fn warning_mode_preserves_other_assignments_for_unsupported_shape_styles() {
             );
             file.batch_with([item], &warn).unwrap();
         }
+    }
+}
+
+#[test]
+fn shape_transforms_are_warned_once_and_explicit_replacements_take_effect() {
+    let file = painted_shape(concat!(
+        r#"<a:pattFill prst="pct20"><a:fgClr><a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr></a:fgClr>"#,
+        r#"<a:bgClr><a:schemeClr val="bg1"/></a:bgClr></a:pattFill>"#,
+        r#"<a:ln><a:solidFill><a:schemeClr val="accent1"><a:alpha val="40000"/></a:schemeClr></a:solidFill></a:ln>"#,
+        r#"<a:effectLst><a:glow rad="12700"><a:schemeClr val="accent1"><a:satMod val="75000"/></a:schemeClr></a:glow>"#,
+        r#"<a:innerShdw><a:srgbClr val="000000"><a:tint val="60000"/></a:srgbClr></a:innerShdw>"#,
+        r#"<a:outerShdw rotWithShape="0"><a:schemeClr val="accent2"><a:shade val="50000"/></a:schemeClr></a:outerShdw></a:effectLst>"#,
+    ));
+    let replay = replay_paint(&file, true);
+    assert_eq!(value(&file, SHAPE, "lineOpacity").as_deref(), Some("0.4"));
+    assert_eq!(value(&replay, SHAPE, "lineOpacity"), None);
+    for key in ["pattern", "glow", "innerShadow", "shadow"] {
+        assert_eq!(value(&file, SHAPE, key), None, "{key}");
+        assert_eq!(value(&replay, SHAPE, key), None, "{key}");
+    }
+    let saved = file
+        .set(
+            SHAPE,
+            props! {
+                Key::wire("pattern") => "pct20:accent1:bg1",
+                Key::wire("glow") => "accent1-1-100",
+                Key::wire("innerShadow") => "#000000-0-0-0-100",
+                Key::wire("shadow") => "accent2-0-0-0-100",
+            },
+        )
+        .unwrap();
+    let xml = slide_xml(&saved);
+    for name in ["lumMod", "satMod", "tint", "shade"] {
+        assert!(!xml.contains(&format!("<a:{name} ")), "{name}");
+    }
+    assert_eq!(value(&saved, SHAPE, "lineOpacity").as_deref(), Some("0.4"));
+}
+
+#[test]
+fn shape_opacity_survives_dump_without_rounding_to_an_alpha_byte() {
+    let file = painted_shape("")
+        .set(
+            SHAPE,
+            props! {
+                Key::wire("fill") => "FF0000",
+                Key::wire("opacity") => 0.32123,
+                Key::wire("line") => "3366AA",
+                Key::wire("lineOpacity") => 0.54321,
+            },
+        )
+        .unwrap();
+    let replay = replay_paint(&file, false);
+    for key in ["fill", "line", "opacity", "lineOpacity"] {
+        let expected = value(&file, SHAPE, key).unwrap();
+        assert_eq!(value(&replay, SHAPE, key), Some(expected), "{key}");
     }
 }

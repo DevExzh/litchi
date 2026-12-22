@@ -914,7 +914,7 @@ fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
 }
 
-pub(crate) fn is_style(key: &str) -> bool {
+fn is_style(key: &str) -> bool {
     use super::spec::ShapeKey;
     SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
         (ShapeKey::Opacity as usize..=ShapeKey::Reflection as usize).contains(&i)

@@ -2396,8 +2396,11 @@ fn slide_size(width: i64, height: i64) -> Option<&'static str> {
 }
 
 impl<'a> Props<'a> {
-    pub(crate) fn omitted_paint(&self) -> bool {
-        matches!(&self.kind,PropKind::Shape(props) if props.visual.omitted_paint)
+    pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
+        match &mut self.kind {
+            PropKind::Shape(props) => props.visual.prepare_dump(placeholder),
+            _ => false,
+        }
     }
 
     /// The value of the property at `index` of the node's table, if set.

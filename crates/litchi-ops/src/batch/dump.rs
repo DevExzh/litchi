@@ -441,30 +441,10 @@ impl Out {
         };
         #[cfg(not(feature = "ods"))]
         let format = node.view().format()?;
-        let pptx = self.format == FileFormat::Pptx
-            && matches!(element, ElementKind::Shape | ElementKind::Placeholder);
         #[cfg(feature = "pptx")]
-        if pptx {
-            self.omitted_paint |= format.omitted_pptx_paint();
-        }
-        let mut omitted = [false; 2];
+        let format = format.for_pptx_dump(element, &mut self.omitted_paint);
         for prop in format {
             let key = prop.key();
-            if pptx {
-                // Placeholder text is replayed with one set, which cannot
-                // carry drawing edits. Skip the dependent opacity as well.
-                #[cfg(feature = "pptx")]
-                if element == ElementKind::Placeholder && crate::format::pptx::write::is_style(key)
-                {
-                    self.omitted_paint = true;
-                    continue;
-                }
-                if matches!(key, "opacity" | "lineOpacity")
-                    && omitted[usize::from(key == "lineOpacity")]
-                {
-                    continue;
-                }
-            }
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.
             if self.format == FileFormat::Xls
@@ -539,20 +519,7 @@ impl Out {
                 Value::Number(value) => PropValue::Number(*value),
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
-                    let mut text = prop.to_string();
-                    if pptx && matches!(key, "line" | "fill") && text != "none" {
-                        // RGB opacity has its own exact value. The solid
-                        // paint setter takes only an opaque base color.
-                        if !text.starts_with('#')
-                            || !matches!(text.len(), 7 | 9)
-                            || !text[1..].bytes().all(|c| c.is_ascii_hexdigit())
-                        {
-                            omitted[usize::from(key == "line")] = true;
-                            self.omitted_paint = true;
-                            continue;
-                        }
-                        text.truncate(7);
-                    }
+                    let text = prop.to_string();
                     // Producers can leave names empty. Omit the assignment so
                     // replay can keep the generated name.
                     if property.not_empty && text.is_empty() {

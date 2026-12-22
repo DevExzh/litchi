@@ -465,8 +465,11 @@ impl<'a> Source<'a> {
 )]
 impl<'a> Format<'a> {
     #[cfg(feature = "pptx")]
-    pub(crate) fn omitted_pptx_paint(&self) -> bool {
-        matches!(&self.source,Source::Pptx(props) if props.omitted_paint())
+    pub(crate) fn for_pptx_dump(mut self, element: ElementKind, omitted: &mut bool) -> Self {
+        if let Source::Pptx(props) = &mut self.source {
+            *omitted |= props.prepare_dump(element == ElementKind::Placeholder);
+        }
+        self
     }
 
     /// The entries of `source` for a kind whose property table is `props`.

@@ -31,7 +31,7 @@ use quick_xml::reader::NsReader;
 // keys from the same local DrawingML properties.
 macro_rules! drawing_keys {
     () => {
-        (ShapeKey::LineDash
+        ShapeKey::LineDash
             | ShapeKey::LineCap
             | ShapeKey::LineJoin
             | ShapeKey::MiterLimit
@@ -61,7 +61,7 @@ macro_rules! drawing_keys {
             | ShapeKey::Insets
             | ShapeKey::AutoFit
             | ShapeKey::FontScale
-            | ShapeKey::LineReduction)
+            | ShapeKey::LineReduction
     };
 }
 pub(super) use drawing_keys;
@@ -75,7 +75,7 @@ pub(super) struct Visual {
     crop: Option<[Option<f64>; 4]>,
     attributes: Vec<Attribute>,
     style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
-    pub(super) omitted_paint: bool,
+    omitted_paint: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -267,6 +267,45 @@ impl Visual {
             "cropBottom" => Value::number(self.crop?[3]?),
             _ => self.attributes.iter().find_map(|attr| attribute(key, attr)),
         }
+    }
+
+    // Only the dump iterator's own snapshot is adjusted. The public shape
+    // view retains the producer's colors, including explicit alpha bytes.
+    pub(super) fn prepare_dump(&mut self, placeholder: bool) -> bool {
+        // Placeholder text is restored with a single replacement. It
+        // cannot be combined with drawing edits.
+        if placeholder && self.style.take().is_some() {
+            self.omitted_paint = true;
+        }
+        for (line, paint) in [(false, &mut self.fill), (true, &mut self.line)] {
+            let colored = if let Some(text) = paint {
+                if text.starts_with('#')
+                    && matches!(text.len(), 7 | 9)
+                    && text[1..].bytes().all(|c| c.is_ascii_hexdigit())
+                {
+                    // The opaque base and the exact alpha are separate
+                    // assignments, so the replay avoids 8-bit rounding.
+                    text.truncate(7);
+                    true
+                } else {
+                    if text != "none" {
+                        *paint = None;
+                        self.omitted_paint = true;
+                    }
+                    false
+                }
+            } else {
+                false
+            };
+            if !colored && let Some(style) = &mut self.style {
+                if line && style.line_gradient.is_none() {
+                    self.omitted_paint |= style.line_opacity.take().is_some();
+                } else if !line && style.gradient.is_none() && style.pattern.is_none() {
+                    self.omitted_paint |= style.opacity.take().is_some();
+                }
+            }
+        }
+        self.omitted_paint
     }
 
     pub(super) fn shape_value(&self, key: ShapeKey) -> Option<Value<'static>> {
