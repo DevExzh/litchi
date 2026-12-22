@@ -687,8 +687,7 @@ fn add_shape(
         ShapeKind::Rectangle
     };
     let order = match (node.placement(), values.order) {
-        (None, order) => order,
-        (Some(Placement::End), None) => None,
+        (None | Some(Placement::End), order) => order,
         (Some(Placement::Start), None) => Some(Position::new(0)),
         (Some(Placement::Position(at)), None) => Some(*at),
         _ => {
