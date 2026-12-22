@@ -419,6 +419,7 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
 fn set_title(
     xml: &mut Vec<u8>,
     parent: &str,
+    axis: Option<usize>,
     existing: Option<&Element>,
     text: &str,
 ) -> Result<()> {
@@ -436,12 +437,18 @@ fn set_title(
     // fragment splicer's indentation removal.
     let text = text.replace("]]>", "]]]]><![CDATA[>");
     let text = format!("<![CDATA[{text}]]>");
-    let p = if let Some(style) = existing.and_then(span).and_then(style_ref) {
-        let style = quick_xml::escape::escape(style);
-        format!(r#"<text:p><text:span text:style-name="{style}">{text}</text:span></text:p>"#)
-    } else {
-        format!("<text:p>{text}</text:p>")
-    };
+    if let Some(title) = existing
+        && !title.children().is_empty()
+    {
+        if title.children().len() != 1 {
+            return Err(unsupported("a chart title must have a single paragraph"));
+        }
+        *xml = Document::parse(xml)?
+            .title_text(axis, &text)
+            .ok_or_else(|| unsupported("the title has no text paragraph"))?;
+        return Ok(());
+    }
+    let p = format!("<text:p>{text}</text:p>");
     match existing {
         None => change(
             xml,
@@ -449,11 +456,7 @@ fn set_title(
             Action::Prepend,
             &format!("<chart:title>{p}</chart:title>"),
         ),
-        Some(t) if t.children().is_empty() => change(xml, &path, Action::Append, &p),
-        Some(t) if t.children().len() == 1 => {
-            change(xml, &format!("{path}/text:p"), Action::Replace, &p)
-        },
-        Some(_) => Err(unsupported("a chart title must have a single paragraph")),
+        Some(_) => change(xml, &path, Action::Append, &p),
     }
 }
 
@@ -564,12 +567,16 @@ fn writable_title_style(
             } else {
                 p.children().len()
             };
+            if !p.text().trim().is_empty() && !p.children().is_empty() {
+                return Err(unsupported(
+                    "the title mixes styled runs with unstyled text",
+                ));
+            }
             if replacement.is_none()
                 && p.children().iter().any(|e| {
                     e.local_name() != "span"
                         || e.namespace_uri() != Some(ns::TEXTNS)
                         || style_ref(e) != name
-                        || !p.text().is_empty()
                         || !e.children().is_empty()
                 })
             {
@@ -763,10 +770,11 @@ impl Model {
                 .ok_or_else(|| unsupported("the chart has no matching axis"))
         };
         match k {
-            Title => set_title(&mut draft.xml, ROOT, elem, v)?,
+            Title => set_title(&mut draft.xml, ROOT, None, elem, v)?,
             CatTitle | AxisTitle => set_title(
                 &mut draft.xml,
                 &path()?,
+                target,
                 elem.and_then(|e| e.children_of_kind(Kind::Title).next()),
                 v,
             )?,

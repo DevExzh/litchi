@@ -423,3 +423,39 @@ fn query_propagates_a_malformed_chart() {
     let err = file.query("chart").and_then(|m| m.first()).unwrap_err();
     assert_eq!(err.code(), Code::CorruptFile);
 }
+
+#[test]
+fn changing_one_title_splices_only_its_run_text() {
+    let xml = XML
+        .replacen("<text:p>", r#"<text:p xml:id="sales">"#, 1)
+        .replacen(r#"text:style-name="T1""#, "text:style-name='T1'", 1);
+    let file = with_part(&xml, false);
+    let after = file
+        .set(ROOT, props! { Key::wire("title") => "Profit & loss" })
+        .must();
+    assert_eq!(
+        part(&after, PART),
+        xml.replace(">Sales<", "><![CDATA[Profit & loss]]><")
+    );
+}
+
+#[test]
+fn different_run_styles_need_replacement_text_for_a_uniform_change() {
+    let xml = XML.replace(
+        ">Sales</text:span>",
+        r#">East</text:span><text:span text:style-name="T2">West</text:span>"#,
+    );
+    let file = with_part(&xml, false);
+    let err = file
+        .set(ROOT, props! { Key::wire("title.bold") => true })
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("title.bold"));
+    let after = file
+        .set(
+            ROOT,
+            props! { Key::wire("title.bold") => true, Key::wire("title") => "Sales" },
+        )
+        .must();
+    assert_eq!(prop(&after, ROOT, "title.font").as_deref(), Some("Calibri"));
+    assert_eq!(prop(&after, ROOT, "title.bold").as_deref(), Some("true"));
+}
