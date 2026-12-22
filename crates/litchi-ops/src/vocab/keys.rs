@@ -453,16 +453,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, ppt, pptx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, ppt, pptx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, ppt, pptx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, ppt, pptx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -507,7 +507,7 @@ pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 /// `date` (string): comment, revision in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf.
 pub const DATE: PropKey<Text> = PropKey::new("date");
 
-/// `decorative` (bool, read only): picture in ods, xls, xlsb, xlsx.
+/// `decorative` (bool): picture in ods, xls, xlsb, xlsx.
 pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
 /// `decreaseColor` (string): chart in docx, pptx, xlsx.
@@ -7121,22 +7121,22 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
-    /// `decorative` (bool, read only), scoped to the `picture` element.
+    /// `decorative` (bool), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
@@ -7196,7 +7196,7 @@ pub mod picture {
     /// Declared by ppt.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
-    /// `hyperlink` (string, read only), scoped to the `picture` element.
+    /// `hyperlink` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
@@ -12464,6 +12464,21 @@ pub mod xlsx {
         /// `width` in `xlsx`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `cropBottom` in `xlsx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
+        /// `cropLeft` in `xlsx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
+        /// `cropRight` in `xlsx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
+        /// `cropTop` in `xlsx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
     }
     pub mod range {
         use super::super::*;
