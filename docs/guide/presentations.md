@@ -93,6 +93,8 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
+
 ## Chart text and fills
 
 On a PPTX chart such as `/slide[1]/chart[1]`, set `title.font`, `title.size`
