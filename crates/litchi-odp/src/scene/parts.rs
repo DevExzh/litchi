@@ -919,17 +919,34 @@ impl super::Scene {
         xml: &str,
         style: &super::AutomaticStyle,
     ) -> Option<Range<usize>> {
+        self.properties_tag(
+            xml,
+            style.start_tag.end..style.range.end,
+            "graphic-properties",
+        )
+    }
+
+    pub(super) fn properties_tag(
+        &self,
+        xml: &str,
+        body: Range<usize>,
+        kind: &str,
+    ) -> Option<Range<usize>> {
         let prefix = self.prefixes.style.as_ref()?;
-        let base = style.start_tag.end;
-        let mut reader = Reader::from_str(xml.get(base..style.range.end)?);
+        let base = body.start;
+        let mut reader = Reader::from_str(xml.get(body)?);
         let mut depth = 0usize;
         loop {
             let start = base + usize::try_from(reader.buffer_position()).ok()?;
             match reader.read_event().ok()? {
                 Event::Start(tag) | Event::Empty(tag)
                     if depth == 0
-                        && tag.name().as_ref().strip_prefix(prefix.as_bytes())
-                            == Some(b":graphic-properties") =>
+                        && tag
+                            .name()
+                            .as_ref()
+                            .strip_prefix(prefix.as_bytes())
+                            .and_then(|name| name.strip_prefix(b":"))
+                            == Some(kind.as_bytes()) =>
                 {
                     return Some(start..base + usize::try_from(reader.buffer_position()).ok()?);
                 },
@@ -938,6 +955,146 @@ impl super::Scene {
                 Event::Eof => return None,
                 _ => {},
             }
+        }
+    }
+}
+
+/// A table cell's direct formatting, borrowed from its automatic style.
+#[derive(Debug)]
+pub struct CellProperties<'a> {
+    prefixes: &'a super::Prefixes,
+    tag: &'a str,
+}
+
+impl super::TableAttribute {
+    /// The four physical edges affected by shorthand padding or borders.
+    #[must_use]
+    pub fn sides(self) -> Option<[Self; 4]> {
+        use super::TableAttribute::*;
+        match self {
+            Padding => Some([PaddingLeft, PaddingRight, PaddingTop, PaddingBottom]),
+            Border => Some([BorderLeft, BorderRight, BorderTop, BorderBottom]),
+            _ => None,
+        }
+    }
+
+    pub(super) fn cell_prefix(self, prefixes: &super::Prefixes) -> Option<&str> {
+        use super::TableAttribute::*;
+        match self {
+            VerticalAlign | DownDiagonal | UpDiagonal => prefixes.style.as_deref(),
+            Fill | Wrap | Border | BorderLeft | BorderRight | BorderTop | BorderBottom
+            | Padding | PaddingLeft | PaddingRight | PaddingTop | PaddingBottom => {
+                prefixes.fo.as_deref()
+            },
+            _ => None,
+        }
+    }
+}
+
+impl CellProperties<'_> {
+    /// The local cell override. Individual sides fall back to a shorthand.
+    #[must_use]
+    pub fn get(&self, key: super::TableAttribute) -> Option<String> {
+        use super::TableAttribute::*;
+        let prefix = key.cell_prefix(self.prefixes)?;
+        let read = |k: super::TableAttribute| property(self.tag, prefix, k.as_str());
+        read(key).or_else(|| match key {
+            BorderLeft | BorderRight | BorderTop | BorderBottom => read(Border),
+            PaddingLeft | PaddingRight | PaddingTop | PaddingBottom => read(Padding),
+            _ => None,
+        })
+    }
+}
+
+pub(super) fn start_tag(xml: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let mut reader = reader(xml.get(range.clone())?);
+    match reader.read_event().ok()? {
+        Event::Start(_) | Event::Empty(_) => {
+            Some(range.start..range.start + reader.buffer_position() as usize)
+        },
+        _ => None,
+    }
+}
+
+impl super::Scene {
+    /// The cell's automatic style, without template defaults.
+    #[must_use]
+    pub fn cell_properties<'a>(
+        &'a self,
+        xml: &'a str,
+        styles: &AutomaticStyles,
+        cell: &super::Cell,
+    ) -> Option<CellProperties<'a>> {
+        let tag = xml.get(start_tag(xml, cell.range())?)?;
+        let name = property_value(tag, self.prefixes.table.as_deref()?, "style-name")?;
+        let base = styles.get("table-cell", &name)?;
+        let tag = self.properties_tag(
+            xml,
+            base.start_tag.end..base.range.end,
+            "table-cell-properties",
+        )?;
+        Some(CellProperties {
+            prefixes: &self.prefixes,
+            tag: xml.get(tag)?,
+        })
+    }
+
+    /// Explicit template switches and dimensions. Mixed row heights have no single value.
+    #[must_use]
+    pub fn table_property(
+        &self,
+        xml: &str,
+        styles: &AutomaticStyles,
+        table: &Table,
+        key: super::TableAttribute,
+    ) -> Option<String> {
+        use super::TableAttribute::*;
+        let prefix = self.prefixes.table.as_deref()?;
+        match key {
+            ColumnWidth => {
+                let mut widths = String::new();
+                for column in table_columns(xml, table) {
+                    if column.repeat() != 1 {
+                        return None;
+                    }
+                    if !widths.is_empty() {
+                        widths.push(',');
+                    }
+                    widths.push_str(&column.width(xml, styles)?);
+                }
+                (!widths.is_empty()).then_some(widths)
+            },
+            RowHeight => {
+                let mut height = None;
+                for row in table.rows() {
+                    let name = property_value(
+                        xml.get(start_tag(xml, row.range())?)?,
+                        prefix,
+                        "style-name",
+                    )?;
+                    let base = styles.get("table-row", &name)?;
+                    let tag = self.properties_tag(
+                        xml,
+                        base.start_tag.end..base.range.end,
+                        "table-row-properties",
+                    )?;
+                    let value = property_value(
+                        xml.get(tag)?,
+                        self.prefixes.style.as_deref()?,
+                        key.as_str(),
+                    )?;
+                    if height.as_ref().is_some_and(|h| h != &value) {
+                        return None;
+                    }
+                    height = Some(value);
+                }
+                height.map(Cow::into_owned)
+            },
+            _ => property(
+                xml.get(start_tag(xml, table.range())?)?,
+                prefix,
+                key.as_str(),
+            ),
         }
     }
 }

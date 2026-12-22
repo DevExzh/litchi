@@ -14,7 +14,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use litchi_core::{Error, Result};
-use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor, parse_color};
+use litchi_odf_common::value::{
+    Length, LengthOrPercent, LengthUnit, RGBColor, TextAlign, parse_color,
+};
+
+litchi_odf_common::odf_keyword_enum! {
+    /// The line-through types of a presentation's text.
+    pub enum Strike("strikethrough") {
+        None => "none",
+        Single => "single",
+        Double => "double",
+    }
+}
 
 /// Character properties an automatic style sets locally
 /// (`style:text-properties`), as written.
@@ -26,6 +37,8 @@ pub struct TextProperties {
     pub(crate) font_weight: Option<Arc<str>>,
     pub(crate) font_style: Option<Arc<str>>,
     pub(crate) underline: Option<Arc<str>>,
+    strike: Option<Strike>,
+    align: Option<TextAlign>,
     pub(crate) font_size: Option<Arc<str>>,
     pub(crate) color: Option<Arc<str>>,
     pub(crate) font_name: Option<Arc<str>>,
@@ -56,6 +69,18 @@ impl TextProperties {
     #[must_use]
     pub fn underline(&self) -> Option<bool> {
         self.underline.as_deref().map(|style| style != "none")
+    }
+
+    /// The strikethrough type.
+    #[must_use]
+    pub fn strike(&self) -> Option<Strike> {
+        self.strike
+    }
+
+    /// The paragraph alignment.
+    #[must_use]
+    pub fn align(&self) -> Option<TextAlign> {
+        self.align
     }
 
     /// `fo:font-size`: a length (`18pt`) or a percentage; `None` when
@@ -95,6 +120,8 @@ impl TextProperties {
         fill(&mut self.font_weight, &parent.font_weight);
         fill(&mut self.font_style, &parent.font_style);
         fill(&mut self.underline, &parent.underline);
+        self.strike = self.strike.or(parent.strike);
+        self.align = self.align.or(parent.align);
         fill(&mut self.font_size, &parent.font_size);
         fill(&mut self.color, &parent.color);
         if self.font_name.is_none() && self.font_family.is_none() {
@@ -105,7 +132,9 @@ impl TextProperties {
 
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        edit.bold.is_none_or(|bold| self.bold() == Some(bold))
+        edit.strike.is_none_or(|v| self.strike == Some(v))
+            && edit.align.is_none_or(|v| self.align == Some(v))
+            && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
                 .is_none_or(|italic| self.italic() == Some(italic))
@@ -418,6 +447,8 @@ pub(crate) fn parse(
         qualified(fo, "color"),
         qualified(style, "font-name"),
         qualified(fo, "font-family"),
+        qualified(style, "text-line-through-style"),
+        qualified(style, "text-line-through-type"),
     ];
     let style_prefix = format!("{style}:");
     let decoder = quick_xml::Reader::from_str("").decoder();
@@ -495,6 +526,20 @@ pub(crate) fn parse(
                                     9 => &mut text.color,
                                     10 => &mut text.font_name,
                                     11 => &mut text.font_family,
+                                    12 => {
+                                        if value == "none" {
+                                            text.strike = Some(Strike::None);
+                                        } else {
+                                            text.strike.get_or_insert(Strike::Single);
+                                        }
+                                        continue;
+                                    },
+                                    13 => {
+                                        if text.strike != Some(Strike::None) {
+                                            text.strike = Strike::parse(&value);
+                                        }
+                                        continue;
+                                    },
                                     _ => continue,
                                 };
                                 *field = Some(value.into());
@@ -510,6 +555,14 @@ pub(crate) fn parse(
                             current.stroke =
                                 super::parts::property_value(&xml[start..end], prefix, "stroke")
                                     .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                        }
+                        if name.strip_prefix(style_prefix.as_bytes())
+                            == Some(b"paragraph-properties")
+                        {
+                            current.text.align = prefixes.fo.as_deref().and_then(|prefix| {
+                                super::parts::property_value(&xml[start..end], prefix, "text-align")
+                                    .and_then(|v| TextAlign::parse(&v))
+                            });
                         }
                         // A start tag's end is set at its end tag.
                         if empty {
@@ -584,6 +637,10 @@ pub struct TextPropertyUpdate {
     pub italic: Option<bool>,
     /// Single underline, or none.
     pub underline: Option<bool>,
+    /// The strikethrough type.
+    pub strike: Option<Strike>,
+    /// Paragraph alignment, for paragraph targets.
+    pub align: Option<TextAlign>,
     /// The font size, a positive point length up to `4000pt`.
     pub size: Option<Length>,
     /// The colour.
@@ -607,6 +664,8 @@ impl TextPropertyUpdate {
 
     /// Merge `later` over this edit: its set fields win.
     pub fn merge(&mut self, later: &Self) {
+        self.strike = later.strike.or(self.strike);
+        self.align = later.align.or(self.align);
         if later.bold.is_some() {
             self.bold = later.bold;
         }
@@ -673,6 +732,19 @@ impl TextPropertyUpdate {
             set(fo, "font-style", Some(value.to_string()));
             set(style, "font-style-asian", Some(value.to_string()));
             set(style, "font-style-complex", Some(value.to_string()));
+        }
+        if let Some(strike) = self.strike {
+            let line = if strike == Strike::None {
+                "none"
+            } else {
+                "solid"
+            };
+            set(style, "text-line-through-style", Some(line.to_owned()));
+            set(
+                style,
+                "text-line-through-type",
+                Some(strike.as_str().to_owned()),
+            );
         }
         if let Some(underline) = self.underline {
             if underline {

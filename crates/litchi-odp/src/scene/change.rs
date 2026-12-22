@@ -1,5 +1,7 @@
 //! Scene changes and their checked byte-splice plans.
 
+mod table;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -129,6 +131,14 @@ pub struct NewPage {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
+    /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
+    SetTableProperties {
+        /// The table frame, optionally with a cell position.
+        target: StoryRef,
+        /// The explicit values to write.
+        properties: Vec<(super::TableAttribute, String)>,
+    },
+
     /// Replace a story with plain paragraphs (`\n` separates them), keeping
     /// the first paragraph's style and list wrappers.
     SetStoryText {
@@ -521,6 +531,7 @@ struct Planner<'a> {
     /// Character formatting staged per formatted node.
     formats: Vec<Format>,
     drawings: Vec<&'a Change>,
+    tables: Vec<&'a Change>,
 }
 
 /// Only owners requesting identical overrides can share an in-place edit.
@@ -565,6 +576,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         names: Vec::new(),
         formats: Vec::new(),
         drawings: Vec::new(),
+        tables: Vec::new(),
     };
     for change in changes {
         planner.change(change)?;
@@ -648,6 +660,10 @@ impl<'a> Planner<'a> {
 
     fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
+            Change::SetTableProperties { .. } => {
+                self.tables.push(change);
+                Ok(())
+            },
             Change::SetStoryText { story, text } => self.set_story_text(story, text),
             Change::SetParagraphText {
                 story,
@@ -1323,6 +1339,12 @@ impl<'a> Planner<'a> {
         properties: &TextPropertyUpdate,
     ) -> Result<()> {
         properties.validate()?;
+        if run.is_some() && properties.align.is_some() {
+            return Err(unsupported("alignment requires a paragraph"));
+        }
+        if let Some((row, col)) = story.cell {
+            self.table_cell(&story.object, row, col)?;
+        }
         let paragraph = self.paragraph(story, index)?;
         let (range, pointer, family, base) = match run {
             None => (
@@ -1389,12 +1411,15 @@ impl<'a> Planner<'a> {
     /// it, and insert the new styles into `office:automatic-styles`.
     fn finish_formats(&mut self) -> Result<()> {
         let formats = std::mem::take(&mut self.formats);
-        if formats.is_empty() && self.drawings.is_empty() {
+        if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }
         let styles = self.scene.automatic_styles(self.xml)?;
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
+        if !self.tables.is_empty() {
+            self.table_properties(&styles, &mut definitions, &mut taken)?;
+        }
         for format in formats {
             let deleted = format.pointer == Pointer::Wrap
                 && self.edits.iter().any(|(range, fragment)| {
@@ -1415,14 +1440,33 @@ impl<'a> Planner<'a> {
             let text = self.text_prefix()?;
             let name = fresh_style_name(&styles, format.family, &taken);
             let changes = format.properties.attributes(style, fo);
-            definitions.push_str(&self.derive_style(
+            let mut derived = self.derive_style(
                 base,
                 format.family,
                 format.base.as_deref(),
                 &name,
                 &changes,
                 style,
-            )?);
+            )?;
+            if let Some(align) = format.properties.align {
+                let body = super::parts::start_tag(&derived, 0..derived.len())
+                    .ok_or_else(|| missing("paragraph style"))?
+                    .end;
+                let changes = [(format!("{fo}:text-align"), Some(align.as_str().to_owned()))];
+                let kind = "paragraph-properties";
+                if let Some(tag) = self
+                    .scene
+                    .properties_tag(&derived, body..derived.len(), kind)
+                {
+                    let raw = &derived[tag.clone()];
+                    let replacement =
+                        StartTag::parse(raw)?.write(&changes, raw.ends_with("/>"), false);
+                    derived.replace_range(tag, &replacement);
+                } else {
+                    derived.insert_str(body, &properties_tag(style, kind, &changes));
+                }
+            }
+            definitions.push_str(&derived);
             match format.pointer {
                 Pointer::StartTag => {
                     self.tag(
@@ -1656,12 +1700,14 @@ impl<'a> Planner<'a> {
         changes: &[(String, Option<String>)],
         style: &str,
     ) -> Result<String> {
-        let graphic = matches!(family, "graphic" | "presentation");
-        let kind = if graphic {
-            "graphic-properties"
-        } else {
-            "text-properties"
+        let kind = match family {
+            "graphic" | "presentation" => "graphic-properties",
+            "table-cell" => "table-cell-properties",
+            "table-row" => "table-row-properties",
+            "table-column" => "table-column-properties",
+            _ => "text-properties",
         };
+        let first = kind != "text-properties";
         let Some(base) = base else {
             let mut out =
                 format!(r#"<{style}:style {style}:name="{name}" {style}:family="{family}""#);
@@ -1680,17 +1726,18 @@ impl<'a> Planner<'a> {
         let raw_start = &self.xml[base.start_tag.clone()];
         let start = StartTag::parse(raw_start)?;
         if base.empty {
-            let mut out = start.write(&rename, false, graphic);
+            let mut out = start.write(&rename, false, first);
             out.push_str(&properties_tag(style, kind, changes));
             out.push_str("</");
             out.push_str(start.name);
             out.push('>');
             return Ok(out);
         }
-        let mut out = start.write(&rename, false, graphic);
+        let mut out = start.write(&rename, false, first);
         let body = base.start_tag.end;
-        let tag = if graphic {
-            self.scene.graphic_tag(self.xml, base)
+        let tag = if first {
+            self.scene
+                .properties_tag(self.xml, body..base.range.end, kind)
         } else {
             base.text_tag.clone()
         };
@@ -1703,7 +1750,7 @@ impl<'a> Planner<'a> {
                 out.push_str(&self.xml[tag.end..base.range.end]);
             },
             None => {
-                let at = if graphic {
+                let at = if first {
                     body
                 } else {
                     base.text_insertion.clamp(body, base.range.end)
