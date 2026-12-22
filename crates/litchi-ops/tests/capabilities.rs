@@ -1773,7 +1773,11 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         let operations = element.operations();
         assert!(operations.get, "PPT {name} is readable");
         assert!(operations.set, "PPT {name} setter");
-        assert_eq!(operations.add, name == "slide", "PPT {name} insertion");
+        assert_eq!(
+            operations.add,
+            matches!(name, "slide" | "shape"),
+            "PPT {name} insertion"
+        );
         assert_eq!(operations.remove, name == "slide", "PPT {name} removal");
     }
 
