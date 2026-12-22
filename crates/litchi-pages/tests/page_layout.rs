@@ -5,6 +5,7 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsk, tsp, tswp};
 use litchi_pages::{
     Package,
@@ -16,7 +17,6 @@ use litchi_pages::{
     page_layout::transaction::Patch as PageLayoutPatch,
     page_layout::{Layout, Orientation},
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const VIEW_STATE_MEMBER: &str = "Index/ViewState.iwa";
@@ -574,7 +574,9 @@ fn body_text_invalidates_saved_layout_and_previews_and_restores_both_on_undo() -
             .flat_map(|object| &object.messages)
             .find(|message| message.type_ == VIEW_STATE_ROOT_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing view-state root"))?;
-        Ok(tp::ViewStateRootArchive::decode(root.data.as_slice())?)
+        Ok(tp::ViewStateRootArchive::decode_from_slice(
+            root.data.as_slice(),
+        )?)
     }
 
     let bytes = std::fs::read(fixture_path())?;
@@ -643,7 +645,7 @@ fn text_changes_prune_only_rooted_layout_and_exact_preview_names() -> TestResult
                 VIEW_STATE_ROOT_MESSAGE_TYPE,
             )?;
             assert!(
-                tp::ViewStateRootArchive::decode(rooted.as_slice())?
+                tp::ViewStateRootArchive::decode_from_slice(rooted.as_slice())?
                     .layout_state
                     .is_none()
             );

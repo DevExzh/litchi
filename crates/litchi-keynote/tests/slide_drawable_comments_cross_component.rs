@@ -15,9 +15,9 @@ use litchi_iwa_archive::{
     iwa::{Archive, RawMessage, SnappyStream},
     package::Catalog,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_keynote::{DrawableSelector, Package, ReplySelector, SlideSelector};
-use prost::Message as _;
 
 use fixtures::{RelocatedFixture, TestResult};
 
@@ -120,8 +120,9 @@ fn without_reply_payload_uuid(source: &[u8], reply_identifier: u64) -> TestResul
             .iter()
             .position(|message| message.type_ == 3_056)
             .ok_or_else(|| io::Error::other("reply object has no comment payload"))?;
-        let mut comment =
-            tsd::CommentStorageArchive::decode(object.messages[message_index].data.as_slice())?;
+        let mut comment = tsd::CommentStorageArchive::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         if comment.storage_uuid.is_none() {
             return Err(io::Error::other("reply payload UUID already absent").into());
         }
@@ -177,7 +178,8 @@ fn inject_reply_data_owner(
     } else {
         source.to_vec()
     };
-    let mut metadata = tsp::PackageMetadata::decode(metadata_payload(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_payload(&source)?.as_slice())?;
     let registration_count = metadata
         .components
         .iter()

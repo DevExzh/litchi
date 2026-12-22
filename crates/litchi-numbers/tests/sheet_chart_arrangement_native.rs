@@ -10,11 +10,11 @@ use std::{io, path::PathBuf};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsch;
 use litchi_numbers::cell::Value;
 use litchi_numbers::sheet::chart::arrangement::Error as SheetChartArrangementError;
 use litchi_numbers::{ChartArrangement, ChartSelector, Package, SheetSelector, TableSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -86,7 +86,7 @@ fn chart_payload(source: &[u8]) -> TestResult<ChartPayload> {
                 for field in outer.fields().filter(|field| {
                     field.number() == CHART_EXTENSION_FIELD && field.wire_type() == 2
                 }) {
-                    let chart = tsch::ChartArchive::decode(field.payload())?;
+                    let chart = tsch::ChartArchive::decode_from_slice(field.payload())?;
                     if selected.is_some() {
                         return Err(io::Error::other(
                             "native Numbers fixture contains multiple chart data payloads",

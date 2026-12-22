@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::{ComponentCatalog, Limits};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp, tswp};
 use litchi_keynote::{
     OpenOptions, Package, ReadError, SemanticLimitKind, SemanticLimits, SemanticPath,
     TextStorageFailure,
 };
-use prost::Message as _;
 
 const TITLE: &[&str] = &["Rich ", "title"];
 const BODY: &[&str] = &["Body ", "fragment"];
@@ -50,7 +50,11 @@ fn reference(identifier: u64) -> tsp::Reference {
     }
 }
 
-fn object(identifier: u64, type_: u32, value: &impl prost::Message) -> TestResult<ArchiveObject> {
+fn object(
+    identifier: u64,
+    type_: u32,
+    value: &impl litchi_iwa_protos::Message,
+) -> TestResult<ArchiveObject> {
     Ok(ArchiveObject::new(
         identifier,
         vec![RawMessage {
@@ -677,7 +681,7 @@ fn unproven_legacy_type_2022_sibling_is_not_misclassified_as_storage() -> TestRe
 }
 
 #[test]
-fn build_identifier_budget_is_checked_before_prost_materialization() -> TestResult<()> {
+fn build_identifier_budget_is_checked_before_native_materialization() -> TestResult<()> {
     let bytes = synthetic_package(Malformation::OversizedBuildIdentifier)?;
     let limits = SemanticLimits::builder()
         .max_text_bytes("future-effect".len() - 1)?
@@ -742,7 +746,7 @@ fn concurrent_first_access_is_deterministic() -> TestResult<()> {
 }
 
 #[test]
-fn native_storage_messages_match_the_prost_oracle() -> TestResult<()> {
+fn native_storage_messages_match_the_native_oracle() -> TestResult<()> {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data/iwork/keynote/basic.key");
     let bytes = std::fs::read(path)?;
@@ -757,7 +761,7 @@ fn native_storage_messages_match_the_prost_oracle() -> TestResult<()> {
                 if message.type_ != 2_001 {
                     continue;
                 }
-                let oracle = tswp::StorageArchive::decode(message.data.as_slice())?;
+                let oracle = tswp::StorageArchive::decode_from_slice(message.data.as_slice())?;
                 let projected = litchi_iwa_text_wire::from_bytes(
                     &message.data,
                     litchi_iwa_text_wire::Limits::default(),

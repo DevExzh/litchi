@@ -10,13 +10,13 @@ use std::{collections::BTreeMap, env, fs, io, path::PathBuf, time::Duration};
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsd};
 use litchi_keynote::{
     MediaProperties, MovieKind, MovieSelector, OpenOptions, Package, SemanticLimits, SlideSelector,
     slide::audio::position::Error as SlideAudioPositionError, slide::media::data::MediaPart,
     slide::media::properties::Error as SlideMediaPropertiesError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -137,7 +137,7 @@ fn movie_archive(archives: &[(String, Archive)], identifier: u64) -> Option<tsd:
         archive.object(identifier).and_then(|object| {
             object.messages.iter().find_map(|message| {
                 (message.type_ == MOVIE_MESSAGE_TYPE)
-                    .then(|| tsd::MovieArchive::decode(message.data.as_slice()).ok())
+                    .then(|| tsd::MovieArchive::decode_from_slice(message.data.as_slice()).ok())
                     .flatten()
             })
         })
@@ -166,7 +166,7 @@ fn native_audio_ids(source: &[u8]) -> TestResult<Vec<u64>> {
         else {
             continue;
         };
-        let slide = kn::SlideArchive::decode(slide_message.data.as_slice())?;
+        let slide = kn::SlideArchive::decode_from_slice(slide_message.data.as_slice())?;
         let media = slide
             .owned_drawables
             .into_iter()
@@ -209,7 +209,7 @@ fn native_media_ids(source: &[u8]) -> TestResult<Vec<u64>> {
         else {
             continue;
         };
-        let slide = kn::SlideArchive::decode(slide_message.data.as_slice())?;
+        let slide = kn::SlideArchive::decode_from_slice(slide_message.data.as_slice())?;
         let media = slide
             .owned_drawables
             .into_iter()
@@ -242,8 +242,9 @@ fn duplicate_first_audio_owned_drawable(source: &[u8]) -> TestResult<Vec<u8>> {
             else {
                 continue;
             };
-            let mut slide =
-                kn::SlideArchive::decode(object.messages[message_index].data.as_slice())?;
+            let mut slide = kn::SlideArchive::decode_from_slice(
+                object.messages[message_index].data.as_slice(),
+            )?;
             let Some(duplicate) = slide
                 .owned_drawables
                 .iter()
@@ -420,7 +421,7 @@ fn without_movie_properties(source: &[u8], movie: usize) -> TestResult<Vec<u8>> 
 fn stale_movie_field_info(source: &[u8], movie: usize) -> TestResult<Vec<u8>> {
     mutate_movie_header(source, movie, |object, message_index| {
         let payload = object.messages[message_index].data.as_slice();
-        let movie = tsd::MovieArchive::decode(payload)?;
+        let movie = tsd::MovieArchive::decode_from_slice(payload)?;
         let movie_data = movie
             .movie_data
             .as_ref()
@@ -474,7 +475,7 @@ fn stale_movie_field_info(source: &[u8], movie: usize) -> TestResult<Vec<u8>> {
 fn without_movie_data_reference(source: &[u8], movie: usize, poster: bool) -> TestResult<Vec<u8>> {
     mutate_movie_header(source, movie, |object, message_index| {
         let payload = object.messages[message_index].data.as_slice();
-        let movie = tsd::MovieArchive::decode(payload)?;
+        let movie = tsd::MovieArchive::decode_from_slice(payload)?;
         let target = if poster {
             movie.poster_image_data
         } else {
@@ -832,7 +833,7 @@ fn native_comment_graph_signature(
             .iter()
             .find(|message| message.type_ == COMMENT_STORAGE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("native comment storage payload is missing"))?;
-        let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+        let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
         let identity = comment
             .storage_uuid
             .as_ref()

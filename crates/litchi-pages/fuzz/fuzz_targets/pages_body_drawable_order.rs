@@ -16,9 +16,9 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, Limits as CoreLimits, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{pages_drawable_order_codec, tp, tsa, tsp};
 use litchi_pages::{BodyDrawableSelector, DrawableLayerMove, Package, Position};
-use prost::Message as _;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 128 * 1024;

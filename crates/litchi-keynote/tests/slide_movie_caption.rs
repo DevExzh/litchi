@@ -6,12 +6,12 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tswp};
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector, SourceLimits,
     slide::movie::caption::Error as SlideMovieCaptionError,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const METADATA_MEMBER: &str = "Index/Metadata.iwa";
@@ -480,7 +480,7 @@ fn with_metadata_reserved_uuid(source: &[u8], identifier: u64) -> TestResult<Vec
             rewritten.extend_from_slice(field.raw());
             continue;
         }
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier != DOCUMENT_COMPONENT {
             rewritten.extend_from_slice(field.raw());
             continue;
@@ -515,7 +515,7 @@ fn with_duplicate_current_metadata_component(source: &[u8]) -> TestResult<Vec<u8
             if field.number() != 3 {
                 return false;
             }
-            tsp::ComponentInfo::decode(field.payload())
+            tsp::ComponentInfo::decode_from_slice(field.payload())
                 .is_ok_and(|component| component.identifier == DOCUMENT_COMPONENT)
         })
         .map(|field| field.raw().to_vec())
@@ -657,7 +657,7 @@ fn message_payload(package: &[u8], identifier: u64, type_: u32) -> TestResult<Ve
 
 fn movie_caption_identifier(package: &[u8], identifier: u64) -> TestResult<Option<u64>> {
     let payload = message_payload(package, identifier, MOVIE_MESSAGE_TYPE)?;
-    Ok(tsd::MovieArchive::decode(payload.as_slice())?
+    Ok(tsd::MovieArchive::decode_from_slice(payload.as_slice())?
         .super_
         .caption
         .map(|reference| reference.identifier))
@@ -665,7 +665,7 @@ fn movie_caption_identifier(package: &[u8], identifier: u64) -> TestResult<Optio
 
 fn movie_title_identifier(package: &[u8], identifier: u64) -> TestResult<Option<u64>> {
     let payload = message_payload(package, identifier, MOVIE_MESSAGE_TYPE)?;
-    Ok(tsd::MovieArchive::decode(payload.as_slice())?
+    Ok(tsd::MovieArchive::decode_from_slice(payload.as_slice())?
         .super_
         .title
         .map(|reference| reference.identifier))
@@ -879,7 +879,7 @@ fn metadata_component_raw_fields(
         if field.number() != 3 {
             continue;
         }
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier == identifier {
             return Ok(
                 WireView::parse(field.payload(), litchi_iwa_common::WireLimits::DEFAULT)?
@@ -894,7 +894,7 @@ fn metadata_component_raw_fields(
 }
 
 fn decoded_metadata(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_message_payload(package)?.as_slice(),
     )?)
 }
@@ -1645,7 +1645,7 @@ fn caption_graph_parent_and_nested_wire_fail_closed() -> TestResult<()> {
 #[test]
 fn non_file_movie_kinds_are_not_caption_targets() -> TestResult<()> {
     let source = synthetic_package()?;
-    let mut movie = tsd::MovieArchive::decode(
+    let mut movie = tsd::MovieArchive::decode_from_slice(
         message_payload(&source, MOVIES[0], MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     movie.audio_only = Some(true);
@@ -1665,7 +1665,7 @@ fn non_file_movie_kinds_are_not_caption_targets() -> TestResult<()> {
 fn movie_parent_drawable_ownership_and_title_alias_fail_closed() -> TestResult<()> {
     let source = synthetic_package()?;
 
-    let mut movie = tsd::MovieArchive::decode(
+    let mut movie = tsd::MovieArchive::decode_from_slice(
         message_payload(&source, MOVIES[0], MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     movie.super_.parent = Some(reference(999));
@@ -1676,7 +1676,7 @@ fn movie_parent_drawable_ownership_and_title_alias_fail_closed() -> TestResult<(
         movie.encode_to_vec(),
     )?;
 
-    let mut movie = tsd::MovieArchive::decode(
+    let mut movie = tsd::MovieArchive::decode_from_slice(
         message_payload(&source, MOVIES[0], MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     movie.super_.title = Some(reference(CAPTIONS[0]));
@@ -1687,7 +1687,8 @@ fn movie_parent_drawable_ownership_and_title_alias_fail_closed() -> TestResult<(
         movie.encode_to_vec(),
     )?;
 
-    let mut slide = kn::SlideArchive::decode(message_payload(&source, SLIDE, 5)?.as_slice())?;
+    let mut slide =
+        kn::SlideArchive::decode_from_slice(message_payload(&source, SLIDE, 5)?.as_slice())?;
     slide.owned_drawables.push(reference(MOVIES[0]));
     let duplicate_owner = with_document_message_payload(&source, SLIDE, 5, slide.encode_to_vec())?;
 

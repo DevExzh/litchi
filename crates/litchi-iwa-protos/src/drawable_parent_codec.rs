@@ -723,7 +723,7 @@ fn canonical_varint_len(mut value: u64) -> usize {
 mod tests {
     use super::*;
     use crate::tsd;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::for_source(source)
@@ -817,7 +817,7 @@ mod tests {
         deprecated_is_external: Option<bool>,
     }
 
-    fn prost_reference_facts(reference: &crate::tsp::Reference) -> ReferenceFacts {
+    fn native_reference_facts(reference: &crate::tsp::Reference) -> ReferenceFacts {
         ReferenceFacts {
             identifier_present: true,
             identifier: reference.identifier,
@@ -835,8 +835,8 @@ mod tests {
         }
     }
 
-    fn assert_prost_parent_parity(source: &[u8]) -> Option<ReferenceFacts> {
-        let native = tsd::DrawableArchive::decode(source).expect("native decode");
+    fn assert_native_parent_parity(source: &[u8]) -> Option<ReferenceFacts> {
+        let native = tsd::DrawableArchive::decode_from_slice(source).expect("native decode");
         let view: projection::DrawableArchiveLazyView<'_> = DecodeOptions::for_source(source)
             .with_max_fields(usize::MAX)
             .with_max_work_bytes(usize::MAX)
@@ -848,13 +848,13 @@ mod tests {
             .get()
             .expect("parent view")
             .map(buffa_reference_facts);
-        let expected = native.parent.as_ref().map(prost_reference_facts);
+        let expected = native.parent.as_ref().map(native_reference_facts);
         assert_eq!(projected, expected);
         expected
     }
 
     #[test]
-    fn parent_projection_matches_every_prost_reference_field() {
+    fn parent_projection_matches_every_native_reference_field() {
         for (identifier, deprecated_type, deprecated_is_external) in [
             (41, Some(-7), Some(false)),
             (0, None, None),
@@ -863,7 +863,7 @@ mod tests {
         ] {
             let source =
                 source_with_parent_values(identifier, deprecated_type, deprecated_is_external);
-            let expected = assert_prost_parent_parity(&source).expect("parent is present");
+            let expected = assert_native_parent_parity(&source).expect("parent is present");
             assert_eq!(expected.identifier, identifier);
             assert_eq!(expected.deprecated_type, deprecated_type);
             assert_eq!(expected.deprecated_is_external, deprecated_is_external);
@@ -877,9 +877,9 @@ mod tests {
     }
 
     #[test]
-    fn absent_parent_matches_prost_and_returns_absent_snapshot() {
+    fn absent_parent_matches_native_and_returns_absent_snapshot() {
         let source = tsd::DrawableArchive::default().encode_to_vec();
-        assert_eq!(assert_prost_parent_parity(&source), None);
+        assert_eq!(assert_native_parent_parity(&source), None);
         assert_eq!(
             decode_parent(&source, options(&source)).expect("absent parent"),
             DrawableParentSnapshot::default()

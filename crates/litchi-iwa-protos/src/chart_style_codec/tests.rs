@@ -1,7 +1,7 @@
-//! Unit and Prost-differential tests of the chart style codec (test-only
-//! oracle: the generated Prost types).
+//! Unit and Buffa-differential tests of the chart style codec (test-only
+//! oracle: the generated Buffa types).
 
-use prost::Message;
+use buffa::Message;
 
 use super::field::{chart_non_style, chart_style};
 use super::{
@@ -171,7 +171,7 @@ fn present_fields_are_replaced_in_place_and_unknown_bytes_survive() -> TestResul
         .collect();
     assert!(differing.len() <= 4, "{differing:?}");
     let patched = extension_of(output.as_bytes());
-    let decoded = tsch::generated::ChartNonStyleArchive::decode(patched.as_slice())?;
+    let decoded = tsch::generated::ChartNonStyleArchive::decode_from_slice(patched.as_slice())?;
     assert_eq!(decoded.tschchartinfodefaultpiestartangle, Some(90.0));
     assert_eq!(
         decoded.tschchartinfodefaulttitle.as_deref(),
@@ -201,8 +201,9 @@ fn present_fields_are_replaced_in_place_and_unknown_bytes_survive() -> TestResul
         EmptyExtension::Keep,
         Limits::DEFAULT,
     )?;
-    let decoded =
-        tsch::generated::ChartNonStyleArchive::decode(extension_of(cleared.as_bytes()).as_slice())?;
+    let decoded = tsch::generated::ChartNonStyleArchive::decode_from_slice(
+        extension_of(cleared.as_bytes()).as_slice(),
+    )?;
     assert_eq!(decoded.tschchartinfodefaultpiestartangle, None);
     let restored = rewrite(
         cleared.as_bytes(),
@@ -309,7 +310,7 @@ fn vectors_write_whole_or_by_component() -> TestResult {
         EmptyExtension::Keep,
         Limits::DEFAULT,
     )?;
-    let decoded = tsch::generated::ChartNonStyleArchive::decode(
+    let decoded = tsch::generated::ChartNonStyleArchive::decode_from_slice(
         extension_of(component.as_bytes()).as_slice(),
     )?;
     let vector = decoded.tschchartinfodefault3drotation.unwrap();
@@ -493,7 +494,7 @@ fn limits_are_checked_and_validated() -> TestResult {
     Ok(())
 }
 
-/// Sequential writes on a generated archive agree with the Prost model.
+/// Sequential writes on a generated archive agree with the Buffa model.
 #[test]
 fn write_sequences_agree_with_the_generated_model() -> TestResult {
     let slots = [
@@ -533,8 +534,9 @@ fn write_sequences_agree_with_the_generated_model() -> TestResult {
                 },
                 _ => model.tschchartinfodefault3dintersetdepthgap = value,
             }
-            let decoded =
-                tsch::generated::ChartNonStyleArchive::decode(extension_of(&data).as_slice())?;
+            let decoded = tsch::generated::ChartNonStyleArchive::decode_from_slice(
+                extension_of(&data).as_slice(),
+            )?;
             assert_eq!(decoded, model);
         }
     }
@@ -640,7 +642,7 @@ fn conditional_writes_follow_presence() -> TestResult {
         EmptyExtension::Keep,
         Limits::DEFAULT,
     )?;
-    let generated = tsch::generated::ChartStyleArchive::decode(
+    let generated = tsch::generated::ChartStyleArchive::decode_from_slice(
         decode(output.as_bytes(), Archive::ChartStyle, Limits::DEFAULT)?
             .extension()
             .unwrap(),

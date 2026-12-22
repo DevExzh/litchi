@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use litchi_iwa_archive::{Limits, package::Catalog, package::EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp, tswp};
 use litchi_keynote::{
     OpenOptions, Package, Position, SemanticLimits, SlideSelector, SourceLimits, TextPosition,
@@ -12,7 +13,6 @@ use litchi_keynote::{
     slide::text::Error as SlideTextError, slide::text::LimitKind as SlideTextLimitKind,
     slide::text::Patch as SlideTextPatch,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const PREVIEW_MEMBERS: [&str; 3] = ["preview.jpg", "preview-micro.jpg", "preview-web.jpg"];
@@ -60,7 +60,11 @@ fn reference(identifier: u64) -> tsp::Reference {
     }
 }
 
-fn object(identifier: u64, type_: u32, value: &impl prost::Message) -> TestResult<ArchiveObject> {
+fn object(
+    identifier: u64,
+    type_: u32,
+    value: &impl litchi_iwa_protos::Message,
+) -> TestResult<ArchiveObject> {
     Ok(ArchiveObject::new(
         identifier,
         vec![RawMessage {
@@ -491,7 +495,8 @@ fn with_placeholder_kind(package: &[u8], owner: u64, kind: Option<i32>) -> TestR
             .iter()
             .position(|message| message.type_ == PLACEHOLDER_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing placeholder message"))?;
-        let mut value = kn::PlaceholderArchive::decode(object.messages[index].data.as_slice())?;
+        let mut value =
+            kn::PlaceholderArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         value.kind = kind;
         object.replace_message_preserving_header(
             index,
@@ -619,7 +624,7 @@ fn with_unrelated_placeholder(
             .iter()
             .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing slide message"))?;
-        let mut value = kn::SlideArchive::decode(slide.messages[index].data.as_slice())?;
+        let mut value = kn::SlideArchive::decode_from_slice(slide.messages[index].data.as_slice())?;
         value.slide_number_placeholder = Some(reference(UNRELATED_PLACEHOLDER));
         value.owned_drawables.push(reference(UNRELATED_PLACEHOLDER));
         value
@@ -770,7 +775,7 @@ fn assert_first_slide_node_cache_invalidated(package: &[u8]) -> TestResult<()> {
         .iter()
         .position(|message| message.type_ == 4)
         .ok_or_else(|| io::Error::other("missing slide-node message"))?;
-    let node = kn::SlideNodeArchive::decode(object.messages[index].data.as_slice())?;
+    let node = kn::SlideNodeArchive::decode_from_slice(object.messages[index].data.as_slice())?;
     assert!(node.thumbnails.is_empty());
     assert!(node.thumbnail_sizes.is_empty());
     assert!(
@@ -1433,7 +1438,8 @@ fn duplicate_slide_names_are_typed_as_ambiguous_without_affecting_positions() ->
             .iter()
             .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing second slide message"))?;
-        let mut value = kn::SlideArchive::decode(object.messages[index].data.as_slice())?;
+        let mut value =
+            kn::SlideArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         value.name = Some("Agenda".to_owned());
         object.replace_message_preserving_header(
             index,
