@@ -4,22 +4,28 @@ use super::{
     SemanticLimitKind,
 };
 
+type BodyStage<'a> =
+    dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
+
 impl Edit {
     /// Stage one structural body edit against the source's body index.
     pub(super) fn stage_body(
         &mut self,
         stage: impl FnOnce(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()>,
     ) -> FamilyResult<&mut Self> {
-        let document = self.body_source()?;
-        let body = document.body()?;
-        let edits = self.body.get_or_insert_with(Box::default);
-        stage(edits, body)?;
-        self.record_body_edit()
+        // Borrow the callback for this one invocation. Both owned payloads
+        // and borrowed formatting edits use the same transaction machinery.
+        let mut stage = Some(stage);
+        self.stage_one(&mut |edits, body| {
+            let apply = stage.take().ok_or_else(|| {
+                litchi_core::Error::InvalidFormat("ODT edit already staged".into())
+            })?;
+            apply(edits, body)
+        })
     }
 
-    // Keep admission and accounting shared across the body and style callbacks.
     #[inline(never)]
-    fn body_source(&self) -> FamilyResult<crate::Document> {
+    fn stage_one(&mut self, stage: &mut BodyStage<'_>) -> FamilyResult<&mut Self> {
         let staged = match self.operations.as_slice() {
             [] => 0,
             [Operation::Body { count }]
@@ -42,11 +48,10 @@ impl Edit {
                 maximum: MAX_BODY_OPERATIONS as u64,
             });
         }
-        self.source.document()
-    }
-
-    #[inline(never)]
-    fn record_body_edit(&mut self) -> FamilyResult<&mut Self> {
+        let document = self.source.document()?;
+        let body = document.body()?;
+        let edits = self.body.get_or_insert_with(Box::default);
+        stage(edits, body)?;
         match self.operations.first_mut() {
             Some(Operation::Body { count }) => {
                 *count += 1;

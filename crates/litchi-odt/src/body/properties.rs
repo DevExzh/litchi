@@ -442,6 +442,12 @@ pub struct TextPropertyUpdate {
     pub small_caps: Option<bool>,
 }
 
+// The same token assignments are emitted for automatic and named styles.
+#[inline(never)]
+fn push_token(out: &mut Vec<(Ns, &'static str, String)>, ns: Ns, local: &'static str, token: &str) {
+    out.push((ns, local, token.to_owned()));
+}
+
 impl TextPropertyUpdate {
     /// An edit that changes nothing.
     #[must_use]
@@ -500,28 +506,28 @@ impl TextPropertyUpdate {
         let mut out = Vec::new();
         if let Some(bold) = self.bold {
             let value = if bold { "bold" } else { "normal" };
-            out.push((Ns::Fo, "font-weight", value.to_string()));
-            out.push((Ns::Style, "font-weight-asian", value.to_string()));
-            out.push((Ns::Style, "font-weight-complex", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-weight", value);
+            push_token(&mut out, Ns::Style, "font-weight-asian", value);
+            push_token(&mut out, Ns::Style, "font-weight-complex", value);
         }
         if let Some(italic) = self.italic {
             let value = if italic { "italic" } else { "normal" };
-            out.push((Ns::Fo, "font-style", value.to_string()));
-            out.push((Ns::Style, "font-style-asian", value.to_string()));
-            out.push((Ns::Style, "font-style-complex", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-style", value);
+            push_token(&mut out, Ns::Style, "font-style-asian", value);
+            push_token(&mut out, Ns::Style, "font-style-complex", value);
         }
         if let Some(underline) = self.underline {
             if underline {
-                out.push((Ns::Style, "text-underline-style", "solid".to_string()));
-                out.push((Ns::Style, "text-underline-width", "auto".to_string()));
-                out.push((Ns::Style, "text-underline-color", "font-color".to_string()));
+                push_token(&mut out, Ns::Style, "text-underline-style", "solid");
+                push_token(&mut out, Ns::Style, "text-underline-width", "auto");
+                push_token(&mut out, Ns::Style, "text-underline-color", "font-color");
             } else {
-                out.push((Ns::Style, "text-underline-style", "none".to_string()));
+                push_token(&mut out, Ns::Style, "text-underline-style", "none");
             }
         }
         if let Some(strike) = self.strike {
             let value = if strike { "solid" } else { "none" };
-            out.push((Ns::Style, "text-line-through-style", value.to_string()));
+            push_token(&mut out, Ns::Style, "text-line-through-style", value);
         }
         if let Some(size) = self.size {
             out.push((Ns::Fo, "font-size", size.to_string()));
@@ -543,20 +549,20 @@ impl TextPropertyUpdate {
             out.push((Ns::Fo, "background-color", highlight.to_string()));
         }
         match (self.superscript, self.subscript) {
-            (Some(true), _) => out.push((Ns::Style, "text-position", "super 58%".to_string())),
-            (_, Some(true)) => out.push((Ns::Style, "text-position", "sub 58%".to_string())),
+            (Some(true), _) => push_token(&mut out, Ns::Style, "text-position", "super 58%"),
+            (_, Some(true)) => push_token(&mut out, Ns::Style, "text-position", "sub 58%"),
             (Some(false), _) | (_, Some(false)) => {
-                out.push((Ns::Style, "text-position", "0% 100%".to_string()));
+                push_token(&mut out, Ns::Style, "text-position", "0% 100%");
             },
             (None, None) => {},
         }
         if let Some(caps) = self.caps {
             let value = if caps { "uppercase" } else { "none" };
-            out.push((Ns::Fo, "text-transform", value.to_string()));
+            push_token(&mut out, Ns::Fo, "text-transform", value);
         }
         if let Some(small_caps) = self.small_caps {
             let value = if small_caps { "small-caps" } else { "normal" };
-            out.push((Ns::Fo, "font-variant", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-variant", value);
         }
         out
     }
@@ -784,7 +790,7 @@ impl ParagraphPropertyUpdate {
                 TextAlign::Right => TextAlign::End,
                 other => other,
             };
-            out.push((Ns::Fo, "text-align", value.as_str().to_owned()));
+            push_token(&mut out, Ns::Fo, "text-align", value.as_str());
         }
         for (value, local) in [
             (self.space_before, "margin-top"),
@@ -806,17 +812,17 @@ impl ParagraphPropertyUpdate {
         ] {
             if let Some(keep) = keep {
                 let value = if keep { "always" } else { "auto" };
-                out.push((Ns::Fo, local, value.to_string()));
+                push_token(&mut out, Ns::Fo, local, value);
             }
         }
         if let Some(control) = self.widow_control {
             let count = if control { "2" } else { "0" };
-            out.push((Ns::Fo, "widows", count.to_owned()));
-            out.push((Ns::Fo, "orphans", count.to_owned()));
+            push_token(&mut out, Ns::Fo, "widows", count);
+            push_token(&mut out, Ns::Fo, "orphans", count);
         }
         if let Some(page) = self.page_break_before {
             let value = if page { "page" } else { "auto" };
-            out.push((Ns::Fo, "break-before", value.to_string()));
+            push_token(&mut out, Ns::Fo, "break-before", value);
         }
         for (side, value) in &self.edges {
             out.push((Ns::Fo, side.attribute().2, value.clone()));

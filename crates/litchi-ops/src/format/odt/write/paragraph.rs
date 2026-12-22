@@ -129,16 +129,11 @@ impl<'a> Assignments<'a> {
         {
             return Ok(true);
         }
-        let p = &mut staged.paragraph_properties;
-        let key = spec.name;
-        let coerced = || super::coerce(value, spec.ty, key);
-        match index {
-            26 => p.contextual_spacing = Some(super::bool_of(coerced()?, key)?),
-            27 => p.tab_stops = Some(super::tabs::parse(value)?),
-            28..=39 => super::edges::set(p, index, key, coerced()?)?,
-            _ => p.shading = Some(super::color_of(coerced()?, key)?.into()),
+        if index == 27 {
+            staged.paragraph_properties.tab_stops = Some(super::tabs::parse(value)?);
+            return Ok(true);
         }
-        Ok(true)
+        Ok(false)
     }
 }
 
