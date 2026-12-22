@@ -354,7 +354,7 @@ impl Clock {
 
     /// A clock from a stored timestamp's `YYYY-MM-DD HH:MM:SS` rendering.
     pub(crate) fn from_timestamp(timestamp: litchi_core::metadata::Timestamp) -> Option<Self> {
-        let text = timestamp.naive().to_string();
+        let text = timestamp.clock().to_string().replace('T', " ");
         let text = text.get(..19).unwrap_or(&text);
         Self::parse(text).ok()
     }

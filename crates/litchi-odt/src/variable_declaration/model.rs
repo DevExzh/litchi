@@ -1,7 +1,8 @@
 //! Semantic ODF variable declaration model.
 
 use crate::datatype::DurationValue;
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use jiff::civil::Date;
+use litchi_core::metadata::OffsetDateTime;
 
 /// XML part containing a declaration group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,8 +67,10 @@ pub enum ValueType {
 /// Typed date or date-time value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DateValue {
-    Date(NaiveDate),
-    DateTime(DateTime<FixedOffset>),
+    Date(Date),
+    /// Calendar date with an extended year outside the civil range.
+    ExtendedDate(litchi_core::metadata::WallTime),
+    DateTime(OffsetDateTime),
 }
 
 /// Typed user-field value retaining its exact lexical representation.

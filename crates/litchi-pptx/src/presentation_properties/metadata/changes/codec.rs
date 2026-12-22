@@ -5,7 +5,6 @@
 
 use super::model::{Data, Descriptor, Info, Kind, List, Namespace, Part};
 use crate::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -1505,9 +1504,7 @@ fn validate_guid(value: &str) -> Result<()> {
 
 fn validate_date_time(value: &str, limits: Limits) -> Result<()> {
     bounded(value, limits)?;
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid XML dateTime '{value}'")))

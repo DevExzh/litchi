@@ -2,7 +2,6 @@
 
 use super::LimitKind;
 use crate::error::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::custom_xml::valid_guid as is_valid_guid;
 use std::collections::{HashMap, HashSet};
 
@@ -420,9 +419,7 @@ pub(super) fn validate_guid(value: &str) -> Result<()> {
     }
 }
 pub(super) fn valid_date(v: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(v).is_ok()
-        || NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(v).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid XML dateTime '{v}'")))

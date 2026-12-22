@@ -4,7 +4,7 @@
 mod composite;
 
 use crate::leniency::ToleranceReport;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use litchi_cfb::OleError;
 use litchi_cfb::consts::{
     VT_BOOL, VT_BSTR, VT_CF, VT_CLSID, VT_CY, VT_DATE, VT_DECIMAL, VT_ERROR, VT_FILETIME, VT_I1,
@@ -644,10 +644,10 @@ pub struct Metadata {
     pub template: Option<String>,
     pub last_saved_by: Option<String>,
     pub revision_number: Option<String>,
-    pub edit_time: Option<Duration>,
-    pub create_time: Option<DateTime<Utc>>,
-    pub last_printed_time: Option<DateTime<Utc>>,
-    pub last_saved_time: Option<DateTime<Utc>>,
+    pub edit_time: Option<SignedDuration>,
+    pub create_time: Option<Timestamp>,
+    pub last_printed_time: Option<Timestamp>,
+    pub last_saved_time: Option<Timestamp>,
     pub num_pages: Option<u32>,
     pub num_words: Option<u32>,
     pub num_chars: Option<u32>,

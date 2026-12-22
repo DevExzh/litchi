@@ -89,14 +89,20 @@ fn recognized_names_set_the_standard_properties() {
         summary
             .create_time()
             .and_then(FileTime::date_time)
-            .map(|time| time.to_rfc3339()),
+            .map(|time| format!(
+                "{}+00:00",
+                litchi_core::metadata::Timestamp::Utc(time).clock()
+            )),
         Some("2026-10-05T09:30:00+00:00".to_owned())
     );
     assert_eq!(
         summary
             .last_save_time()
             .and_then(FileTime::date_time)
-            .map(|time| time.to_rfc3339()),
+            .map(|time| format!(
+                "{}+00:00",
+                litchi_core::metadata::Timestamp::Utc(time).clock()
+            )),
         Some("2026-10-05T08:45:30.500+00:00".to_owned())
     );
     assert!(summary.last_printed().is_some());
@@ -402,7 +408,10 @@ fn streams_round_trip_through_the_readers() {
     assert_eq!(metadata.category.as_deref(), Some("Finance"));
     assert_eq!(metadata.manager.as_deref(), Some("Linus"));
     assert_eq!(
-        metadata.create_time.map(|time| time.to_rfc3339()),
+        metadata.create_time.map(|time| format!(
+            "{}+00:00",
+            litchi_core::metadata::Timestamp::Utc(time).clock()
+        )),
         Some("2026-10-05T09:30:00+00:00".to_owned())
     );
     assert_eq!(
@@ -519,7 +528,6 @@ fn section_emptiness_counts_the_code_page() {
 }
 
 fn full_metadata() -> litchi_core::Metadata {
-    use chrono::TimeZone as _;
     litchi_core::Metadata {
         title: Some("Quarterly report".to_owned()),
         subject: Some("Revenue".to_owned()),
@@ -531,22 +539,22 @@ fn full_metadata() -> litchi_core::Metadata {
         last_modified_by: Some("Grace".to_owned()),
         revision: Some("7".to_owned()),
         created: Some(
-            chrono::Utc
-                .with_ymd_and_hms(2026, 10, 5, 9, 30, 0)
-                .unwrap()
-                .into(),
+            litchi_core::metadata::Timestamp::Unzoned(jiff::civil::datetime(
+                2026, 10, 5, 9, 30, 0, 0,
+            ))
+            .assume_utc(),
         ),
         modified: Some(
-            chrono::Utc
-                .with_ymd_and_hms(2026, 10, 6, 9, 30, 0)
-                .unwrap()
-                .into(),
+            litchi_core::metadata::Timestamp::Unzoned(jiff::civil::datetime(
+                2026, 10, 6, 9, 30, 0, 0,
+            ))
+            .assume_utc(),
         ),
         last_printed: Some(
-            chrono::Utc
-                .with_ymd_and_hms(2001, 2, 3, 4, 5, 6)
-                .unwrap()
-                .into(),
+            litchi_core::metadata::Timestamp::Unzoned(jiff::civil::datetime(
+                2001, 2, 3, 4, 5, 6, 0,
+            ))
+            .assume_utc(),
         ),
         page_count: Some(3),
         word_count: Some(300),
@@ -626,10 +634,7 @@ fn unified_metadata_round_trips_through_the_streams() {
 
 #[test]
 fn unrepresentable_metadata_fields_are_refused_atomically() {
-    let unzoned = chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
-        .unwrap()
-        .and_hms_opt(3, 4, 5)
-        .unwrap();
+    let unzoned = jiff::civil::datetime(2026, 1, 2, 3, 4, 5, 0);
     let cases: [(&str, litchi_core::Metadata); 6] = [
         (
             "identifier",

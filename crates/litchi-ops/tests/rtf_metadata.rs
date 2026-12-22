@@ -39,12 +39,7 @@ fn metadata_path_sets_reopens_and_keeps_unknown_members() {
         assert_eq!(read.keywords, ["alpha", "beta"]);
         assert_eq!(
             read.created,
-            Some(Timestamp::Unzoned(
-                chrono::NaiveDate::from_ymd_opt(2026, 10, 5)
-                    .unwrap()
-                    .and_hms_opt(9, 30, 0)
-                    .unwrap()
-            ))
+            Some(Timestamp::parse("2026-10-05T09:30:00").unwrap())
         );
         assert_eq!(read.revision.as_deref(), Some("3"));
         assert_eq!(file.text().unwrap(), "Body\n");
