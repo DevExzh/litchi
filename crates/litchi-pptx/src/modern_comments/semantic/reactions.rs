@@ -1,7 +1,6 @@
 use super::super::model::NamespaceDeclaration;
 use super::extensions::OpaqueXml;
 use crate::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::custom_xml::valid_guid;
 
 const MAX_REACTIONS: usize = 100_000;
@@ -11,9 +10,7 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 
 fn date_time(value: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid reaction XML dateTime '{value}'")))

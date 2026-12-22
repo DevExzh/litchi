@@ -6,7 +6,7 @@ use std::mem::{size_of, size_of_val};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime};
+use litchi_core::metadata::{Timestamp, WallTime};
 use litchi_sheet::{Cell as Address, Column as ColumnIndex, Rect, Row as RowIndex};
 
 use crate::column;
@@ -255,9 +255,7 @@ impl Date {
     pub fn new(value: impl Into<Text>) -> Result<Self> {
         let value = value.into();
         let lexical = value.as_str();
-        let valid = NaiveDate::parse_from_str(lexical, "%Y-%m-%d").is_ok()
-            || NaiveDateTime::parse_from_str(lexical, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-            || DateTime::parse_from_rfc3339(lexical).is_ok();
+        let valid = WallTime::date(lexical).is_some() || Timestamp::parse_exact(lexical).is_some();
         if !valid {
             return Err(invalid(format!(
                 "invalid ISO 8601 worksheet date '{lexical}'"
@@ -2202,3 +2200,6 @@ mod tests {
         assert!(content.validate_for_write().is_err());
     }
 }
+
+#[cfg(test)]
+mod date_tests;

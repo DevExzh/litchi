@@ -191,7 +191,21 @@ impl Edit {
         let (start, wrap) = picture::anchor(&pos, id, wp);
         let tx = u8::from(text.is_some());
         let effects = if change.shadow {
-            let shadow = litchi_drawingml::effect::drop_shadow(a).map_err(|_| invalid())?;
+            use litchi_drawingml::{chart::edit::formatting::Color, color::Rgb};
+            // A black, 35% opaque shadow three points towards the lower right.
+            let shadow = litchi_drawingml::fill::shadow_xml(
+                b"a",
+                (
+                    Color::Rgb(Rgb::new(0, 0, 0)),
+                    50_800,
+                    38_100,
+                    2_700_000,
+                    35_000,
+                ),
+                false,
+                matches!(conformance, Conformance::Strict),
+            )
+            .map_err(|_| invalid())?;
             format!("<a:effectLst>{shadow}</a:effectLst>")
         } else {
             String::new()

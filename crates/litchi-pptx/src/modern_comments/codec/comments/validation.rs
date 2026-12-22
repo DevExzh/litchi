@@ -1,7 +1,6 @@
 use super::super::super::model::{List, NamespaceDeclaration};
 use super::super::super::{MAX_BYTES, MAX_COMMENTS, MAX_REPLIES, MAX_STRING_BYTES};
 use crate::{Error, Result};
-use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::custom_xml::valid_guid;
 use std::collections::HashSet;
 
@@ -122,9 +121,7 @@ pub(super) fn validate_guid(value: &str) -> Result<()> {
 }
 
 pub(super) fn validate_date_time(value: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(value).is_ok()
-        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid(format!("invalid XML dateTime '{value}'")))

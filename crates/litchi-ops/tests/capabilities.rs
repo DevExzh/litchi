@@ -1174,6 +1174,16 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                         | "lineCap"
                         | "lineAlign"
                         | "cmpd"
+                        | "opacity"
+                        | "lineOpacity"
+                        | "gradient"
+                        | "lineGradient"
+                        | "pattern"
+                        | "shadow"
+                        | "innerShadow"
+                        | "glow"
+                        | "softEdge"
+                        | "reflection"
                 ) =>
         {
             true

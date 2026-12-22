@@ -577,16 +577,18 @@ pub(crate) fn native_error(error: properties::Error, format: FileFormat) -> Erro
 /// A timestamp in .NET's round-trip form (`"o"`), as OfficeCLI prints
 /// core-properties times: seven fraction digits, and `Z` for an instant.
 #[cfg_attr(
-    not(feature = "pptx"),
-    allow(dead_code, reason = "only PPTX node views print core-property times")
+    not(any(feature = "pptx", feature = "xlsx", feature = "xlsb")),
+    allow(
+        dead_code,
+        reason = "only presentation and workbook views print core-property times"
+    )
 )]
 pub(crate) fn round_trip(timestamp: Timestamp) -> String {
-    let naive = timestamp.naive();
+    let clock = timestamp.clock();
     format!(
-        "{}.{:07}{}",
-        naive.format("%Y-%m-%dT%H:%M:%S"),
-        naive.and_utc().timestamp_subsec_nanos() / 100,
-        if timestamp.utc().is_some() { "Z" } else { "" }
+        "{clock:.0}.{:07}{}",
+        (clock.nanosecond + if clock.second == 60 { 1_000_000_000 } else { 0 }) / 100,
+        if timestamp.is_utc() { "Z" } else { "" }
     )
 }
 

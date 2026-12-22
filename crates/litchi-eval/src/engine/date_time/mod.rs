@@ -22,3 +22,5 @@ pub(crate) use workdays::{
 
 #[cfg(test)]
 mod date_system_tests;
+#[cfg(test)]
+mod workday_tests;
