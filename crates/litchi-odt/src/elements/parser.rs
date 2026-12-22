@@ -113,7 +113,7 @@ impl Parser {
     /// assert_eq!(elements.len(), 3);
     /// ```
     pub fn parse_elements_in_order(xml_content: &str) -> Result<Vec<OrderElement>> {
-        let elements = Self::ordered(xml_content, None, false)?;
+        let elements = Self::ordered(xml_content, None, false, None)?;
         let completed = elements.iter().filter(|element| element.is_some()).count();
         let mut output = Vec::new();
         output
@@ -132,6 +132,7 @@ impl Parser {
         xml_content: &str,
         mut display: Option<(&mut Numbering<'_>, &mut Vec<(usize, ListLabel)>)>,
         flatten_nested_tables: bool,
+        mut anchors: Option<&mut Vec<(usize, usize)>>,
     ) -> Result<Vec<Option<OrderElement>>> {
         let mut frames = super::text::FrameText::default();
         let mut block = 0;
@@ -164,11 +165,42 @@ impl Parser {
         let mut foreign: Vec<bool> = Vec::new();
 
         loop {
-            let (namespace, event) = reader.read_resolved_event().map_err(|error| {
+            let event = reader.read_event().map_err(|error| {
                 Error::InvalidFormat(format!("invalid ODF document XML: {error}"))
             })?;
+            let (namespace, event) = reader.resolver().resolve_event(event);
             match event {
                 Event::Start(ref e) => {
+                    if let Some(anchors) = &mut anchors {
+                        use super::xml::{DRAW_NAMESPACE, OFFICE_NAMESPACE, is_bound};
+                        let name = e.local_name();
+                        if (name.as_ref() == b"tracked-changes"
+                            && is_bound(&namespace, TEXT_NAMESPACE))
+                            || (name.as_ref() == b"binary-data"
+                                && is_bound(&namespace, OFFICE_NAMESPACE))
+                            || (matches!(name.as_ref(), b"title" | b"desc")
+                                && is_bound(
+                                    &namespace,
+                                    litchi_odf_common::namespace::SVGNS.as_bytes(),
+                                ))
+                        {
+                            reader
+                                .read_to_end(e.name())
+                                .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+                            continue;
+                        }
+                        if name.as_ref() == b"image" && is_bound(&namespace, DRAW_NAMESPACE) {
+                            let at = crate::core::private::XmlOffsets::new(xml_content)
+                                .position(reader.buffer_position())?;
+                            // The innermost reserved output slot owns the image, even
+                            // when a text box reserves paragraphs inside a paragraph.
+                            try_push(
+                                anchors,
+                                (slots.last().copied().unwrap_or(usize::MAX), at),
+                                "ODT picture anchors",
+                            )?;
+                        }
+                    }
                     document_depth = document_depth.checked_add(1).ok_or_else(|| {
                         Error::InvalidFormat("ODF document nesting depth overflow".to_string())
                     })?;
@@ -1002,7 +1034,7 @@ mod display_tests {
             <text:p><text:span>New</text:span> <text:span>York</text:span></text:p><text:p>Next</text:p>
             </table:table-cell><table:covered-table-cell/></table:table-row></table:table-rows>
             </table:table>"#;
-        let blocks = Parser::ordered(xml, None, true).unwrap();
+        let blocks = Parser::ordered(xml, None, true, None).unwrap();
         let Some(OrderElement::Table(table)) = &blocks[0] else {
             panic!("expected a table")
         };

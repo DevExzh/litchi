@@ -620,6 +620,26 @@ impl Package {
         extract(self, asset)
     }
 
+    /// Borrow the original embedded media of a sheet image, movie or audio clip.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown sheet or drawable, missing media or invalid source data.
+    pub fn sheet_drawable_media<'sheet>(
+        &self,
+        sheet: impl Into<SheetSelector<'sheet>>,
+        drawable: impl Into<DrawableSelector>,
+    ) -> Result<&[u8], Error> {
+        let asset = drawable_asset(
+            self,
+            resolve_sheet(self, sheet.into())?,
+            drawable.into(),
+            Role::Data,
+        )?;
+        metadata::embedded_media(structure::exact_source(self)?, asset.get())?
+            .ok_or_else(|| Refusal::NotMaterialized.into())
+    }
+
     /// Start an immutable media replacement edit.
     #[must_use]
     pub const fn edit_media(&self) -> Edit<'_> {
