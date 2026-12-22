@@ -42,12 +42,11 @@ enum RootPhase {
 
 fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &str) -> Result<()> {
     let mut reader = NsReader::from_reader(xml);
-    let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;
     loop {
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
@@ -56,8 +55,8 @@ fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &s
                         "{description} contains an undeclared element prefix"
                     )));
                 }
-                let has_expected_root =
-                    is_drawingml_chart_name(&namespace, element.name(), expected_root);
+                let has_expected_root = depth == 0
+                    && is_drawingml_chart_name(&namespace, element.name(), expected_root);
                 drop(namespace);
                 for attribute in element.checked_attributes() {
                     let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
@@ -94,8 +93,8 @@ fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &s
                         "{description} contains an undeclared closing-element prefix"
                     )));
                 }
-                let has_expected_root =
-                    is_drawingml_chart_name(&namespace, element.name(), expected_root);
+                let has_expected_root = depth == 1
+                    && is_drawingml_chart_name(&namespace, element.name(), expected_root);
                 drop(namespace);
                 if depth == 0 {
                     return Err(Error::Invalid(format!(
@@ -141,7 +140,6 @@ fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &s
             | Event::PI(_)
             | Event::GeneralRef(_) => {},
         }
-        buffer.clear();
     }
     match phase {
         RootPhase::Closed if depth == 0 => {},

@@ -679,6 +679,8 @@ pub(super) fn write_scatter_series<W: Write>(
 
     if let Some(ref x_values) = series.x_values {
         write_numeric_data_ref(writer, "c:xVal", x_values)?;
+    } else if let Some(labels) = &series.categories {
+        write_string_data_ref(writer, "c:xVal", labels)?;
     }
 
     if let Some(ref y_values) = series.y_values {
@@ -731,6 +733,8 @@ pub(super) fn write_bubble_series<W: Write>(
 
     if let Some(ref x_values) = series.x_values {
         write_numeric_data_ref(writer, "c:xVal", x_values)?;
+    } else if let Some(labels) = &series.categories {
+        write_string_data_ref(writer, "c:xVal", labels)?;
     }
 
     if let Some(ref y_values) = series.y_values {
