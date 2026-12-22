@@ -631,38 +631,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     };
     let positions = positions.as_slice();
     if appearance::requested(&props) {
-        let fields = paragraph_properties(&props)?;
-        if fields.text.is_some() {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "RTF paragraph styling requires a separate text edit",
-            ));
-        }
-        let mut tables = RunTables::new(&file.0.package);
-        let patch = appearance::parse(file, &props, &fields, &mut tables)?;
-        bound(
-            LimitKind::Operations,
-            positions.len(),
-            limits.max_operations(),
-        )?;
-        bound(
-            LimitKind::StagedBytes,
-            positions
-                .len()
-                .saturating_mul(size_of::<litchi_rtf::edit::ParagraphAppearance>())
-                .saturating_add(tables.staged_bytes()),
-            limits.max_staged_bytes(),
-        )?;
-        let options = EditOptions::new().semantic_limits(
-            NativeLimits::builder()
-                .max_operations(limits.max_operations())?
-                .max_replacement_bytes(limits.max_staged_bytes())?
-                .build()?,
-        );
-        let native = tables.commit(file.0.package.edit_with_options(options), |edit| {
-            edit.commit_paragraph_appearance(positions, &patch)
-        })?;
-        return publish_format(file, native, limits);
+        return appearance::set(file, positions, &props, limits);
     }
     let ParagraphProperties {
         text,

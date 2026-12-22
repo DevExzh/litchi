@@ -1,7 +1,10 @@
 //! Resolve source-bound paragraph properties before applying direct overrides.
 
 use super::super::spec;
-use super::{ParagraphProperties, Rtf, RunTables};
+use super::{
+    Commit, EditOptions, LimitKind, NativeLimits, ParagraphProperties, Position, Rtf, RunTables,
+    SemanticLimits, bound, paragraph_properties, publish_format,
+};
 use crate::{Code, Error, Props, Result};
 use litchi_rtf::edit::ParagraphAppearance;
 
@@ -96,4 +99,44 @@ pub(super) fn parse(
         }
     }
     Ok(patch)
+}
+
+pub(super) fn set(
+    file: &Rtf,
+    positions: &[Position],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let fields = paragraph_properties(props)?;
+    if fields.text.is_some() {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "RTF paragraph styling requires a separate text edit",
+        ));
+    }
+    let mut tables = RunTables::new(&file.0.package);
+    let patch = parse(file, props, &fields, &mut tables)?;
+    bound(
+        LimitKind::Operations,
+        positions.len(),
+        limits.max_operations(),
+    )?;
+    bound(
+        LimitKind::StagedBytes,
+        positions
+            .len()
+            .saturating_mul(size_of::<litchi_rtf::edit::ParagraphAppearance>())
+            .saturating_add(tables.staged_bytes()),
+        limits.max_staged_bytes(),
+    )?;
+    let options = EditOptions::new().semantic_limits(
+        NativeLimits::builder()
+            .max_operations(limits.max_operations())?
+            .max_replacement_bytes(limits.max_staged_bytes())?
+            .build()?,
+    );
+    let native = tables.commit(file.0.package.edit_with_options(options), |edit| {
+        edit.commit_paragraph_appearance(positions, &patch)
+    })?;
+    publish_format(file, native, limits)
 }

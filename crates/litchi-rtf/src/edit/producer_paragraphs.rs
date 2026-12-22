@@ -39,12 +39,13 @@
 //! unchanged.
 
 pub(super) mod appearance;
+mod insert;
 use std::borrow::Cow;
 use std::ops::Range;
 
 use bumpalo::Bump;
 
-use super::paragraph_format::{layout_controls, paragraph_start};
+use super::paragraph_format::layout_controls;
 use super::{Commit, Error, Operation, Package, semantic_changes};
 use crate::lexer::{ControlWord, Lexer, Token};
 
@@ -171,137 +172,6 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
         ));
     }
     Ok((source_bytes, cut))
-}
-
-impl super::Edit {
-    /// Insert a formatted body paragraph as one source-bound edit.
-    ///
-    /// The new paragraph starts with default paragraph and character formatting.
-    /// An empty paragraph can have layout but has no run to format.
-    ///
-    /// # Errors
-    /// Returns an error for conflicting staged work, invalid input or limits,
-    /// or if the source boundary or the resulting formatting cannot be verified.
-    pub fn commit_formatted_paragraph(
-        self,
-        position: litchi_core::Position,
-        text: &str,
-        alignment: Option<crate::Alignment>,
-        layout: super::ParagraphLayoutPatch,
-        run: super::RunFormatPatch,
-    ) -> Result<Commit, Error> {
-        self.commit_styled_paragraph(
-            position,
-            text,
-            &appearance::ParagraphAppearance {
-                alignment,
-                layout,
-                ..Default::default()
-            },
-            run,
-        )
-    }
-
-    /// Insert a paragraph with a style and explicit formatting overrides.
-    ///
-    /// # Errors
-    /// Refuses invalid styles, unverified boundaries or incomplete readback.
-    pub fn commit_styled_paragraph(
-        mut self,
-        position: litchi_core::Position,
-        text: &str,
-        properties: &appearance::ParagraphAppearance,
-        run: super::RunFormatPatch,
-    ) -> Result<Commit, Error> {
-        let alignment = properties.alignment;
-        let layout = properties.layout;
-        if !self.marks.is_empty() {
-            return Err(Error::unsupported_operation(
-                "formatted paragraph insertion requires a fresh edit",
-            ));
-        }
-        self.insert_paragraph(position, text)?;
-        let run = run.resolved(&crate::types::Formatting::default());
-        let source = self.source;
-        super::ensure_changed_publication_allowed(&source)?;
-        let index = position.get();
-        let count = source.paragraph_count();
-        let (bytes, offset, terminate) = if count == 0 {
-            let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
-                "snapshot has no exact RTF source",
-            ))?;
-            let span =
-                super::ordinary_paragraph_body_source_span(bytes, source.text(), source.options())?;
-            (Cow::Borrowed(bytes), span.start, false)
-        } else {
-            let (bytes, cut) = paragraph_segments(&source)?;
-            match cut.ranges.get(index) {
-                Some(range) => (bytes, range.start, false),
-                None => (
-                    bytes,
-                    cut.blocks
-                        .last()
-                        .ok_or(Error::unsupported_source("missing final block"))?
-                        .range
-                        .end,
-                    cut.unterminated_last,
-                ),
-            }
-        };
-
-        // RTF 1.9.1, Paragraph Formatting Properties. Scope both resets
-        // and the paragraph mark so the following block inherits its old state.
-        let mut group = super::BoundedVec::new(source.limits().max_input_bytes());
-        if terminate {
-            group.append(br"\par")?;
-        }
-        let mut expected = None;
-        let after = if properties.has_appearance() {
-            group.append(br"{\pard\plain\uc1")?;
-            let (p, base) = properties.apply(&source, &crate::types::Paragraph::default())?;
-            appearance::write_controls(&mut group, &p, base, &source)?;
-            let mut character = crate::types::Formatting::default();
-            base.apply_to(&mut character);
-            run.apply_to(&mut character);
-            expected = Some((p, character));
-            super::ParagraphLayout::from_raw(&p)
-        } else {
-            paragraph_start(&mut group, alignment, layout)?
-        };
-        // Keep the paragraph mark outside the run. In particular, a
-        // superscript mark makes Writer apply the preceding alignment.
-        group.append(b"{")?;
-        group.append(&super::encoded_run_format_controls(run, source.limits())?)?;
-        super::Writer::new(&mut group)
-            .write_text(text)
-            .map_err(|error| group.map_io_error(error))?;
-        group.append(br"}\par}")?;
-        let output = super::splice_body(&bytes, offset..offset, &group.bytes, source.limits())?;
-        let snapshot = Package::from_bytes_with_options(&output, source.options())?;
-        let mut order: Vec<_> = (0..count).map(Slot::Source).collect();
-        order.insert(index, Slot::New(text));
-        verify(&source, &snapshot, &order, None)?;
-        let inserted = snapshot
-            .body()
-            .paragraphs()
-            .nth(index)
-            .ok_or(Error::unsupported_source("missing inserted paragraph"))?;
-        if expected.is_some_and(|(p, character)| {
-            *inserted.format().raw() != p || inserted.runs().any(|r| *r.format().raw() != character)
-        }) || inserted.format().layout() != after
-            || alignment.is_some_and(|a| a != inserted.format().alignment())
-            || (!run.is_empty() && inserted.runs().next().is_none())
-            || inserted
-                .runs()
-                .any(|r| super::RunFormatPatch::from_format(r.format().raw(), run) != run)
-        {
-            return Err(Error::unsupported_source(
-                "inserted paragraph formatting did not survive readback",
-            ));
-        }
-        let delta = semantic_changes(&self.operations, &[]);
-        Ok(Commit::new(source, snapshot, 1, delta))
-    }
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
