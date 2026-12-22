@@ -534,11 +534,10 @@ fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
         formula: None,
     });
     sheet.rows = (1..=11000).map(|r| (r, RowInfo::default())).collect();
-    for custom in [false, true] {
-        if custom {
-            for row in sheet.rows.values_mut() {
-                row.height = Some(400);
-            }
+    // The middle case fits on its own but would displace the other items.
+    for custom_rows in [0, 9999, 11000] {
+        for row in sheet.rows.values_mut().take(custom_rows) {
+            row.height = Some(400);
         }
         sheet.rows.get_mut(&1).unwrap().hidden = true;
         sheet.rows.get_mut(&1).unwrap().outline = 2;
@@ -552,11 +551,11 @@ fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
         let dump = file.dump().unwrap();
         assert_eq!(
             dump.warnings().len(),
-            usize::from(custom),
+            usize::from(custom_rows != 0),
             "{:?}",
             dump.warnings()
         );
-        if custom {
+        if custom_rows != 0 {
             assert!(dump.warnings()[0].to_string().contains("/sheet[1]"));
         }
         assert_eq!(dump.items().len(), 6);
@@ -599,4 +598,35 @@ fn omitted_column_widths_and_visibility_share_one_sheet_warning() {
         warning.contains("/sheet[1]") && warning.contains("column"),
         "{warning}"
     );
+}
+
+#[test]
+fn autofit_uses_displayed_dates_and_percentages() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{Key, create};
+    for format in [
+        FileFormat::Xls,
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+    ] {
+        for (number, code, expected) in [(45292.0, "yyyy-mm-dd", "12"), (0.5, "0.00%", "8")] {
+            let book = create(format)
+                .unwrap()
+                .set("/Sheet1/A1", props! {Key::wire("value") => number})
+                .unwrap()
+                .set("/Sheet1/A1", props! {Key::wire("numberformat") => code})
+                .unwrap();
+            for eager in [false, true] {
+                let file = open_owner(&book.to_bytes().unwrap(), eager);
+                let fitted = file
+                    .set("/Sheet1/col[A]", props! { Key::wire("autofit") => true })
+                    .unwrap();
+                assert_eq!(
+                    property(&fitted, "/Sheet1/col[A]", "width").as_deref(),
+                    Some(expected),
+                    "{format:?} {code}"
+                );
+            }
+        }
+    }
 }
