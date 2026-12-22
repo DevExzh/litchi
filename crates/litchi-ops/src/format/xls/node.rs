@@ -672,7 +672,7 @@ impl<'a> Props<'a> {
                 }),
                 12 if !print.header.is_empty() => Some(Value::Text(print.header.clone().into())),
                 13 if !print.footer.is_empty() => Some(Value::Text(print.footer.clone().into())),
-                14 => print.tab_color.map(super::style::color),
+                super::spec::TAB_COLOR => print.tab_color.map(super::style::color),
                 _ => None,
             },
             Self::Sheet {

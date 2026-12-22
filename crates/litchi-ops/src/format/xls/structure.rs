@@ -104,6 +104,7 @@ pub(crate) fn add_sheet(
     file.admit_edit_for_write()?;
     require_workbook(file, parent)?;
     let mut name = None;
+    let mut color = None;
     for (key, value) in node.props().iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
@@ -113,6 +114,24 @@ pub(crate) fn add_sheet(
         let entry = *entry;
         entry
             .prepare(Operation::Add, value, |setter, value| match setter {
+                SheetSetter::Page(super::spec::TAB_COLOR) => {
+                    if color.is_some() {
+                        return Err(refusal(
+                            Code::InvalidArgument,
+                            "duplicate worksheet tab color",
+                        ));
+                    }
+                    color = Some(
+                        value
+                            .map(|v| {
+                                super::style::rgb(Some(v)).ok_or_else(|| {
+                                    refusal(Code::InvalidValue, "expected an opaque RGB tab color")
+                                })
+                            })
+                            .transpose()?,
+                    );
+                    Ok(())
+                },
                 SheetSetter::Page(_)
                 | SheetSetter::Hidden
                 | SheetSetter::Visibility
@@ -158,10 +177,25 @@ pub(crate) fn add_sheet(
     edit.insert_sheet(Position::new(position), &name)
         .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
-    Ok((
-        finish_commit(file, native, 1, limits)?,
-        sheet_path(position),
-    ))
+    let mut commit = finish_commit(file, native, 1, limits)?;
+    if let Some(Some(color)) = color {
+        use super::feature_write::native;
+        let mut page = litchi_xls::sheet_features::edit::PageChange::default();
+        page.tab_color = Some(Some(color));
+        let max = limits.max_snapshot_bytes();
+        let mut edit = commit
+            .after
+            .feature_edit(max.saturating_sub(commit.snapshot_bytes))?;
+        edit.set_sheet_page(position, &page).map_err(native)?;
+        let (package, patch) = edit.commit().map_err(native)?.into_parts();
+        commit.snapshot_bytes = commit.snapshot_bytes.saturating_add(patch.retained_bytes());
+        if commit.snapshot_bytes > max {
+            return Err(limit(LimitKind::SnapshotBytes, commit.snapshot_bytes, max));
+        }
+        commit.after = commit.after.with_package(package)?;
+        commit.patch = super::write::StepPatch::ColoredSheet(Box::new(commit.patch), patch);
+    }
+    Ok((commit, sheet_path(position)))
 }
 
 fn add_position(file: &Xls, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {

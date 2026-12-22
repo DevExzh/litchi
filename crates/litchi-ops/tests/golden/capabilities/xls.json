@@ -428,7 +428,7 @@
         },
         "tabColor": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

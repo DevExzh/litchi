@@ -325,6 +325,8 @@ pub(crate) enum SheetSetter {
     Page(usize),
 }
 
+pub(super) const TAB_COLOR: usize = 14;
+
 const fn page_entry(index: usize) -> Entry<SheetSetter> {
     Entry {
         spec: if index == SHEET_PROPS.len() {
@@ -332,7 +334,11 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
         } else {
             SHEET_PROPS[index]
         },
-        access: Access::Set(SheetSetter::Page(index)),
+        access: if index == TAB_COLOR {
+            Access::SetAndAdd(SheetSetter::Page(index))
+        } else {
+            Access::Set(SheetSetter::Page(index))
+        },
         constraint: Constraint::None,
         clear: true,
     }
@@ -376,7 +382,7 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 13, 1> = Table::new(
         page_entry(11),
         page_entry(12),
         page_entry(13),
-        page_entry(14),
+        page_entry(TAB_COLOR),
         page_entry(SHEET_PROPS.len()),
     ],
     [Alias {

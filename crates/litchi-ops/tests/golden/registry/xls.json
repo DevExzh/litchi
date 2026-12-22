@@ -316,7 +316,7 @@
           "type": "color",
           "colorContext": "spreadsheet",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

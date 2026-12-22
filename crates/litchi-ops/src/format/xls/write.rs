@@ -41,6 +41,8 @@ pub(crate) enum StepPatch {
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
     Features(litchi_xls::sheet_features::edit::Patch),
+    /// The inserted tab and its color are one authored operation.
+    ColoredSheet(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
 }
 
 impl StepPatch {
@@ -50,6 +52,7 @@ impl StepPatch {
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) => patch.before(),
+            Self::ColoredSheet(insert, _) => insert.before(),
         }
     }
 
@@ -58,7 +61,7 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) => patch.after(),
+            Self::Features(patch) | Self::ColoredSheet(_, patch) => patch.after(),
         }
     }
 }
@@ -500,7 +503,7 @@ fn admit_sheet_property(
                         Error::new(Code::InvalidValue, "invalid XLS page setting")
                             .with_property_wire(entry.spec.name)
                     };
-                    if i == 14 {
+                    if i == super::spec::TAB_COLOR {
                         page.tab_color = Some(
                             value
                                 .map(|v| super::style::rgb(Some(v)).ok_or_else(invalid))

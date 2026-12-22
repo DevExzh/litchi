@@ -1425,6 +1425,48 @@ fn locale_dependent_number_formats_require_an_explicit_code() {
 }
 
 #[test]
+fn inserting_a_colored_sheet_is_one_reversible_edit() {
+    use litchi_ops::{BatchMode, Key, NewNode, Placement};
+    let bytes = fixture();
+    let source = open_owner(&bytes, false);
+    let color = Key::wire("tabColor");
+    let edited = source
+        .edit(|tx| {
+            tx.add(
+                "/",
+                NewNode::wire("sheet")
+                    .prop(color, "#123456")
+                    .at(Placement::Start),
+            )
+        })
+        .unwrap();
+    let file = edited.file();
+    assert_eq!(
+        property(file, "/sheet[1]", "tabColor").as_deref(),
+        Some("#123456")
+    );
+    assert_eq!(property(file, "/Data", "tabColor"), None);
+    assert_eq!(
+        edited
+            .patch()
+            .inverse()
+            .apply(file)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let replay = litchi_ops::create(FileFormat::Xls)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(replay.file(), "/sheet[1]", "tabColor").as_deref(),
+        Some("#123456")
+    );
+}
+
+#[test]
 fn native_sheet_print_and_protection_round_trip() {
     use litchi_ops::{Key, PropValue::Null};
     let mut builder = litchi_xls::Builder::new();

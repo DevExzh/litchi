@@ -1415,7 +1415,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
-            out.set("/sheet[1]", props);
+            if separate {
+                // XLS renames and sheet formatting have separate native editors.
+                for (key, value) in props {
+                    out.set("/sheet[1]", Props::new().with(key, value));
+                }
+            } else {
+                out.set("/sheet[1]", props);
+            }
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
