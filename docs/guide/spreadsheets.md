@@ -92,13 +92,19 @@ worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
 
-## XLS outlines
+## XLS outlines and column widths
 
 Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
 `/Sheet1/col[B]`. Levels run from 0 (ungrouped) through 7. Read the level
 as `outlineLevel`. Set `collapsed` on the summary row or column and
 `hidden` on the detail rows or columns separately. Use `null` to clear
 either the level or the collapsed marker.
+
+Set `autofit` to `true` on a column to estimate its width from the longest
+line of a stored value or cached formula result. The estimate counts wide
+characters twice and adds two characters of padding, up to 255. Set
+`autofit` to `false` to keep the width and clear the best-fit marker.
+Choose either a fixed `width` or `autofit=true` in one edit.
 
 ## XLS cell formats and dates
 

@@ -588,7 +588,25 @@ pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
 static NAME_CAPABILITIES: [PropSpec; 5] = merged(NAMED_RANGE_PROPS, &NAME_TABLE.readable());
 
 static ROW_CAPABILITY_PROPS: [PropSpec; 6] = layout_props(&dimensions::row_props(&ROW_WRITE_TABLE));
-static COLUMN_CAPABILITY_PROPS: [PropSpec; 6] = layout_props(dimensions::COLUMN_CAPABILITY_PROPS);
+pub(super) static AUTOFIT: Entry<()> = Entry {
+    spec: write_only("autofit", ValueType::Bool),
+    access: Access::Set(()),
+    constraint: Constraint::None,
+    clear: false,
+};
+static COLUMN_CAPABILITY_PROPS: [PropSpec; 7] = {
+    let [width, hidden, custom, level, collapsed, outline] =
+        layout_props(dimensions::COLUMN_CAPABILITY_PROPS);
+    [
+        width,
+        hidden,
+        custom,
+        level,
+        collapsed,
+        outline,
+        AUTOFIT.readable(),
+    ]
+};
 
 /// The capability projection of one element's properties, when it differs
 /// from the read table.

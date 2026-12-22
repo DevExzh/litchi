@@ -239,6 +239,7 @@ pub(crate) struct LayoutAssignments {
     hidden: Option<bool>,
     level: Option<u8>,
     collapsed: Option<bool>,
+    autofit: Option<bool>,
 }
 
 fn resolve_layout_targets(
@@ -329,6 +330,24 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 .with_format(FileFormat::Xls)
                 .with_property_wire(key.as_str().to_owned())
         };
+        if axis == Axis::Column
+            && key
+                .as_str()
+                .eq_ignore_ascii_case(super::spec::AUTOFIT.spec.name)
+        {
+            super::spec::AUTOFIT
+                .prepare(Operation::Set, value, |(), value| {
+                    let Some(Scalar::Bool(fit)) = value else {
+                        return Err(refusal(Code::InvalidValue, "autofit needs a boolean"));
+                    };
+                    if assignments.autofit.replace(fit).is_some() {
+                        return Err(refusal(Code::InvalidArgument, "autofit was assigned twice"));
+                    }
+                    Ok(())
+                })
+                .map_err(with_key)?;
+            continue;
+        }
         let (index, entry) = table.resolve(key.as_str()).map_err(with_key)?;
         let mut entry = *entry;
         entry.clear = index >= 2;
@@ -375,7 +394,56 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
             })
             .map_err(with_key)?;
     }
+    if assignments.autofit == Some(true) && assignments.size.is_some() {
+        return Err(refusal(
+            Code::InvalidArgument,
+            "choose either width or autofit",
+        ));
+    }
     Ok(assignments)
+}
+
+/// Estimate the widths of requested columns in one sparse walk per sheet.
+/// As in XLSB, use the longest line of the stored value or formula cache.
+fn fitted_widths(
+    file: &Xls,
+    sheet: usize,
+    targets: &[LayoutTarget],
+) -> Result<[u16; BIFF8_COLUMNS]> {
+    use crate::format::workbook::autofit::line_width;
+    use litchi_core::sheet::Cell as _;
+    use litchi_xls::worksheet::StoredCellView;
+
+    let handle = super::owner::SheetHandle::at(file, sheet)?
+        .ok_or_else(|| refusal(Code::InvalidPath, "the XLS worksheet is missing"))?;
+    let mut selected = [false; BIFF8_COLUMNS];
+    let mut widths = [0; BIFF8_COLUMNS];
+    for target in targets {
+        if let LayoutTarget::Column {
+            sheet: owner,
+            column,
+        } = target
+            && *owner == sheet
+        {
+            selected[usize::from(*column)] = true;
+        }
+    }
+    for cell in handle.eager_worksheet()?.stored_cell_views() {
+        let StoredCellView::Cell(cell) = cell else {
+            continue;
+        };
+        let col = cell.column() as usize;
+        if selected.get(col) != Some(&true) || widths[col] == 255 * 256 {
+            continue;
+        }
+        for line in super::node::display_value(cell.value()).lines() {
+            let width = line_width(line);
+            if width > 0 {
+                widths[col] = widths[col].max(((width + 2) * 256) as u16);
+            }
+        }
+    }
+    Ok(widths)
 }
 
 impl LayoutAssignments {
@@ -386,16 +454,16 @@ impl LayoutAssignments {
         row: u16,
     ) -> Result<()> {
         let selector = Selector::Position(Position::new(sheet));
+        if self.level.is_some() || self.collapsed.is_some() {
+            edit.set_row_outline(selector, row, self.level, self.collapsed)
+                .map_err(native_edit_error)?;
+        }
         if let Some(twips) = self.size {
             edit.set_row_height(selector, row, twips)
                 .map_err(native_edit_error)?;
         }
         if let Some(hidden) = self.hidden {
             edit.set_row_hidden(selector, row, hidden)
-                .map_err(native_edit_error)?;
-        }
-        if self.level.is_some() || self.collapsed.is_some() {
-            edit.set_row_outline(selector, row, self.level, self.collapsed)
                 .map_err(native_edit_error)?;
         }
         Ok(())
@@ -473,25 +541,37 @@ pub(crate) fn set_layout(
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
-    for target in targets {
-        match target {
+    let mut fitted = None;
+    for target in &targets {
+        match *target {
             LayoutTarget::Row { sheet, row } => assignments.apply_row(&mut edit, sheet, row)?,
             LayoutTarget::Column { sheet, column } => {
-                if let Some(width) = assignments.size {
-                    edit.set_column_width(Selector::Position(Position::new(sheet)), column, width)
+                let selector = Selector::Position(Position::new(sheet));
+                let mut width = assignments.size;
+                if assignments.autofit == Some(true) {
+                    if !matches!(fitted, Some((owner, _)) if owner == sheet) {
+                        fitted = Some((sheet, fitted_widths(file, sheet, &targets)?));
+                    }
+                    width = fitted
+                        .as_ref()
+                        .map(|(_, values)| values[usize::from(column)])
+                        .filter(|w| *w > 0);
+                }
+                if let Some(width) = width {
+                    edit.set_column_width(selector, column, width)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(fit) = assignments.autofit {
+                    edit.set_column_best_fit(selector, column, fit)
                         .map_err(native_edit_error)?;
                 }
                 if let Some(hidden) = assignments.hidden {
-                    edit.set_column_hidden(
-                        Selector::Position(Position::new(sheet)),
-                        column,
-                        hidden,
-                    )
-                    .map_err(native_edit_error)?;
+                    edit.set_column_hidden(selector, column, hidden)
+                        .map_err(native_edit_error)?;
                 }
                 if outline {
                     edit.set_column_outline(
-                        Selector::Position(Position::new(sheet)),
+                        selector,
                         column,
                         assignments.level,
                         assignments.collapsed,

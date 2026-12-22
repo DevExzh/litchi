@@ -384,3 +384,87 @@ fn new_outlined_rows_replay_in_one_layout_run_before_values() {
         Some("1")
     );
 }
+
+#[test]
+fn autofit_estimates_unicode_lines_and_preserves_the_outline() {
+    use litchi_ops::keys;
+    let path = "/Data/col[B]";
+    for eager in [false, true] {
+        let owner = open_owner(&fixture(), eager);
+        let file = owner
+            .set("/Data/B1", props! { keys::cell::VALUE => "short\n界Aﾊ☕" })
+            .unwrap();
+        let assignments = || props! {keys::column::AUTOFIT => true, keys::column::OUTLINE => 2};
+        let commit = file.edit(|tx| tx.set(path, assignments())).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let fitted = open_owner(&bytes, eager);
+        assert_eq!(property(&fitted, path, "width").as_deref(), Some("8"));
+        assert_eq!(
+            property(&fitted, path, "outlineLevel").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            fitted.set(path, assignments()).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let fit_flag = |file: &File| {
+            let book = litchi_xls::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+            book.reader_ref()
+                .unwrap()
+                .xls_worksheet(0)
+                .unwrap()
+                .column_layout(1)
+                .unwrap()
+                .is_best_fit()
+        };
+        assert!(fit_flag(&fitted));
+        let fixed = fitted
+            .set(path, props! {keys::column::AUTOFIT => false})
+            .unwrap();
+        assert!(!fit_flag(&fixed));
+        assert_eq!(property(&fixed, path, "width").as_deref(), Some("8"));
+        assert_eq!(
+            file.set(
+                path,
+                props! {keys::column::AUTOFIT => true, keys::column::WIDTH => 10.0}
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidArgument
+        );
+        let wide = fixed
+            .set("/Data/B1", props! { keys::cell::VALUE => "界".repeat(150) })
+            .unwrap()
+            .set(path, assignments())
+            .unwrap();
+        assert_eq!(property(&wide, path, "width").as_deref(), Some("255"));
+    }
+}
+
+#[test]
+fn protected_sheet_refuses_outline_and_autofit_writes() {
+    use litchi_ops::{Key, keys};
+    let book = open_owner(&fixture(), true)
+        .set("/Data", props! { Key::wire("protect") => true })
+        .unwrap();
+    let bytes = book.to_bytes().unwrap();
+    let row = book
+        .set("/sheet[1]/row[7]", props! {keys::row::OUTLINE => 2})
+        .unwrap_err();
+    assert_eq!(row.code(), Code::DocumentProtected, "{row}");
+    let column = book
+        .set("/sheet[1]/col[B]", props! {keys::column::AUTOFIT => true})
+        .unwrap_err();
+    assert_eq!(column.code(), Code::DocumentProtected, "{column}");
+    assert_eq!(book.to_bytes().unwrap(), bytes);
+}
