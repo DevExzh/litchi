@@ -40,6 +40,11 @@ pub enum Timestamp {
     /// A wall-clock time the source stores without a time zone.
     Unzoned(DateTime),
     /// A leap second or calendar value outside the corresponding Jiff range.
+    ///
+    /// Do not build this variant by hand, because its fields are not checked.
+    /// Use [`WallTime::unzoned`], then [`Timestamp::assume_utc`] for a UTC
+    /// value, or [`Timestamp::parse`]. They choose this variant only when
+    /// neither other variant can hold the value.
     Extended { clock: WallTime, utc: bool },
 }
 

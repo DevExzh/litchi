@@ -388,8 +388,9 @@ impl fmt::Display for Angle {
 /// Parse an XML Schema `dateTime` as used by ODF metadata and tracked changes.
 ///
 /// A value with a zone (`Z` or `±hh:mm`) becomes [`Timestamp::Utc`]; a
-/// zone-less value stays [`Timestamp::Unzoned`]. A bare `date` is read as
-/// midnight of that day.
+/// zone-less value stays [`Timestamp::Unzoned`]. Leap seconds and values
+/// outside the range of those variants become [`Timestamp::Extended`]. A bare
+/// `date` is read as midnight of that day.
 ///
 /// # Errors
 ///
