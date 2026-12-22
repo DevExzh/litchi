@@ -349,6 +349,17 @@ impl<'a> Edit<'a> {
 
     /// Validate and atomically publish the staged immutable candidate.
     pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
         let current = notes_snapshot_at(self.source, self.position)?.ok_or(Error::InvalidSource)?;
         if current.note_identifier != self.note_identifier
             || current.storage_identifier != self.storage_identifier
@@ -430,6 +441,7 @@ impl<'a> Edit<'a> {
             operation.span,
             changed_replacement,
             after.as_str(),
+            matches,
         )?;
         let target = physical_catalog(&package)?.shared_source();
         let target_fingerprint = fingerprint(&target);
@@ -911,6 +923,7 @@ fn rewrite_notes(
     span: TextSpan,
     replacement: &str,
     expected: &str,
+    match_ranges: &[std::ops::Range<usize>],
 ) -> Result<Package, Error> {
     let snapshot = notes_snapshot_at(source, position)?.ok_or(Error::InvalidSource)?;
     if snapshot.note_identifier != expected_note_identifier
@@ -965,12 +978,13 @@ fn rewrite_notes(
     let start =
         usize::try_from(span.start().utf16_index()).map_err(|_error| Error::InvalidSource)?;
     let end = usize::try_from(span.end().utf16_index()).map_err(|_error| Error::InvalidSource)?;
-    let rewrite = litchi_iwa_text_wire::rewrite_storage_text_with_behavior(
+    let rewrite = litchi_iwa_text_wire::rewrite_storage_text_matches(
         &message.data,
         start..end,
         replacement,
         RewriteBehavior::PreserveOnEqualText,
         rewrite_limits,
+        match_ranges,
     )
     .map_err(map_text_rewrite_error)?;
     if !rewrite.removed_object_references().is_empty()
@@ -1539,6 +1553,7 @@ fn map_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 pub(super) fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,

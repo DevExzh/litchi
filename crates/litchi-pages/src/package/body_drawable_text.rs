@@ -264,7 +264,18 @@ impl Edit<'_> {
 
     /// Validate and publish the staged splice.
     pub fn commit(self) -> Result<Commit, Error> {
-        commit_edit(self)
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+        commit_edit(self, matches)
     }
 }
 
@@ -690,7 +701,7 @@ fn utf16_byte_range(text: &str, span: TextSpan) -> Result<std::ops::Range<usize>
     }
 }
 
-fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
     let source = edit.source;
     let source_bytes = source.state.source.shared_source();
     let Some((span, replacement)) = edit.operation else {
@@ -746,14 +757,18 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         .map_err(|_| Error::InvalidSource)?;
     let start = usize::try_from(span.start().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
     let end = usize::try_from(span.end().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         payload,
         start..end,
         &replacement,
         RewriteBehavior::ReplaceSelection,
         rewrite_limits,
+        matches,
     )
-    .map_err(|_| Error::InvalidSource)?;
+    .map_err(|error| match error {
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
+        _ => Error::InvalidSource,
+    })?;
     let requirements = prepared.execution_requirements();
     let rewritten = prepared
         .execute(StorageRewriteExecutionLimits {

@@ -531,9 +531,23 @@ impl Edit<'_> {
     }
 
     /// Validate and publish the staged replacement.
-    pub fn commit(mut self) -> Result<Commit, Error> {
+    pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(
+        mut self,
+        matches: &[std::ops::Range<usize>],
+    ) -> Result<Commit, Error> {
         self.resolve()?;
-        commit_edit(self)
+        commit_edit(self, matches)
     }
 }
 
@@ -1142,7 +1156,7 @@ fn source_preview_count(source: &Package) -> usize {
         .count()
 }
 
-fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
     let mut budget = TransactionBudget::new(edit.source)?;
     budget.charge(LimitKind::Allocations, edit.selector.retained_allocations())?;
     edit.source.validate().map_err(map_package_error)?;
@@ -1184,6 +1198,7 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         &edit.after,
         &aliases,
         &mut budget,
+        matches,
     )
 }
 
@@ -1194,6 +1209,7 @@ fn publish_rewrite(
     after: &str,
     aliases: &[ResolvedSelector],
     budget: &mut TransactionBudget,
+    matches: &[std::ops::Range<usize>],
 ) -> Result<Commit, Error> {
     validate_authored(after)?;
     let selected_component = component_name_for_object(source, selector.storage_id, budget)?;
@@ -1207,7 +1223,7 @@ fn publish_rewrite(
     )?;
     let metadata = rewrite_metadata_tokens(source, &selected_component, budget)?;
     let rewritten_storage =
-        rewrite_storage_component(source, selector.storage_id, before, after, budget)?;
+        rewrite_storage_component(source, selector.storage_id, before, after, budget, matches)?;
     let package_output_bound = precharge_candidate_catalog(
         source,
         [
@@ -2185,6 +2201,7 @@ fn rewrite_storage_component(
     before: &str,
     after: &str,
     budget: &mut TransactionBudget,
+    matches: &[std::ops::Range<usize>],
 ) -> Result<ComponentRewrite, Error> {
     let component_name = component_name_for_object(source, storage_id, budget)?;
     let component = source
@@ -2246,12 +2263,13 @@ fn rewrite_storage_component(
             ),
     )?;
     budget.charge(LimitKind::Allocations, 3)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         &message.data,
         0..units,
         after,
         litchi_iwa_text_wire::RewriteBehavior::PreserveOnEqualText,
         limits,
+        matches,
     )
     .map_err(map_text_error)?;
     let requirements = prepared.execution_requirements();
@@ -2872,6 +2890,9 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::SmartField => {
+            Error::Refused(Refusal::UnsupportedDependency)
+        },
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,

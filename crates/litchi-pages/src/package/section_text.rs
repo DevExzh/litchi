@@ -334,6 +334,17 @@ impl<'a> Edit<'a> {
     /// operation, native topology, dependency boundary, limits, preservation,
     /// or full readback check fails.
     pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
         self.source.validate().map_err(map_package_error)?;
         if section_text_at(self.source, self.position)? != self.before {
             return Err(Error::InvalidSource);
@@ -410,6 +421,7 @@ impl<'a> Edit<'a> {
             operation.span,
             &operation.replacement,
             &after,
+            matches,
         )?;
         let target_bytes = package.state.source.shared_source();
         let target_fingerprint = fingerprint(&target_bytes);
@@ -1147,6 +1159,7 @@ fn rewrite_package_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
+    matches: &[std::ops::Range<usize>],
 ) -> Result<(Package, usize), Error> {
     let source_body = native_body(source)?;
     let absolute_span = absolute_body_span(source, &source_body, position, span)?;
@@ -1175,12 +1188,13 @@ fn rewrite_package_text(
     let residual_limits = budget
         .residual_storage_limits(rewrite_limits, path)
         .map_err(map_transaction_error)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         payload,
         absolute_start..absolute_end,
         replacement,
         litchi_iwa_text_wire::RewriteBehavior::PreserveOnEqualText,
         residual_limits,
+        matches,
     )
     .map_err(map_text_rewrite_error)?;
     let prepare_report = prepared.prepare_report();
@@ -1942,6 +1956,7 @@ fn map_core_error(core_error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,
