@@ -2,7 +2,12 @@ use crate::engine::{EvalCtx, evaluate_expression, flatten_range_expr, to_number}
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
+use std::ops::RangeInclusive;
+
+use jiff::{
+    SignedDuration,
+    civil::{self, DateTime, Time, Weekday},
+};
 
 pub(crate) const SECONDS_PER_DAY: f64 = 86_400.0;
 
@@ -15,36 +20,96 @@ pub(super) fn number_arg(
     Ok(to_number(&v))
 }
 
-fn date_epoch(date1904: bool) -> NaiveDate {
-    if date1904 {
-        NaiveDate::from_ymd_opt(1904, 1, 1).expect("valid 1904 epoch")
-    } else {
-        NaiveDate::from_ymd_opt(1899, 12, 30).expect("valid 1900 compatibility epoch")
+// Some formulas accept serials beyond the workbook display limits, and
+// DATE can normalize a month outside those limits back into range. Keep
+// the actual year alongside a civil day in the same Gregorian cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Date {
+    pub(super) year: i32,
+    pub(super) civil: civil::Date,
+}
+
+const CYCLE_DAYS: i64 = 146097;
+
+impl Date {
+    const FIRST: Self = Self {
+        year: -262143,
+        civil: civil::date(1857, 1, 1),
+    };
+    const LAST: Self = Self {
+        year: 262142,
+        civil: civil::date(1742, 12, 31),
+    };
+
+    pub(super) fn new(year: i32, month: i8, day: i8) -> Option<Self> {
+        if !(Self::FIRST.year..=Self::LAST.year).contains(&year) {
+            return None;
+        }
+        let civil = civil::Date::new(1600 + year.rem_euclid(400) as i16, month, day).ok()?;
+        Some(Self { year, civil })
+    }
+    pub(super) fn last_of_month(self) -> Self {
+        Self {
+            civil: self.civil.last_of_month(),
+            ..self
+        }
+    }
+    fn plus_days(self, days: i64) -> Option<Self> {
+        let shifted = self
+            .civil
+            .checked_add(SignedDuration::from_secs(
+                days.rem_euclid(CYCLE_DAYS) * 86400,
+            ))
+            .ok()?;
+        let cycles = i32::try_from(days.div_euclid(CYCLE_DAYS)).ok()?;
+        let years = i32::from(shifted.year() - self.civil.year());
+        let year = cycles
+            .checked_mul(400)?
+            .checked_add(self.year)?
+            .checked_add(years)?;
+        Self::new(year, shifted.month(), shifted.day())
+    }
+    pub(super) fn days_since(self, other: Self) -> i64 {
+        let cycles = self.year.div_euclid(400) - other.year.div_euclid(400);
+        i64::from(cycles) * CYCLE_DAYS + self.civil.duration_since(other.civil).as_secs() / 86400
     }
 }
 
-pub(super) fn date_to_excel_serial(date: NaiveDate, date1904: bool) -> f64 {
-    let base = date_epoch(date1904);
-    let days = (date - base).num_days();
-    days as f64
+fn date_epoch(date1904: bool) -> Date {
+    if date1904 {
+        Date {
+            year: 1904,
+            civil: civil::date(1904, 1, 1),
+        }
+    } else {
+        Date {
+            year: 1899,
+            civil: civil::date(1899, 12, 30),
+        }
+    }
 }
 
-pub(super) fn datetime_to_excel_serial(dt: NaiveDateTime, date1904: bool) -> f64 {
-    let date_serial = date_to_excel_serial(dt.date(), date1904);
-    let seconds = dt.time().num_seconds_from_midnight() as f64;
+pub(super) fn date_to_excel_serial(date: Date, date1904: bool) -> f64 {
+    date.days_since(date_epoch(date1904)) as f64
+}
+
+pub(super) fn datetime_to_excel_serial(dt: DateTime, date1904: bool) -> f64 {
+    let date_serial = date_to_excel_serial(
+        Date::new(dt.year().into(), dt.month(), dt.day()).expect("valid civil date"),
+        date1904,
+    );
+    let seconds = seconds_from_midnight(dt.time()) as f64;
     date_serial + seconds / SECONDS_PER_DAY
 }
 
-pub(super) fn serial_to_excel_date(serial: f64, date1904: bool) -> Option<NaiveDate> {
-    let base = date_epoch(date1904);
-    let days = serial.floor() as i64;
-    base.checked_add_signed(Duration::try_days(days)?)
+pub(super) fn serial_to_excel_date(serial: f64, date1904: bool) -> Option<Date> {
+    date_epoch(date1904).plus_days(serial.floor() as i64)
 }
 
 /// The 1900 workbook calendar inserts a fictitious leap day. Serial
 /// arithmetic and weekdays count that day. Calendar labels before it
 /// are one day ahead of the continuous timeline used for differences.
-pub(super) fn calendar_serial(date: NaiveDate, date1904: bool) -> f64 {
+pub(super) fn calendar_serial(date: Date, date1904: bool) -> f64 {
     let serial = date_to_excel_serial(date, date1904);
     if !date1904 && serial <= 60.0 {
         serial - 1.0
@@ -76,7 +141,11 @@ pub(super) fn calendar_parts(serial: f64, date1904: bool) -> Option<(i64, i64, i
         }
     }
     let date = serial_to_excel_date(day, date1904)?;
-    Some((date.year().into(), date.month().into(), date.day().into()))
+    Some((
+        date.year.into(),
+        date.civil.month().into(),
+        date.civil.day().into(),
+    ))
 }
 
 pub(super) fn make_date_serial(year: f64, month: f64, day: f64, date1904: bool) -> Option<f64> {
@@ -92,22 +161,112 @@ pub(super) fn make_date_serial(year: f64, month: f64, day: f64, date1904: bool) 
     // day in February 1900 participates in both overflow and underflow.
     let month = (month.trunc() as i32).checked_sub(1)?;
     year = year.checked_add(month.div_euclid(12))?;
-    let month = (month.rem_euclid(12) + 1) as u32;
-    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+    let month = (month.rem_euclid(12) + 1) as i8;
+    let first = Date::new(year, month, 1)?;
     let serial = calendar_serial(first, date1904) + day.trunc() - 1.0;
     valid_serial(serial, date1904).then_some(serial)
 }
 
-pub(super) fn parse_date_string(s: &str) -> Option<NaiveDate> {
-    ["%Y-%m-%d", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y"]
-        .iter()
-        .find_map(|fmt| NaiveDate::parse_from_str(s, fmt).ok())
+pub(super) fn seconds_from_midnight(time: Time) -> i64 {
+    time.duration_since(Time::MIN).as_secs()
 }
 
-pub(super) fn parse_time_string(s: &str) -> Option<NaiveTime> {
-    ["%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p"]
-        .iter()
-        .find_map(|fmt| NaiveTime::parse_from_str(s, fmt).ok())
+// Numeric fields in workbook text accept one or two digits. A year
+// wider than four digits needs an explicit sign.
+fn digits(text: &mut &str, width: usize) -> Option<i32> {
+    let s = text.trim_start();
+    let n = s.bytes().take(width).take_while(u8::is_ascii_digit).count();
+    let (value, tail) = s.split_at(n);
+    *text = tail;
+    value.parse().ok()
+}
+
+fn year(text: &mut &str) -> Option<i32> {
+    *text = text.trim_start();
+    if let Some(rest) = text.strip_prefix(['+', '-']) {
+        let negative = text.starts_with('-');
+        *text = rest;
+        if !rest.as_bytes().first()?.is_ascii_digit() {
+            return None;
+        }
+        let y = digits(text, usize::MAX)?;
+        Some(if negative { -y } else { y })
+    } else {
+        digits(text, 4)
+    }
+}
+
+fn numeric_date(text: &mut &str) -> Option<Date> {
+    if text.contains('/') {
+        let month = digits(text, 2)? as i8;
+        *text = text.strip_prefix('/')?;
+        let day = digits(text, 2)? as i8;
+        *text = text.strip_prefix('/')?;
+        Date::new(year(text)?, month, day)
+    } else {
+        let y = year(text)?;
+        *text = text.strip_prefix('-')?;
+        let month = digits(text, 2)? as i8;
+        *text = text.strip_prefix('-')?;
+        Date::new(y, month, digits(text, 2)? as i8)
+    }
+}
+
+pub(super) fn parse_date_string(mut s: &str) -> Option<Date> {
+    let mut rest = s;
+    if let Some(date) = numeric_date(&mut rest)
+        && rest.is_empty()
+    {
+        return Some(date);
+    }
+    let day = digits(&mut s, 2)? as i8;
+    let dashed = s.starts_with('-');
+    s = if dashed { &s[1..] } else { s.trim_start() };
+    let (abbr, tail) = s.split_at_checked(3)?;
+    let month = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+    .iter()
+    .position(|m| abbr.eq_ignore_ascii_case(m))? as i8
+        + 1;
+    let mut rest = if dashed {
+        tail.strip_prefix('-')?
+    } else {
+        tail
+    };
+    let date = Date::new(year(&mut rest)?, month, day)?;
+    rest.is_empty().then_some(date)
+}
+
+fn clock(mut text: &str, allow_meridiem: bool) -> Option<Time> {
+    let mut hour = digits(&mut text, 2)? as i8;
+    text = text.strip_prefix(':')?;
+    let minute = digits(&mut text, 2)? as i8;
+    let second = if let Some(rest) = text.strip_prefix(':') {
+        text = rest;
+        digits(&mut text, 2)? as i8
+    } else {
+        0
+    };
+    if !text.is_empty() {
+        if !allow_meridiem || !(1..=12).contains(&hour) {
+            return None;
+        }
+        let marker = text.trim_start();
+        hour %= 12;
+        if marker.eq_ignore_ascii_case("pm") {
+            hour += 12;
+        } else if !marker.eq_ignore_ascii_case("am") {
+            return None;
+        }
+    }
+    // TIMEVALUE counts whole seconds from midnight. A leap second
+    // has the same whole-second index as the preceding second.
+    Time::new(hour, minute, if second == 60 { 59 } else { second }, 0).ok()
+}
+
+pub(super) fn parse_time_string(s: &str) -> Option<Time> {
+    clock(s, true)
 }
 
 /// A time or a date produced by TEXT can feed another calculation.
@@ -116,7 +275,7 @@ pub(crate) fn serial_from_text(text: &str, date1904: bool) -> Option<f64> {
     let text = text.trim();
     if text.contains(':') {
         let time = parse_time_string(text)?;
-        return Some(f64::from(time.num_seconds_from_midnight()) / SECONDS_PER_DAY);
+        return Some(seconds_from_midnight(time) as f64 / SECONDS_PER_DAY);
     }
     if !text.contains(['-', '/', ' ']) {
         return None;
@@ -126,22 +285,12 @@ pub(crate) fn serial_from_text(text: &str, date1904: bool) -> Option<f64> {
     valid_serial(serial, date1904).then_some(serial)
 }
 
-pub(super) fn parse_datetime_string(s: &str) -> Option<NaiveDateTime> {
-    const FORMATS: &[&str] = &[
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%m/%d/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-    ];
-    for fmt in FORMATS {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
-            return Some(dt);
-        }
-    }
-    None
+fn parse_datetime_string(mut s: &str) -> Option<(Date, Time)> {
+    let date = numeric_date(&mut s)?;
+    Some((date, clock(s, false)?))
 }
 
-pub(super) fn coerce_date_value(value: &CellValue, date1904: bool) -> Option<NaiveDate> {
+pub(super) fn coerce_date_value(value: &CellValue, date1904: bool) -> Option<Date> {
     if let Some(n) = to_number(value)
         && let Some(date) = serial_to_excel_date(n, date1904)
     {
@@ -149,8 +298,8 @@ pub(super) fn coerce_date_value(value: &CellValue, date1904: bool) -> Option<Nai
     }
     if let CellValue::String(s) = value {
         let trimmed = s.trim();
-        if let Some(dt) = parse_datetime_string(trimmed) {
-            return Some(dt.date());
+        if let Some((date, _)) = parse_datetime_string(trimmed) {
+            return Some(date);
         }
         if let Some(d) = parse_date_string(trimmed) {
             return Some(d);
@@ -166,11 +315,11 @@ pub(super) fn coerce_time_fraction(value: &CellValue) -> Option<f64> {
     }
     if let CellValue::String(s) = value {
         let trimmed = s.trim();
-        if let Some(dt) = parse_datetime_string(trimmed) {
-            return Some(dt.time().num_seconds_from_midnight() as f64 / SECONDS_PER_DAY);
+        if let Some((_, time)) = parse_datetime_string(trimmed) {
+            return Some(seconds_from_midnight(time) as f64 / SECONDS_PER_DAY);
         }
         if let Some(t) = parse_time_string(trimmed) {
-            return Some(t.num_seconds_from_midnight() as f64 / SECONDS_PER_DAY);
+            return Some(seconds_from_midnight(t) as f64 / SECONDS_PER_DAY);
         }
     }
     None
@@ -178,84 +327,54 @@ pub(super) fn coerce_time_fraction(value: &CellValue) -> Option<f64> {
 
 pub(super) fn weekday_number(weekday: Weekday, return_type: i32) -> Option<i64> {
     let num = match return_type {
-        1 => weekday.num_days_from_sunday() as i64 + 1,
-        2 => weekday.num_days_from_monday() as i64 + 1,
-        3 => weekday.num_days_from_monday() as i64,
+        1 => weekday.to_sunday_zero_offset() as i64 + 1,
+        2 => weekday.to_monday_zero_offset() as i64 + 1,
+        3 => weekday.to_monday_zero_offset() as i64,
         _ => return None,
     };
     Some(num)
 }
 
-pub(super) fn weeknum_value(date: NaiveDate, return_type: i32) -> Option<i64> {
+pub(super) fn weeknum_value(date: Date, return_type: i32) -> Option<i64> {
     let start_weekday = match return_type {
-        1 => Weekday::Sun,
-        2 => Weekday::Mon,
+        1 => Weekday::Sunday,
+        2 => Weekday::Monday,
         _ => return None,
     };
-    let first_day = NaiveDate::from_ymd_opt(date.year(), 1, 1)?;
-    let mut week_start = first_day;
-    while week_start.weekday() != start_weekday {
-        week_start = week_start.checked_sub_signed(Duration::days(1))?;
-    }
-    let days = (date - week_start).num_days();
-    Some(days / 7 + 1)
+    let first = date.civil.first_of_year().weekday().to_monday_zero_offset();
+    let offset = (first - start_weekday.to_monday_zero_offset()).rem_euclid(7);
+    Some((i64::from(date.civil.day_of_year()) - 1 + i64::from(offset)) / 7 + 1)
 }
 
-pub(super) fn last_day_of_month(date: NaiveDate) -> Option<NaiveDate> {
-    let year = date.year();
-    let month = date.month();
-    let first_next_month = if month == 12 {
-        NaiveDate::from_ymd_opt(year + 1, 1, 1)?
-    } else {
-        NaiveDate::from_ymd_opt(year, month + 1, 1)?
-    };
-    first_next_month.checked_sub_signed(Duration::days(1))
+pub(super) fn add_months(date: Date, months: i32) -> Option<Date> {
+    let index = i32::from(date.civil.month() - 1).checked_add(months)?;
+    let year = date.year + index.div_euclid(12);
+    let month = (index.rem_euclid(12) + 1) as i8;
+    let first = Date::new(year, month, 1)?;
+    Date::new(
+        year,
+        month,
+        date.civil.day().min(first.civil.days_in_month()),
+    )
 }
 
-pub(super) fn add_months(date: NaiveDate, months: i32) -> Option<NaiveDate> {
-    let mut year = date.year();
-    let mut month_index = (date.month0() as i32).checked_add(months)?;
-
-    year += month_index.div_euclid(12);
-    month_index = month_index.rem_euclid(12);
-    let month = (month_index + 1) as u32;
-
-    let day = date.day();
-    let mut result = NaiveDate::from_ymd_opt(year, month, day);
-    if result.is_none() {
-        // Clamp to last valid day of target month.
-        let last = last_day_of_month(NaiveDate::from_ymd_opt(year, month, 1)?)?;
-        result = Some(last);
-    }
-    result
-}
-
-pub(super) fn collect_holiday_dates(
+/// The holidays of a WORKDAY or NETWORKDAYS list, in days after the
+/// serial `start`.
+///
+/// Serials outside the calendar are kept: no walk can reach them.
+pub(super) fn collect_holiday_offsets(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     expr: &Expr,
-) -> Result<Vec<NaiveDate>> {
+    start: i64,
+) -> Result<Vec<i64>> {
     let range = flatten_range_expr(ctx, current_sheet, expr)?;
-    let mut out = Vec::new();
-    for v in &range.values {
-        if let Some(n) = to_number(v)
-            && let Some(d) = serial_to_excel_date(n, ctx.is_1904_date_system())
-        {
-            out.push(d);
-        }
-    }
-    Ok(out)
-}
-
-pub(super) fn is_business_day(
-    date: NaiveDate,
-    holidays: &[NaiveDate],
-    weekend: &WeekendConfig,
-) -> bool {
-    if weekend.is_weekend(date.weekday()) {
-        return false;
-    }
-    !holidays.contains(&date)
+    Ok(range
+        .values
+        .iter()
+        .filter_map(to_number)
+        .map(|serial| (serial.floor() as i64).saturating_sub(start))
+        .collect())
 }
 
 #[derive(Debug, Clone)]
@@ -271,95 +390,134 @@ impl Default for WeekendConfig {
 }
 
 impl WeekendConfig {
-    pub(super) fn is_weekend(&self, weekday: Weekday) -> bool {
+    /// The weekend as a bit set: bit 0 is Monday, bit 6 is Sunday.
+    fn day_bits(&self) -> u8 {
+        const SATURDAY_SUNDAY: u8 = 0b110_0000;
         match self {
-            WeekendConfig::Code(c) => match c {
-                1 => matches!(weekday, Weekday::Sat | Weekday::Sun),
-                2 => matches!(weekday, Weekday::Sun | Weekday::Mon),
-                3 => matches!(weekday, Weekday::Mon | Weekday::Tue),
-                4 => matches!(weekday, Weekday::Tue | Weekday::Wed),
-                5 => matches!(weekday, Weekday::Wed | Weekday::Thu),
-                6 => matches!(weekday, Weekday::Thu | Weekday::Fri),
-                7 => matches!(weekday, Weekday::Fri | Weekday::Sat),
-                11 => matches!(weekday, Weekday::Sun),
-                12 => matches!(weekday, Weekday::Mon),
-                13 => matches!(weekday, Weekday::Tue),
-                14 => matches!(weekday, Weekday::Wed),
-                15 => matches!(weekday, Weekday::Thu),
-                16 => matches!(weekday, Weekday::Fri),
-                17 => matches!(weekday, Weekday::Sat),
-                _ => matches!(weekday, Weekday::Sat | Weekday::Sun), // Default
-            },
-            WeekendConfig::Pattern(p) => {
-                if p.len() != 7 {
-                    return matches!(weekday, Weekday::Sat | Weekday::Sun);
-                }
-                let idx = match weekday {
-                    Weekday::Mon => 0,
-                    Weekday::Tue => 1,
-                    Weekday::Wed => 2,
-                    Weekday::Thu => 3,
-                    Weekday::Fri => 4,
-                    Weekday::Sat => 5,
-                    Weekday::Sun => 6,
-                };
-                p.as_bytes().get(idx) == Some(&b'1')
-            },
+            WeekendConfig::Code(2) => 0b100_0001,
+            WeekendConfig::Code(3) => 0b000_0011,
+            WeekendConfig::Code(4) => 0b000_0110,
+            WeekendConfig::Code(5) => 0b000_1100,
+            WeekendConfig::Code(6) => 0b001_1000,
+            WeekendConfig::Code(7) => 0b011_0000,
+            WeekendConfig::Code(11) => 0b100_0000,
+            WeekendConfig::Code(code @ 12..=17) => 1 << (code - 12),
+            WeekendConfig::Pattern(days) if days.len() == 7 => days
+                .bytes()
+                .rev()
+                .fold(0, |bits, day| bits << 1 | u8::from(day == b'1')),
+            WeekendConfig::Code(_) | WeekendConfig::Pattern(_) => SATURDAY_SUNDAY,
         }
     }
 }
 
+/// Which of the seven days from `start` on, walking by `step` (1 or -1)
+/// days, fall on a weekend. The pattern repeats every week.
+fn weekend_days(start: Date, step: i64, weekend: &WeekendConfig) -> [bool; 7] {
+    let bits = weekend.day_bits();
+    let first = i64::from(start.civil.weekday().to_monday_zero_offset());
+    std::array::from_fn(|distance| {
+        let weekday = (first + step * distance as i64).rem_euclid(7);
+        bits >> weekday & 1 == 1
+    })
+}
+
+/// Turn holiday offsets into distances walked by `step`, and keep those in
+/// `reach` that take away a workday: sorted, without repeats or weekends.
+fn holiday_distances(
+    mut holidays: Vec<i64>,
+    step: i64,
+    weekend: &[bool; 7],
+    reach: RangeInclusive<i64>,
+) -> Vec<i64> {
+    // Most of a long list is usually out of reach, so drop that before sorting.
+    holidays.retain_mut(|day| {
+        *day = day.saturating_mul(step);
+        reach.contains(day) && !weekend[day.rem_euclid(7) as usize]
+    });
+    holidays.sort_unstable();
+    holidays.dedup();
+    holidays
+}
+
+/// The WORKDAY result, in days after `start`. `None` when it is outside the
+/// calendar.
 pub(super) fn workday_core(
-    start: NaiveDate,
+    start: Date,
     days: i64,
-    holidays: &[NaiveDate],
+    holidays: Vec<i64>,
     weekend: &WeekendConfig,
-) -> Option<NaiveDate> {
+) -> Option<i64> {
     if days == 0 {
-        return Some(start);
+        return Some(0);
     }
 
-    let step = if days > 0 { 1 } else { -1 };
     // Even with no weekends an offset larger than the full workbook
-    // calendar can never yield a date. Reject it before walking the range.
-    let mut remaining = days.unsigned_abs();
-    if remaining > 2_958_465 {
+    // calendar can never yield a date.
+    if days.unsigned_abs() > 2_958_465 {
         return None;
     }
-    let mut date = start;
+    let step = days.signum();
+    let weekend = weekend_days(start, step, weekend);
 
-    while remaining > 0 {
-        date = date.checked_add_signed(Duration::days(step))?;
-        if is_business_day(date, holidays, weekend) {
-            remaining -= 1;
+    // Distances of the workdays in the first week after `start`.
+    let mut week = [0i64; 7];
+    let mut per_week = 0;
+    for distance in 1..=7 {
+        if !weekend[distance % 7] {
+            week[per_week] = distance as i64;
+            per_week += 1;
         }
     }
+    if per_week == 0 {
+        return None;
+    }
 
-    Some(date)
+    // Place the workday by whole weeks, then move it one workday further
+    // for every holiday it reaches.
+    let nth_workday = |n: i64| {
+        let n = n - 1;
+        n / per_week as i64 * 7 + week[(n % per_week as i64) as usize]
+    };
+    let mut count = days.abs();
+    let mut distance = nth_workday(count);
+    // Each holiday moves the end by one workday at most. The start itself is
+    // never counted.
+    let reach = 1..=nth_workday(count + holidays.len() as i64);
+    for holiday in holiday_distances(holidays, step, &weekend, reach) {
+        if holiday > distance {
+            break;
+        }
+        count += 1;
+        distance = nth_workday(count);
+    }
+    let room = if step > 0 {
+        Date::LAST.days_since(start)
+    } else {
+        start.days_since(Date::FIRST)
+    };
+    (distance <= room).then_some(distance * step)
 }
 
 pub(super) fn networkdays_core(
-    start: NaiveDate,
-    end: NaiveDate,
-    holidays: &[NaiveDate],
+    start: Date,
+    end: Date,
+    holidays: Vec<i64>,
     weekend: &WeekendConfig,
 ) -> i64 {
-    let (mut from, to, sign) = if start <= end {
-        (start, end, 1)
-    } else {
-        (end, start, -1)
-    };
+    let span = end.days_since(start);
+    let step = if span < 0 { -1 } else { 1 };
+    let days = span.abs() + 1;
 
-    let mut count = 0i64;
-    while from <= to {
-        if is_business_day(from, holidays, weekend) {
-            count += 1;
+    // Each weekday occurs once per complete week, whatever the weekend is.
+    let weekend = weekend_days(start, step, weekend);
+    let mut count = 0;
+    for (offset, is_weekend) in (0..).zip(weekend) {
+        if !is_weekend {
+            count += days / 7 + i64::from(offset < days % 7);
         }
-        from = match from.checked_add_signed(Duration::days(1)) {
-            Some(d) => d,
-            None => break,
-        };
     }
+    count -= holiday_distances(holidays, step, &weekend, 0..=days - 1).len() as i64;
 
-    count * sign
+    count * step
 }

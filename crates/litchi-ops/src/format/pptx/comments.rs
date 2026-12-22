@@ -114,9 +114,7 @@ fn admit(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
 /// rather than failing as a corrupt part when the edit serializes it.
 /// The accepted forms are the leaf codec's.
 fn validate_date_time(value: &str, property: &'static str) -> Result<()> {
-    if chrono::DateTime::parse_from_rfc3339(value).is_ok()
-        || chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(error(

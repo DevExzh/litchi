@@ -3,7 +3,10 @@
 //! This module is format-independent: coordinates, values, names, headers,
 //! and bounded views contain no native archive identifiers or producer state.
 
+mod calendar;
+
 use super::cell::value::{FiniteF64, FormulaCachedValue, Value};
+use calendar::CalendarDate;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -188,31 +191,17 @@ impl fmt::Display for CellText<'_> {
             Self::Text(text) => formatter.write_str(text),
             Self::Number(value) => write!(formatter, "{}", value.get()),
             Self::Date(value) => {
-                let Some(date) = calendar_date(value.get()) else {
-                    return write!(formatter, "{}s", value.get());
-                };
-                if date.time() == chrono::NaiveTime::MIN {
-                    write!(formatter, "{}", date.date())
-                } else {
-                    write!(formatter, "{date}")
+                let seconds = value.get();
+                let nanos = (seconds.fract() * 1e9).round() as i64;
+                match CalendarDate::from_apple_epoch(seconds as i64, nanos) {
+                    Some(date) => write!(formatter, "{date}"),
+                    None => write!(formatter, "{seconds}s"),
                 }
             },
             Self::Duration(value) => write_duration(formatter, value.get()),
             Self::Error(message) => write!(formatter, "ERROR: {message}"),
         }
     }
-}
-
-fn calendar_date(seconds: f64) -> Option<chrono::NaiveDateTime> {
-    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
-
-    // Add the offset to whole seconds only. Adding it to the float first
-    // loses precision near the reference date, including for negative dates.
-    let whole = (seconds as i64).checked_add(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64)?;
-    let nanos = (seconds.fract() * 1e9).round() as i64;
-    chrono::DateTime::from_timestamp(whole, 0)?
-        .naive_utc()
-        .checked_add_signed(chrono::TimeDelta::nanoseconds(nanos))
 }
 
 fn write_duration(out: &mut fmt::Formatter<'_>, seconds: f64) -> fmt::Result {
@@ -379,21 +368,9 @@ impl Cell {
 }
 
 fn date_text(seconds: f64) -> String {
-    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
-    let Some(epoch) = chrono::DateTime::from_timestamp(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64, 0)
-    else {
-        return seconds.to_string();
-    };
-    let Some(date) = chrono::TimeDelta::try_milliseconds((seconds * 1000.0).round() as i64)
-        .and_then(|delta| epoch.checked_add_signed(delta))
-    else {
-        return seconds.to_string();
-    };
-    if date.time() == chrono::NaiveTime::MIN {
-        date.date_naive().to_string()
-    } else {
-        date.naive_utc().to_string()
-    }
+    let millis = (seconds * 1000.0).round() as i64;
+    CalendarDate::from_apple_epoch(millis / 1000, millis % 1000 * 1000000)
+        .map_or_else(|| seconds.to_string(), |date| date.to_string())
 }
 
 fn duration_text(seconds: f64) -> String {

@@ -302,31 +302,19 @@ impl Core {
 }
 
 fn w3c_timestamp(value: &time::W3c) -> Option<Timestamp> {
-    value
-        .utc()
-        .map(Timestamp::Utc)
-        .or_else(|| value.local().map(Timestamp::Unzoned))
+    value.timestamp()
 }
 
 fn date_time_timestamp(value: &time::DateTime) -> Option<Timestamp> {
-    value
-        .utc()
-        .map(Timestamp::Utc)
-        .or_else(|| value.local().map(Timestamp::Unzoned))
+    value.timestamp()
 }
 
 fn timestamp_w3c(value: Timestamp) -> Result<time::W3c> {
-    match value {
-        Timestamp::Utc(value) => Ok(time::W3c::from(value)),
-        Timestamp::Unzoned(value) => time::W3c::new(Timestamp::Unzoned(value).to_string()),
-    }
+    time::W3c::from_timestamp(value)
 }
 
 fn timestamp_date_time(value: Timestamp) -> Result<time::DateTime> {
-    match value {
-        Timestamp::Utc(value) => Ok(time::DateTime::from(value)),
-        Timestamp::Unzoned(value) => time::DateTime::new(Timestamp::Unzoned(value).to_string()),
-    }
+    time::DateTime::from_timestamp(value)
 }
 
 /// Refuse a [`Metadata`] value holding a field core properties cannot store.
