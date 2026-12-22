@@ -99,6 +99,8 @@ impl<'a> Planner<'a> {
             parts::property_value(&xml[tag.clone()], t, key).map(std::borrow::Cow::into_owned)
         };
         let start = |r| parts::start_tag(xml, r).ok_or_else(|| missing("table start tag"));
+        let mut columns = Vec::new();
+        let mut column_owner = None;
         for change in std::mem::take(&mut self.tables) {
             let Change::SetTableProperties { target, properties } = change else {
                 unreachable!("only table properties are deferred here")
@@ -110,7 +112,7 @@ impl<'a> Planner<'a> {
                               family: &str,
                               default: Option<String>,
                               changes: &[(String, Option<String>)]|
-             -> Result<()> {
+             -> Result<String> {
                 let parent = attr(&tag, "style-name").or(default);
                 let base = parent.as_deref().and_then(|n| styles.get(family, n));
                 let name = fresh_style_name(styles, family, taken);
@@ -122,8 +124,8 @@ impl<'a> Planner<'a> {
                 }
                 definitions.push_str(&derived);
                 planner.tag(&tag, format!("{t}:style-name"), Some(name.clone()));
-                taken.push(name);
-                Ok(())
+                taken.push(name.clone());
+                Ok(name)
             };
             if let Some((row, col)) = target.cell {
                 let (row, cell) = self.table_cell(&target.object, row, col)?;
@@ -165,8 +167,12 @@ impl<'a> Planner<'a> {
                 }
                 let mut default = attr(&start(row.range())?, "default-cell-style-name");
                 if default.is_none() && attr(&tag, "style-name").is_none() {
+                    if column_owner != Some(table.range.start) {
+                        columns = parts::table_columns(xml, table);
+                        column_owner = Some(table.range.start);
+                    }
                     let mut index = col;
-                    for column in parts::table_columns(xml, table) {
+                    for column in &columns {
                         if index < column.repeat() as usize {
                             default = attr(&column.range(), "default-cell-style-name");
                             break;
@@ -184,7 +190,18 @@ impl<'a> Planner<'a> {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;
                         let mut sizes = value.split(',');
-                        let mut resize = |tag: Range<usize>, size: &str| {
+                        // Consecutive declarations with the same base and size
+                        // can keep sharing one copy of their original style.
+                        let mut previous: Option<(Option<String>, String, String)> = None;
+                        let mut resize = |tag: Range<usize>, size: &str| -> Result<()> {
+                            let parent = attr(&tag, "style-name");
+                            if let Some((base, dimension, name)) = &previous
+                                && *base == parent
+                                && dimension == size
+                            {
+                                self.tag(&tag, format!("{t}:style-name"), Some(name.clone()));
+                                return Ok(());
+                            }
                             let (family, optimal, conflicting) = if column {
                                 (
                                     "table-column",
@@ -199,7 +216,9 @@ impl<'a> Planner<'a> {
                                 (format!("{style}:{optimal}"), Some("false".to_string())),
                                 (format!("{style}:{conflicting}"), None),
                             ];
-                            derive(self, tag, family, None, &changes)
+                            let name = derive(self, tag, family, None, &changes)?;
+                            previous = Some((parent, size.to_owned(), name));
+                            Ok(())
                         };
                         if column {
                             let columns = parts::table_columns(xml, table);

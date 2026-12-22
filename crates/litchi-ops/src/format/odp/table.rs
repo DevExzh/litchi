@@ -69,6 +69,20 @@ pub(super) static TABLE: &[(Setter, PropSpec)] = &[
     property(Attr::BandedColumns, "bandedCols", ValueType::Bool),
 ];
 
+// Project only the dispatch keys into the reader. The wide descriptors
+// are consumed at compile time by the registry.
+const fn keys<const N: usize>(defs: &[(Setter, PropSpec)]) -> [Setter; N] {
+    let mut out = [defs[0].0; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = defs[i].0;
+        i += 1;
+    }
+    out
+}
+pub(super) static CELL_KEYS: [Setter; CELL.len()] = keys(CELL);
+pub(super) static TABLE_KEYS: [Setter; TABLE.len()] = keys(TABLE);
+
 pub(super) fn cell(style: &CellProperties<'_>, key: Attr) -> Option<Value<'static>> {
     let value = if let Some(sides) = key.sides() {
         let first = style.get(sides[0])?;

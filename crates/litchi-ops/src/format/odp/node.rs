@@ -840,7 +840,7 @@ impl<'a> Props<'a> {
                 if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>
             {
                 let super::registry::Setter::Table(attr) =
-                    super::table::TABLE[index - super::spec::TABLE_BASE.len()].0
+                    super::table::TABLE_KEYS[index - super::spec::TABLE_BASE.len()]
                 else {
                     return None;
                 };
@@ -883,7 +883,7 @@ impl<'a> Props<'a> {
                 "rowSpan" => Some(Value::Int(i64::from(cell.row_span()))),
                 _ if index >= super::spec::CELL_BASE.len()
                     && let super::registry::Setter::Table(attr) =
-                        super::table::CELL[index - super::spec::CELL_BASE.len()].0 =>
+                        super::table::CELL_KEYS[index - super::spec::CELL_BASE.len()] =>
                 {
                     super::table::cell(style.as_ref()?, attr)
                 },
