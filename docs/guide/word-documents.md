@@ -172,11 +172,16 @@ and its opacity unchanged.
 
 You can edit a DrawingML shape in a body paragraph run, including the
 single shape choice Word stores in `mc:AlternateContent`. Set `text` on
-`/body/textbox[N]` to replace its text. Edits to text, size, position,
-solid RGB fill and outline colors, outline width and alternative text
-also update the corresponding VML shape when present. Other edits can
-remove the legacy shape, so older readers that rely on VML may show
-nothing in its place.
+`/body/textbox[N]` to replace its text. Line feeds reuse existing soft
+breaks and paragraph boundaries in order. Extra paragraphs inherit the
+last paragraph's formatting and final run style.
+
+Edits to text, size, position, solid RGB fill and outline colors, outline
+width and alternative text also update the corresponding VML shape when
+possible. Moving or resizing a line, polyline or curve removes the legacy
+shape because its endpoints are stored separately. Other edits without
+a VML equivalent can also remove the shape. Older readers that rely on
+VML may then show nothing in its place.
 
 Standalone VML shapes, groups, nested alternatives, multiple choices,
 and drawings in tables, headers, hyperlinks or tracked insertions remain
