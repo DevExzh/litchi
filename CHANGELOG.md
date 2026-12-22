@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can edit shape and outline opacity and linear gradients, pattern fills, inner and outer shadows, glow, soft edges and reflections.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
