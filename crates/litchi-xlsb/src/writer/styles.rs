@@ -14,7 +14,7 @@ use crate::package::styles::{Border, BorderSide};
 use crate::package::styles_table::{Fill, Font};
 use crate::raw::Encoder;
 use crate::raw::kind;
-use crate::styles::{CellFormat, FontDetails};
+use crate::styles::{CellFormat, FontDetails, VerticalAlignment};
 use std::io::Write;
 
 const DEFAULT_FONT_DETAILS: FontDetails = FontDetails {
@@ -45,6 +45,7 @@ pub struct StylesWriter {
     /// Custom borders (index 0 is the default border)
     borders: Vec<Border>,
     cell_xfs: Vec<CellFormat>,
+    pub(crate) default_vertical: VerticalAlignment,
     /// Differential formatting styles referenced by conditional formatting rules
     dxfs: Vec<DxfStyle>,
 }
@@ -67,6 +68,7 @@ impl StylesWriter {
             ],
             borders: vec![Border::default()],
             cell_xfs: Vec::new(),
+            default_vertical: VerticalAlignment::Top,
             dxfs: Vec::new(),
         }
     }
@@ -300,7 +302,7 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_STYLE_XFS, &count_data)?;
 
         // Parent index 0xFFFF to indicate no parent XF, matching SheetJS.
-        Self::write_xf_record(writer, 0xFFFF)?;
+        self.write_xf_record(writer, 0xFFFF)?;
 
         writer.write_record(kind::END_CELL_STYLE_XFS, &[])?;
         Ok(())
@@ -314,7 +316,7 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_XFS, &count_data)?;
 
         // Parent index 0 for the normal cell XF.
-        Self::write_xf_record(writer, 0)?;
+        self.write_xf_record(writer, 0)?;
         for xf in &self.cell_xfs {
             Self::write_cell_xf_record(writer, xf)?;
         }
@@ -454,7 +456,7 @@ impl StylesWriter {
         Ok(())
     }
 
-    /// Helper to write a minimal BrtXF payload identical to SheetJS' writer.
+    /// Write a minimal BrtXF for the Normal style and its default cell format.
     ///
     /// Layout (16 bytes):
     ///
@@ -471,7 +473,7 @@ impl StylesWriter {
     /// u8  xfGrbitAtr
     /// u8  reserved
     /// ```
-    fn write_xf_record<W: Write>(writer: &mut Encoder<W>, ixfe_parent: u16) -> Result<()> {
+    fn write_xf_record<W: Write>(&self, writer: &mut Encoder<W>, ixfe_parent: u16) -> Result<()> {
         let mut xf_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut xf_data, crate::raw::Limits::DEFAULT);
 
@@ -482,7 +484,7 @@ impl StylesWriter {
         temp_writer.write_u16(0)?; // ixBorder
         temp_writer.write_u8(0)?; // trot
         temp_writer.write_u8(0)?; // indent
-        temp_writer.write_u8(0)?; // flags
+        temp_writer.write_u8((self.default_vertical as u8) << 3)?;
         temp_writer.write_u8(0)?; // flags
         temp_writer.write_u8(0)?; // xfGrbitAtr
         temp_writer.write_u8(0)?; // reserved

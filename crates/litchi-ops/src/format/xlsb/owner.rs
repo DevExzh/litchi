@@ -695,7 +695,21 @@ impl Xlsb {
                 }
                 for drawing in handle.drawing_elements()? {
                     if drawing.kind == litchi_xlsb::drawing::edit::ElementKind::Picture {
-                        book.placeholder("Image")?;
+                        use crate::markdown::workbook::Parts;
+                        let part = (|| {
+                            if !book.exporting_images() {
+                                return None;
+                            }
+                            let uri = litchi_opc::PackURI::new(drawing.image?.part).ok()?;
+                            let parts = match &self.0.owner {
+                                XlsbOwner::Eager(package) => Parts::Eager(package.opc_package()),
+                                XlsbOwner::Source(workbook) => {
+                                    Parts::Source(workbook.workbook().source_backed_package())
+                                },
+                            };
+                            Some((parts, uri))
+                        })();
+                        book.opc_picture(part, drawing.description.as_deref().unwrap_or_default())?;
                     }
                 }
             }
