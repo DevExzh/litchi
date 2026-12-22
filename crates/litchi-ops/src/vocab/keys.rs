@@ -153,7 +153,7 @@ pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
 /// `behindDoc` (bool, read only): shape in doc, docx, rtf.
 pub const BEHIND_DOC: PropKey<bool> = PropKey::new("behindDoc");
 
-/// `behindText` (bool, read only): picture, shape in docx.
+/// `behindText` (bool): picture, shape in docx.
 pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
 /// `binCount` (int): chart in docx, pptx, xlsx.
@@ -432,16 +432,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number): picture in ppt, pptx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number): picture in ppt, pptx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number): picture in ppt, pptx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number): picture in ppt, pptx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -753,10 +753,10 @@ pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 /// `gutterAtTop` (bool): document in docx.
 pub const GUTTER_AT_TOP: PropKey<bool> = PropKey::new("gutterAtTop");
 
-/// `hAlign` (string, read only): picture, shape in docx.
+/// `hAlign` (string): picture, shape in docx.
 pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
-/// `hPosition` (length, read only): picture, shape in docx.
+/// `hPosition` (length): picture, shape in docx.
 pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
 /// `hanging` (int): level in doc, docx, odm, odt, oth.
@@ -1350,7 +1350,7 @@ pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 /// `relId` (string, read only): ole, picture in docx.
 pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
-/// `relativeHeight` (int, read only): picture, shape in docx.
+/// `relativeHeight` (int): picture, shape in docx.
 pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
 /// `removeDateAndTime` (bool): document in docx.
@@ -1821,7 +1821,7 @@ pub const UPDATE_FIELDS: PropKey<bool> = PropKey::new("updateFields");
 /// `url` (string): hyperlink in doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
 pub const URL: PropKey<Text> = PropKey::new("url");
 
-/// `vPosition` (length, read only): picture, shape in docx.
+/// `vPosition` (length): picture, shape in docx.
 pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
 /// `valAxisLine` (string): chart in docx, pptx, xlsb, xlsx.
@@ -6754,15 +6754,15 @@ pub mod picture {
     /// Declared by doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
-    /// `anchor` (string), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `anchor` (bool | string), scoped to the `picture` element.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `anchorMode` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 
-    /// `behindText` (bool, read only), scoped to the `picture` element.
+    /// `behindText` (bool), scoped to the `picture` element.
     /// Declared by docx.
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
@@ -6786,20 +6786,20 @@ pub mod picture {
     /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-    /// `cropBottom` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropBottom` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-    /// `cropLeft` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropLeft` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-    /// `cropRight` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropRight` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-    /// `cropTop` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropTop` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool, read only), scoped to the `picture` element.
@@ -6842,15 +6842,15 @@ pub mod picture {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-    /// `hAlign` (string, read only), scoped to the `picture` element.
+    /// `hAlign` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
-    /// `hPosition` (length, read only), scoped to the `picture` element.
+    /// `hPosition` (length), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
-    /// `hRelative` (string, read only), scoped to the `picture` element.
+    /// `hRelative` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_RELATIVE: PropKey<Text> = PropKey::new("hRelative");
 
@@ -6890,7 +6890,7 @@ pub mod picture {
     /// Declared by docx.
     pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
-    /// `relativeHeight` (int, read only), scoped to the `picture` element.
+    /// `relativeHeight` (int), scoped to the `picture` element.
     /// Declared by docx.
     pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
@@ -6930,15 +6930,15 @@ pub mod picture {
     /// Declared by rtf.
     pub const TYPE: PropKey<tokens::picture::Type> = PropKey::new("type");
 
-    /// `vAlign` (string, read only), scoped to the `picture` element.
+    /// `vAlign` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_ALIGN: PropKey<Text> = PropKey::new("vAlign");
 
-    /// `vPosition` (length, read only), scoped to the `picture` element.
+    /// `vPosition` (length), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
-    /// `vRelative` (string, read only), scoped to the `picture` element.
+    /// `vRelative` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_RELATIVE: PropKey<Text> = PropKey::new("vRelative");
 
@@ -6946,7 +6946,7 @@ pub mod picture {
     /// Declared by doc, docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
-    /// `wrap` (string, read only), scoped to the `picture` element.
+    /// `wrap` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const WRAP: PropKey<Text> = PropKey::new("wrap");
 
@@ -11324,6 +11324,24 @@ pub mod docx {
         /// `strike` in `docx`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `anchor` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+        /// `cropBottom` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
+        /// `cropLeft` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
+        /// `cropRight` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
+        /// `cropTop` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
     }
     pub mod row {
         use super::super::*;

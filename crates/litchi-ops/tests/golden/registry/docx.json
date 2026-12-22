@@ -8522,22 +8522,22 @@
         },
         "wrap": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hPosition": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vPosition": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "anchor.x": {
@@ -8556,45 +8556,79 @@
         },
         "hRelative": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vRelative": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hAlign": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "vAlign": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "behindText": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "relativeHeight": {
           "type": "int",
-          "add": false,
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
+          "add": true,
           "set": false,
           "get": true
         },
         "crop": {
           "type": "string",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "anchor": {
+          "type": "bool",
+          "add": true,
           "set": false,
           "get": true
+        },
+        "cropLeft": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "cropTop": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "cropRight": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "cropBottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
