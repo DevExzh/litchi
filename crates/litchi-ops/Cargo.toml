@@ -45,6 +45,32 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+odf-encryption = [
+    "litchi-odf-common?/encryption",
+    "litchi-odb?/encryption",
+    "litchi-odc?/encryption",
+    "litchi-odf-formula?/encryption",
+    "litchi-odg?/encryption",
+    "litchi-odi?/encryption",
+    "litchi-odm?/encryption",
+    "litchi-odp?/encryption",
+    "litchi-ods?/encryption",
+    "litchi-odt?/encryption",
+    "litchi-oth?/encryption",
+]
+odf-sign = [
+    "litchi-odf-common?/sign",
+    "litchi-odb?/sign",
+    "litchi-odc?/sign",
+    "litchi-odf-formula?/sign",
+    "litchi-odg?/sign",
+    "litchi-odi?/sign",
+    "litchi-odm?/sign",
+    "litchi-odp?/sign",
+    "litchi-ods?/sign",
+    "litchi-odt?/sign",
+    "litchi-oth?/sign",
+]
 conversion = [
     "doc",
     "docx",
@@ -96,7 +122,7 @@ doc     = [
     "dep:litchi-sign",
     "dep:litchi-vba",
 ]
-sign    = ["dep:litchi-sign", "litchi-ppt?/sign"]
+sign    = ["odf-sign", "dep:litchi-sign", "litchi-ppt?/sign"]
 docx    = [
     "dep:base64",
     "dep:litchi-docx",
@@ -173,8 +199,10 @@ numbers = ["iwork-adapter", "dep:litchi-numbers"]
 iwork-adapter = ["dep:litchi-iwa-archive", "dep:litchi-iwa-detect", "dep:soapberry-zip"]
 
 encryption = [
+    "odf-encryption",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
+    "litchi-crypto/ooxml",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",
     "litchi-ppt?/encryption",
@@ -231,7 +259,7 @@ litchi-biff         = { workspace = true, optional = true } # Typed Graph framin
 litchi-cfb          = { workspace = true, optional = true }
 litchi-convert = { workspace = true, optional = true }
 litchi-core         = { workspace = true }
-litchi-crypto       = { workspace = true, optional = true, features = ["ooxml"] }
+litchi-crypto       = { workspace = true, optional = true }
 litchi-doc          = { workspace = true, optional = true }
 litchi-docx         = { workspace = true, optional = true }
 litchi-drawingml    = { workspace = true, optional = true }

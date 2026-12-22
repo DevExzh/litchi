@@ -1,9 +1,6 @@
 use litchi_core::{HistoryLimits, Position};
 use litchi_odf_common::Error;
-use litchi_odf_common::{
-    compact_xml,
-    core::{PackageWriter, Profile},
-};
+use litchi_odf_common::{compact_xml, core::PackageWriter};
 use litchi_odm::{
     Package,
     style::Origin,
@@ -220,7 +217,7 @@ fn merge_reports_divergent_title_conflict() {
 }
 
 #[test]
-fn changed_signed_and_encrypted_transactions_are_refused_but_noops_are_exact() {
+fn changed_signed_transactions_are_refused_but_noops_are_exact() {
     let signed = Package::from_bytes(&package(CONTENT, true)).unwrap();
     assert_eq!(
         signed.document().security().changed_write_disposition(),
@@ -249,11 +246,15 @@ fn changed_signed_and_encrypted_transactions_are_refused_but_noops_are_exact() {
     let mut signed_edit = signed.edit();
     signed_edit.set_title("invalidates signature").unwrap();
     assert!(signed_edit.commit().is_err());
+}
 
+#[cfg(feature = "encryption")]
+#[test]
+fn only_exact_noops_preserve_encrypted_packages() {
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(MIME).unwrap();
     writer
-        .set_encryption("secret", Profile::compatible())
+        .set_encryption("secret", litchi_odf_common::core::Profile::compatible())
         .unwrap();
     writer.add_file("content.xml", CONTENT.as_bytes()).unwrap();
     writer.add_file("meta.xml", META.as_bytes()).unwrap();

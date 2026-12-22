@@ -5,8 +5,9 @@ use litchi_odc::{
     chart::{Class, Dimension, Labels},
     validate_range_list,
 };
+#[cfg(feature = "encryption")]
 use litchi_odf_common::core::{PackageWriter, Profile};
-use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
+use soapberry_zip::office::StreamingArchiveWriter;
 use std::{error::Error, fmt::Write as _};
 
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.4"><office:styles/></office:document-styles>"#;
@@ -59,6 +60,7 @@ fn package(content: &str, auxiliary: Option<(&str, &[u8])>) -> TestResult<Vec<u8
     Ok(archive.finish_to_bytes()?)
 }
 
+#[cfg(feature = "encryption")]
 fn encrypted_envelope(content: &str) -> TestResult<Vec<u8>> {
     let mut encrypted_writer =
         PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
@@ -66,8 +68,10 @@ fn encrypted_envelope(content: &str) -> TestResult<Vec<u8>> {
     encrypted_writer.set_encryption("password", Profile::compatible())?;
     encrypted_writer.add_file("content.xml", content.as_bytes())?;
     let encrypted = encrypted_writer.finish_to_bytes()?;
-    let encrypted_archive =
-        ArchiveReader::new(&encrypted, soapberry_zip::office::ArchiveLimits::default())?;
+    let encrypted_archive = soapberry_zip::office::ArchiveReader::new(
+        &encrypted,
+        soapberry_zip::office::ArchiveLimits::default(),
+    )?;
     let ciphertext = encrypted_archive.read("content.xml")?;
     let manifest = String::from_utf8(encrypted_archive.read("META-INF/manifest.xml")?)?.replace(
         "full-path=\"content.xml\"",
@@ -918,12 +922,14 @@ fn row_column_ranges_styles_and_security_policy_are_enforced() -> TestResult<()>
     signed_edit.set_style(StyleTarget::Chart, Some("blocked".into()))?;
     assert!(signed_edit.commit().is_err());
 
-    let encrypted = Package::from_bytes(&encrypted_envelope(content)?)?;
-    assert!(encrypted.chart().is_encrypted());
-    let mut encrypted_edit = encrypted.edit();
-    encrypted_edit.set_style(StyleTarget::Chart, Some("blocked".into()))?;
-    assert!(encrypted_edit.commit().is_err());
-
+    #[cfg(feature = "encryption")]
+    {
+        let encrypted = Package::from_bytes(&encrypted_envelope(content)?)?;
+        assert!(encrypted.chart().is_encrypted());
+        let mut encrypted_edit = encrypted.edit();
+        encrypted_edit.set_style(StyleTarget::Chart, Some("blocked".into()))?;
+        assert!(encrypted_edit.commit().is_err());
+    }
     let mut repeated_data = definition();
     let mut repeated_table = CachedTable::new("Data", 1);
     let mut repeated_row = CachedRow::new(vec![CachedCell::new(CachedValue::Boolean(true))]);
