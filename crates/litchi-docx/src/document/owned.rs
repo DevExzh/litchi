@@ -591,7 +591,24 @@ impl<P: Clone> Edit<P> {
         fit: Option<bool>,
     ) -> Result<&mut Self> {
         self.inner_mut()?
-            .format_cell_text_at(path, paragraph, run, fit)?;
+            .format_cell_text_at(path, paragraph, run, fit, false)?;
+        Ok(self)
+    }
+
+    /// Format the cell's paragraphs and Word runs without touching equations.
+    /// Use this for paragraph properties such as alignment and direction.
+    /// For changes requiring uniform run coverage use [`Self::format_cell_text_at`].
+    ///
+    /// # Errors
+    /// Refuses ambiguous cells, unsupported wrappers or unsafe property changes.
+    pub fn format_cell_prose_at(
+        &mut self,
+        path: &super::ElementPath,
+        paragraph: &mut dyn FnMut(&mut crate::properties::Paragraph),
+        run: &mut dyn FnMut(&mut crate::properties::Run),
+    ) -> Result<&mut Self> {
+        self.inner_mut()?
+            .format_cell_text_at(path, paragraph, run, None, true)?;
         Ok(self)
     }
 

@@ -4303,6 +4303,39 @@ fn cell_equations_are_opaque_to_shortcuts_but_allow_layout_edits() {
         )
         .unwrap();
     assert!(main_document_xml(&edited).contains(&body));
+    let aligned = edited
+        .set(
+            CELL_PATH,
+            props! {
+                Key::wire("align") => "center", Key::wire("direction") => "rtl"
+            },
+        )
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(aligned.to_bytes().unwrap()).unwrap();
+    assert!(main_document_xml(&reopened).contains(equation));
+    assert_eq!(
+        layout_value(&reopened, CELL_PATH, "align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        layout_value(&reopened, CELL_PATH, "direction").as_deref(),
+        Some("rtl")
+    );
+    assert_eq!(layout_value(&reopened, CELL_PATH, "bold"), None);
+    assert!(
+        reopened
+            .set(CELL_PATH, props! {Key::wire("bold") => true})
+            .is_err()
+    );
+    let foreign = body.replace(
+        "http://schemas.openxmlformats.org/officeDocument/2006/math",
+        "urn:other",
+    );
+    assert!(
+        cell_with_content(&foreign)
+            .set(CELL_PATH, props! {Key::wire("align") => "center"})
+            .is_err()
+    );
 }
 
 #[test]

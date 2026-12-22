@@ -1274,6 +1274,7 @@ impl Edit {
         paragraph: &mut dyn FnMut(&mut properties::Paragraph),
         run: &mut dyn FnMut(&mut properties::Run),
         fit: Option<bool>,
+        allow_equations: bool,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_cell_text")?;
         let scope = properties::cell_scope(&self.projected, path)?;
@@ -1313,6 +1314,7 @@ impl Edit {
             paragraph,
             run: &mut apply,
             strict,
+            allow_equations,
         };
         let Some(after) =
             properties::cell_text(&before, &scope, mode).map_err(spliced(Position::new(0)))?

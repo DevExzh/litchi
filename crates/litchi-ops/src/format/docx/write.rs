@@ -1028,10 +1028,19 @@ impl WorkEdit {
                     }
                 }
             };
-            let staged = both!(self, |edit| edit
-                .format_cell_text_at(path, &mut paragraph, &mut run, fit)
-                .map(|_| ())
-                .map_err(Error::from));
+            let needs_runs = fit.is_some()
+                || assignments.iter().any(|a| {
+                    let s = a.setter();
+                    s.cell_text()
+                        && !matches!(s, Setter::ParagraphAlign | Setter::ParagraphDirection)
+                });
+            let staged = both!(self, |edit| if needs_runs {
+                edit.format_cell_text_at(path, &mut paragraph, &mut run, fit)
+            } else {
+                edit.format_cell_prose_at(path, &mut paragraph, &mut run)
+            }
+            .map(|_| ())
+            .map_err(Error::from));
             paragraph_error.or(run_error).map_or(staged, Err)?;
         }
         Ok(())
