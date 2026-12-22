@@ -562,6 +562,39 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Edit the direct shading, borders, wrapping, fitting, end mark or grid
+    /// span of a main-body table cell. A span may use free trailing columns.
+    ///
+    /// # Errors
+    /// Refuses ambiguous positions, unsafe spans and unsupported properties.
+    pub fn format_cell_at(
+        &mut self,
+        path: &super::ElementPath,
+        change: &mut dyn FnMut(&mut crate::properties::Cell),
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.format_cell_at(path, change)?;
+        Ok(self)
+    }
+
+    /// Format the cell's own paragraphs and runs. In a cell without runs the
+    /// first paragraph mark supplies formatting for future text. Set `fit` to squeeze each run to the preferred width, clear it
+    /// with `Some(false)`, or keep run fitting unchanged with `None`.
+    ///
+    /// # Errors
+    /// Refuses ambiguous cells or unsupported formatting. Enabling run fitting
+    /// requires a positive preferred width in twips.
+    pub fn format_cell_text_at(
+        &mut self,
+        path: &super::ElementPath,
+        paragraph: &mut dyn FnMut(&mut crate::properties::Paragraph),
+        run: &mut dyn FnMut(&mut crate::properties::Run),
+        fit: Option<bool>,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?
+            .format_cell_text_at(path, paragraph, run, fit)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].

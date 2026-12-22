@@ -532,22 +532,30 @@ impl SheetSettings {
     }
 }
 
-pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
+pub(super) fn settings(
+    bytes: &[u8],
+    sheet: usize,
+) -> Result<(SheetSettings, super::edit::PrintSettings)> {
     let globals = Globals::parse(bytes)?;
     let mut views = crate::view::ViewCollector::new();
     let mut protection = crate::protection::SheetProtectionCollector::new();
-    for record in stream::substream(bytes, globals.worksheet(sheet)?)? {
+    let records = stream::substream(bytes, globals.worksheet(sheet)?)?;
+    let print = super::edit::PrintSettings::read(bytes, &globals, sheet, &records);
+    for record in records {
         let offset = u32::try_from(record.start)
             .map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
         views.feed_record_at(record.kind, record.payload(bytes), offset)?;
         protection.feed_record(record.kind, record.payload(bytes), offset)?;
     }
     let (views, _) = views.finish_reporting()?;
-    Ok(SheetSettings::from_view(
-        views.first(),
-        protection
-            .finish(&mut crate::ToleranceReport::default())?
-            .is_protected(),
+    Ok((
+        SheetSettings::from_view(
+            views.first(),
+            protection
+                .finish(&mut crate::ToleranceReport::default())?
+                .is_protected(),
+        ),
+        print,
     ))
 }
 
