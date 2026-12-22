@@ -1370,6 +1370,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         ElementKind::Table,
         &["rows", "cols", "data", "colWidths"],
     )?;
+    #[cfg(feature = "odt")]
+    if let Some(odt) = table.as_odt() {
+        // The empty document has no table styles. Paragraph style names
+        // are not interchangeable with table style names.
+        add = out.known_styles(table, add, &[]);
+        if odt.leaf().is_some_and(|node| node.has_table_layout()) {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump omitted column, row or cell formatting at {path}"),
+            ));
+        }
+    }
     add.push(
         crate::Key::wire("rows"),
         i64::try_from(rows.len()).unwrap_or(i64::MAX),
