@@ -10,6 +10,16 @@ impl Edit {
         &mut self,
         stage: impl FnOnce(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()>,
     ) -> FamilyResult<&mut Self> {
+        let document = self.body_source()?;
+        let body = document.body()?;
+        let edits = self.body.get_or_insert_with(Box::default);
+        stage(edits, body)?;
+        self.record_body_edit()
+    }
+
+    // Keep admission and accounting shared across the body and style callbacks.
+    #[inline(never)]
+    fn body_source(&self) -> FamilyResult<crate::Document> {
         let staged = match self.operations.as_slice() {
             [] => 0,
             [Operation::Body { count }]
@@ -32,10 +42,11 @@ impl Edit {
                 maximum: MAX_BODY_OPERATIONS as u64,
             });
         }
-        let document = self.source.document()?;
-        let body = document.body()?;
-        let edits = self.body.get_or_insert_with(Box::default);
-        stage(edits, body)?;
+        self.source.document()
+    }
+
+    #[inline(never)]
+    fn record_body_edit(&mut self) -> FamilyResult<&mut Self> {
         match self.operations.first_mut() {
             Some(Operation::Body { count }) => {
                 *count += 1;

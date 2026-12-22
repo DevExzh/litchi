@@ -2078,7 +2078,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
     // Insertions at one offset were merged; distinct splices must not overlap.
-    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+    named::sort_splices(&mut splices);
     for pair in splices.windows(2) {
         let (left, right) = (&pair[0], &pair[1]);
         if right.range.start < left.range.end
