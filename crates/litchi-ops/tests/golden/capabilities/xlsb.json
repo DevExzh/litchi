@@ -475,6 +475,16 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

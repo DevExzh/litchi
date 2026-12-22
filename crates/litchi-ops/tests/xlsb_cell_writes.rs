@@ -1205,3 +1205,43 @@ fn atomic_batch_reports_exact_noop_per_item() {
         assert!(matches!(&result.value()[1], ItemResult::Applied(result) if result.changed));
     }
 }
+
+#[test]
+fn direction_changes_only_the_primary_view_flag() {
+    use litchi_ops::Key;
+    let base = open_owner(&fixture(), false)
+        .set(
+            "/Data",
+            props! { Key::wire("freeze") => "B2", Key::wire("zoom") => 150 },
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&base, eager);
+        let rtl = file
+            .set("/Data", props! { Key::wire("direction") => "rtl" })
+            .unwrap();
+        let bytes = rtl.to_bytes().unwrap();
+        let book = litchi_xlsb::Workbook::new(Cursor::new(&bytes)).unwrap();
+        let grid = book.grid("Data").unwrap().unwrap();
+        let view = &grid.worksheet().views()[0];
+        assert!(view.display.right_to_left);
+        assert_eq!(view.zoom.current.get(), 150);
+        assert!(view.pane.is_some());
+        let same = rtl
+            .set("/Data", props! { Key::wire("direction") => "rtl" })
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), bytes);
+        let ltr = rtl
+            .set("/Data", props! { Key::wire("direction") => "ltr" })
+            .unwrap();
+        assert_eq!(ltr.to_bytes().unwrap(), base);
+        assert_eq!(
+            file.set("/Data", props! { Key::wire("direction") => "up" })
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}

@@ -567,8 +567,15 @@ const fn same_name(left: &str, right: &str) -> bool {
 #[path = "../xlsx_print.rs"]
 pub(crate) mod print;
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len()];
+pub(super) static DIRECTION: Entry<()> = Entry {
+    spec: write_only("direction", ValueType::Token(&settings::DIRECTION)),
+    access: Access::Set(()),
+    constraint: Constraint::None,
+    clear: false,
+};
+
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 1];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -591,6 +598,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
         props[3 + i] = settings[i];
         i += 1;
     }
+    props[index] = DIRECTION.readable();
     props
 }
 

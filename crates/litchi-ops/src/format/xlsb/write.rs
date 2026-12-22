@@ -1140,6 +1140,23 @@ fn set_sheet_with_limits(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let positions = resolve_sheet_targets(file, &target, limits)?;
+    if props.len() == 1
+        && let Some((key, value)) = props.iter().next()
+        && key
+            .as_str()
+            .eq_ignore_ascii_case(super::spec::DIRECTION.spec.name)
+    {
+        use litchi_xlsb::sheet::settings::Direction;
+        let direction = super::spec::DIRECTION
+            .prepare(Operation::Set, value, |(), value| match value {
+                Some(Scalar::Token("rtl")) => Ok(Direction::RightToLeft),
+                Some(Scalar::Token("ltr")) => Ok(Direction::LeftToRight),
+                _ => Err(Error::new(Code::InvalidValue, "expected ltr or rtl")),
+            })
+            .map_err(|e| e.with_format(FileFormat::Xlsb))?;
+        check_limits(positions.len(), &SheetAssignments::default(), limits)?;
+        return file.set_direction(&positions, direction, limits.max_snapshot_bytes());
+    }
     let assignments = admit_sheet_properties(Operation::Set, props, limits)?;
     check_limits(positions.len(), &assignments, limits)?;
 
