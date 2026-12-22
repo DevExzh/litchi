@@ -105,9 +105,9 @@ links at the directory or file destinations.
   PPT, PPTX, ODP and Keynote slides, and XLS, XLSX, XLSB, ODS and Numbers
   sheets. Standard output uses inline `data:` URIs. The CLI never fetches
   linked image files.
-- RTF exports inline pictures in body paragraphs and table cells. Pictures
-  in floating shapes, headers, footers and embedded object results are
-  omitted. A picture in a covered cell follows its table.
+- RTF exports inline pictures in body paragraphs and table cells. A picture
+  in a covered cell follows its table. The export omits pictures in floating
+  shapes, headers, footers, field results and embedded object results.
 - The image budget is 64 MiB per export. It covers image data and repeated
   references, including each inline URI. When an image exceeds the remaining
   budget, the CLI warns on standard error and keeps its label if available.
