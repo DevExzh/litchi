@@ -209,7 +209,7 @@ pub(super) fn parse_cell(text: &str) -> Option<(u32, u32)> {
 }
 
 /// Parse an A1 cell or range.
-fn parse_rect(text: &str) -> Option<Rect> {
+pub(super) fn parse_rect(text: &str) -> Option<Rect> {
     let text = text.trim();
     match text.split_once(':') {
         Some((first, last)) => {
@@ -419,7 +419,7 @@ fn check_url(key: &'static str, url: &str) -> Result<()> {
 
 /// The `xlink:href` of an in-document location (`Sheet2!A1` ->
 /// `#Sheet2.A1`; a bare cell names `sheet`).
-fn location_href(sheet: &str, location: &str) -> String {
+pub(super) fn location_href(sheet: &str, location: &str) -> String {
     let location = location.trim().trim_start_matches('#');
     match location.rsplit_once('!') {
         Some((owner, cell)) => format!("#{owner}.{cell}"),

@@ -316,6 +316,15 @@ impl<'f> Node<'f> {
         }
     }
 
+    pub(crate) fn dump_omits_cell_features(&self) -> Result<bool> {
+        Ok(self
+            .sheet()?
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. })))
+    }
+
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
             Item::Cell(_) => self
@@ -729,6 +738,11 @@ fn cell_value<'a>(
         CellKey::MergeAnchor => merge
             .filter(|(_, anchor)| *anchor)
             .map(|_| Value::Bool(true)),
+        CellKey::Tooltip => cell
+            .hyperlink()?
+            .title
+            .as_deref()
+            .map(|s| Value::Text(Cow::Borrowed(s))),
         CellKey::Link => cell
             .hyperlinks
             .first()

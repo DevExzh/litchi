@@ -496,7 +496,116 @@ pub(super) struct CellAssignments {
     style: Option<Option<String>>,
     format: Option<Box<(CellProperties, TextProperties)>>,
     merge: Option<bool>,
+    extras: Option<Box<CellExtras>>,
     bytes: usize,
+}
+
+/// The cell-only fields of one assignment. A missing field leaves it alone,
+/// while an explicit null removes it.
+#[derive(Debug, Clone, Default)]
+struct CellExtras {
+    link: Option<Option<String>>,
+    tooltip: Option<Option<String>>,
+    display: Option<Option<String>>,
+    merge: Option<Option<String>>,
+}
+
+impl CellExtras {
+    fn edits_link(&self) -> bool {
+        self.link.is_some() || self.tooltip.is_some() || self.display.is_some()
+    }
+
+    fn edit_link(&self, cell: &mut Cell, sheet: &str, value_set: bool) -> Result<()> {
+        if !self.edits_link() {
+            return Ok(());
+        }
+        if cell.hyperlinks.len() > 1 {
+            return Err(refusal(
+                Code::UnsupportedCapability,
+                "an ODS cell link edit requires at most one hyperlink",
+            ));
+        }
+        let current = cell.hyperlinks.pop();
+        let mut link = match &self.link {
+            Some(target) => {
+                let Some(target) = target
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+                else {
+                    if self.tooltip.is_some() || self.display.is_some() {
+                        return Err(refusal(
+                            Code::InvalidArgument,
+                            "cannot set a tooltip or display text while removing a link",
+                        ));
+                    }
+                    return Ok(());
+                };
+                let href =
+                    if target.starts_with('#') || (!target.contains(':') && target.contains('!')) {
+                        super::feature_write::location_href(sheet, target)
+                    } else {
+                        target.to_owned()
+                    };
+                match current {
+                    Some(mut link) => {
+                        if link.href != href {
+                            link.href = href;
+                            link.title = None;
+                        }
+                        link
+                    },
+                    None => litchi_ods::Link::new(href),
+                }
+            },
+            None => current.ok_or_else(|| {
+                refusal(
+                    Code::UnsupportedProperty,
+                    "a tooltip or display text needs a link on the cell",
+                )
+            })?,
+        };
+        if let Some(title) = &self.tooltip {
+            link.title.clone_from(title);
+        }
+        // OpenDocument 1.3 Part 3 §6.1.8. The display is the actual text:a
+        // content. It cannot independently override a value or cached formula.
+        let fallback = link.href.trim_start_matches('#');
+        let display: &str = match &self.display {
+            Some(Some(s)) => s,
+            None if !cell.text.is_empty() => &cell.text,
+            _ => fallback,
+        };
+        if display != cell.text {
+            if value_set
+                || cell.formula.is_some()
+                || !matches!(cell.value, CellValue::Empty | CellValue::Text(_))
+            {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "the ODS link display would replace the cell value",
+                )
+                .with_property_wire("display"));
+            }
+            let text = display.to_owned();
+            cell.value = CellValue::Text(text.clone());
+            cell.text = text;
+        }
+        if cell.text.is_empty()
+            || cell.text.contains(['\n', '\r'])
+            || link
+                .title
+                .as_deref()
+                .is_some_and(|s| s.contains(['\n', '\r', '\t']))
+        {
+            return Err(refusal(
+                Code::InvalidValue,
+                "an ODS cell link requires one nonempty paragraph and a single-line tooltip",
+            ));
+        }
+        link.text.clone_from(&cell.text);
+        cell.add_hyperlink(0..cell.text.len(), link)
+            .map_err(|e| leaf(e, Code::InvalidValue).with_property_wire("link"))
+    }
 }
 
 impl CellAssignments {
@@ -533,6 +642,26 @@ impl CellAssignments {
                 .prepare(Operation::Set, value, |setter, scalar| {
                     out.bytes = out.bytes.saturating_add(value_bytes(value));
                     match setter {
+                        CellSetter::Link | CellSetter::Tooltip | CellSetter::Display | CellSetter::Merge => {
+                            if ranges {
+                                return Err(refusal(Code::UnsupportedProperty, "this property requires a cell target"));
+                            }
+                            let extras = out.extras.get_or_insert_default();
+                            let field = match setter {
+                                CellSetter::Link => &mut extras.link,
+                                CellSetter::Tooltip => &mut extras.tooltip,
+                                CellSetter::Display => &mut extras.display,
+                                _ => &mut extras.merge,
+                            };
+                            let text = match scalar {
+                                Some(Scalar::Text(s)) => Some(s.to_owned()),
+                                None => None,
+                                _ => return Err(refusal(Code::InvalidValue, "expected a text property")),
+                            };
+                            if field.replace(text).is_some() {
+                                return Err(refusal(Code::InvalidArgument, "a property was assigned more than once"));
+                            }
+                        },
                         CellSetter::Value => {
                             out.value = Some(scalar.map(cell_value).transpose()?);
                         },
@@ -611,6 +740,12 @@ impl CellAssignments {
                 })
                 .map_err(|error| error.with_format(FileFormat::Ods))?;
         }
+        if out.clear && out.extras.as_ref().is_some_and(|e| e.edits_link()) {
+            return Err(refusal(
+                Code::InvalidArgument,
+                "clear cannot be combined with hyperlink properties",
+            ));
+        }
         if out.clear && (out.value.is_some() || out.formula.is_some()) {
             return Err(refusal(
                 Code::InvalidArgument,
@@ -622,7 +757,10 @@ impl CellAssignments {
 
     /// Whether only content keys (no merge, no style) are assigned.
     pub(super) fn is_content_only(&self) -> bool {
-        self.merge.is_none() && self.style.is_none() && self.format.is_none()
+        self.extras.is_none()
+            && self.merge.is_none()
+            && self.style.is_none()
+            && self.format.is_none()
     }
 
     /// The staged bytes of one target.
@@ -631,9 +769,28 @@ impl CellAssignments {
     }
 
     /// The cell `existing` becomes; `None` when nothing changes.
-    pub(super) fn apply(&self, existing: Option<&Cell>) -> Result<Option<Cell>> {
+    pub(super) fn apply(&self, existing: Option<&Cell>, sheet: &str) -> Result<Option<Cell>> {
         let mut cell = existing.cloned().unwrap_or_else(Cell::empty);
         cell.repeat = NonZeroUsize::MIN;
+        if let Some(extras) = &self.extras {
+            if cell.merge == Merge::Covered {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "edit the anchor of a merged ODS cell",
+                ));
+            }
+            if extras.edits_link()
+                && cell
+                    .hyperlinks
+                    .iter()
+                    .any(|link| link.range() != (0..cell.text.len()))
+            {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "the hyperlink covers only part of the cell",
+                ));
+            }
+        }
         if self.clear {
             clear_content(&mut cell);
         }
@@ -642,12 +799,13 @@ impl CellAssignments {
                 Some((value, text)) => (value.clone(), text.clone()),
                 None => (CellValue::Empty, String::new()),
             };
-            // The cell's hyperlinks live in its text (`text:a`), and the
-            // registry has no writable link: a value set that changes the
-            // text would drop them, so it is refused until `clear` removes
-            // them explicitly; the same value keeps them.
+            // A value change would detach a text:a anchor unless the
+            // assignment explicitly replaces or removes the link.
             let same = cell.value == new_value && cell.text == new_text;
-            if !cell.hyperlinks.is_empty() && !same {
+            if !cell.hyperlinks.is_empty()
+                && !same
+                && self.extras.as_ref().is_none_or(|e| e.link.is_none())
+            {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
                     "the ODS cell holds a hyperlink, which a value set would drop",
@@ -673,6 +831,9 @@ impl CellAssignments {
                     .map_err(|error| leaf(error, Code::InvalidValue).with_property_wire("style"))?,
                 None => cell.clear_style_name(),
             }
+        }
+        if let Some(extras) = &self.extras {
+            extras.edit_link(&mut cell, sheet, self.value.is_some())?;
         }
         let unchanged = existing.is_some_and(|existing| {
             let mut same = existing.clone();
@@ -809,12 +970,13 @@ fn cell_changes(
     let sheets = file.worksheets()?;
     let mut changes: BTreeMap<u32, BTreeMap<(u32, u32), Cell>> = BTreeMap::new();
     let mut staged = 0_usize;
+    let mut expanded = 0_usize;
     for (sheet, coordinates) in cell_coordinates(targets, limits)? {
         let data = sheets
             .get(sheet as usize)
             .ok_or_else(super::node::missing_sheet)?;
         let entry = changes.entry(sheet).or_default();
-        for (row, column) in coordinates {
+        for &(row, column) in &coordinates {
             staged = staged.saturating_add(assignments.charge());
             if staged > limits.max_staged_bytes() {
                 return Err(limit(
@@ -824,8 +986,76 @@ fn cell_changes(
                 ));
             }
             let existing = data.cell(row as usize, column as usize);
-            if let Some(cell) = assignments.apply(existing)? {
+            if let Some(cell) = assignments.apply(existing, &data.name)? {
                 entry.insert((row, column), cell);
+            }
+        }
+        // An explicit list is common to all selected cells of this sheet.
+        // Unmerge instead addresses the current span of each selected anchor.
+        if let Some(value) = assignments.extras.as_ref().and_then(|e| e.merge.as_ref()) {
+            let value = value.as_deref().unwrap_or_default().trim();
+            let unmerge = ["", "0", "no", "false", "none", "empty", "unmerge"]
+                .iter()
+                .any(|v| value.eq_ignore_ascii_case(v));
+            if ["true", "yes", "1", "sweep"]
+                .iter()
+                .any(|v| value.eq_ignore_ascii_case(v))
+            {
+                return Err(refusal(
+                    Code::UnsupportedElement,
+                    "specify an A1 range to merge from a cell",
+                )
+                .with_property_wire("merge"));
+            }
+            let mut stage = |rect: (u32, u32, u32, u32)| -> Result<()> {
+                let (r, c, end_row, end_col) = rect;
+                let rows = (end_row - r) as usize + 1;
+                let cols = (end_col - c) as usize + 1;
+                let area = rows.saturating_mul(cols);
+                expanded = expanded.saturating_add(area);
+                if expanded > limits.max_expanded_targets() {
+                    return Err(limit(
+                        LimitKind::ExpandedTargets,
+                        expanded,
+                        limits.max_expanded_targets(),
+                    ));
+                }
+                staged = staged.saturating_add(area.saturating_mul(CELL_CHARGE));
+                if staged > limits.max_staged_bytes() {
+                    return Err(limit(
+                        LimitKind::StagedBytes,
+                        staged,
+                        limits.max_staged_bytes(),
+                    ));
+                }
+                merge_range(data, rect, MergeEdit::Cell(!unmerge), entry)
+            };
+            if unmerge {
+                for (r, c) in coordinates {
+                    if let Some(Cell {
+                        merge: Merge::Span { rows, columns },
+                        ..
+                    }) = data.cell(r as usize, c as usize)
+                    {
+                        stage((
+                            r,
+                            c,
+                            r + (rows.get() - 1) as u32,
+                            c + (columns.get() - 1) as u32,
+                        ))?;
+                    }
+                }
+            } else {
+                for item in value.split(',') {
+                    let rect = super::feature_write::parse_rect(item).ok_or_else(|| {
+                        refusal(
+                            Code::InvalidValue,
+                            "a cell merge requires an A1 range or unmerge",
+                        )
+                        .with_property_wire("merge")
+                    })?;
+                    stage(rect)?;
+                }
             }
         }
     }
@@ -835,7 +1065,12 @@ fn cell_changes(
                 let data = sheets
                     .get(sheet as usize)
                     .ok_or_else(super::node::missing_sheet)?;
-                merge_range(data, rect, merge, changes.entry(sheet).or_default())?;
+                merge_range(
+                    data,
+                    rect,
+                    MergeEdit::Range(merge),
+                    changes.entry(sheet).or_default(),
+                )?;
             }
         }
     }
@@ -1001,12 +1236,17 @@ pub(super) fn stage_cells(
     .map_err(|error| odf_leaf(error, Code::InvalidValue))
 }
 
-/// Stage a merge (`true`) or unmerge (`false`) of `rect` into `cells`,
-/// starting from the cells already staged there.
+/// A range assignment owns the whole rectangle. A cell assignment may
+/// extend into empty positions but must preserve other cells' contents.
+enum MergeEdit {
+    Range(bool),
+    Cell(bool),
+}
+
 fn merge_range(
     sheet: &Sheet,
     rect: (u32, u32, u32, u32),
-    merge: bool,
+    edit: MergeEdit,
     cells: &mut BTreeMap<(u32, u32), Cell>,
 ) -> Result<()> {
     let (first_row, first_column, last_row, last_column) = rect;
@@ -1020,15 +1260,17 @@ fn merge_range(
             cell
         })
     };
+    let merge = match edit {
+        MergeEdit::Range(flag) | MergeEdit::Cell(flag) => flag,
+    };
     let anchor = current(cells, (first_row, first_column));
-    if !merge {
-        let spans = matches!(anchor.merge, Merge::Span { rows, columns }
+    let spans = matches!(anchor.merge, Merge::Span { rows, columns }
             if rows.get() as u64 == u64::from(last_row - first_row) + 1
                 && columns.get() as u64 == u64::from(last_column - first_column) + 1);
-        if !spans {
-            return Ok(());
-        }
-    } else if (first_row, first_column) == (last_row, last_column) {
+    if (!merge && !spans) || (matches!(edit, MergeEdit::Cell(true)) && spans) {
+        return Ok(());
+    }
+    if merge && (first_row, first_column) == (last_row, last_column) {
         return Err(refusal(
             Code::InvalidArgument,
             "a merged ODS range spans at least two cells",
@@ -1038,7 +1280,26 @@ fn merge_range(
     for row in first_row..=last_row {
         for column in first_column..=last_column {
             let mut cell = current(cells, (row, column));
-            if (row, column) == (first_row, first_column) {
+            let first = (row, column) == (first_row, first_column);
+            let conflict = match edit {
+                MergeEdit::Cell(true) => {
+                    cell.merge != Merge::None
+                        || (!first
+                            && (super::index::is_content(&cell)
+                                || cell.range_source.is_some()
+                                || cells.contains_key(&(row, column))))
+                },
+                MergeEdit::Cell(false) => !first && cell.merge != Merge::Covered,
+                MergeEdit::Range(_) => false,
+            };
+            if conflict {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "the ODS merge overlaps another span or would cover occupied cells",
+                )
+                .with_property_wire("merge"));
+            }
+            if first {
                 if merge {
                     cell.set_span(
                         (last_row - first_row) as usize + 1,
@@ -1456,7 +1717,12 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 let data = sheets
                     .get(sheet as usize)
                     .ok_or_else(super::node::missing_sheet)?;
-                merge_range(data, rect, false, changes.entry(sheet).or_default())?;
+                merge_range(
+                    data,
+                    rect,
+                    MergeEdit::Range(false),
+                    changes.entry(sheet).or_default(),
+                )?;
             }
             let mut edit = file.leaf_edit()?;
             stage_cells(&mut edit, changes)?;

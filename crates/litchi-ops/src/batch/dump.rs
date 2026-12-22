@@ -432,7 +432,11 @@ impl Out {
             {
                 continue;
             }
-            if exclude.contains(&key) {
+            if exclude.contains(&key)
+                || (self.format == FileFormat::Ods
+                    && element == ElementKind::Cell
+                    && key == "merge")
+            {
                 continue;
             }
             // DOC views expose effective values after style inheritance.
@@ -1613,6 +1617,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!("dump skipped ODS row and column layout on /sheet[{index}]"),
+        ));
+    }
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_cell_features()?
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped ODS links and merged spans on /sheet[{index}]"),
         ));
     }
     for child in children(sheet) {
