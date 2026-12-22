@@ -136,6 +136,23 @@ impl Format {
             || self.script.is_some()
     }
 
+    pub(super) fn validate_run(&self) -> Result<()> {
+        self.validate()?;
+        if self.changes_border()
+            || self.changes_alignment()
+            || self.fill.is_some()
+            || self.fill_bg.is_some()
+            || self.fill_pattern.is_some()
+            || self.locked.is_some()
+            || self.number_format.is_some()
+        {
+            return Err(Error::InvalidFormat(
+                "a rich-text run accepts only font attributes",
+            ));
+        }
+        Ok(())
+    }
+
     fn changes_border(&self) -> bool {
         self.border_top.is_some()
             || self.border_bottom.is_some()
@@ -289,6 +306,62 @@ fn read_index(payload: &[u8], offset: usize) -> Result<usize> {
     Ok(usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
 }
 
+fn cell_xfs(styles: &[u8], old: u32, limits: crate::raw::Limits) -> Result<(Vec<Vec<u8>>, usize)> {
+    let xfs = super::resources::collection(
+        styles,
+        kind::BEGIN_CELL_XFS,
+        kind::END_CELL_XFS,
+        kind::XF,
+        limits,
+    )?;
+    let old_index = usize::try_from(old)
+        .map_err(|_error| Error::InvalidFormat("cell XF index exceeds this platform"))?;
+    let xf = xfs
+        .get(old_index)
+        .ok_or(Error::InvalidFormat("cell XF is not in the styles part"))?;
+    if xf.len() < XF_LEN {
+        return Err(Error::InvalidFormat("BrtXF record is truncated"));
+    }
+    Ok((xfs, old_index))
+}
+
+pub(super) fn cell_font(styles: &[u8], style: u32, limits: crate::raw::Limits) -> Result<usize> {
+    let (xfs, index) = cell_xfs(styles, style, limits)?;
+    read_index(&xfs[index], XF_FONT)
+}
+
+pub(super) fn restyle_font(
+    styles: &mut Vec<u8>,
+    old_font: usize,
+    format: &Format,
+    limits: crate::raw::Limits,
+) -> Result<u16> {
+    let fonts = super::resources::collection(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        limits,
+    )?;
+    let old = fonts
+        .get(old_font)
+        .ok_or(Error::InvalidFormat("missing font record"))?;
+    let mut font = old.clone();
+    patch_font(&mut font, format, limits)?;
+    if font == *old {
+        return u16::try_from(old_font)
+            .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
+    }
+    super::resources::intern_payload(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        &font,
+        limits,
+    )
+}
+
 fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -> Result<()> {
     if font.len() < FONT_NAME {
         return Err(Error::InvalidFormat("BrtFont record is truncated"));
@@ -312,7 +385,9 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
         };
     }
     field(font, 2..4, "BrtFont")?.copy_from_slice(&flags.to_le_bytes());
-    if let Some(bold) = format.bold {
+    if let Some(bold) = format.bold
+        && (u16::from_le_bytes([font[4], font[5]]) >= 0x02BC) != bold
+    {
         let weight: u16 = if bold { 0x02BC } else { 0x0190 };
         field(font, 4..6, "BrtFont")?.copy_from_slice(&weight.to_le_bytes());
     }
@@ -323,7 +398,7 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
         font[6..8].copy_from_slice(&script.to_le_bytes());
     }
     if let Some(color) = format.font_color {
-        field(font, FONT_COLOR..FONT_COLOR + 8, "BrtFont")?.copy_from_slice(&color_bytes(color));
+        patch_color(&mut font[FONT_COLOR..FONT_COLOR + 8], color);
     }
     if let Some(name) = &format.font_name {
         font.truncate(FONT_NAME);
@@ -564,46 +639,13 @@ pub(super) fn restyle(
     format: &Format,
     limits: crate::raw::Limits,
 ) -> Result<u32> {
-    let xfs = super::resources::collection(
-        styles,
-        kind::BEGIN_CELL_XFS,
-        kind::END_CELL_XFS,
-        kind::XF,
-        limits,
-    )?;
-    let old_index = usize::try_from(old)
-        .map_err(|_error| Error::InvalidFormat("cell XF index exceeds this platform"))?;
-    let mut xf = xfs
-        .get(old_index)
-        .cloned()
-        .ok_or(Error::InvalidFormat("cell XF is not in the styles part"))?;
-    if xf.len() < XF_LEN {
-        return Err(Error::InvalidFormat("BrtXF record is truncated"));
-    }
+    let (xfs, old_index) = cell_xfs(styles, old, limits)?;
+    let mut xf = xfs[old_index].clone();
     let mut applied = 0_u8;
     if format.changes_font() {
-        let fonts = super::resources::collection(
-            styles,
-            kind::BEGIN_FONTS,
-            kind::END_FONTS,
-            kind::FONT,
-            limits,
-        )?;
         let old_font = read_index(&xf, XF_FONT)?;
-        let mut font = fonts
-            .get(old_font)
-            .cloned()
-            .ok_or(Error::InvalidFormat("the cell XF names a missing font"))?;
-        patch_font(&mut font, format, limits)?;
-        if font != fonts[old_font] {
-            let index = super::resources::intern_payload(
-                styles,
-                kind::BEGIN_FONTS,
-                kind::END_FONTS,
-                kind::FONT,
-                &font,
-                limits,
-            )?;
+        let index = restyle_font(styles, old_font, format, limits)?;
+        if usize::from(index) != old_font {
             xf[XF_FONT..XF_FONT + 2].copy_from_slice(&index.to_le_bytes());
             applied |= APPLY_FONT;
         }
