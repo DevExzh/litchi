@@ -106,7 +106,8 @@ impl CellExtras {
         let fallback = link.href.trim_start_matches('#');
         let display: &str = match &self.display {
             Some(Some(s)) => s,
-            None if !cell.text.is_empty() => &cell.text,
+            // Without a display of its own, the link shows the text the cell has.
+            _ if !cell.text.is_empty() => &cell.text,
             _ => fallback,
         };
         if display != cell.text {

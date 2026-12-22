@@ -149,3 +149,44 @@ fn adding_a_cell_must_create_the_requested_cell() {
     }
     assert_eq!(blank.query("mergeCell").must().count(), 0);
 }
+
+#[test]
+fn a_cleared_display_keeps_the_text_of_the_cell() {
+    use litchi_ops::{Key, PropValue::Null};
+    let flat = br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        office:mimetype="application/vnd.oasis.opendocument.spreadsheet" office:version="1.3">
+        <office:body><office:spreadsheet><table:table table:name="Sheet1">
+        <table:table-row><table:table-cell/></table:table-row>
+        </table:table></office:spreadsheet></office:body></office:document>"#;
+    for file in [
+        litchi_ops::create(FileFormat::Ods).must(),
+        litchi_ops::open_bytes(flat.to_vec()).must(),
+    ] {
+        let file = file
+            .set("/Sheet1/A1", props! {Key::wire("value") => "old"})
+            .must();
+        let link = "https://example.org/";
+        let linked = file
+            .set(
+                "/Sheet1/A1",
+                props! {Key::wire("link") => link, Key::wire("display") => Null},
+            )
+            .must();
+        assert_eq!(text(&linked, "/Sheet1/A1"), "old");
+        assert_eq!(json(&linked, "/Sheet1/A1")["format"]["link"], link);
+        let cleared = linked
+            .set("/Sheet1/A1", props! {Key::wire("display") => Null})
+            .must();
+        assert_eq!(text(&cleared, "/Sheet1/A1"), "old");
+        assert_eq!(cleared.to_bytes().must(), linked.to_bytes().must());
+        // Only a cell without text shows the address itself.
+        let empty = file
+            .set(
+                "/Sheet1/B1",
+                props! {Key::wire("link") => link, Key::wire("display") => Null},
+            )
+            .must();
+        assert_eq!(text(&empty, "/Sheet1/B1"), link);
+    }
+}
