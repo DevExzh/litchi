@@ -14,6 +14,7 @@ use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_sheet::{Cell, Rect};
 use quick_xml::events::Event;
+use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
 use std::ops::Range;
 
 /// A member in document order across all the worksheet's groups.
@@ -58,12 +59,37 @@ pub(super) struct Span {
     kind: Context,
     start: Range<usize>,
     end: Range<usize>,
+    bound: [bool; 3],
 }
 
-pub(super) fn record(out: &mut Vec<Span>, kind: Context, start: Range<usize>, end: Range<usize>) {
-    if kind != Context::Other {
-        out.push(Span { kind, start, end });
+pub(super) fn record(
+    out: &mut Vec<Span>,
+    kind: Context,
+    start: Range<usize>,
+    end: Range<usize>,
+    resolver: &NamespaceResolver,
+) {
+    if kind == Context::Other {
+        return;
     }
+    let mut bound = [false; 3];
+    if matches!(
+        kind,
+        Context::Worksheet | Context::ExtensionList | Context::Groups
+    ) {
+        let has = |name: &[u8], uri: &[u8]| matches!(resolver.resolve_element(QName(name)).0, ResolveResult::Bound(Namespace(ns)) if ns == uri);
+        bound = [
+            has(b"x14:sparklineGroup", super::SPARKLINE_NAMESPACE),
+            has(b"xm:f", super::EXCEL_MAIN_NAMESPACE),
+            has(b"xr2:uid", super::REVISION_NAMESPACE),
+        ];
+    }
+    out.push(Span {
+        kind,
+        start,
+        end,
+        bound,
+    });
 }
 
 fn missing() -> crate::Error {
@@ -186,23 +212,57 @@ fn data_formula(book: &crate::Workbook, sheet: usize, raw: &str) -> Result<Strin
     })
 }
 
-fn append_group(xml: &str, spans: &[Span], mut text: String) -> Result<(Range<usize>, String)> {
+fn append_group(
+    xml: &str,
+    spans: &[Span],
+    contents: String,
+    revision: bool,
+) -> Result<(Range<usize>, String)> {
     use Context::*;
-    let find = |kind| spans.iter().find(|s| s.kind == kind);
-    let mut parent = find(Groups);
-    if parent.is_none() {
-        let list = find(ExtensionList);
-        let root = find(Worksheet).ok_or_else(missing)?;
-        let p = list.unwrap_or(root).prefix(xml)?;
-        text = format!(
-            "<{p}ext uri=\"{SPARKLINE_EXT_URI}\"><x14:sparklineGroups xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\">{text}</x14:sparklineGroups></{p}ext>"
+    // Recognized elements are recorded at close, so the innermost parent
+    // comes first. Declare missing prefixes once for the new subtree.
+    let parent = spans
+        .iter()
+        .find(|s| matches!(s.kind, Groups | ExtensionList | Worksheet))
+        .ok_or_else(missing)?;
+    let [x14, xm, xr2] = parent.bound;
+    let mut declarations = String::new();
+    if !x14 {
+        declarations.push_str(
+            r#" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main""#,
         );
-        if list.is_none() {
-            text = format!("<{p}extLst>{text}</{p}extLst>");
-        }
-        parent = Some(list.unwrap_or(root));
     }
-    let parent = parent.ok_or_else(missing)?;
+    if !xm {
+        declarations.push_str(r#" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main""#);
+    }
+    if revision && !xr2 {
+        declarations.push_str(
+            r#" xmlns:xr2="http://schemas.microsoft.com/office/spreadsheetml/2015/revision2""#,
+        );
+    }
+    let mut text = String::new();
+    let p = parent.prefix(xml)?;
+    if parent.kind == Worksheet {
+        text.push_str(&format!("<{p}extLst>"));
+    }
+    if parent.kind != Groups {
+        text.push_str(&format!(
+            r#"<{p}ext uri="{SPARKLINE_EXT_URI}"><x14:sparklineGroups{declarations}>"#
+        ));
+        declarations.clear();
+    }
+    text.push_str("<x14:sparklineGroup");
+    text.push_str(&declarations);
+    if revision {
+        text.push_str(&format!(r#" xr2:uid="{}""#, super::generate_guid_braced()));
+    }
+    text.push_str(&contents);
+    if parent.kind != Groups {
+        text.push_str(&format!("</x14:sparklineGroups></{p}ext>"));
+    }
+    if parent.kind == Worksheet {
+        text.push_str(&format!("</{p}extLst>"));
+    }
     let at = parent.end.start;
     if parent.end.is_empty() {
         Ok((at - 2..at, format!(">{text}</{}>", parent.name(xml)?)))
@@ -304,9 +364,10 @@ impl Package {
                 let location = location
                     .ok_or_else(|| invalid_value("location", "a sparkline requires location"))?
                     .a1();
-                let mut text = String::from(
-                    r#"<x14:sparklineGroup xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main""#,
-                );
+                let revision = groups
+                    .iter()
+                    .any(|g| g.extra_attributes.iter().any(|(k, _)| k == "xr2:uid"));
+                let mut text = String::new();
                 for (key, value) in attrs {
                     if let Some(v) = value {
                         text.push_str(&format!(" {key}=\"{v}\""));
@@ -317,12 +378,21 @@ impl Package {
                 text.push_str("<x14:sparklines>");
                 write_item(&mut text, &data, &location);
                 text.push_str("</x14:sparklines></x14:sparklineGroup>");
-                edits.push(append_group(xml, &spans, text)?);
+                edits.push(append_group(xml, &spans, text, revision)?);
             }
         } else {
             let group = group.ok_or_else(missing)?;
             let remove = if count == 1 {
-                find(SparklineExtension).ok_or_else(missing)?
+                let ext = find(SparklineExtension).ok_or_else(missing)?;
+                spans
+                    .iter()
+                    .find(|s| {
+                        s.kind == ExtensionList
+                            && s.whole().contains(&ext.start.start)
+                            && xml[s.start.end..ext.start.start].trim().is_empty()
+                            && xml[ext.end.end..s.end.start].trim().is_empty()
+                    })
+                    .unwrap_or(ext)
             } else if spans
                 .iter()
                 .filter(|s| s.kind == Item && group.whole().contains(&s.start.start))

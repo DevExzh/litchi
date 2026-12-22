@@ -456,6 +456,8 @@ fn valid_xml_name_part(part: &str) -> bool {
 
 const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
 const SPARKLINE_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+const REVISION_NAMESPACE: &[u8] =
+    b"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2";
 const EXCEL_MAIN_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 // Bound the retained group models well below the 2^31 format ceiling
 // in [MS-XLSX] 2.6.6.
@@ -617,7 +619,7 @@ impl Parser {
                         .ok_or_else(|| invalid("sparkline parser is missing its root context"))?;
                     let context = parser.start(parent, &namespace, &element, decoder, &resolver)?;
                     if let Some(out) = spans.as_deref_mut() {
-                        edit::record(out, context, at..end, end..end);
+                        edit::record(out, context, at..end, end..end, &resolver);
                     }
                     parser.finish(context)?;
                 },
@@ -644,7 +646,7 @@ impl Parser {
                         let tag = starts
                             .pop()
                             .ok_or_else(|| invalid("missing sparkline start tag"))?;
-                        edit::record(out, context, tag, at..end);
+                        edit::record(out, context, tag, at..end, &resolver);
                     }
                     parser.finish(context)?;
                     if context == Context::Worksheet {
@@ -1161,7 +1163,7 @@ fn extra_group_attributes(
         let (namespace, local) = resolver.resolve_attribute(attribute.key);
         let revision_uid = local.as_ref() == b"uid"
             && matches!(namespace, ResolveResult::Bound(Namespace(value))
-                if value == b"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2");
+                if value == REVISION_NAMESPACE);
         let name = if revision_uid {
             // The standalone fragment declares this canonical prefix; preserve
             // the identity even when the source uses a different prefix.

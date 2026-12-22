@@ -1985,6 +1985,7 @@ fn sparkline_add_clear_and_remove() {
         .unwrap()
         .remove(path)
         .unwrap();
+    assert!(!sparkline_xml(&removed).contains("extLst"));
     assert_eq!(
         reopen(&removed, true).query("sparkline").unwrap().count(),
         0
@@ -2074,6 +2075,11 @@ fn sparkline_splices_keep_prefixes_group_dates_and_other_extensions() {
     let expected=xml.replace("high = '1'", "high = '0'").replace("C1</m:sqref>", "D3</m:sqref>")
         .replace(r#"<g:colorAxis theme="2"/>"#,r#"<g:colorSeries rgb="FF123ABC"/><g:colorAxis theme="2"/><g:colorFirst rgb="FFFF0000"/>"#);
     assert_eq!(sparkline_xml(&file), expected);
+    let removed = file.remove("/Sheet1/sparkline").unwrap();
+    let after = sparkline_xml(&removed);
+    assert!(after.contains(r#"<s:extLst><s:ext uri="untouched">"#));
+    assert!(after.contains(r#"<s:ext uri="after">"#));
+    assert!(!after.contains("sparklineGroups"));
 }
 
 #[test]
@@ -2174,4 +2180,40 @@ fn sparkline_reported_values_reapply_without_changing_bytes() {
         assert!(xml.contains(r#"rgb="FF112233""#));
         assert!(xml.contains(r#"lineWeight="1.5""#));
     }
+}
+
+#[test]
+fn appended_sparkline_inherits_namespaces_and_gets_a_distinct_revision_id() {
+    use litchi_ops::Key;
+    let file = sparkline_sheet(
+        r#"<x14:sparklineGroup xmlns:r2="http://schemas.microsoft.com/office/spreadsheetml/2015/revision2" r2:uid="{01234567-89AB-CDEF-0123-456789ABCDEF}">
+    <x14:sparklines><x14:sparkline><xm:f>Sheet1!A1:C1</xm:f><xm:sqref>D1</xm:sqref></x14:sparkline></x14:sparklines>
+    </x14:sparklineGroup>"#,
+    );
+    let mut file = file;
+    for location in ["D2", "D3"] {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("sparkline")
+                    .prop(Key::wire("location"), location)
+                    .prop(Key::wire("dataRange"), "A1:C1"),
+            )
+            .unwrap()
+            .file;
+    }
+    let xml = sparkline_xml(&file);
+    assert_eq!(xml.matches("xmlns:x14=").count(), 1);
+    assert_eq!(xml.matches("xmlns:xm=").count(), 1);
+    let groups = litchi_xlsx::sheet::sparklines::parse_groups(&xml).unwrap();
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| &g.extra_attributes)
+        .filter(|(k, _)| k == "xr2:uid")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(
+        !sparkline_xml(&file.remove("/Sheet1/sparkline").unwrap()).contains("r2:uid=\"{01234567")
+    );
 }
