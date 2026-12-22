@@ -980,3 +980,6 @@ fn only_final_assignments_reserve_resource_slots() {
 
 #[path = "rtf_unified_run_format/resources.rs"]
 mod resources;
+
+#[path = "rtf_unified_run_format/replay.rs"]
+mod replay;

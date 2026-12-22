@@ -313,6 +313,7 @@ pub struct RunTextReplacement {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunTextInsertion {
+    plain: bool,
     paragraph: Position,
     run: Position,
     text: String,
@@ -328,6 +329,7 @@ impl RunTextInsertion {
             run,
             text: text.into(),
             format: None,
+            plain: false,
         }
     }
 
@@ -980,6 +982,7 @@ enum Operation {
         text_after: Option<String>,
     },
     RunInsert {
+        plain: bool,
         paragraph: usize,
         run: usize,
         span: TextSpan,
@@ -3406,7 +3409,9 @@ impl Edit {
                     observed: usize::MAX,
                     limit: self.source.limits().max_input_bytes(),
                 })?;
-            let inherited = if let Some(selected) = runs.get(run_index) {
+            let inherited = if insertion.plain {
+                run_format::plain(&self.source)
+            } else if let Some(selected) = runs.get(run_index) {
                 *selected.format().raw()
             } else if run_index != 0 {
                 *runs
@@ -3434,6 +3439,7 @@ impl Edit {
                 end: body_offset,
             };
             staged.push(Operation::RunInsert {
+                plain: insertion.plain,
                 paragraph: paragraph_index,
                 run: run_index,
                 span,
@@ -5971,6 +5977,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
     for (operation, source_offset) in edit.operations.iter().zip(&source_offsets) {
         let Operation::RunInsert {
             paragraph,
+            plain,
             text,
             format,
             after,
@@ -5993,7 +6000,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         } else {
             format.unwrap_or_default()
         };
-        let encoded = encoded_run_insertion(text, encoding_format, edit.source.limits())?;
+        let encoded = encoded_run_insertion(text, encoding_format, *plain, edit.source.limits())?;
         replacements.push((*source_offset..*source_offset, encoded));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
@@ -6158,6 +6165,7 @@ fn terminal_paragraph_becomes_empty(source: &Package, operations: &[Operation]) 
 fn encoded_run_insertion(
     text: &str,
     format: RunFormatPatch,
+    plain: bool,
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
     let encoded = encoded_unicode_run_text(text, limits)?;
@@ -6172,7 +6180,7 @@ fn encoded_run_insertion(
         });
     }
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    output.append(br"{\uc0 ")?;
+    output.append(if plain { br"{\plain\uc0 " } else { br"{\uc0 " })?;
     output.append(&controls)?;
     output.append(&encoded)?;
     output.append(b"}")?;

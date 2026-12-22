@@ -552,6 +552,9 @@ pub struct Edit {
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
     pub(crate) doc_replay: bool,
+    /// Runs from a dump are independent even after a publication barrier.
+    #[cfg(feature = "rtf")]
+    pub(crate) rtf_replay: bool,
     /// As with a coalesced run, report a final story failure at the
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
@@ -685,6 +688,8 @@ impl File {
                 wire_item: None,
                 #[cfg(feature = "doc")]
                 doc_replay: false,
+                #[cfg(feature = "rtf")]
+                rtf_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -1016,7 +1021,7 @@ impl Edit {
     ) -> Result<Path<'static>> {
         #[cfg(feature = "odt")]
         if matches!(self.current, File::Odt(_))
-            && self.supports_coalesced_add(false)
+            && self.supports_coalesced_add()
             && self.operations < self.limits.max_operations()
         {
             self.check()?;
@@ -1232,6 +1237,8 @@ impl Edit {
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes),
         );
+        #[cfg(feature = "rtf")]
+        let replay = self.rtf_replay;
         self.execute(|file| match file {
             #[cfg(feature = "docx")]
             File::Docx(handle) => {
@@ -1280,10 +1287,12 @@ impl Edit {
             },
             #[cfg(feature = "rtf")]
             File::Rtf(handle) => {
-                let (commit, path) = handle.add_with_limits(
+                let (commit, path) = crate::format::rtf::write::add_command(
+                    handle,
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    replay,
                 )?;
                 wrap_rtf(handle, commit, path)
             },
@@ -1498,12 +1507,12 @@ impl Edit {
     }
 
     /// Whether this edit currently owns a format with an add coalescer.
-    pub(crate) fn supports_coalesced_add(&self, _replay: bool) -> bool {
+    pub(crate) fn supports_coalesced_add(&self) -> bool {
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
             // Ordinary RTF appends inherit the preceding run. A dump names each
             // run's formatting independently, including omitted highlights.
-            return _replay;
+            return self.rtf_replay;
         }
         #[cfg(feature = "odt")]
         if let File::Odt(handle) = &self.current

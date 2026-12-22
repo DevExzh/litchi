@@ -346,7 +346,6 @@ impl File {
         self.preflight_batch()?;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
-            let mut replay = false;
             let mut items = items.into_iter().map(Into::into).enumerate().peekable();
             while let Some((index, item)) = items.next() {
                 if index >= limits.max_operations() {
@@ -379,10 +378,7 @@ impl File {
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
                 }
-                if index == 0 {
-                    replay = verb == Verb::Meta;
-                }
-                if coalesce && verb == Verb::Add && edit.supports_coalesced_add(replay) {
+                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {
@@ -510,6 +506,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "rtf")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
+                            edit.rtf_replay = true;
+                        }
                         #[cfg(feature = "doc")]
                         if index == 0
                             && verb == Verb::Meta

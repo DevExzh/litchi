@@ -163,6 +163,16 @@ pub(crate) fn add_with_limits<'p, 'n>(
     node: NewNode<'n>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    add_command(file, parent, node, limits, false)
+}
+
+pub(crate) fn add_command(
+    file: &Rtf,
+    parent: PathArg<'_>,
+    node: NewNode<'_>,
+    limits: &SemanticLimits,
+    replay: bool,
+) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
     if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
@@ -173,7 +183,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
             )
             .with_format(FileFormat::Rtf));
         }
-        return add_run_with_limits(file, parent, node, limits);
+        return add_run_with_limits(file, parent, node, limits, replay);
     }
     if node.kind_name().eq_ignore_ascii_case("tab") {
         let paragraph = parent
@@ -269,6 +279,7 @@ fn add_run_with_limits<'n>(
     parent: Node<'_>,
     node: NewNode<'n>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     let Some(paragraph) = parent.paragraph_position() else {
         return Err(Error::new(
@@ -302,8 +313,13 @@ fn add_run_with_limits<'n>(
     )?;
 
     let mut edit = native_edit(file, limits)?;
-    edit.insert_run(paragraph, Position::new(run), text, patch)
-        .map_err(Error::from)?;
+    let mut insertion =
+        litchi_rtf::edit::RunTextInsertion::new(paragraph, Position::new(run), text)
+            .with_format(patch);
+    if replay {
+        insertion = insertion.with_plain_defaults();
+    }
+    edit.insert_body_runs(&[insertion]).map_err(Error::from)?;
     let native = tables
         .commit(edit, litchi_rtf::edit::Edit::commit)
         .map_err(Error::from)?;
