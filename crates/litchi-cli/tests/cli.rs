@@ -188,6 +188,27 @@ fn markdown_selects_the_extension_and_refuses_existing_destinations() {
 }
 
 #[test]
+fn markdown_equation_previews_are_optional_on_stdout_and_disk() {
+    let doc = fixture("ole/doc/trigonometric_ratios.doc");
+    let kept = expect(0, ["markdown", arg(&doc), "--keep-equation-previews"]).stdout;
+    let text = expect(0, ["markdown", arg(&doc)]).stdout;
+    assert_eq!(kept.matches("$![").count(), 671);
+    assert_eq!(kept.matches("![").count() - text.matches("![").count(), 671);
+    assert_eq!(text.matches('$').count(), kept.matches('$').count());
+
+    let docx = fixture("libreoffice-core/sw/qa/extras/ooxmlexport/data/mathtype.docx");
+    let text = expect(0, ["markdown", arg(&docx)]).stdout;
+    assert!(text.contains('$') && !text.contains("!["), "{text}");
+    let kept = expect(0, ["markdown", arg(&docx), "--keep-equation-previews"]).stdout;
+    assert!(kept.contains("$![") && kept.contains("data:image/"));
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("notes.md");
+    expect(0, ["markdown", arg(&docx), "-o", arg(&out)]);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+    assert!(!out.with_extension("zip").exists());
+}
+
+#[test]
 fn markdown_doc_wmf_keeps_the_picture_frame() {
     for (file, index, width, height, label) in [
         (
@@ -208,7 +229,17 @@ fn markdown_doc_wmf_keeps_the_picture_frame() {
         let dir = tempfile::tempdir().unwrap();
         let input = fixture(file);
         let out = dir.path().join("drawing.md");
-        expect(0, ["markdown", arg(&input), "-o", arg(&out), "--no-pack"]);
+        expect(
+            0,
+            [
+                "markdown",
+                arg(&input),
+                "-o",
+                arg(&out),
+                "--no-pack",
+                "--keep-equation-previews",
+            ],
+        );
         let svg =
             std::fs::read_to_string(dir.path().join(format!("assets/image{index}.svg"))).unwrap();
         let frame = svg
@@ -249,6 +280,7 @@ fn markdown_doc_wmf_keeps_the_picture_frame() {
                 arg(&input),
                 "-o",
                 arg(&raw.join("drawing.md")),
+                "--keep-equation-previews",
                 "--no-pack",
                 "--no-convert-images",
             ],
