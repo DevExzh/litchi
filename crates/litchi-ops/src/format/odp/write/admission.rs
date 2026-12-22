@@ -1,7 +1,6 @@
 //! Admit and coerce properties against the target's original styles.
 use super::super::registry::{
-    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE,
-    RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
+    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
 };
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
@@ -40,23 +39,23 @@ pub(super) fn admit(
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
-        let table_entry;
+        let property_entry;
         let (index, entry) = match kind {
             Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
-            Kind::Shape | Kind::Placeholder => SHAPE_WRITE_TABLE.resolve(key),
             Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Table | Kind::Cell => {
-                match super::super::registry::table_entry(kind == Kind::Cell, key) {
-                    Ok((index, entry)) => {
-                        table_entry = entry;
-                        Ok((index, &table_entry))
-                    },
-                    Err(error) => Err(error),
-                }
+            Kind::Shape
+            | Kind::Placeholder
+            | Kind::Paragraph
+            | Kind::Run
+            | Kind::Table
+            | Kind::Cell => match super::super::registry::property_entry(kind, key) {
+                Ok((index, entry)) => {
+                    property_entry = entry;
+                    Ok((index, &property_entry))
+                },
+                Err(error) => Err(error),
             },
             Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
-            Kind::Paragraph => PARAGRAPH_WRITE_TABLE.resolve(key),
-            Kind::Run => RUN_WRITE_TABLE.resolve(key),
             Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
             _ => {
                 return Err(unsupported_target(
