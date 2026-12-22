@@ -44,6 +44,7 @@ mod equation;
 mod equation_object;
 mod grid;
 pub mod marks;
+mod picture;
 pub use equation::ParagraphEquation;
 pub(crate) use equation_object::{FontHint, object_numbers};
 #[cfg(feature = "equation")]
@@ -1532,7 +1533,7 @@ impl Edit {
         matches!(self.projected.conformance, Conformance::Strict)
     }
 
-    /// Insert a run holding an inline picture into the paragraph at
+    /// Insert a run holding a picture into the paragraph at
     /// `paragraph`, before its direct run `at` (after its last child for
     /// `None`), and return the run's position among the paragraph's direct
     /// runs. `relationship` is the image relationship the caller stages.
@@ -1658,7 +1659,7 @@ impl Edit {
     }
 
     /// Rewrite (`Some`) or remove (`None`) the picture at `ordinal` among
-    /// the paragraph's inline pictures (the order of
+    /// the paragraph's pictures (the order of
     /// [`crate::Paragraph::images`]). A removed picture takes its run with it
     /// when the run holds nothing else. Returns whether anything changed.
     pub(crate) fn rewrite_picture_at(
@@ -1720,6 +1721,13 @@ impl Edit {
                 if !properties.is_empty() {
                     tag(&span.properties, &properties, &mut edits)?;
                 }
+                picture::rewrite(
+                    &before,
+                    span,
+                    rewrite,
+                    self.projected.conformance,
+                    &mut edits,
+                )?;
                 if let Some(embed) = rewrite.embed {
                     let range = span
                         .blip
@@ -2850,9 +2858,11 @@ pub(crate) struct PictureRewrite<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) description: Option<&'a str>,
     pub(crate) embed: Option<&'a str>,
+    pub(crate) crop: [Option<i32>; 4],
+    pub(crate) floating: Option<&'a crate::drawing::FloatingPosition>,
 }
 
-/// The drawing of a new inline picture: its extent in EMUs, its drawing
+/// The drawing of a new picture: its extent in EMUs, its drawing
 /// object identifier, and its name and description.
 pub(crate) struct PictureMarkup<'a> {
     pub(crate) width: i64,
@@ -2860,9 +2870,11 @@ pub(crate) struct PictureMarkup<'a> {
     pub(crate) id: u32,
     pub(crate) name: &'a str,
     pub(crate) description: &'a str,
+    pub(crate) crop: [Option<i32>; 4],
+    pub(crate) floating: Option<&'a crate::drawing::FloatingPosition>,
 }
 
-/// The markup of a run holding an inline picture. Every drawing namespace,
+/// The markup of a run holding a picture. Every drawing namespace,
 /// and the relationships namespace of `r:embed`, is declared where it is
 /// used, so the run resolves whatever the document root binds.
 fn picture_markup(
@@ -2876,17 +2888,13 @@ fn picture_markup(
     } else {
         (prefix, false)
     };
-    let (wordprocessing, main, pic) = match conformance {
-        Conformance::Strict => (
-            "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
-            "http://purl.oclc.org/ooxml/drawingml/main",
-            "http://purl.oclc.org/ooxml/drawingml/picture",
-        ),
-        Conformance::Transitional => (
-            "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-            "http://schemas.openxmlformats.org/drawingml/2006/main",
-            "http://schemas.openxmlformats.org/drawingml/2006/picture",
-        ),
+    let (wordprocessing, main, pic) = picture::namespaces(conformance);
+    let crop = picture::crop_tag(conformance, &[], picture.crop)?;
+    let (frame, start, wrap) = if let Some(pos) = picture.floating {
+        let (start, wrap) = picture::anchor(pos, picture.id, wordprocessing);
+        ("anchor", start, wrap)
+    } else {
+        ("inline", ">".to_owned(), String::new())
     };
     let mut name = Vec::new();
     super::super::append_literal_escaped_xml(&mut name, picture.name);
@@ -2902,7 +2910,7 @@ fn picture_markup(
     let (width, height, id) = (picture.width, picture.height, picture.id);
     let relationships = relationships_namespace(conformance);
     let drawing = format!(
-        r#"<wp:inline xmlns:wp="{wordprocessing}" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{width}" cy="{height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="{name}" descr="{description}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="{main}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="{main}"><a:graphicData uri="{pic}"><pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="0" name="{name}" descr="{description}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="{relationships}" r:embed="{relationship_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline>"#
+        r#"<wp:{frame} xmlns:wp="{wordprocessing}" distT="0" distB="0" distL="0" distR="0"{start}<wp:extent cx="{width}" cy="{height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="{name}" descr="{description}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="{main}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="{main}"><a:graphicData uri="{pic}"><pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="0" name="{name}" descr="{description}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="{relationships}" r:embed="{relationship_id}"/>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:{frame}>"#
     );
     let mut xml = buffer(staging_add(drawing.len(), 128)?)?;
     open(&mut xml, prefix, "r");
