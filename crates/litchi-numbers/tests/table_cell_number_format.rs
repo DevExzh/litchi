@@ -8,6 +8,7 @@ use std::{fmt::Debug, io, path::PathBuf, sync::Arc, thread};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, patch_nested_varint_field};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::cell::data_format::number::transaction::{
     Commit, Diagnostics, Edit, Error, LimitKind, Patch, Path,
@@ -17,7 +18,6 @@ use litchi_numbers::cell::data_format::number::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -75,7 +75,7 @@ fn read_format_list(source: &[u8]) -> TestResult<Vec<u8>> {
         .iter()
         .find(|message| {
             message.type_ == fixture::TABLE_DATA_LIST_TYPE
-                && tst::TableDataList::decode(message.data.as_slice())
+                && tst::TableDataList::decode_from_slice(message.data.as_slice())
                     .map(|list| list.list_type == tst::table_data_list::ListType::Format as i32)
                     .unwrap_or(false)
         })
@@ -84,7 +84,7 @@ fn read_format_list(source: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 fn format_entry_facts(source: &[u8]) -> TestResult<Vec<(u32, u32)>> {
-    let list = tst::TableDataList::decode(read_format_list(source)?.as_slice())?;
+    let list = tst::TableDataList::decode_from_slice(read_format_list(source)?.as_slice())?;
     let mut facts = list
         .entries
         .into_iter()
@@ -95,7 +95,7 @@ fn format_entry_facts(source: &[u8]) -> TestResult<Vec<(u32, u32)>> {
 }
 
 fn format_next_list_id(source: &[u8]) -> TestResult<u32> {
-    Ok(tst::TableDataList::decode(read_format_list(source)?.as_slice())?.next_list_id)
+    Ok(tst::TableDataList::decode_from_slice(read_format_list(source)?.as_slice())?.next_list_id)
 }
 
 fn first_format_payload(source: &[u8]) -> TestResult<Vec<u8>> {
@@ -135,7 +135,7 @@ fn rewrite_first_format_varint(
             .iter_mut()
             .find(|message| {
                 message.type_ == fixture::TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| list.list_type == tst::table_data_list::ListType::Format as i32)
                         .unwrap_or(false)
             })
@@ -205,7 +205,7 @@ fn tile_cells(source: &[u8]) -> TestResult<Vec<Vec<u8>>> {
         fixture::TILE_ID,
         fixture::TILE_TYPE,
     )?;
-    let tile = tst::Tile::decode(payload.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(payload.as_slice())?;
     let row = tile
         .row_infos
         .first()
@@ -277,7 +277,7 @@ fn original_automatic_with_format_id(source: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("format fixture tile payload is missing"))?;
-        let mut decoded = tst::Tile::decode(message.data.as_slice())?;
+        let mut decoded = tst::Tile::decode_from_slice(message.data.as_slice())?;
         let row = decoded
             .row_infos
             .first_mut()
@@ -577,7 +577,7 @@ fn automatic_and_fixed_thirty_match_native_number_boundaries() -> TestResult {
         ]
     );
     let automatic_list =
-        tst::TableDataList::decode(read_format_list(&automatic_source)?.as_slice())?;
+        tst::TableDataList::decode_from_slice(read_format_list(&automatic_source)?.as_slice())?;
     let automatic_format = automatic_list
         .entries
         .first()

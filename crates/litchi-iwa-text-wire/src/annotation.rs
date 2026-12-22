@@ -820,8 +820,8 @@ pub fn annotation(
 mod tests {
     use std::collections::BTreeMap;
 
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{tsd, tsp, tswp};
-    use prost::Message;
 
     use super::*;
 
@@ -843,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_round_trips_through_prost() {
+    fn highlight_round_trips_through_native() {
         let uuid = TextAttributeUuid::new(UUID).unwrap();
         let payload = encode_highlight(5, &uuid, LIMITS).unwrap();
         let expected = tswp::HighlightArchive {
@@ -859,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn comment_storage_matches_prost_and_rewrites() {
+    fn comment_storage_matches_native_and_rewrites() {
         let date = Instant::from_reference_date_seconds(100.5).unwrap();
         let author = AuthorId::from_raw(3).unwrap();
         let payload =

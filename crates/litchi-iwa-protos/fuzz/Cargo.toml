@@ -20,7 +20,6 @@ bench = false
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = ".." }
 litchi-iwa-text-wire = { path = "../../litchi-iwa-text-wire" }
-prost = "0.14.6"
 
 [[bin]]
 name = "numbers_tile_storage"

@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::comment_storage_codec::{
     CommentStorageVisitor, DateSnapshot, DecodeError, DecodeLimit, DecodeOptions, ReferenceRecord,
     ReferenceSnapshot, UuidSnapshot, decode_comment_storage_archive_with_report,
@@ -10,7 +11,6 @@ use litchi_iwa_protos::comment_storage_codec::{
 };
 use litchi_iwa_protos::tsd::CommentStorageArchive;
 use litchi_iwa_protos::tsp::{Reference, Uuid};
-use prost::Message as _;
 
 // Keep libFuzzer's source and the strict decoder's aggregate accounting
 // finite. Oversized inputs are skipped rather than truncated, so every entry
@@ -108,10 +108,10 @@ impl<'expected> ReplyCollector<'expected> {
         if let Some(expected) = self.expected {
             let reference = expected
                 .get(self.total)
-                .unwrap_or_else(|| panic!("streamed reply count exceeded Prost reply count"));
+                .unwrap_or_else(|| panic!("streamed reply count exceeded Buffa reply count"));
             assert_reference_matches(reply.reference(), reference);
-            let decoded = Reference::decode(reply.raw())
-                .unwrap_or_else(|error| panic!("strict reply disagreed with Prost: {error}"));
+            let decoded = Reference::decode_from_slice(reply.raw())
+                .unwrap_or_else(|error| panic!("strict reply disagreed with Buffa: {error}"));
             assert_eq!(&decoded, reference);
         }
         let summary = ReplySummary {
@@ -740,16 +740,16 @@ fn exercise(source: &[u8]) {
     let strict = decode_comment_storage_archive_with_report(source, options());
     assert_eq!(source, before.as_slice(), "scalar decode modified source");
 
-    // Prost is deliberately an oracle only after strict acceptance. Its
+    // Buffa is deliberately an oracle only after strict acceptance. Its
     // proto2 decoder does not enforce the strict codec's required-field and
     // canonical-wire policy.
-    let prost = strict.as_ref().ok().map(|_| {
-        CommentStorageArchive::decode(source)
-            .unwrap_or_else(|error| panic!("strict acceptance disagreed with Prost: {error}"))
+    let native = strict.as_ref().ok().map(|_| {
+        CommentStorageArchive::decode_from_slice(source)
+            .unwrap_or_else(|error| panic!("strict acceptance disagreed with Buffa: {error}"))
     });
-    assert_eq!(source, before.as_slice(), "Prost decode modified source");
+    assert_eq!(source, before.as_slice(), "Buffa decode modified source");
 
-    let expected_replies = prost.as_ref().map(|archive| archive.replies.as_slice());
+    let expected_replies = native.as_ref().map(|archive| archive.replies.as_slice());
     let mut collector = ReplyCollector::new(source, expected_replies);
     let streamed = decode_comment_storage_archive_with_visitor(source, options(), &mut collector);
     assert_eq!(source, before.as_slice(), "visitor decode modified source");
@@ -758,9 +758,9 @@ fn exercise(source: &[u8]) {
         (Ok((strict_snapshot, strict_report)), Ok((streamed_snapshot, streamed_report))) => {
             assert_eq!(streamed_snapshot, strict_snapshot);
             assert_eq!(streamed_report, strict_report);
-            let archive = prost
+            let archive = native
                 .as_ref()
-                .expect("strict success must have a Prost oracle");
+                .expect("strict success must have a Buffa oracle");
             assert_snapshot_matches(strict_snapshot, archive);
             SourceRange::new(source)
                 .assert_borrowed(strict_snapshot.text().unwrap_or_default().as_bytes());
@@ -786,45 +786,48 @@ fn summarize_reference(reference: ReferenceSnapshot) -> ReferenceSummary {
 
 fn assert_snapshot_matches(
     strict: litchi_iwa_protos::comment_storage_codec::CommentStorageSnapshot<'_>,
-    prost: &CommentStorageArchive,
+    native: &CommentStorageArchive,
 ) {
-    assert_eq!(strict.text(), prost.text.as_deref());
+    assert_eq!(strict.text(), native.text.as_deref());
     assert_eq!(
         strict.creation_date().map(DateSnapshot::seconds_bits),
-        prost
+        native
             .creation_date
             .as_ref()
             .map(|date| date.seconds.to_bits())
     );
-    assert_reference_matches_optional(strict.author(), prost.author.as_ref());
-    assert_uuid_matches_optional(strict.storage_uuid(), prost.storage_uuid.as_ref());
+    assert_reference_matches_optional(strict.author(), native.author.as_ref());
+    assert_uuid_matches_optional(strict.storage_uuid(), native.storage_uuid.as_ref());
 }
 
-fn assert_reference_matches_optional(strict: Option<ReferenceSnapshot>, prost: Option<&Reference>) {
-    match (strict, prost) {
-        (Some(strict), Some(prost)) => assert_reference_matches(strict, prost),
+fn assert_reference_matches_optional(
+    strict: Option<ReferenceSnapshot>,
+    native: Option<&Reference>,
+) {
+    match (strict, native) {
+        (Some(strict), Some(native)) => assert_reference_matches(strict, native),
         (None, None) => {},
-        _ => panic!("reference presence differed between strict and Prost paths"),
+        _ => panic!("reference presence differed between strict and Buffa paths"),
     }
 }
 
-fn assert_reference_matches(strict: ReferenceSnapshot, prost: &Reference) {
-    assert_eq!(strict.identifier(), prost.identifier);
-    assert_eq!(strict.deprecated_type(), prost.deprecated_type);
+fn assert_reference_matches(strict: ReferenceSnapshot, native: &Reference) {
+    assert_eq!(strict.identifier(), native.identifier);
+    assert_eq!(strict.deprecated_type(), native.deprecated_type);
     assert_eq!(
         strict.deprecated_is_external(),
-        prost.deprecated_is_external
+        native.deprecated_is_external
     );
 }
 
-fn assert_uuid_matches_optional(strict: Option<UuidSnapshot>, prost: Option<&Uuid>) {
-    match (strict, prost) {
-        (Some(strict), Some(prost)) => {
-            assert_eq!(strict.lower(), prost.lower);
-            assert_eq!(strict.upper(), prost.upper);
+fn assert_uuid_matches_optional(strict: Option<UuidSnapshot>, native: Option<&Uuid>) {
+    match (strict, native) {
+        (Some(strict), Some(native)) => {
+            assert_eq!(strict.lower(), native.lower);
+            assert_eq!(strict.upper(), native.upper);
         },
         (None, None) => {},
-        _ => panic!("UUID presence differed between strict and Prost paths"),
+        _ => panic!("UUID presence differed between strict and Buffa paths"),
     }
 }
 

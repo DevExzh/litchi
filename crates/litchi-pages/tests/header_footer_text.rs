@@ -15,10 +15,10 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsk, tsp, tswp};
 use litchi_pages::header_footer::{HeaderFooterSelector, Kind, Template};
 use litchi_pages::{Package, Position, SectionSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -393,7 +393,7 @@ fn metadata_payload_from_bytes(bytes: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 fn metadata(bytes: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_payload_from_bytes(bytes)?.as_slice(),
     )?)
 }
@@ -405,7 +405,7 @@ fn metadata_component_raw(bytes: &[u8], identifier: u64) -> TestResult<Vec<Vec<u
         .fields()
         .filter(|field| field.number() == 3)
         .filter_map(|field| {
-            tsp::ComponentInfo::decode(field.payload())
+            tsp::ComponentInfo::decode_from_slice(field.payload())
                 .ok()
                 .filter(|component| component.identifier == identifier)
                 .map(|_| field.payload().to_vec())
@@ -626,7 +626,7 @@ fn valid_non_header_storage_kind(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         FIRST_STORAGE_IDENTIFIER,
         |_type_, data| {
-            let mut storage = tswp::StorageArchive::decode(data.as_slice())?;
+            let mut storage = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
             storage.kind = Some(tswp::storage_archive::KindType::Body as i32);
             Ok((STORAGE_MESSAGE_TYPE, storage.encode_to_vec()))
         },
@@ -757,7 +757,7 @@ fn ambiguous_section_name(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         SECOND_SECTION_IDENTIFIER,
         |_type_, data| {
-            let mut section = tp::SectionArchive::decode(data.as_slice())?;
+            let mut section = tp::SectionArchive::decode_from_slice(data.as_slice())?;
             section.name = Some("Intro".to_owned());
             Ok((SECTION_MESSAGE_TYPE, section.encode_to_vec()))
         },
@@ -818,7 +818,7 @@ fn cross_component_storage(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         FIRST_TEMPLATES[0],
         |_type_, data| {
-            let mut template = tp::SectionTemplateArchive::decode(data.as_slice())?;
+            let mut template = tp::SectionTemplateArchive::decode_from_slice(data.as_slice())?;
             template.headers[0] = reference(CROSS_STORAGE_IDENTIFIER);
             Ok((TEMPLATE_MESSAGE_TYPE, template.encode_to_vec()))
         },
@@ -1416,8 +1416,9 @@ fn text_rejects_self_referencing_drawable_attachments() -> TestResult {
             .iter()
             .position(|m| m.type_ == 2_003)
             .unwrap();
-        let mut attachment =
-            tswp::DrawableAttachmentArchive::decode(owner.messages[index].data.as_slice())?;
+        let mut attachment = tswp::DrawableAttachmentArchive::decode_from_slice(
+            owner.messages[index].data.as_slice(),
+        )?;
         attachment.drawable = Some(reference(owner.archive_info.identifier.unwrap()));
         owner.replace_message_preserving_header(
             index,

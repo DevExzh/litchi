@@ -13,6 +13,7 @@ use litchi_iwa_common::wire::{
     RawWireFields, WireView, append_length_delimited_field, append_varint_field,
     patch_length_delimited_field,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsp, tst};
 use litchi_numbers::cell::data_format::{
     Custom,
@@ -25,7 +26,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -1114,7 +1114,7 @@ fn custom_registry_source_has_field8_shape_for_hostile_entry_and_document_root_r
     let bytes = source(fixture::CustomFamily::Number)?;
     let document =
         fixture::object_message(&bytes, fixture::DOCUMENT_MEMBER, fixture::DOCUMENT_ID, 1)?;
-    let decoded = tn::DocumentArchive::decode(document.as_slice())?;
+    let decoded = tn::DocumentArchive::decode_from_slice(document.as_slice())?;
     assert_eq!(
         decoded
             .custom_format_list
@@ -1140,7 +1140,7 @@ fn custom_registry_source_has_field8_shape_for_hostile_entry_and_document_root_r
         fixture::METADATA_OBJECT_ID,
         fixture::METADATA_TYPE,
     )?;
-    let metadata = tsp::PackageMetadata::decode(metadata.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata.as_slice())?;
     let document_component = metadata
         .components
         .iter()
@@ -1165,7 +1165,7 @@ fn custom_registry_source_has_field8_shape_for_hostile_entry_and_document_root_r
         if field.number() != 3 {
             continue;
         }
-        let entry = tst::table_data_list::ListEntry::decode(field.payload())?;
+        let entry = tst::table_data_list::ListEntry::decode_from_slice(field.payload())?;
         saw_field8 |= entry.custom_format.is_some();
     }
     assert!(saw_field8);

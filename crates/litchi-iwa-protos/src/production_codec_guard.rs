@@ -2,11 +2,9 @@
 
 use std::borrow::Cow;
 
-/// Generated-Prost decode/encode operations are retained only in the
-/// test-only differential oracles. Keep this list deliberately narrower
-/// than a blanket `encode` ban: the archive-header codec has a private Buffa
-/// encoder whose `try_encode_bounded` path is production-authorized.
-pub(crate) const FORBIDDEN_PROST_CODEC_MARKERS: &[&str] = &[
+/// Focused codecs may only use owned message helpers in tests. The
+/// archive-header encoder uses caller-buffered bounded encoding.
+pub(crate) const FORBIDDEN_MESSAGE_MARKERS: &[&str] = &[
     "prost::",
     "prost ::",
     "prost as",
@@ -84,9 +82,21 @@ pub(crate) const FORBIDDEN_BUFFA_OWNERSHIP_MARKERS: &[&str] = &[
 /// cannot be assembled across a removed span.  The build script uses this
 /// same predicate for the focused Pages hidden-state boundary.
 pub(crate) fn has_forbidden_codec_marker(source: &str) -> bool {
+    // Check every Rust item for the retired runtime, including test oracles.
+    if rust_code_only(source)
+        .split(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+        .any(|word| {
+            matches!(
+                word,
+                b"prost" | b"prost_build" | b"prost_derive" | b"prost_types"
+            )
+        })
+    {
+        return true;
+    }
     let production = production_codec_source(source);
     let code = rust_code_only(production.as_ref());
-    FORBIDDEN_PROST_CODEC_MARKERS
+    FORBIDDEN_MESSAGE_MARKERS
         .iter()
         .chain(FORBIDDEN_BUFFA_OWNERSHIP_MARKERS)
         .any(|marker| {
@@ -881,7 +891,7 @@ mod tests {
     ];
 
     #[test]
-    fn production_ratchet_ignores_test_only_prost_oracle() {
+    fn ratchet_rejects_test_only_prost_oracle() {
         let source = r#"
 pub fn decode_projection(source: &[u8]) {
     let _ = source;
@@ -899,7 +909,7 @@ mod oracle {
 }
 "#;
 
-        assert!(!has_forbidden_codec_marker(source));
+        assert!(has_forbidden_codec_marker(source));
         assert!(production_codec_source(source).contains("decode_projection"));
         assert!(!production_codec_source(source).contains("canonical_fixture"));
     }
@@ -932,7 +942,7 @@ mod trailing_oracle {}
         let source = r###"
 #[cfg(test)] // The oracle is never part of a production build.
 mod line_commented_oracle {
-    use prost::Message as _;
+    use buffa::Message as _;
 }
 
 #[cfg(test)] /* A block comment may continue below the attribute.
@@ -1217,7 +1227,7 @@ pub fn decode_projection(source: &[u8]) {
     }
 
     #[test]
-    fn production_ratchet_does_not_join_markers_across_comments() {
+    fn ratchet_rejects_prost_even_with_intervening_comments() {
         let source = r#"
 pub fn decode_projection(source: &[u8]) {
     let _ = prost/* a comment */::Message;
@@ -1225,7 +1235,7 @@ pub fn decode_projection(source: &[u8]) {
 }
 "#;
 
-        assert!(!has_forbidden_codec_marker(source));
+        assert!(has_forbidden_codec_marker(source));
     }
 
     #[test]
@@ -1239,7 +1249,7 @@ pub fn encode_projection(value: &Value, output: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod oracle {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn canonical_fixture() {
         let _ = fixture::Archive::default().encode_to_vec();
@@ -1251,12 +1261,44 @@ mod oracle {
     }
 
     #[test]
-    fn focused_codecs_keep_prost_oracles_test_only() {
+    fn focused_codecs_keep_owned_oracles_test_only() {
         for (name, source) in FOCUSED_CODECS {
             assert!(
                 !has_forbidden_codec_marker(source),
-                "focused codec {name} has a production Prost decode/encode marker"
+                "focused codec {name} has a forbidden message operation"
             );
+        }
+    }
+
+    #[test]
+    fn workspace_and_fuzz_manifests_exclude_prost() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut manifests = vec![here.join("Cargo.toml")];
+        if here.ends_with("crates/litchi-iwa-protos") {
+            let crates = here.parent().unwrap();
+            manifests.push(crates.join("../Cargo.toml"));
+            for entry in std::fs::read_dir(crates).unwrap() {
+                let dir = entry.unwrap().path();
+                for name in ["Cargo.toml", "fuzz/Cargo.toml"] {
+                    let manifest = dir.join(name);
+                    if manifest.is_file() {
+                        manifests.push(manifest);
+                    }
+                }
+            }
+        }
+        for path in manifests {
+            let source = std::fs::read_to_string(&path).unwrap();
+            for line in source.lines() {
+                let code = line.split('#').next().unwrap_or_default();
+                assert!(
+                    !code
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|token| token == "prost"),
+                    "forbidden dependency in {}",
+                    path.display()
+                );
+            }
         }
     }
 

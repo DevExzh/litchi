@@ -3,12 +3,12 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tswp};
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector, SourceLimits,
     slide::movie::title::Error as SlideMovieTitleError,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const METADATA_MEMBER: &str = "Index/Metadata.iwa";
@@ -465,25 +465,25 @@ fn message_payload(package: &[u8], identifier: u64, type_: u32) -> TestResult<Ve
 }
 
 fn title_identifier(package: &[u8], movie: u64) -> TestResult<Option<u64>> {
-    Ok(
-        tsd::MovieArchive::decode(message_payload(package, movie, MOVIE_MESSAGE_TYPE)?.as_slice())?
-            .super_
-            .title
-            .map(|reference| reference.identifier),
-    )
+    Ok(tsd::MovieArchive::decode_from_slice(
+        message_payload(package, movie, MOVIE_MESSAGE_TYPE)?.as_slice(),
+    )?
+    .super_
+    .title
+    .map(|reference| reference.identifier))
 }
 
 fn caption_identifier(package: &[u8], movie: u64) -> TestResult<Option<u64>> {
-    Ok(
-        tsd::MovieArchive::decode(message_payload(package, movie, MOVIE_MESSAGE_TYPE)?.as_slice())?
-            .super_
-            .caption
-            .map(|reference| reference.identifier),
-    )
+    Ok(tsd::MovieArchive::decode_from_slice(
+        message_payload(package, movie, MOVIE_MESSAGE_TYPE)?.as_slice(),
+    )?
+    .super_
+    .caption
+    .map(|reference| reference.identifier))
 }
 
 fn storage_text(package: &[u8], storage: u64) -> TestResult<Option<String>> {
-    Ok(tswp::StorageArchive::decode(
+    Ok(tswp::StorageArchive::decode_from_slice(
         message_payload(package, storage, STORAGE_MESSAGE_TYPE)?.as_slice(),
     )?
     .text
@@ -493,7 +493,7 @@ fn storage_text(package: &[u8], storage: u64) -> TestResult<Option<String>> {
 
 fn decoded_metadata(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
     let bytes = metadata_stream(package)?;
-    Ok(tsp::PackageMetadata::decode(bytes.as_slice())?)
+    Ok(tsp::PackageMetadata::decode_from_slice(bytes.as_slice())?)
 }
 
 fn raw_fields(payload: &[u8], number: u32) -> TestResult<Vec<Vec<u8>>> {
@@ -516,7 +516,7 @@ fn metadata_component_raw_payload(
         if field.number() != field_number || field.wire_type() != 2 {
             continue;
         }
-        if tsp::ComponentInfo::decode(field.payload())?.identifier == identifier {
+        if tsp::ComponentInfo::decode_from_slice(field.payload())?.identifier == identifier {
             return Ok(field.payload().to_vec());
         }
     }
@@ -937,7 +937,7 @@ fn selectors_non_file_movies_and_conflicts_are_typed_and_atomic() -> TestResult<
             litchi_keynote::slide::movie::title::Refusal::MoviePositionNotFound { .. }
         ))
     ));
-    let mut movie = tsd::MovieArchive::decode(
+    let mut movie = tsd::MovieArchive::decode_from_slice(
         message_payload(&source, MOVIES[0], MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     movie.audio_only = Some(true);
@@ -965,7 +965,7 @@ fn selectors_non_file_movies_and_conflicts_are_typed_and_atomic() -> TestResult<
 fn malformed_title_edge_info_storage_parent_and_duplicate_fields_fail_closed() -> TestResult<()> {
     let source =
         synthetic_package_with_titles([Some("North title"), None], METADATA_LAST_IDENTIFIER)?;
-    let movie = tsd::MovieArchive::decode(
+    let movie = tsd::MovieArchive::decode_from_slice(
         message_payload(&source, MOVIES[0], MOVIE_MESSAGE_TYPE)?.as_slice(),
     )?;
     let malformed_movie = with_movie_payload(&source, MOVIES[0], vec![0x0a, 0x01, 0x5a])?;
@@ -1062,9 +1062,9 @@ fn aliases_and_reserved_metadata_ids_fail_closed_or_skip_safely() -> TestResult<
         .data = tsd::MovieArchive {
         super_: tsd::DrawableArchive {
             title: Some(reference(TITLES[0])),
-            ..tsd::MovieArchive::decode(movie_payload(1).as_slice())?.super_
+            ..tsd::MovieArchive::decode_from_slice(movie_payload(1).as_slice())?.super_
         },
-        ..tsd::MovieArchive::decode(movie_payload(1).as_slice())?
+        ..tsd::MovieArchive::decode_from_slice(movie_payload(1).as_slice())?
     }
     .encode_to_vec();
     let alias = replace_document_archive(&source, archive)?;

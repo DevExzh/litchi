@@ -184,6 +184,20 @@ impl Edit<Package> {
         at: Option<Position>,
         chart: &NewChart,
     ) -> Result<Position> {
+        self.insert_formatted_chart_at(paragraph, at, chart, None)
+    }
+
+    /// Insert a chart and optionally format the new chart part before publication.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::insert_chart_at`] and rejects invalid formatting.
+    pub fn insert_formatted_chart_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        chart: &NewChart,
+        formatting: Option<&litchi_drawingml::chart::edit::formatting::Formatting>,
+    ) -> Result<Position> {
         let (width, height) = chart.size();
         if !(1..=MAX_EXTENT).contains(&width) || !(1..=MAX_EXTENT).contains(&height) {
             return Err(invalid());
@@ -276,8 +290,11 @@ impl Edit<Package> {
             }
         }
         let xml = spec.to_xml(Some("rId1")).map_err(|_| invalid())?;
-        let xml = litchi_drawingml::chart::edit::apply_axis_changes(xml, &chart.axes)
+        let mut xml = litchi_drawingml::chart::edit::apply_axis_changes(xml, &chart.axes)
             .map_err(drawing_error)?;
+        if let Some(change) = formatting {
+            xml = change.apply(&xml).map_err(drawing_error)?;
+        }
         let (content_type, relationship_type) = if extended {
             (chartex::CONTENT_TYPE, chartex::RELATIONSHIP_TYPE)
         } else {

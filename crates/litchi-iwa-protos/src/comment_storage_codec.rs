@@ -4042,7 +4042,7 @@ fn check_rewrite_limits(
 mod tests {
     use super::*;
     use crate::tsd;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn varint(output: &mut Vec<u8>, mut value: u64) {
         loop {
@@ -4970,7 +4970,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_leaf_matches_prost_with_and_without_author() {
+    fn canonical_leaf_matches_native_with_and_without_author() {
         let date = DateSnapshot::from_bits(0x3ff0_0000_0000_0000);
         let uuid = UuidSnapshot::from_parts(901, 902);
         let options = DecodeOptions::new(4096, 64, 32_768, 8, 8, 4096);
@@ -4980,7 +4980,7 @@ mod tests {
         ];
         for write in writes {
             let output = canonical_comment_storage_leaf(write, options).unwrap();
-            let native = tsd::CommentStorageArchive::decode(output.bytes()).unwrap();
+            let native = tsd::CommentStorageArchive::decode_from_slice(output.bytes()).unwrap();
             assert_eq!(native.text.as_deref(), Some(write.text()));
             assert_eq!(
                 native.creation_date.as_ref().map(|value| value.seconds),

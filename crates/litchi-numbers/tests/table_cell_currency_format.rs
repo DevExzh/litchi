@@ -13,6 +13,7 @@ use litchi_iwa_common::{
     varint::encode_varint,
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsk;
 use litchi_numbers::cell::data_format::{
     currency::transaction::{Commit, Diagnostics, Edit, Error, LimitKind, Patch, Path},
@@ -24,7 +25,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -1006,7 +1006,7 @@ fn currency_does_not_reuse_a_number_entry_for_a_currency_payload() -> TestResult
         number_payload
     );
     assert_eq!(
-        tsk::FormatStructArchive::decode(
+        tsk::FormatStructArchive::decode_from_slice(
             fixture::format_payload_by_key(&target, new_key)?.as_slice()
         )?
         .format_type,
@@ -1123,7 +1123,7 @@ fn currency_unknown_wire_bytes_and_nested_extensions_survive_rewrite() -> TestRe
             "unknown field {field_number} was not retained"
         );
     }
-    let decoded = tsk::FormatStructArchive::decode(target_nested.as_slice())?;
+    let decoded = tsk::FormatStructArchive::decode_from_slice(target_nested.as_slice())?;
     assert_eq!(
         decoded.format_type,
         Some(fixture::NATIVE_CURRENCY_FORMAT_TYPE)
@@ -1545,8 +1545,9 @@ fn currency_reopened_synthetic_package_keeps_family_and_selector_equivalence() -
     let key = currency_references(&bytes)?[0]
         .0
         .ok_or_else(|| io::Error::other("reopened Currency key is missing"))?;
-    let decoded =
-        tsk::FormatStructArchive::decode(fixture::format_payload_by_key(&bytes, key)?.as_slice())?;
+    let decoded = tsk::FormatStructArchive::decode_from_slice(
+        fixture::format_payload_by_key(&bytes, key)?.as_slice(),
+    )?;
     assert_eq!(
         decoded.format_type,
         Some(fixture::NATIVE_CURRENCY_FORMAT_TYPE)

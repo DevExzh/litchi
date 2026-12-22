@@ -9,11 +9,11 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsp, tst};
 use litchi_numbers::cell::text_style::{CharacterProperties, Error};
 use litchi_numbers::table::cells::Input;
 use litchi_numbers::{At, Package};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -66,7 +66,7 @@ fn shared_text_style_source() -> TestResult<SharedTextStyleSource> {
         for object in &archive.objects {
             for message in &object.messages {
                 if message.type_ == TABLE_MODEL {
-                    let model = tst::TableModelArchive::decode(message.data.as_slice())?;
+                    let model = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
                     style_list_id = Some(model.base_data_store.style_table.identifier);
                     style_id = Some(model.body_text_style.identifier);
                     let tile_size = model
@@ -111,7 +111,7 @@ fn shared_text_style_source() -> TestResult<SharedTextStyleSource> {
         .iter_mut()
         .find(|message| message.type_ == LIST)
         .ok_or("missing style-list payload")?;
-    let mut style_list = tst::TableDataList::decode(style_message.data.as_slice())?;
+    let mut style_list = tst::TableDataList::decode_from_slice(style_message.data.as_slice())?;
     style_list.list_type = tst::table_data_list::ListType::Style as i32;
     let shared_key = style_list
         .entries
@@ -208,7 +208,7 @@ fn shared_text_style_source() -> TestResult<SharedTextStyleSource> {
         .flat_map(|object| object.messages.iter_mut())
         .find(|message| message.type_ == TILE)
         .ok_or("missing tile payload")?;
-    let mut tile = tst::Tile::decode(tile_message.data.as_slice())?;
+    let mut tile = tst::Tile::decode_from_slice(tile_message.data.as_slice())?;
     let mut changed = 0_usize;
     let mut positions = Vec::new();
     for row in &mut tile.row_infos {
@@ -325,7 +325,7 @@ fn style_entries(bytes: &[u8]) -> TestResult<Vec<(u32, u32)>> {
             for message in &object.messages {
                 if message.type_ == TABLE_MODEL {
                     style_list_id = Some(
-                        tst::TableModelArchive::decode(message.data.as_slice())?
+                        tst::TableModelArchive::decode_from_slice(message.data.as_slice())?
                             .base_data_store
                             .style_table
                             .identifier,
@@ -347,11 +347,13 @@ fn style_entries(bytes: &[u8]) -> TestResult<Vec<(u32, u32)>> {
             }
             for message in &object.messages {
                 if message.type_ == LIST {
-                    return Ok(tst::TableDataList::decode(message.data.as_slice())?
-                        .entries
-                        .into_iter()
-                        .map(|entry| (entry.key, entry.refcount))
-                        .collect());
+                    return Ok(
+                        tst::TableDataList::decode_from_slice(message.data.as_slice())?
+                            .entries
+                            .into_iter()
+                            .map(|entry| (entry.key, entry.refcount))
+                            .collect(),
+                    );
                 }
             }
         }
@@ -372,7 +374,7 @@ fn metadata_last_object_identifier(bytes: &[u8]) -> TestResult<u64> {
             for message in object.messages {
                 if message.type_ == PACKAGE_METADATA_MESSAGE_TYPE {
                     values.push(
-                        tsp::PackageMetadata::decode(message.data.as_slice())?
+                        tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?
                             .last_object_identifier,
                     );
                 }
@@ -491,7 +493,7 @@ fn cell_style_identity(bytes: &[u8], position: At) -> TestResult<(u32, u64, Opti
                 if message.type_ != TABLE_MODEL {
                     continue;
                 }
-                let model = tst::TableModelArchive::decode(message.data.as_slice())?;
+                let model = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
                 model_id = object.archive_info.identifier;
                 style_list_id = Some(model.base_data_store.style_table.identifier);
                 tile_size = model.base_data_store.tiles.tile_size;
@@ -536,7 +538,7 @@ fn cell_style_identity(bytes: &[u8], position: At) -> TestResult<(u32, u64, Opti
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == TILE)
         .ok_or("missing selected tile payload")?;
-    let tile = tst::Tile::decode(tile_message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(tile_message.data.as_slice())?;
     let row_index = position.row() % tile_size;
     let row = tile
         .row_infos
@@ -606,7 +608,7 @@ fn cell_style_identity(bytes: &[u8], position: At) -> TestResult<(u32, u64, Opti
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == LIST)
         .ok_or("missing style list payload")?;
-    let list = tst::TableDataList::decode(list_message.data.as_slice())?;
+    let list = tst::TableDataList::decode_from_slice(list_message.data.as_slice())?;
     let mut style_id = list
         .entries
         .iter()
@@ -640,7 +642,7 @@ fn cell_style_identity(bytes: &[u8], position: At) -> TestResult<(u32, u64, Opti
             else {
                 continue;
             };
-            let segment = tst::TableDataListSegment::decode(message.data.as_slice())?;
+            let segment = tst::TableDataListSegment::decode_from_slice(message.data.as_slice())?;
             style_id = segment
                 .entries
                 .iter()

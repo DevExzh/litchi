@@ -1,7 +1,7 @@
 use super::super::super::formatting::{CellStyle, ExtendedFormat};
 use super::super::{Builder, CellPos, CellValue, Hyperlink, WritableCell};
 use crate::error::{Error, Result};
-use crate::writer::formula::{FormulaTokenizer, encode_ptg_tokens};
+use crate::writer::formula::FormulaTokenizer;
 use crate::writer::string_limits::{SHARED_STRING_UNITS, ensure_utf16_len_within};
 
 /// Refuses a formula cell the workbook write would refuse, by running the
@@ -11,8 +11,7 @@ use crate::writer::string_limits::{SHARED_STRING_UNITS, ensure_utf16_len_within}
 /// The steps depend only on the cell, its formula and its metadata.
 fn check_formula_cell(pos: CellPos, formula: &str, metadata: crate::FormulaMetadata) -> Result<()> {
     let expression = formula.strip_prefix('=').unwrap_or(formula);
-    let tokens = FormulaTokenizer::new().tokenize(expression)?;
-    let encoded = encode_ptg_tokens(&tokens)?;
+    let encoded = FormulaTokenizer::new().compile_cell(expression)?;
     crate::writer::biff::write_formula_with_metadata(
         &mut std::io::sink(),
         u32::from(pos.row()),

@@ -2946,7 +2946,7 @@ fn verify_graph_payloads(
 mod tests {
     use super::*;
     use crate::{tsp, tswp};
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn identifier(value: u64) -> NonZeroU64 {
         NonZeroU64::new(value).expect("nonzero test identifier")
@@ -3007,7 +3007,8 @@ mod tests {
         let write = styled_write("hello — 北区");
         let (payloads, report) =
             encode_footnote_graph_with_report(write, options()).expect("canonical footnote graph");
-        let storage = tswp::StorageArchive::decode(payloads.storage()).expect("storage archive");
+        let storage =
+            tswp::StorageArchive::decode_from_slice(payloads.storage()).expect("storage archive");
         let expected_storage = tswp::StorageArchive {
             kind: Some(FOOTNOTE_KIND as i32),
             style_sheet: Some(reference(identifier(103))),
@@ -3030,7 +3031,7 @@ mod tests {
         );
 
         let reference_archive =
-            tswp::FootnoteReferenceAttachmentArchive::decode(payloads.reference())
+            tswp::FootnoteReferenceAttachmentArchive::decode_from_slice(payloads.reference())
                 .expect("reference archive");
         assert_eq!(
             reference_archive
@@ -3051,12 +3052,12 @@ mod tests {
             Some("custom")
         );
 
-        let marker_archive =
-            tswp::TextualAttachmentArchive::decode(payloads.marker()).expect("marker archive");
+        let marker_archive = tswp::TextualAttachmentArchive::decode_from_slice(payloads.marker())
+            .expect("marker archive");
         assert_eq!(marker_archive.kind, Some(FOOTNOTE_MARK_KIND));
 
-        let body_table =
-            tswp::ObjectAttributeTable::decode(payloads.body_entry()).expect("body entry table");
+        let body_table = tswp::ObjectAttributeTable::decode_from_slice(payloads.body_entry())
+            .expect("body entry table");
         assert_eq!(body_table.entries.len(), 1);
         assert_eq!(body_table.entries[0].character_index, 12);
         assert_eq!(

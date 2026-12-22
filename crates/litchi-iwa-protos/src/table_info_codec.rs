@@ -2303,7 +2303,7 @@ fn take_exact<'source>(
 mod tests {
     use std::num::NonZeroU64;
 
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::{
         Budget, DecodeOptions, RewriteExecutionLimits, TableInfoLockWrite, TableInfoSnapshot,
@@ -2378,7 +2378,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_table_info_matches_the_strict_projection()
+    fn canonical_native_table_info_matches_the_strict_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let source = tst::TableInfoArchive {
             super_: tsd::DrawableArchive::default(),
@@ -2399,7 +2399,7 @@ mod tests {
     }
 
     #[test]
-    fn prost_snapshot_matches_buffa_for_absent_false_and_true_drawable_locks()
+    fn native_snapshot_matches_buffa_for_absent_false_and_true_drawable_locks()
     -> Result<(), Box<dyn std::error::Error>> {
         for locked in [None, Some(false), Some(true)] {
             let source = tst::TableInfoArchive {

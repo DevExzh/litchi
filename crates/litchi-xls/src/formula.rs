@@ -836,6 +836,10 @@ impl<'a> FormulaDecoder<'a> {
             0x0f => self.binary(" "),
             0x10 => self.binary(","),
             0x11 => self.binary(":"),
+            // Negation binds more tightly than percent in Excel. Preserve
+            // the reverse order when the percentage was computed first.
+            0x12 if self.text.ends_with('%') => self.wrap_top("+(", ")"),
+            0x13 if self.text.ends_with('%') => self.wrap_top("-(", ")"),
             0x12 => self.wrap_top("+", ""),
             0x13 => self.wrap_top("-", ""),
             0x14 => self.wrap_top("", "%"),

@@ -13,12 +13,12 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsce, tsd, tsk, tsp, tst};
 use litchi_numbers::At;
 use litchi_numbers::cell::data_format::pop_up_menu::{InitialSelection, PopUpMenu};
 use litchi_numbers::{Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -289,7 +289,7 @@ fn sidecars(mode: FixtureMode) -> TestResult<ArchiveObject> {
     let mut sidecars = ArchiveObject::new(SIDECAR_ID, messages, Default::default())?;
     let control_message_index = sidecars.messages.iter().position(|message| {
         message.type_ == TABLE_DATA_LIST_TYPE
-            && tst::TableDataList::decode(message.data.as_slice())
+            && tst::TableDataList::decode_from_slice(message.data.as_slice())
                 .map(|list| {
                     list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32
                 })
@@ -588,7 +588,7 @@ fn rewrite_popup_model(
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("popup model payload is missing"))?;
-        let mut model = tst::PopUpMenuModel::decode(message.data.as_slice())?;
+        let mut model = tst::PopUpMenuModel::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut model)?;
         message.data = model.encode_to_vec();
         Ok(())
@@ -627,12 +627,12 @@ fn rewrite_sidecar_list(
             .iter_mut()
             .find(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| list.list_type == list_type as i32)
                         .unwrap_or(false)
             })
             .ok_or_else(|| io::Error::other("requested sidecar list is missing"))?;
-        let mut list = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut list)?;
         message.data = list.encode_to_vec();
         Ok(())
@@ -652,7 +652,7 @@ fn rewrite_control_archive(
             .iter()
             .position(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| {
                             list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32
                         })
@@ -681,7 +681,7 @@ fn rewrite_metadata_root(
             .iter_mut()
             .find(|message| message.type_ == METADATA_TYPE)
             .ok_or_else(|| io::Error::other("metadata payload is missing"))?;
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata)?;
         message.data = metadata.encode_to_vec();
         Ok(())
@@ -772,7 +772,7 @@ fn metadata_payload(source: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 fn metadata_root(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_payload(source)?.as_slice(),
     )?)
 }
@@ -787,7 +787,7 @@ fn document_metadata_component(source: &[u8], identifier: u64) -> TestResult<tsp
         if field.number() != 3 {
             continue;
         }
-        let component = tsp::ComponentInfo::decode(field.payload())?;
+        let component = tsp::ComponentInfo::decode_from_slice(field.payload())?;
         if component.identifier == identifier && component.locator.as_deref() == Some("Document") {
             return Ok(component);
         }
@@ -1040,7 +1040,7 @@ fn with_corruption(source: &[u8], corruption: PopupCorruption) -> TestResult<Vec
                     .iter()
                     .position(|message| {
                         message.type_ == TABLE_DATA_LIST_TYPE
-                            && tst::TableDataList::decode(message.data.as_slice())
+                            && tst::TableDataList::decode_from_slice(message.data.as_slice())
                                 .map(|list| {
                                     list.list_type
                                         == tst::table_data_list::ListType::ControlCellSpec as i32
@@ -1308,7 +1308,7 @@ fn control_message_info(source: &[u8]) -> TestResult<litchi_iwa_core::MessageInf
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32 {
             return object
                 .archive_info
@@ -1392,7 +1392,7 @@ fn reserve_metadata_identifier(source: &[u8], identifier: u64) -> TestResult<Vec
             .iter_mut()
             .find(|message| message.type_ == METADATA_TYPE)
             .ok_or_else(|| io::Error::other("metadata payload is missing"))?;
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         let component = metadata
             .components
             .iter_mut()
@@ -2381,7 +2381,7 @@ fn control_entries(source: &[u8]) -> TestResult<Vec<tst::table_data_list::ListEn
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32 {
             return Ok(list.entries);
         }

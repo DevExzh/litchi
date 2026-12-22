@@ -3,10 +3,10 @@
 use std::{fmt::Debug, fmt::Display, hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::pages_footnote_codec as reference_codec;
 use litchi_iwa_protos::pages_footnote_marker_codec as marker_codec;
 use litchi_iwa_protos::tswp::{FootnoteReferenceAttachmentArchive, TextualAttachmentArchive};
-use prost::Message as _;
 
 // Keep every strict pass and every candidate no-op output finite. Oversized
 // inputs are skipped rather than truncated, so each decoder always receives
@@ -179,7 +179,7 @@ fn exercise_source(source: &[u8]) {
             // The marker codec has no production encoding path: its raw slice is
             // the exact lossless no-op/rewrite value.
             assert_eq!(snapshot.raw(), source, "marker no-op changed source bytes");
-            if let Ok(oracle) = TextualAttachmentArchive::decode(source) {
+            if let Ok(oracle) = TextualAttachmentArchive::decode_from_slice(source) {
                 assert_eq!(
                     snapshot.string_equivalent(),
                     oracle.string_equivalent.as_deref()
@@ -210,7 +210,7 @@ fn exercise_source(source: &[u8]) {
             let candidate = source.to_vec();
             assert!(candidate.len() <= MAX_OUTPUT_BYTES);
             assert_eq!(candidate, source, "reference no-op changed source bytes");
-            if let Ok(oracle) = FootnoteReferenceAttachmentArchive::decode(source) {
+            if let Ok(oracle) = FootnoteReferenceAttachmentArchive::decode_from_slice(source) {
                 assert_reference_matches(snapshot, &oracle);
             }
             black_box(snapshot);
@@ -247,7 +247,7 @@ fn assert_reference_matches(
             );
         },
         (None, None) => {},
-        _ => panic!("strict and Prost reference presence differed"),
+        _ => panic!("strict and Buffa reference presence differed"),
     }
     assert_eq!(
         snapshot.custom_mark_string(),

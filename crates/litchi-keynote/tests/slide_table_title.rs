@@ -9,10 +9,10 @@ use litchi_iwa_common::{
     wire::{WireView, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tss, tst, tswp};
 use litchi_keynote::slide::table::title::Settings;
 use litchi_keynote::{Package, SlideSelector, TableSelector};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const SLIDE_NODE: u64 = 3;
@@ -355,7 +355,7 @@ fn optional_parent_metadata_still_has_to_agree_with_slide_ownership() -> TestRes
         let table = archive
             .object_mut(TABLE_INFOS[0])
             .ok_or("missing table info")?;
-        let mut info = tst::TableInfoArchive::decode(table.messages[0].data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(table.messages[0].data.as_slice())?;
         info.super_.parent = Some(reference(parent));
         table.messages[0].data = info.encode_to_vec();
         let header = &mut table.archive_info.message_infos[0];
@@ -479,7 +479,7 @@ fn positions_and_locks_fail_closed_without_mutating_source() -> TestResult {
     let table = archive
         .object_mut(TABLE_INFOS[0])
         .ok_or_else(|| io::Error::other("missing table info"))?;
-    let info = tst::TableInfoArchive::decode(table.messages[0].data.as_slice())?;
+    let info = tst::TableInfoArchive::decode_from_slice(table.messages[0].data.as_slice())?;
     table.messages[0].data = tst::TableInfoArchive {
         super_: tsd::DrawableArchive {
             locked: Some(true),

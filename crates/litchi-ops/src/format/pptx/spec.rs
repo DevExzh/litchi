@@ -3269,8 +3269,30 @@ pub(super) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
     ChartSetter,
     CHART_WRITE_COUNT,
     10,
-> = crate::format::chart::chart_table(chart_write_entries(), &[], CHART_FORMAT_START);
+> = {
+    let mut table =
+        crate::format::chart::chart_table(chart_write_entries(), &[], CHART_FORMAT_START);
+    // Fold the two frame properties into the chart table at compile time.
+    table.props = super::frame::properties(Chart, &table.props);
+    table
+};
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
+
+/// Frame edits own name and alt. Keep the original chart-only admission
+/// for those keys (name on add, neither on set).
+pub(super) fn chart_assignment(
+    key: &str,
+) -> crate::Result<(usize, crate::registry::Entry<ChartSetter>)> {
+    let (i, entry) = CHART_WRITE_TABLE.resolve(key)?;
+    let entry = if i == ChartKey::Name as usize {
+        const { chart_write_entries()[ChartKey::Name as usize] }
+    } else if i == ChartKey::Alt as usize {
+        const { chart_write_entries()[ChartKey::Alt as usize] }
+    } else {
+        entry
+    };
+    Ok((i, entry))
+}
 
 pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 

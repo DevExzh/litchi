@@ -3465,8 +3465,8 @@ fn usize_as_u64(value: usize) -> u64 {
 mod tests {
     use super::*;
     use litchi_iwa_core::FieldInfo;
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tswp;
-    use prost::Message as _;
 
     fn table_info_payload() -> Vec<u8> {
         let mut reference = Vec::new();
