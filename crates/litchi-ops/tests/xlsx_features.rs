@@ -2001,11 +2001,9 @@ fn sparkline_add_clear_and_remove() {
         ("lineWeight", "1585"),
         ("color", "accent1+tint200"),
     ] {
-        assert_eq!(
-            two.set(path, props! {Key::wire(k)=>v}).unwrap_err().code(),
-            Code::InvalidValue,
-            "{k}={v}"
-        );
+        let err = two.set(path, props! {Key::wire(k)=>v}).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue, "{k}={v}");
+        assert_eq!(err.property_wire(), Some(k));
     }
 }
 
@@ -2129,4 +2127,51 @@ fn sparkline_many_groups_read_and_append() {
         .as_deref(),
         Some("D257")
     );
+}
+
+#[test]
+fn sparkline_reported_values_reapply_without_changing_bytes() {
+    use litchi_ops::{Key, Props};
+    let file = sparkline_sheet(
+        r#"<x14:sparklineGroup markers="true" displayEmptyCellsAs="zero">
+        <x14:colorSeries theme="4" tint="-0.249977111117893"/><x14:colorNegative rgb="ffaabbcc"/>
+        <x14:colorMarkers rgb="ff00b050"/><x14:colorFirst theme="2"/><x14:colorLast theme="7"/>
+        <x14:colorHigh theme="3" tint="0.001"/><x14:colorLow theme="6"/>
+        <x14:sparklines>
+        <x14:sparkline><xm:f>'Sheet1'!A1:C1</xm:f><xm:sqref> $d$1 </xm:sqref></x14:sparkline>
+        <x14:sparkline><xm:f><![CDATA[Sheet1!A2:C2]]></xm:f><xm:sqref>D2</xm:sqref></x14:sparkline>
+        </x14:sparklines></x14:sparklineGroup>"#,
+    );
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        let before = file.to_bytes().unwrap();
+        for path in ["/Sheet1/sparkline[1]", "/Sheet1/sparkline[2]"] {
+            let node = file.get(path).unwrap();
+            let view = node.view();
+            let mut all = Props::new();
+            for p in view.format().unwrap() {
+                let key = Key::wire(p.key());
+                let value = p.value().to_string();
+                let same = file.set(path, props! {key.clone()=>value.clone()}).unwrap();
+                assert_eq!(same.to_bytes().unwrap(), before, "{}", p.key());
+                all.push(key, value);
+            }
+            assert_eq!(all.len(), 21);
+            assert_eq!(file.set(path, all).unwrap().to_bytes().unwrap(), before);
+        }
+        let changed = file
+            .set(
+                "/Sheet1/sparkline[1]",
+                props! {
+                    Key::wire("markers")=>true, Key::wire("color")=>"accent1+tint-25",
+                    Key::wire("markersColor")=>"#112233", Key::wire("lineWeight")=>1.5
+                },
+            )
+            .unwrap();
+        let xml = sparkline_xml(&changed);
+        assert!(xml.contains(r#"tint="-0.249977111117893""#));
+        assert!(xml.contains(r#"markers="true""#));
+        assert!(xml.contains(r#"rgb="FF112233""#));
+        assert!(xml.contains(r#"lineWeight="1.5""#));
+    }
 }
