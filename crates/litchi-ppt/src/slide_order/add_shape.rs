@@ -26,30 +26,41 @@ impl Transaction {
         text: String,
     ) -> Result<Target> {
         self.require_position(slide)?;
-        if kind.is_line()
-            || kind == ShapeKind::PictureFrame
+        let connector = match kind {
+            ShapeKind::Connector => Some(0),
+            ShapeKind::BentConnector => Some(1),
+            ShapeKind::CurvedConnector => Some(2),
+            _ => None,
+        };
+        if matches!(kind, ShapeKind::Line | ShapeKind::PictureFrame)
+            || connector.is_some() && !text.is_empty()
             || text.contains(['\0', '\n'])
-            || anchor.width() == 0
-            || anchor.height() == 0
+            || (anchor.width() == 0 || anchor.height() == 0)
+                && (connector.is_none() || anchor.width() == anchor.height())
             || [anchor.left(), anchor.top(), anchor.right(), anchor.bottom()]
                 .into_iter()
                 .any(|n| i16::try_from(n).is_err())
         {
             return Err(Error::Refused(Refusal::InvalidElementValue {
                 element: "shape",
-                reason: "use a text shape with a positive compact anchor, no NUL and CR instead of LF between paragraphs",
+                reason: "use a compact, nonempty anchor and CR between paragraphs. Connectors cannot carry text",
             }));
         }
-        let shape = escher::UserShapeData {
+        let mut shape = escher::UserShapeData {
             shape_type: kind.to_escher_type(),
             x: emu(i64::from(anchor.left())),
             y: emu(i64::from(anchor.top())),
             width: emu(anchor.width()),
             height: emu(anchor.height()),
             line_color: (kind != ShapeKind::TextBox).then_some(0),
-            text: Some(text),
+            text: connector.is_none().then_some(text),
             ..Default::default()
         };
+        if let Some(style) = connector {
+            shape
+                .extra_properties
+                .push((crate::odraw::prop::Id::ShapeConnectorStyle.raw(), style));
+        }
         let persist = self.document.slides()?[slide.get()].persist_id();
         let mut drawing = 0;
         let mut id = 0;

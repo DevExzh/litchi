@@ -705,10 +705,15 @@ impl<'a> Props<'a> {
                             | Kind::Connector
                             | Kind::Group
                     ) {
-                        node.file
-                            .0
-                            .styles
-                            .read(&slide, shape.id(), node.file.reader()?)?
+                        let mut style =
+                            node.file
+                                .0
+                                .styles
+                                .read(&slide, shape.id(), node.file.reader()?)?;
+                        if kind == Kind::Connector {
+                            style.connections(&slide, shape.id());
+                        }
+                        style
                     } else {
                         Default::default()
                     },

@@ -590,7 +590,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -648,8 +648,19 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
+const CONNECTOR_PRESETS: Tokens = Tokens::new(
+    "connector preset",
+    &["straightConnector1", "bentConnector3", "curvedConnector3"],
+    &[("straight", 0), ("elbow", 1), ("curve", 2), ("curved", 2)],
+);
+
 const CONNECTOR_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
+    PropSpec::new("shape", ValueType::Token(&CONNECTOR_PRESETS)),
+    PropSpec::new("startShape", ValueType::Int),
+    PropSpec::new("startIdx", ValueType::Int),
+    PropSpec::new("endShape", ValueType::Int),
+    PropSpec::new("endIdx", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -1733,7 +1744,11 @@ const fn shape_write_entries<const N: usize>(
             None
         };
         if let Some(setter) = setter {
-            entries[index].access = WriteAccess::Set(setter);
+            entries[index].access = if matches!(kind, Kind::Connector) {
+                WriteAccess::SetAndAdd(setter)
+            } else {
+                WriteAccess::Set(setter)
+            };
             entries[index].constraint = drawing_constraint(readable[index].name);
             if matches!(setter, ShapeSetter::Order) {
                 entries[index].constraint = Constraint::Int {
@@ -1746,6 +1761,8 @@ const fn shape_write_entries<const N: usize>(
                     max: crate::value::Length::from_emu(i64::MAX),
                 };
             }
+        } else if matches!(kind, Kind::Connector) && same_name(readable[index].name, "shape") {
+            entries[index].access = WriteAccess::Add(ShapeSetter::Drawing);
         }
         index += 1;
     }

@@ -641,21 +641,53 @@ fn add_shape(
         })?;
     admit_structural_targets(1, limits)?;
     let authored = authored_charge(node.props(), 1, limits)?;
-    for (key, _) in node.props().iter() {
-        if !SHAPE_WRITE_TABLE
-            .lookup(key.as_str())
-            .is_some_and(|(index, _)| super::spec::SHAPE_CAPABILITY_PROPS[index].access.add)
-        {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "this property cannot be set on a new PPT shape",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire(key.as_str().to_owned()));
+    let connector = node.kind_name().eq_ignore_ascii_case("connector")
+        || node.kind_name().eq_ignore_ascii_case("connection");
+    let element = if connector {
+        Kind::Connector
+    } else {
+        Kind::Shape
+    };
+    let mut preset = None;
+    let (values, style) = if connector {
+        let mut rest = Props::new();
+        for (key, value) in node.props().iter() {
+            if key.eq_ignore_ascii_case("shape") {
+                if preset.is_some() {
+                    return Err(invalid_geometry("duplicate connector preset"));
+                }
+                let (_, entry) = super::spec::CONNECTOR_FRAME.resolve("shape")?;
+                preset = Some(entry.prepare(Operation::Add, value, |_, v| match v {
+                    Some(Scalar::Token("straightConnector1")) => Ok(ShapeKind::Connector),
+                    Some(Scalar::Token("bentConnector3")) => Ok(ShapeKind::BentConnector),
+                    Some(Scalar::Token("curvedConnector3")) => Ok(ShapeKind::CurvedConnector),
+                    _ => Err(invalid_geometry("invalid connector preset")),
+                })?);
+            } else {
+                rest.push(key.reborrow(), value.reborrow());
+            }
         }
-    }
-    let (props, style) = elements::body_values(file, &[], node.props(), limits)?;
-    let values = admit_shape_props(&props, Kind::Shape, limits)?;
+        (
+            admit_shape_props(&rest, element, limits)?,
+            Default::default(),
+        )
+    } else {
+        for (key, _) in node.props().iter() {
+            if !SHAPE_WRITE_TABLE
+                .lookup(key.as_str())
+                .is_some_and(|(index, _)| super::spec::SHAPE_CAPABILITY_PROPS[index].access.add)
+            {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "this property cannot be set on a new PPT shape",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned()));
+            }
+        }
+        let (props, style) = elements::body_values(file, &[], node.props(), limits)?;
+        (admit_shape_props(&props, element, limits)?, style)
+    };
     bound(
         LimitKind::StagedBytes,
         authored
@@ -683,7 +715,9 @@ fn add_shape(
         edge(y + master_from_emu(h, "height")?)?,
     )
     .map_err(native_anchor_error)?;
-    let kind = if node.kind_name().eq_ignore_ascii_case("textbox") {
+    let kind = if connector {
+        preset.unwrap_or(ShapeKind::Connector)
+    } else if node.kind_name().eq_ignore_ascii_case("textbox") {
         ShapeKind::TextBox
     } else {
         ShapeKind::Rectangle
@@ -728,17 +762,22 @@ fn add_shape(
         .reader()?
         .slide_at(slide.get())?
         .ok_or_else(|| unsupported_target("missing PPT slide"))?;
-    let ordinal = page
-        .shapes()?
+    let shapes = page.shapes()?;
+    if connector && shapes.get(at).and_then(super::children::physical_kind) != Some(element) {
+        return Err(unsupported_target(
+            "the new connector did not reopen as a connector",
+        ));
+    }
+    let ordinal = shapes
         .iter()
         .take(at)
-        .filter(|s| super::children::physical_kind(s) == Some(Kind::Shape))
+        .filter(|s| super::children::physical_kind(s) == Some(element))
         .count();
     Ok((
         commit,
         crate::path::Path::from_steps([
             crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
-            crate::path::Step::new("shape")
+            crate::path::Step::new(element.name())
                 .with(crate::path::Predicate::Index(Position::new(ordinal))),
         ]),
     ))
@@ -754,6 +793,8 @@ pub(crate) fn add_with_limits(
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
     if node.kind_name().eq_ignore_ascii_case("shape")
+        || node.kind_name().eq_ignore_ascii_case("connector")
+        || node.kind_name().eq_ignore_ascii_case("connection")
         || node.kind_name().eq_ignore_ascii_case("textbox")
     {
         return add_shape(file, &parent, &node, limits);
