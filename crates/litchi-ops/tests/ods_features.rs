@@ -1087,3 +1087,283 @@ fn chart_rejects_lossy_properties() {
     assert_eq!(prop(&file, path, "legend").as_deref(), Some("none"));
     assert_eq!(prop(&file, path, "logBase"), None);
 }
+
+mod chart {
+    use super::*;
+    use litchi_ops::Key;
+    use std::io::{Cursor, Write};
+
+    const ROOT: &str = "/Sheet1/chart[1]";
+    const Y: &str = "/Sheet1/chart[1]/axis[@role=value]";
+    const XML: &str = include_str!("../../../test-data/odf/charts/formatted-title.xml");
+    const PART: &str = "Sales/content.xml";
+
+    fn with_part(xml: &str, signed: bool) -> File {
+        let mut input = zip::ZipArchive::new(Cursor::new(chart_book().to_bytes().must())).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..input.len() {
+            let entry = input.by_index(i).unwrap();
+            if entry.name().unwrap() == PART {
+                output
+                    .start_file(PART, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                output.raw_copy_file(entry).unwrap();
+            }
+        }
+        if signed {
+            output
+                .start_file(
+                    "META-INF/documentsignatures.xml",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+            output.write_all(b"<signatures/>").unwrap();
+        }
+        litchi_ops::open_bytes(output.finish().unwrap().into_inner()).must()
+    }
+
+    #[test]
+    fn title_properties_resolve_the_span_over_the_chart_and_isolate_shared_styles() {
+        let f = with_part(XML, false);
+        for (k, v) in [
+            ("title.size", "14pt"),
+            ("title.font", "Calibri"),
+            ("title.color", "#595959"),
+            ("title.bold", "false"),
+        ] {
+            let value = f
+                .get(ROOT)
+                .must()
+                .view()
+                .format()
+                .must()
+                .find(|p| p.key() == k)
+                .unwrap()
+                .to_string();
+            assert_eq!(value, v, "{k}");
+        }
+        let f = f
+            .set(
+                ROOT,
+                props! {
+                    Key::wire("title.size") => "30pt",
+                    Key::wire("title.color") => "#FF0000",
+                    Key::wire("title.font") => "Liberation Serif",
+                    Key::wire("title.bold") => true,
+                },
+            )
+            .must();
+        let xml = part(&f, PART);
+        let name = xml
+            .split_once("<text:span text:style-name=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let style = xml
+            .split_once(&format!("style:name=\"{name}\""))
+            .unwrap()
+            .1
+            .split("</style:style>")
+            .next()
+            .unwrap();
+        for attr in [
+            "fo:font-size=\"30pt\"",
+            "fo:color=\"#FF0000\"",
+            "fo:font-family=\"Liberation Serif\"",
+            "fo:font-weight=\"bold\"",
+        ] {
+            assert!(style.contains(attr), "{style}");
+        }
+        assert!(xml.contains("<text:span text:style-name=\"T1\">Region</text:span>"));
+        assert!(xml.contains("fo:font-family=\"Calibri\""));
+        assert_eq!(prop(&f, ROOT, "title.color").as_deref(), Some("#FF0000"));
+    }
+
+    #[test]
+    fn same_style_runs_keep_their_boundaries_and_reuse_the_new_style() {
+        let text = XML.replace(
+            ">Sales</text:span>",
+            ">North</text:span><text:span text:style-name=\"T1\">South</text:span>",
+        );
+        let file = with_part(&text, false);
+        let xml = part(&file, PART);
+        let count = xml.matches("<style:style ").count();
+        let file = file
+            .set(ROOT, props! {Key::wire("title.bold") => true})
+            .must()
+            .set(ROOT, props! {Key::wire("title.color") => "#112233"})
+            .must();
+        let xml = part(&file, PART);
+        assert_eq!(xml.matches("<style:style ").count(), count + 1);
+        assert_eq!(xml.matches("text:style-name=\"T1\"").count(), 1);
+        assert!(xml.contains(">North</text:span>"));
+        assert!(xml.contains(">South</text:span>"));
+        assert_eq!(prop(&file, ROOT, "title").as_deref(), Some("NorthSouth"));
+    }
+
+    #[test]
+    fn text_edits_keep_the_first_run_of_chart_and_axis_titles() {
+        let xml = XML.replace(
+            ">Sales</text:span>",
+            ">First</text:span><text:span text:style-name=\"T2\">Second</text:span>",
+        );
+        let f = with_part(&xml, false)
+            .set(
+                ROOT,
+                props! {
+                    Key::wire("title") => "Total",
+                    Key::wire("axisTitle") => "Units",
+                    Key::wire("catTitle") => "Place",
+                },
+            )
+            .must();
+        let xml = part(&f, PART);
+        for (style, text) in [("T1", "Total"), ("T1", "Place"), ("T2", "Units")] {
+            assert!(xml.contains(&format!(
+                "<text:span text:style-name=\"{style}\"><![CDATA[{text}]]></text:span>"
+            )));
+        }
+        assert_eq!(prop(&f, ROOT, "title").as_deref(), Some("Total"));
+        let f = f.set(Y, props! {Key::wire("title")=>"Count"}).must();
+        assert!(part(&f, PART).contains("text:style-name=\"T2\"><![CDATA[Count]]>"));
+    }
+
+    #[test]
+    fn alternating_edits_stop_adding_styles_after_separation() {
+        let mut f = chart_book();
+        let initial = part(&f, PART).matches("<style:style ").count();
+        for i in 1..=6 {
+            f = f
+                .set(
+                    ROOT,
+                    props! {Key::wire("title.bold")=> i%2==1,Key::wire("axisMin")=>i},
+                )
+                .must();
+            assert_eq!(part(&f, PART).matches("<style:style ").count(), initial + 1);
+        }
+    }
+
+    #[test]
+    fn reported_values_are_dropped_before_any_assignment() {
+        let f = with_part(XML, false);
+        let bytes = f.to_bytes().must();
+        for path in [ROOT, Y] {
+            let mut pairs: Vec<_> = f
+                .get(path)
+                .must()
+                .view()
+                .format()
+                .must()
+                .filter(|p| p.key() != "role")
+                .map(|p| (p.key(), p.to_string()))
+                .collect();
+            let real = if path == ROOT { "gapWidth" } else { "max" };
+            let expected = f
+                .set(path, props! {Key::wire(real)=>50})
+                .must()
+                .to_bytes()
+                .must();
+            for first in [true, false] {
+                let set = |pairs: Vec<_>| {
+                    f.set(path, litchi_ops::Props::from_wire(pairs))
+                        .must()
+                        .to_bytes()
+                        .must()
+                };
+                assert!(
+                    set(pairs.clone()) == bytes,
+                    "{path} rewrote identical values"
+                );
+                let mut mixed = pairs.clone();
+                mixed.insert(
+                    if first { 0 } else { mixed.len() },
+                    (real, "50".to_string()),
+                );
+                assert!(
+                    set(mixed) == expected,
+                    "{path} also changed unrelated fields"
+                );
+                pairs.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn major_unit_preserves_the_minor_interval_or_refuses() {
+        let f = chart_book()
+            .set(
+                ROOT,
+                props! {Key::wire("majorUnit")=>10,Key::wire("minorUnit")=>2},
+            )
+            .must();
+        let updated = f.set(Y, props! {Key::wire("majorUnit")=>50}).must();
+        assert_eq!(prop(&updated, ROOT, "minorUnit").as_deref(), Some("2"));
+        for pairs in [
+            [("majorUnit", 50), ("minorUnit", 2)],
+            [("minorUnit", 2), ("majorUnit", 50)],
+        ] {
+            let same = f.set(ROOT, litchi_ops::Props::from_wire(pairs)).must();
+            assert!(same.to_bytes().must() == updated.to_bytes().must());
+        }
+        let err = f
+            .set(ROOT, props! {Key::wire("majorUnit")=>11})
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("majorUnit"));
+        assert!(err.to_string().contains("minorUnit"));
+    }
+
+    #[test]
+    fn refusals_explain_the_property() {
+        for (xml, k, reason) in [
+            (XML.to_owned(), "minorUnit", "majorUnit"),
+            (XML.replace("chart:bar", "chart:line"), "gapWidth", "bar"),
+            (
+                XML.replace(
+                    "Sales</text:span>",
+                    "Sales</text:span></text:p><text:p>More",
+                ),
+                "title",
+                "paragraph",
+            ),
+        ] {
+            let err = with_part(&xml, false)
+                .set(ROOT, props! {Key::wire(k)=>"3"})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some(k));
+            assert!(err.to_string().contains(reason), "{err}");
+        }
+        let err = chart_book()
+            .set("/Sheet1/chart[1]/axis[1]", props! {Key::wire("min") => 3})
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("min"));
+        assert!(err.to_string().contains("category"));
+        let err = with_part(XML, false)
+            .set(
+                ROOT,
+                props! {Key::wire("title")=>"",Key::wire("title.bold")=>true},
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("title.bold"));
+        assert!(err.to_string().contains("title"));
+    }
+
+    #[test]
+    fn signed_package_refusal_mentions_the_signature() {
+        let err = with_part(XML, true)
+            .set(ROOT, props! {Key::wire("title")=>"New"})
+            .unwrap_err();
+        assert!(err.to_string().contains("sign"), "{err}");
+    }
+
+    #[test]
+    fn query_propagates_a_malformed_chart() {
+        let file = with_part("<bad", false);
+        assert_eq!(file.get(ROOT).unwrap_err().code(), Code::CorruptFile);
+        let err = file.query("chart").and_then(|m| m.first()).unwrap_err();
+        assert_eq!(err.code(), Code::CorruptFile);
+    }
+}
