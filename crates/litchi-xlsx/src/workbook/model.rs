@@ -1045,6 +1045,7 @@ impl Workbook {
             return Ok(false);
         }
 
+        let mut changed = Vec::new();
         for left in left_package.iter_parts() {
             let Some(right) = right_package.part_metadata(left.partname()) else {
                 return Ok(false);
@@ -1055,13 +1056,16 @@ impl Workbook {
             {
                 return Ok(false);
             }
+            if !left.shares_payload_with(&right) {
+                changed.push(left.partname());
+            }
         }
 
         // Decoding a payload increases the next edit's snapshot charge.
-        // Shared allocations already prove equality. Compare the remaining
-        // payloads in the stable part-name order supplied by OPC.
-        for name in left_package.changed_parts(right_package) {
-            if left_package.get_part(&name)?.blob() != right_package.get_part(&name)?.blob() {
+        // Compare only unshared payloads in stable part-name order.
+        changed.sort_unstable_by_key(|name| name.as_str());
+        for name in changed {
+            if left_package.get_part(name)?.blob() != right_package.get_part(name)?.blob() {
                 return Ok(false);
             }
         }

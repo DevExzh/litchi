@@ -25,6 +25,11 @@ enum Check {
     All,
     Inserting,
     Published,
+    /// Reserve every other live page's IDs before checking this one.
+    Shape {
+        persist: u32,
+        drawing: u32,
+    },
 }
 
 fn cluster_conflict() -> Error {
@@ -179,7 +184,9 @@ impl Inventory {
         let mut published = BTreeSet::new();
         for slide in doc.slides() {
             let id = slide.persist_id();
-            if check == Check::Published && staged.contains_key(&id) {
+            if (check == Check::Published && staged.contains_key(&id))
+                || matches!(check, Check::Shape { persist, .. } if persist == id)
+            {
                 if !published.insert(id) {
                     return Err(conflict());
                 }
@@ -205,6 +212,23 @@ impl Inventory {
                 record
             };
             found.claim(persist, page, &[T::Slide])?;
+        }
+        if let Check::Shape { persist, drawing } = check {
+            if !published.contains(&persist) || found.drawings.contains(&drawing) {
+                return Err(shape_error(
+                    "the selected slide has no unique drawing ID. Convert to PPTX before adding a shape",
+                ));
+            }
+            if found.foreign.contains(&drawing) {
+                return Err(shape_error(
+                    "another drawing uses the selected slide's shape ID range. Convert to PPTX before adding a shape",
+                ));
+            }
+            let page = editor.source_record(persist).map_err(|_| conflict())?;
+            found.claim(persist, page, &[T::Slide]).map_err(|error| match error {
+                Error::Refused(_) => shape_error("the selected slide's shape IDs are duplicated or outside its registered range. Convert to PPTX before adding a shape"),
+                other => other,
+            })?;
         }
         Ok(found)
     }
@@ -258,6 +282,26 @@ pub(in crate::slide_order) fn allocate(
 
 pub(in crate::slide_order) fn validate(snapshot: &Snapshot) -> Result<()> {
     Inventory::read(snapshot, &BTreeMap::new(), Check::All).map(drop)
+}
+
+fn shape_error(reason: &'static str) -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "drawing",
+        reason,
+    })
+}
+
+pub(in crate::slide_order) fn validate_shape(
+    snapshot: &Snapshot,
+    persist: u32,
+    drawing: u32,
+) -> Result<()> {
+    Inventory::read(
+        snapshot,
+        &BTreeMap::new(),
+        Check::Shape { persist, drawing },
+    )
+    .map(drop)
 }
 
 pub(in crate::slide_order) fn allocate_blank(

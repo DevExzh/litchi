@@ -520,6 +520,11 @@ fn missing(what: &str) -> Error {
     Error::InvalidFormat(format!("the ODP scene has no such {what}"))
 }
 
+fn zero_coordinate(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw == "0" || litchi_odf_common::value::parse_length(raw).is_ok_and(|v| v.value() == 0.0)
+}
+
 struct Planner<'a> {
     xml: &'a str,
     scene: &'a Scene,
@@ -1862,7 +1867,12 @@ impl<'a> Planner<'a> {
                         }
                         xy[axis] = value;
                         format!("{before}{} {}{after}", xy[0], xy[1])
-                    } else if current.contains("rotate") && !current.contains("translate") {
+                    } else if current.contains("rotate")
+                        && !current.contains("translate")
+                        && object.x().is_none_or(zero_coordinate)
+                        && object.y().is_none_or(zero_coordinate)
+                    {
+                        // Only nonzero SVG coordinates contribute a rotated offset.
                         let mut xy = [object.x().unwrap_or("0cm"), object.y().unwrap_or("0cm")];
                         xy[axis] = value;
                         format!("{current} translate ({} {})", xy[0], xy[1])

@@ -831,7 +831,11 @@ pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi
         {
             Event::Start(tag) | Event::Empty(tag) => {
                 for (key, value) in raw_attributes(tag.as_ref()) {
-                    if key.ends_with(b"style-name") {
+                    if local(key) == b"class-names" {
+                        for name in unescape(value).split_ascii_whitespace() {
+                            visit(name);
+                        }
+                    } else if key.ends_with(b"style-name") {
                         if value.contains(&b'&') {
                             visit(&unescape(value));
                         } else if let Ok(name) = std::str::from_utf8(value) {

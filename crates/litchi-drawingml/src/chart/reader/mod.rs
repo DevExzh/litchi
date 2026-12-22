@@ -10,4 +10,14 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-pub use codec::read;
+pub use codec::{read, read_with_header};
+
+/// Source formatting that the chart model otherwise defaults or flattens.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Header {
+    /// Explicit corner rounding, including an explicit false value.
+    pub rounded_corners: Option<bool>,
+    /// First title run with its paragraph defaults, when formatted.
+    pub title_font: Option<Box<crate::chart::edit::formatting::Font>>,
+}
