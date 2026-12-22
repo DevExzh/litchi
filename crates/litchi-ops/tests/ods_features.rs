@@ -940,3 +940,133 @@ fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
         .must();
     assert_eq!(prop(&cleared, "/Data", "tabColor"), None);
 }
+
+fn chart_book() -> File {
+    litchi_ops::open(format!(
+        "{}/../../test-data/odf/charts/shared-axis.ods",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .must()
+}
+
+#[test]
+fn chart_edits_are_local_reversible_and_replayable() {
+    use litchi_ops::{BatchMode, Key};
+    let file = chart_book();
+    let path = "/sheet[1]/chart[1]";
+    let y = "/Sheet1/chart[1]/axis[@role=value]";
+    let x = "/Sheet1/chart[1]/axis[1]";
+    assert_eq!(prop(&file, x, "role").as_deref(), Some("category"));
+    assert_eq!(prop(&file, y, "role").as_deref(), Some("value"));
+    assert_eq!(file.query("axis").must().count(), 2);
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                path,
+                props! {
+                    Key::wire("title")=>"Sales & <units>",Key::wire("title.bold")=>true,
+                    Key::wire("title.font")=>"Liberation Sans",Key::wire("title.size")=>"16pt",
+                    Key::wire("title.color")=>"#2266AA",Key::wire("legend")=>"right",
+                    Key::wire("catTitle")=>"Region",Key::wire("axisTitle")=>"Units",
+                    Key::wire("axisMin")=>1, Key::wire("axisMax")=>50, Key::wire("majorUnit")=>10,
+                    Key::wire("minorUnit")=>2,Key::wire("gapwidth")=>120,Key::wire("overlap")=>-25,
+                    Key::wire("minorGridlines")=>true,Key::wire("axisOrientation")=>"maxMin"
+                },
+            )?;
+            tx.set(y, props! {Key::wire("visible")=>false})?;
+            Ok(())
+        })
+        .must();
+    let after = reopen(commit.file(), true);
+    for (key, value) in [
+        ("title", "Sales & <units>"),
+        ("legend", "right"),
+        ("title.font", "Liberation Sans"),
+        ("title.bold", "true"),
+        ("title.color", "#2266AA"),
+        ("gapWidth", "120"),
+        ("overlap", "-25"),
+        ("catTitle", "Region"),
+    ] {
+        assert_eq!(prop(&after, path, key).as_deref(), Some(value), "{key}");
+    }
+    for (key, value) in [
+        ("title", "Units"),
+        ("visible", "false"),
+        ("min", "1"),
+        ("max", "50"),
+        ("majorUnit", "10"),
+        ("minorUnit", "2"),
+        ("minorGridlines", "true"),
+        ("axisOrientation", "maxMin"),
+    ] {
+        assert_eq!(prop(&after, y, key).as_deref(), Some(value), "{key}");
+    }
+    assert_eq!(prop(&after, x, "visible").as_deref(), Some("true"));
+    assert_eq!(prop(&after, x, "min"), None);
+    let old = file.to_bytes().must();
+    let new = after.to_bytes().must();
+    let same = litchi_odf_common::package::edit::raw_identical_members(&old, &new).unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(&old)).unwrap();
+    for name in archive
+        .file_names()
+        .filter(|n| !n.ends_with('/') && *n != "Sales/content.xml")
+    {
+        assert!(same.contains(name), "{name}");
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .must()
+            .to_bytes()
+            .must(),
+        old
+    );
+    let dump = after.dump().must();
+    let replay = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(replay.text().must(), after.text().must());
+}
+
+#[test]
+fn chart_rejects_lossy_properties() {
+    use litchi_ops::Key;
+    let file = chart_book();
+    let path = "/Sheet1/chart[1]";
+    for (key, value) in [
+        ("logBase", "2"),
+        ("minorUnit", "3"),
+        ("legend.overlay", "true"),
+        ("gapWidth", "501"),
+        ("title.color", "accent1"),
+    ] {
+        let err = file.set(path, props! {Key::wire(key)=>value}).unwrap_err();
+        assert!(
+            matches!(
+                err.code(),
+                Code::UnsupportedCapability | Code::InvalidValue | Code::UnsupportedProperty
+            ),
+            "{key}: {err}"
+        );
+    }
+    let file = file
+        .set(
+            path,
+            props! {Key::wire("logBase")=>10,Key::wire("legend")=>"left"},
+        )
+        .must();
+    assert_eq!(prop(&file, path, "logBase").as_deref(), Some("10"));
+    let file = file
+        .set(
+            path,
+            props! {Key::wire("legend")=>"none",Key::wire("logBase")=>"linear"},
+        )
+        .must();
+    assert_eq!(prop(&file, path, "legend").as_deref(), Some("none"));
+    assert_eq!(prop(&file, path, "logBase"), None);
+}
