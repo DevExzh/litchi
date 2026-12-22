@@ -60,6 +60,8 @@ pub struct MarkdownExport {
     pub omit_empty: bool,
     /// Optional image conversion before encoding or collecting the image.
     pub convert_image: Option<ImageConverter>,
+    /// Receive non-fatal export warnings, such as a DOCX shape without text.
+    pub warning: Option<fn(&Error)>,
 }
 
 impl MarkdownExport {
