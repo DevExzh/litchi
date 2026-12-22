@@ -511,3 +511,86 @@ fn named_and_positional_rows_share_a_run_and_report_changes_per_row() {
         );
     }
 }
+
+#[test]
+fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, create};
+    use litchi_xls::writer::book::{Book, Cell, RowInfo, Sheet, Value, write};
+
+    let mut sheet = Sheet::new("Data");
+    sheet.default_row_height = Some(320);
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(12.0),
+        formula: None,
+    });
+    sheet.rows = (1..=11000).map(|r| (r, RowInfo::default())).collect();
+    for custom in [false, true] {
+        if custom {
+            for row in sheet.rows.values_mut() {
+                row.height = Some(400);
+            }
+        }
+        sheet.rows.get_mut(&1).unwrap().hidden = true;
+        sheet.rows.get_mut(&1).unwrap().outline = 2;
+        sheet.rows.get_mut(&11000).unwrap().collapsed = true;
+        let book = Book {
+            sheets: vec![sheet.clone()],
+            ..Book::default()
+        };
+        let file =
+            litchi_ops::open_bytes(write(&book).unwrap().package.to_bytes().unwrap()).unwrap();
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings().len(),
+            usize::from(custom),
+            "{:?}",
+            dump.warnings()
+        );
+        if custom {
+            assert!(dump.warnings()[0].to_string().contains("/sheet[1]"));
+        }
+        assert_eq!(dump.items().len(), 6);
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let file = replay.file();
+        assert_eq!(
+            file.get("/Data/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("12")
+        );
+        assert_eq!(
+            property(file, "/Data/row[2]", "outlineLevel").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            property(file, "/Data/row[2]", "hidden").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            property(file, "/Data/row[11001]", "collapsed").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn omitted_column_widths_and_visibility_share_one_sheet_warning() {
+    let owner = open_owner(&fixture(), false);
+    let dump = owner.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    let warning = dump.warnings()[0].to_string();
+    assert!(
+        warning.contains("/sheet[1]") && warning.contains("column"),
+        "{warning}"
+    );
+}
