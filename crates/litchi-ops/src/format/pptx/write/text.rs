@@ -13,6 +13,7 @@ use crate::value::{Base, Scalar};
 use crate::{Code, Props, Result};
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
+use litchi_drawingml::geometry::{Formula, Guide, Limits as GeometryLimits, validate_adjustments};
 use litchi_drawingml::text::{
     Alignment, Anchor, AutoNumber, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
     body::Spacing,
@@ -97,6 +98,57 @@ pub(in crate::format::pptx) struct TextValues {
     margins: [Option<Option<i64>>; 4],
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
+    adjustments: Option<Box<Adjustments>>,
+}
+
+#[derive(Clone, Default)]
+struct Adjustments {
+    bytes: usize,
+    guides: Vec<Guide>,
+}
+
+pub(super) fn adjustment_charge(input: &str) -> usize {
+    input
+        .len()
+        .saturating_add(input.split(',').count().saturating_mul(size_of::<Guide>()))
+}
+
+fn adjustments(input: &str) -> Result<Box<Adjustments>> {
+    let invalid = || {
+        error(
+            Code::InvalidValue,
+            "expected comma-separated adjustment guides such as adj1:val 6000",
+        )
+    };
+    let limits = GeometryLimits::DEFAULT;
+    if input.len() > limits.max_output_bytes || input.split(',').count() > limits.max_guides {
+        return Err(invalid());
+    }
+    validate_text(input)?;
+    let mut names = HashSet::new();
+    let mut guides = Vec::new();
+    for pair in input.split(',') {
+        let (name, formula) = pair.split_once(':').ok_or_else(invalid)?;
+        let name = name.trim();
+        let mut words = formula.split_whitespace();
+        if words.next() != Some("val") || !names.insert(name) {
+            return Err(invalid());
+        }
+        let value = words
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(invalid)?;
+        if words.next().is_some() {
+            return Err(invalid());
+        }
+        guides.push(Guide::new(name, Formula::literal(value)));
+    }
+    validate_adjustments(&guides)
+        .map_err(|e| crate::Error::new(Code::InvalidValue, e.to_string()))?;
+    Ok(Box::new(Adjustments {
+        bytes: adjustment_charge(input),
+        guides,
+    }))
 }
 
 pub(super) const FORMAT_BYTES: usize = 64;
@@ -162,7 +214,8 @@ impl TextValues {
     }
 
     fn has_extended_format(&self) -> bool {
-        !self.borders.is_empty()
+        self.adjustments.is_some()
+            || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
             || self.paragraph != ParagraphFormat::default()
@@ -283,6 +336,7 @@ impl TextValues {
             .saturating_add(text(&self.east_asian))
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
+            .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
     }
@@ -339,6 +393,9 @@ impl TextValues {
         }
         if let Some(value) = self.shape_fill {
             properties = properties.with_shape_fill(value);
+        }
+        if let Some(values) = &self.adjustments {
+            properties = properties.with_adjustments(&values.guides);
         }
         if let Some(value) = self.geometry {
             properties = properties.with_geometry(value);
@@ -398,6 +455,7 @@ impl TextValues {
                     || self.margins[3].is_some()
             },
             TextSetter::ShapeFill => self.shape_fill.is_some(),
+            TextSetter::Adjustments => self.adjustments.is_some(),
             TextSetter::Geometry => self.geometry.is_some(),
             TextSetter::Click(_) => false,
         }
@@ -781,6 +839,21 @@ impl TextValues {
                     None => None,
                     _ => unreachable!("shape fill coercion"),
                 });
+            },
+            TextSetter::Adjustments => {
+                if value.is_none() {
+                    self.adjustments = Some(Box::default());
+                    return Ok(());
+                }
+                let Some(Scalar::Text(input)) = value else {
+                    unreachable!("adjustment coercion")
+                };
+                bound(
+                    LimitKind::StagedBytes,
+                    adjustment_charge(input),
+                    limits.max_staged_bytes(),
+                )?;
+                self.adjustments = Some(adjustments(input)?);
             },
             TextSetter::Geometry => {
                 let Some(Scalar::Text(token)) = value else {

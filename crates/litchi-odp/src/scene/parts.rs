@@ -11,6 +11,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use litchi_odf_common::drawing::GraphicAttribute;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
@@ -783,5 +784,160 @@ pub fn formula_text(mathml: &str) -> Option<String> {
     match annotation {
         Some(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
         _ => Some(tokens),
+    }
+}
+
+/// A graphic properties element borrowed from an automatic style.
+#[derive(Debug)]
+pub struct GraphicProperties<'a> {
+    prefixes: &'a super::Prefixes,
+    tag: &'a str,
+}
+
+impl GraphicProperties<'_> {
+    /// The local value, without applying defaults from the master.
+    #[must_use]
+    pub fn get(&self, key: GraphicAttribute) -> Option<String> {
+        let (prefix, local) = self.prefixes.graphic_name(key)?;
+        property(self.tag, prefix, local)
+    }
+}
+
+fn property(tag: &str, prefix: &str, local: &str) -> Option<String> {
+    property_value(tag, prefix, local).map(Cow::into_owned)
+}
+
+pub(super) fn property_value<'a>(tag: &'a str, prefix: &str, local: &str) -> Option<Cow<'a, str>> {
+    raw_attributes(tag.as_bytes()).find_map(|(name, raw)| {
+        let name = name.strip_prefix(prefix.as_bytes())?.strip_prefix(b":")?;
+        if name != local.as_bytes() {
+            return None;
+        }
+        Some(if raw.contains(&b'&') {
+            Cow::Owned(unescape(raw))
+        } else {
+            Cow::Borrowed(std::str::from_utf8(raw).ok()?)
+        })
+    })
+}
+
+/// Include style uses inside notes, groups and opaque drawing content.
+pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi_core::Result<()> {
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|e| litchi_core::Error::InvalidFormat(e.to_string()))?
+        {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for (key, value) in raw_attributes(tag.as_ref()) {
+                    if key.ends_with(b"style-name") {
+                        if value.contains(&b'&') {
+                            visit(&unescape(value));
+                        } else if let Ok(name) = std::str::from_utf8(value) {
+                            visit(name);
+                        }
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
+
+impl super::Prefixes {
+    pub(super) fn graphic_name(&self, key: GraphicAttribute) -> Option<(&str, &'static str)> {
+        let (ns, local) = key.as_str().split_once(':')?;
+        let prefix = match ns {
+            "draw" => &self.draw,
+            "svg" => &self.svg,
+            "fo" => &self.fo,
+            _ => return None,
+        };
+        Some((prefix.as_deref()?, local))
+    }
+}
+
+impl super::Scene {
+    /// Read a connector's drawing attributes from its own start tag.
+    /// ODF 1.3 Part 3 §§19.144, 19.215, 19.217 use XML IDs for shapes
+    /// and integer glue point identifiers.
+    #[must_use]
+    pub fn connector_attribute(&self, xml: &str, object: &Object, local: &str) -> Option<String> {
+        if object.kind() != super::ObjectKind::Connector {
+            return None;
+        }
+        let tag = xml.get(object.start_tag.clone())?;
+        property(tag, self.prefixes.draw.as_deref()?, local)
+    }
+
+    /// A local slide-show setting, without reading the slides again.
+    #[must_use]
+    pub fn show_attribute(&self, xml: &str, key: super::ShowAttribute) -> Option<String> {
+        let tag = xml.get(self.settings_tag.clone()?)?;
+        let prefix = self.prefixes.presentation.as_deref()?;
+        property(tag, prefix, key.as_str())
+    }
+
+    /// Read the object's automatic graphic or presentation style on demand.
+    #[must_use]
+    pub fn graphic_properties<'a>(
+        &'a self,
+        xml: &'a str,
+        styles: &AutomaticStyles,
+        object: &Object,
+    ) -> Option<GraphicProperties<'a>> {
+        let name = object.style_name()?;
+        let style = styles.get(self.graphic_family(xml, object)?, name)?;
+        let range = self.graphic_tag(xml, style)?;
+        Some(GraphicProperties {
+            prefixes: &self.prefixes,
+            tag: xml.get(range)?,
+        })
+    }
+
+    // A presentation style and a drawing style are alternatives. Combining
+    // the family of one with the name of the other loses inherited properties.
+    pub(super) fn graphic_family(&self, xml: &str, object: &Object) -> Option<&'static str> {
+        let tag = xml.get(object.start_tag.clone())?;
+        let has = |prefix: &Option<String>| {
+            prefix.as_ref().is_some_and(|prefix| {
+                raw_attributes(tag.as_bytes())
+                    .any(|(key, _)| key.strip_prefix(prefix.as_bytes()) == Some(b":style-name"))
+            })
+        };
+        if has(&self.prefixes.presentation) {
+            (!has(&self.prefixes.draw)).then_some("presentation")
+        } else {
+            Some("graphic")
+        }
+    }
+
+    pub(super) fn graphic_tag(
+        &self,
+        xml: &str,
+        style: &super::AutomaticStyle,
+    ) -> Option<Range<usize>> {
+        let prefix = self.prefixes.style.as_ref()?;
+        let base = style.start_tag.end;
+        let mut reader = Reader::from_str(xml.get(base..style.range.end)?);
+        let mut depth = 0usize;
+        loop {
+            let start = base + usize::try_from(reader.buffer_position()).ok()?;
+            match reader.read_event().ok()? {
+                Event::Start(tag) | Event::Empty(tag)
+                    if depth == 0
+                        && tag.name().as_ref().strip_prefix(prefix.as_bytes())
+                            == Some(b":graphic-properties") =>
+                {
+                    return Some(start..base + usize::try_from(reader.buffer_position()).ok()?);
+                },
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth = depth.checked_sub(1)?,
+                Event::Eof => return None,
+                _ => {},
+            }
+        }
     }
 }

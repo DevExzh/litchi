@@ -24,6 +24,10 @@ pub(crate) enum Setter {
     Width,
     /// `svg:height`.
     Height,
+    /// Stacking order.
+    ZIndex,
+    /// A graphic style property and any associated mode attributes.
+    Graphic(litchi_odf_common::drawing::GraphicAttribute),
     /// Bold, through a derived automatic style.
     Bold,
     /// Italic.
@@ -169,8 +173,32 @@ const NOTES_WRITE_COUNT: usize = NOTES_PROPS.len();
 
 pub(crate) const SLIDE_WRITE_TABLE: crate::registry::Table<Setter, SLIDE_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(SLIDE_PROPS, &["name"]), []);
-pub(crate) const SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(SHAPE_PROPS, SHAPE_WRITABLE), []);
+pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_COUNT, 0> = {
+    use crate::registry::{Access, Constraint};
+    let mut entries = write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, SHAPE_WRITABLE);
+    let mut i = 0;
+    while i < entries.len() {
+        let entry = &mut entries[i];
+        if same_name(entry.spec.name, "zorder") {
+            entry.access = Access::Set(Setter::ZIndex);
+            entry.constraint = Constraint::Int {
+                min: 0,
+                max: u32::MAX as i64,
+            };
+        } else if i >= super::spec::SHAPE_BASE.len() && i < SHAPE_PROPS.len() {
+            let attr = super::graphic::SHAPE[i - super::spec::SHAPE_BASE.len()].0;
+            entry.access = Access::Set(Setter::Graphic(attr));
+            if matches!(entry.spec.ty, ValueType::Number) {
+                entry.constraint = Constraint::Number { min: 0., max: 1. };
+            }
+        }
+        if let Access::Set(setter) = entry.access {
+            entry.access = Access::SetAndAdd(setter);
+        }
+        i += 1;
+    }
+    crate::registry::Table::new(entries, [])
+};
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) const TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_COUNT, 0> =
@@ -187,7 +215,16 @@ pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_C
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
 pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut props = SHAPE_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < props.len() {
+        props[i].access.add = false;
+        i += 1;
+    }
+    props
+};
+pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
 pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
@@ -196,14 +233,21 @@ pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable()
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
+static CONNECTOR_CAPABILITY_PROPS: &[PropSpec] = &super::spec::extend::<
+    _,
+    { super::spec::CONNECTOR_PROPS.len() },
+>(GROUP_CAPABILITY_PROPS, super::spec::ENDPOINTS);
+
 /// The capability property table of an element, by canonical name.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
         "slide" => SLIDE_CAPABILITY_PROPS,
-        "shape" | "placeholder" => SHAPE_CAPABILITY_PROPS,
+        "shape" => SHAPE_CAPABILITY_PROPS,
+        "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "picture" | "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_CAPABILITY_PROPS,
-        "group" | "connector" => GROUP_CAPABILITY_PROPS,
+        "group" => GROUP_CAPABILITY_PROPS,
+        "connector" => CONNECTOR_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
         "tc" => CELL_CAPABILITY_PROPS,
@@ -214,6 +258,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 
 /// The canonical names of elements with a set handler.
 pub(crate) const SETTABLE: &[&str] = &[
+    "presentation",
     "slide",
     "shape",
     "placeholder",
