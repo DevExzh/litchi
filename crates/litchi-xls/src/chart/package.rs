@@ -1,10 +1,12 @@
 //! Workbook/container hosting and transactional chart edits.
 
+mod property;
+pub use property::Property;
+pub(crate) use property::replacement;
 mod scale;
 pub use scale::ValueAxisChange;
 pub(crate) use scale::scale_replacement;
 mod title;
-pub(crate) use title::title_replacement;
 
 use litchi_core::edit::RefusalKind;
 #[cfg(test)]
@@ -1493,7 +1495,7 @@ fn selected_chart(stream: &[u8], location: &Location, limits: Limits) -> Result<
             maximum: limits.max_workbook_bytes as u64,
         });
     }
-    let mut matches = parse_workbook_charts(stream, limits, Some(location.sheet_index()), false)?
+    let mut matches = parse_workbook_charts(stream, limits, Some(location.sheet_index()), true)?
         .into_iter()
         .filter(|chart| chart.entry.location == *location);
     let chart = matches.next().ok_or_else(|| {
