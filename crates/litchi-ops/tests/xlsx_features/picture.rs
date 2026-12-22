@@ -29,6 +29,17 @@ fn picture_crop_opacity_and_shared_clicks() {
     for eager in [false, true] {
         let file = reopen(&file, eager);
         let before = file.to_bytes().unwrap();
+        let picture = file.get(path).unwrap();
+        assert_eq!(
+            picture.get(litchi_ops::keys::picture::CROP_LEFT).unwrap(),
+            Some(12.5)
+        );
+        assert_eq!(
+            picture
+                .get(litchi_ops::keys::xlsx::picture::OPACITY)
+                .unwrap(),
+            Some(0.75)
+        );
         let cropped = file
             .set(path, props! {Key::wire("srcRect") => "b=1.25%,l=4"})
             .unwrap();

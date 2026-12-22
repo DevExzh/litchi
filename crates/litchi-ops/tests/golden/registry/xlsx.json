@@ -5931,13 +5931,13 @@
           "get": true
         },
         "opacity": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
         },
         "cropLeft": {
-          "type": "string",
+          "type": "number",
           "aliases": [
             "crop.l"
           ],
@@ -5946,7 +5946,7 @@
           "get": true
         },
         "cropTop": {
-          "type": "string",
+          "type": "number",
           "aliases": [
             "crop.t"
           ],
@@ -5955,7 +5955,7 @@
           "get": true
         },
         "cropRight": {
-          "type": "string",
+          "type": "number",
           "aliases": [
             "crop.r"
           ],
@@ -5964,7 +5964,7 @@
           "get": true
         },
         "cropBottom": {
-          "type": "string",
+          "type": "number",
           "aliases": [
             "crop.b"
           ],

@@ -228,9 +228,14 @@ aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
 must leave some of the picture visible.
 
 Set `opacity` to a fraction from 0 to 1 or a percentage such as `75%`.
+Reads return numeric crop percentages and an opacity fraction.
 Set `decorative` to `true` to mark the image as decorative. Set `hyperlink`
 to an external target or clear it with `none` or null. Litchi stores the
-target without opening it.
+target without opening it. An existing workbook jump can be left in place,
+replaced with an external link, or cleared.
+
+A dump skips pictures and warns once per sheet whose drawing references
+images. This includes images used for fills or fallbacks.
 
 ## XLSX sparklines
 

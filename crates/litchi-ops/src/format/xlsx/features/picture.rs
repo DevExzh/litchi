@@ -50,7 +50,7 @@ pub(crate) enum PictureKey {
     Pending,
 }
 
-keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
+keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
@@ -93,8 +93,23 @@ keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS
     alias("crop.b", 24),
 ]);
 
+// Accept percentage strings on write while exposing the same numeric
+// crop edges and opacity as a presentation picture.
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [PICTURE_INPUT[0]; PICTURE_INPUT.len()];
+    let mut i = 0;
+    while i < props.len() {
+        props[i] = PICTURE_INPUT[i];
+        if PICTURE_KEYS[i].side().is_some() || matches!(PICTURE_KEYS[i], PictureKey::Opacity) {
+            props[i].ty = NUMBER;
+        }
+        i += 1;
+    }
+    props
+};
+
 impl PictureKey {
-    pub(in crate::format::xlsx) fn side(self) -> Option<usize> {
+    pub(in crate::format::xlsx) const fn side(self) -> Option<usize> {
         match self {
             Self::CropLeft => Some(0),
             Self::CropTop => Some(1),
@@ -113,8 +128,8 @@ pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>
         PictureKey::CropLeft
         | PictureKey::CropTop
         | PictureKey::CropRight
-        | PictureKey::CropBottom => Some(owned(percent(element.crop?[key.side()?]))),
-        PictureKey::Opacity => Some(owned((f64::from(element.opacity?) / 100_000.0).to_string())),
+        | PictureKey::CropBottom => Value::number(f64::from(element.crop?[key.side()?]) / 1000.0),
+        PictureKey::Opacity => Value::number(f64::from(element.opacity?) / 100_000.0),
         PictureKey::Name => element.name.as_deref().map(text),
         PictureKey::Alt => element.description.as_deref().map(text),
         PictureKey::Title => element.title.as_deref().map(text),

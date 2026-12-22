@@ -5052,31 +5052,31 @@
           "get": true
         },
         "opacity": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
         },
         "cropLeft": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
         },
         "cropTop": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
         },
         "cropRight": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
         },
         "cropBottom": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true

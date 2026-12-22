@@ -12979,18 +12979,9 @@ pub mod xlsx {
     }
     pub mod picture {
         use super::super::*;
-        /// `cropBottom` in `xlsx`'s `picture` element.
+        /// `opacity` in `xlsx`'s `picture` element.
         /// Declared by the format-qualified schema domain.
-        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
-        /// `cropLeft` in `xlsx`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
-        /// `cropRight` in `xlsx`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
-        /// `cropTop` in `xlsx`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
     }
     pub mod range {
         use super::super::*;
