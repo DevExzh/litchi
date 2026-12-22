@@ -16,6 +16,7 @@ const MAX_AREAS: usize = (8224 - 16 - 3 + 1) / 12;
 const HEADER: u16 = 0x14;
 const FOOTER: u16 = 0x15;
 
+#[cold]
 fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
 }
@@ -127,8 +128,14 @@ fn decode(p: &[u8], bytes: &[u8], g: &Globals, sheet: usize) -> Option<Vec<Area>
     }
 }
 
-fn titles(areas: &[Area]) -> Option<PrintSettings> {
-    let mut bands = PrintSettings::default();
+#[derive(Default)]
+struct TitleBands {
+    rows: Option<(u16, u16)>,
+    columns: Option<(u16, u16)>,
+}
+
+fn titles(areas: &[Area]) -> Option<TitleBands> {
+    let mut bands = TitleBands::default();
     for a in areas {
         // A full-grid PtgArea3d cannot distinguish repeated columns from rows.
         if *a == Area::new(0, 0, u16::MAX, 255) {
@@ -272,7 +279,7 @@ fn write_name(
     let itab = u16::try_from(sheet + 1).map_err(|_| invalid("invalid worksheet index"))?;
     let mut old = None;
     let mut count = 0;
-    let mut bands = PrintSettings::default();
+    let mut bands = TitleBands::default();
     for (i, r) in g.records.iter().enumerate().filter(|(_, r)| r.kind == LBL) {
         count += 1;
         let p = r.payload(bytes);
@@ -365,7 +372,7 @@ fn write_name(
                     "cannot verify name references in the revision log",
                 ));
             }
-            if crate::cell_values::references_name_from(bytes, ordinal).map_err(|_| {
+            if crate::cell_values::references_name_from(bytes, ordinal).ok_or_else(|| {
                 unsupported(
                     "cannot clear the print name because a workbook formula could not be scanned",
                 )
@@ -408,19 +415,19 @@ fn write_name(
     };
     let (xti, changed) = Edit::internal_xti(bytes, sheet)?;
     let g = if changed { globals(bytes)? } else { g };
-    let mut tokens = Vec::new();
+    let start = payload.len();
     if areas.len() > 1 {
-        tokens.push(0x29);
-        tokens.extend(((areas.len() * 12 - 1) as u16).to_le_bytes());
+        payload.push(0x29);
+        payload.extend(((areas.len() * 12 - 1) as u16).to_le_bytes());
     }
     for (i, area) in areas.iter().enumerate() {
-        tokens.extend(encode::area3d(xti, *area));
+        payload.extend(encode::area3d(xti, *area));
         if i != 0 {
-            tokens.push(0x10);
+            payload.push(0x10);
         }
     }
-    payload[4..6].copy_from_slice(&(tokens.len() as u16).to_le_bytes());
-    payload.extend(tokens);
+    let length = (payload.len() - start) as u16;
+    payload[4..6].copy_from_slice(&length.to_le_bytes());
     let new = stream::record(LBL, &payload)?;
     let pos = g.records.iter().find(|r| {
         r.kind == LBL
@@ -453,7 +460,8 @@ impl Edit {
         if let Some(color) = change.tab_color {
             tab_color(&mut bytes, &g, &layout, color)?;
         }
-        let mut changes = Vec::new();
+        // At most four deletions, one protection block and two page strings.
+        let mut changes = Vec::with_capacity(7);
         if change.protect.is_some() || change.password.is_some() {
             let current = unique(records, PROTECT_TYPE)?;
             let on = current.is_some_and(|r| u16_at(r.payload(&bytes), 0) != 0);
@@ -559,8 +567,12 @@ impl Edit {
         }
         // Offsets belong to the original worksheet. At a shared insertion
         // point apply protection, footer and header in reverse wire order.
-        changes.sort_by_key(|(start, end, _)| std::cmp::Reverse((*start, *end)));
-        for (start, end, record) in changes {
+        while let Some((i, _)) = changes
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (start, end, _))| std::cmp::Reverse((*start, *end)))
+        {
+            let (start, end, record) = changes.remove(i);
             stream::splice(&mut bytes, start, end, &record)?;
         }
         if change.areas.is_some() {

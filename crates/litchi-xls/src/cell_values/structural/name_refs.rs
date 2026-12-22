@@ -2,8 +2,8 @@
 //! Walk physical records so embedded charts are included in the same check.
 
 use super::{
-    ARRAY, BRAI, CF, CONTINUE, DV, EOF, Error, FORMULA, LBL, OBJ, Result, SHARED_FORMULA, binary,
-    extern_sheets, formula_anchor, raw_records, rules,
+    ARRAY, BRAI, CF, CONTINUE, DV, EOF, FORMULA, LBL, OBJ, SHARED_FORMULA, binary, extern_sheets,
+    formula_anchor, raw_records, rules,
 };
 use crate::formula_metadata::{formula_payload_parts, validate_formula_extra, visit_formula_names};
 use crate::list_object::{self, ListObjectCollector, ListObjectSourceMetadata};
@@ -11,45 +11,39 @@ use crate::ole_object::ObjSubrecord;
 
 const TXO: u16 = 0x01B6;
 
-fn unscannable() -> Error {
-    Error::InvalidData("cannot locate BIFF8 name references".into())
-}
-
-fn counted(data: &[u8], length_at: usize, start: usize) -> Result<&[u8]> {
-    let length = usize::from(binary::read_u16_le_at(data, length_at)?);
-    data.get(start..start + length).ok_or_else(unscannable)
+fn counted(data: &[u8], length_at: usize, start: usize) -> Option<&[u8]> {
+    let length = usize::from(binary::read_u16_le_at(data, length_at).ok()?);
+    data.get(start..start + length)
 }
 
 // ObjectParsedFormula starts with a length and four unused bytes. An
 // embedded object can also have an embedInfo suffix after its PtgTbl.
-fn object_tokens(data: &[u8]) -> Result<&[u8]> {
+fn object_tokens(data: &[u8]) -> Option<&[u8]> {
     if data.is_empty() {
-        return Ok(data);
+        return Some(data);
     }
     let tokens = counted(data, 0, 6)?;
     if tokens.is_empty() {
-        return Err(unscannable());
+        return None;
     }
     // In a picture link the four bytes of PtgTbl are an object-specific
     // value, not a worksheet address with a reserved high column byte.
     if matches!(tokens, [0x02, _, _, _, _]) {
-        return Ok(&[]);
+        return Some(&[]);
     }
-    Ok(tokens)
+    Some(tokens)
 }
 
-pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> {
-    let records = raw_records(workbook)?;
-    let links = extern_sheets(workbook, &records)?;
+/// None means a formula could not be framed and the name must be kept.
+pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Option<bool> {
+    let records = raw_records(workbook).ok()?;
+    let links = extern_sheets(workbook, &records).ok()?;
     let mut tables = None;
     for (i, record) in records.iter().enumerate() {
         let kind = record.kind;
         let p = &workbook[record.start + 4..record.end];
         let mut used = false;
-        let mut scan = |tokens: &[u8]| -> Result<()> {
-            if formula_anchor(tokens).is_some() {
-                return Ok(());
-            }
+        let mut scan = |tokens: &[u8]| -> Option<()> {
             visit_formula_names(tokens, kind, &mut |xti, ordinal| {
                 // External names use the external book's own ordinal space.
                 let local = xti.is_none_or(|index| {
@@ -60,6 +54,7 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
                 });
                 used |= local && ordinal >= first;
             })
+            .ok()
         };
         let continued = records
             .get(i + 1)
@@ -70,41 +65,45 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
                 FORMULA | SHARED_FORMULA | ARRAY | LBL | BRAI | CF | rules::CF12 | DV
             )
         {
-            return Err(unscannable());
+            return None;
         }
         match kind {
             FORMULA => {
-                let (tokens, extra) = formula_payload_parts(p)?;
-                validate_formula_extra(tokens, extra)?;
-                scan(tokens)?;
+                let (tokens, extra) = formula_payload_parts(p).ok()?;
+                validate_formula_extra(tokens, extra).ok()?;
+                // PtgExp and PtgTbl refer to separately scanned shared/array
+                // records or a data table, without any inline expression.
+                if formula_anchor(tokens).is_none() {
+                    scan(tokens)?;
+                }
             },
             SHARED_FORMULA => scan(counted(p, 8, 10)?)?,
             ARRAY => scan(counted(p, 12, 14)?)?,
             LBL => {
-                let wide = *p.get(14).ok_or_else(unscannable)? & 1;
+                let wide = *p.get(14)? & 1;
                 let start = 15 + usize::from(p[3]) * (1 + usize::from(wide));
                 scan(counted(p, 4, start)?)?;
             },
             BRAI => {
                 let tokens = counted(p, 6, 8)?;
                 if p.len() != 8 + tokens.len() {
-                    return Err(unscannable());
+                    return None;
                 }
                 scan(tokens)?;
             },
             CF | rules::CF12 | DV => {
-                for range in rules::rule_formula_ranges(kind, p)? {
-                    scan(p.get(range).ok_or_else(unscannable)?)?;
+                for range in rules::rule_formula_ranges(kind, p).ok()? {
+                    scan(p.get(range)?)?;
                 }
             },
             TXO => scan(object_tokens(counted(p, 16, 18)?)?)?,
             OBJ => {
-                let parts = crate::ole_object::parse_subrecords(p)?;
+                let parts = crate::ole_object::parse_subrecords(p).ok()?;
                 // A Continue after a complete Obj can resume the drawing.
                 if continued && !matches!(parts.last(), Some(ObjSubrecord::End)) {
-                    return Err(unscannable());
+                    return None;
                 }
-                for part in parts {
+                for part in &parts {
                     match part {
                         ObjSubrecord::PictureFormula(f) => scan(object_tokens(&f.formula)?)?,
                         ObjSubrecord::ListBoxData(f) if !f.partial => {
@@ -114,10 +113,10 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
                         ObjSubrecord::Unknown {
                             kind: 0x04 | 0x0e | 0x14,
                             data,
-                        } => scan(object_tokens(&data)?)?,
+                        } => scan(object_tokens(data)?)?,
                         ObjSubrecord::ListBoxData(_)
                         | ObjSubrecord::RawListBoxData { .. }
-                        | ObjSubrecord::Unknown { kind: 0x13, .. } => return Err(unscannable()),
+                        | ObjSubrecord::Unknown { kind: 0x13, .. } => return None,
                         _ => {},
                     }
                 }
@@ -129,9 +128,9 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
             },
             EOF => {
                 if let Some(collector) = tables.take() {
-                    for table in collector.finish_counting()?.0 {
+                    for table in &collector.finish_counting().ok()?.0 {
                         if table.opaque_feature().is_some() {
-                            return Err(unscannable());
+                            return None;
                         }
                         for col in table.columns() {
                             if let Some(tokens) = col.total_formula_tokens() {
@@ -151,16 +150,16 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Result<bool> 
             _ => {},
         }
         if used {
-            return Ok(true);
+            return Some(true);
         }
         if let Some(collector) = &mut tables {
-            collector.feed_record(kind, p)?;
+            collector.feed_record(kind, p).ok()?;
         }
     }
     if tables.is_some() {
-        return Err(unscannable());
+        return None;
     }
-    Ok(false)
+    Some(false)
 }
 
 #[cfg(test)]
@@ -216,8 +215,8 @@ mod tests {
         body.extend(text);
         assert!(!references_name_from(&record(BRAI, &body), 1).unwrap());
         body[8] = 0xff;
-        assert!(references_name_from(&record(BRAI, &body), 1).is_err());
+        assert!(references_name_from(&record(BRAI, &body), 1).is_none());
         body.pop();
-        assert!(references_name_from(&record(BRAI, &body), 1).is_err());
+        assert!(references_name_from(&record(BRAI, &body), 1).is_none());
     }
 }

@@ -176,14 +176,16 @@ pub(crate) fn dump_sheet_settings(
     let mut edit = blank
         .edit_sheet_features()
         .map_err(super::feature_write::native)?;
-    let mut kept = Props::new();
-    for (key, value) in props {
-        let assignment = Props::new().with(key.clone(), value);
-        if matches!(admit_sheet_property(&assignment, &SemanticLimits::default()),
+    let mut kept = Props::with_capacity(props.len());
+    let limits = SemanticLimits::default();
+    for pair in props {
+        let single = std::slice::from_ref(&pair);
+        if matches!(admit_sheet_property(single, &limits),
             Ok((SheetAssignment::Settings(settings), _)) if settings.stage(&mut edit, 0).is_ok())
         {
-            kept.extend(assignment);
+            kept.push(pair.0, pair.1);
         } else {
+            let key = pair.0;
             warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
@@ -318,7 +320,7 @@ fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let (assignment, staged_bytes) = admit_sheet_property(props, limits)?;
+    let (assignment, staged_bytes) = admit_sheet_property(props.as_slice(), limits)?;
     let positions = resolve_sheet_targets(file, &target, limits)?;
     let staged = positions
         .len()
@@ -568,13 +570,13 @@ fn freeze_anchor(value: Option<Scalar<'_>>) -> Result<FrozenPanes> {
 }
 
 fn admit_sheet_property(
-    props: &Props<'_>,
+    props: &[(crate::Key<'_>, PropValue<'_>)],
     limits: &SemanticLimits,
 ) -> Result<(SheetAssignment, usize)> {
     let mut assignment = None;
     let mut seen = [false; super::spec::SHEET_PROPS.len() + 1];
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
-    for (key, value) in props.iter() {
+    for (key, value) in props {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Xls)
@@ -617,20 +619,19 @@ fn admit_sheet_property(
                         4 => page.protect = Some(false),
                         9 => {
                             let s = s.trim();
-                            page.areas = Some(
-                                if s.is_empty()
-                                    || s.eq_ignore_ascii_case("none")
-                                    || s.eq_ignore_ascii_case("false")
-                                {
-                                    Vec::new()
-                                } else {
-                                    s.split(',')
-                                        .map(|r| {
-                                            super::feature_write::parse_area(r).ok_or_else(invalid)
-                                        })
-                                        .collect::<Result<_>>()?
-                                },
-                            )
+                            let mut areas = Vec::new();
+                            if !s.is_empty()
+                                && !s.eq_ignore_ascii_case("none")
+                                && !s.eq_ignore_ascii_case("false")
+                            {
+                                for range in s.split(',') {
+                                    areas.push(
+                                        super::feature_write::parse_area(range)
+                                            .ok_or_else(invalid)?,
+                                    );
+                                }
+                            }
+                            page.areas = Some(areas);
                         },
                         10 | 11 => {
                             let band = if s.is_empty() {

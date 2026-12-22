@@ -647,16 +647,15 @@ impl<'a> Props<'a> {
                 6 => settings.right_to_left.then_some(Value::Token("rtl")),
                 7 => settings.gridlines_hidden.then_some(Value::Bool(false)),
                 8 => settings.headings_hidden.then_some(Value::Bool(false)),
-                9 if !print.areas.is_empty() => Some(Value::Text(
-                    print
-                        .areas
-                        .iter()
-                        .copied()
-                        .map(super::features::area_label)
-                        .collect::<Vec<_>>()
-                        .join(",")
-                        .into(),
-                )),
+                9 => {
+                    let (first, rest) = print.areas.split_first()?;
+                    let mut value = super::features::area_label(*first);
+                    for area in rest {
+                        value.push(',');
+                        value.push_str(&super::features::area_label(*area));
+                    }
+                    Some(Value::Text(value.into()))
+                },
                 10 => print.rows.map(|(a, b)| {
                     Value::Text(format!("{}:{}", u32::from(a) + 1, u32::from(b) + 1).into())
                 }),
