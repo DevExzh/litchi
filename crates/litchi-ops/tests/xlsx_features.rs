@@ -1964,6 +1964,16 @@ fn sparkline_add_clear_and_remove() {
     };
     assert!(add("$b$1").is_err());
     let two = add("G2").unwrap().file;
+    for eager in [false, true] {
+        let dump = reopen(&two, eager).dump().unwrap();
+        let warnings: Vec<_> = dump
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("sparkline"))
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message().contains("/sheet[1]"));
+    }
     let cleared = two
         .set(
             path,

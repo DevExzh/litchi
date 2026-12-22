@@ -526,6 +526,13 @@ impl SheetHandle {
         })
     }
 
+    fn sparkline_groups(&self) -> xlsx::Result<Vec<xlsx::sheet::sparklines::Group>> {
+        match self {
+            Self::Source { sheet } => sheet.sparkline_groups(),
+            Self::Eager { sheet, .. } => sheet.sparkline_groups(),
+        }
+    }
+
     fn page_breaks(&self) -> Result<xlsx::page_breaks::PageBreaks> {
         Ok(match self {
             Self::Eager { sheet, .. } => sheet.page_breaks()?,
@@ -598,19 +605,14 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
                 })
                 .collect()
         },
-        Kind::Sparkline => {
-            let groups = match handle {
-                SheetHandle::Source { sheet } => sheet.sparkline_groups()?,
-                SheetHandle::Eager { sheet, .. } => sheet.sparkline_groups()?,
-            };
-            groups
-                .into_iter()
-                .flat_map(|g| {
-                    let group = Arc::new(g);
-                    (0..group.sparklines.len()).map(move |i| Data::Sparkline(Arc::clone(&group), i))
-                })
-                .collect()
-        },
+        Kind::Sparkline => handle
+            .sparkline_groups()?
+            .into_iter()
+            .flat_map(|g| {
+                let group = Arc::new(g);
+                (0..group.sparklines.len()).map(move |i| Data::Sparkline(Arc::clone(&group), i))
+            })
+            .collect(),
         Kind::Comment => {
             let mut notes: Vec<Note> = handle
                 .comments()?
@@ -828,6 +830,12 @@ fn note(reference: &str, comment: &xlsx::workbook::comments::Comment) -> Note {
 }
 
 impl<'f> Node<'f> {
+    /// A dump walks rows and cells and cannot replay group membership.
+    pub(crate) fn dump_omits_sparklines(&self) -> bool {
+        matches!(self.item(), Item::Sheet(sheet) if sheet.handle.is_grid()
+            && sheet.handle.sparkline_groups().is_ok_and(|groups| !groups.is_empty()))
+    }
+
     /// A worksheet feature.
     pub(super) fn new_feature(file: &'f Xlsx, sheet: usize, feature: Feature) -> Self {
         Self::in_sheet_item(file, sheet, Item::Feature(Arc::new(feature)))

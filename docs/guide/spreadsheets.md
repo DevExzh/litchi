@@ -201,6 +201,11 @@ a theme with an optional tint, for example `#4472C4` or `accent2+tint-25`.
 Use null to clear an individual group setting. Removing a member leaves
 the rest of its group in place.
 
+`dateAxis` toggles use of an existing date range. Setting it to true has
+no visible effect until the group has a date range. Litchi preserves that
+range but cannot create or change it. A batch dump omits sparklines and
+warns once for each affected worksheet.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range
