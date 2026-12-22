@@ -101,9 +101,9 @@ class Registry:
     keys: Set[str] = field(default_factory=set[str])
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
-    # Keep the published named-color literals on RunProps and ParagraphProps.
-    # Formats that accept RGB highlights get their own add dictionaries.
-    rgb_props: Dict[Tuple[str, str], Dict[str, PropertyType]] = field(
+    # Keep shared border and highlight literals intact. Formats with different
+    # value types for these properties get their own add dictionaries.
+    format_props: Dict[Tuple[str, str], Dict[str, PropertyType]] = field(
         default_factory=dict[Tuple[str, str], Dict[str, PropertyType]]
     )
     odf_text: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
@@ -134,10 +134,10 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:
-                        if pair in (("pptx", "run"), ("rtf", "run"), ("rtf", "paragraph")):
-                            specific = registry.rgb_props.setdefault(pair, {})
+                        if pair in (("docx", "cell"), ("pptx", "run"), ("rtf", "run"), ("rtf", "paragraph")):
+                            specific = registry.format_props.setdefault(pair, {})
                             specific.setdefault(name, PropertyType()).add(spec)
-                            if name == "highlight":
+                            if name == ("border.all" if kind == "cell" else "highlight"):
                                 continue
                         if schema["format"] in ("odt", "odm", "oth") and kind in ("paragraph", "run", "style"):
                             odf = registry.odf_text.setdefault(kind, {})
@@ -224,7 +224,7 @@ def render_vocabulary(registry: Registry) -> str:
     lines += ["__all__ = [", '    "ElementKind",', '    "ElementKindName",', '    "NodeKindName",']
     lines += ['    "PropertyKey",']
     lines += [f'    "{props_name(kind)}",' for kind in sorted(registry.kinds, key=member_name)]
-    for fmt, kind in sorted(registry.rgb_props):
+    for fmt, kind in sorted(registry.format_props):
         lines.append(f'    "{fmt.capitalize()}{props_name(kind)}",')
     lines += [f'    "Odf{props_name(kind)}",' for kind in sorted(registry.odf_text)]
     lines += ["]", ""]
@@ -232,7 +232,7 @@ def render_vocabulary(registry: Registry) -> str:
         (props_name(kind), registry.addable.get(kind, {}), f"ElementKind.{member_name(kind)}")
         for kind in sorted(registry.kinds, key=member_name)
     ]
-    for (fmt, kind), specific in sorted(registry.rgb_props.items()):
+    for (fmt, kind), specific in sorted(registry.format_props.items()):
         definitions.append((
             f"{fmt.capitalize()}{props_name(kind)}", specific, f"ElementKind.{member_name(kind)} in {fmt.upper()}"
         ))
@@ -261,7 +261,7 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
     kinds = sorted(registry.add_kinds, key=member_name)
     for index, kind in enumerate(kinds):
         variants = [f"_v.{props_name(kind)}"]
-        for fmt, element in sorted(registry.rgb_props):
+        for fmt, element in sorted(registry.format_props):
             if element == kind:
                 variants.append(f"_v.{fmt.capitalize()}{props_name(kind)}")
         if kind in registry.odf_text:
