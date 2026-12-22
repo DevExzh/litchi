@@ -40,6 +40,7 @@ pub(crate) enum Setter {
     Color,
     /// Font family.
     Font,
+    Style(litchi_odp::scene::TextAttribute),
 }
 
 const fn same_name(left: &str, right: &str) -> bool {
@@ -133,6 +134,22 @@ const fn write_entries<const N: usize>(
     entries
 }
 
+// Style setters occupy the same indices as the appended read properties.
+const fn text_entries<const N: usize>(
+    props: &[PropSpec],
+    writable: &[&str],
+    offset: usize,
+    styles: &[(litchi_odp::scene::TextAttribute, PropSpec)],
+) -> [crate::registry::Entry<Setter>; N] {
+    let mut entries = write_entries(props, writable);
+    let mut i = 0;
+    while i < styles.len() {
+        entries[offset + i].access = crate::registry::Access::Set(Setter::Style(styles[i].0));
+        i += 1;
+    }
+    entries
+}
+
 const GEOMETRY: &[&str] = &["name", "x", "y", "width", "height"];
 
 /// A shape's geometry and the character formatting of its whole text.
@@ -175,7 +192,12 @@ pub(crate) const SLIDE_WRITE_TABLE: crate::registry::Table<Setter, SLIDE_WRITE_C
     crate::registry::Table::new(write_entries(SLIDE_PROPS, &["name"]), []);
 pub(crate) static SHAPE_WRITE_TABLE: crate::registry::Table<Setter, SHAPE_WRITE_COUNT, 0> = {
     use crate::registry::{Access, Constraint};
-    let mut entries = write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, SHAPE_WRITABLE);
+    let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
+        SHAPE_PROPS,
+        SHAPE_WRITABLE,
+        super::spec::SHAPE_PLAIN.len(),
+        super::text::SHAPE,
+    );
     let mut i = 0;
     while i < entries.len() {
         let entry = &mut entries[i];
@@ -205,10 +227,33 @@ pub(crate) const TABLE_WRITE_TABLE: crate::registry::Table<Setter, TABLE_WRITE_C
     crate::registry::Table::new(write_entries(TABLE_PROPS, GEOMETRY), []);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
-pub(crate) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<Setter, PARAGRAPH_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(PARAGRAPH_PROPS, CHARACTER_KEYS), []);
-pub(crate) const RUN_WRITE_TABLE: crate::registry::Table<Setter, RUN_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(RUN_PROPS, CHARACTER_KEYS), []);
+pub(crate) static PARAGRAPH_WRITE_TABLE: crate::registry::Table<Setter, PARAGRAPH_WRITE_COUNT, 0> = {
+    use crate::registry::Access;
+    let mut entries = text_entries(
+        PARAGRAPH_PROPS,
+        CHARACTER_KEYS,
+        super::spec::PARAGRAPH_PLAIN.len(),
+        super::text::PARAGRAPH,
+    );
+    let mut i = 0;
+    while i < entries.len() {
+        if let Access::Set(setter) = entries[i].access {
+            entries[i].access = Access::SetAndAdd(setter);
+        }
+        i += 1;
+    }
+    crate::registry::Table::new(entries, [])
+};
+pub(crate) static RUN_WRITE_TABLE: crate::registry::Table<Setter, RUN_WRITE_COUNT, 0> =
+    crate::registry::Table::new(
+        text_entries(
+            RUN_PROPS,
+            CHARACTER_KEYS,
+            super::spec::RUN_PLAIN.len(),
+            super::text::RUN,
+        ),
+        [],
+    );
 pub(crate) const CELL_WRITE_TABLE: crate::registry::Table<Setter, CELL_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(CELL_PROPS, CHARACTER_KEYS), []);
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
@@ -228,8 +273,8 @@ pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.reada
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
 pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
-pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
@@ -332,8 +377,8 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "set",
         "shape",
         "character-format",
-        "ODP inherited shape formatting",
-        "bold, italic, underline, size, colour and font are set on paragraphs, runs (links and fields included), and on a shape, table cell or notes story as a whole (each paragraph and every run that overrides the value); reads resolve the node's style chain through the common styles of styles.xml but not a shape's graphic or presentation style, and text sets write plain paragraphs in the first paragraph's style",
+        "ODP nested text formatting",
+        "a character shortcut cannot address independent styles nested inside one run or a story without paragraphs",
     ),
     operation_gap(
         "set",

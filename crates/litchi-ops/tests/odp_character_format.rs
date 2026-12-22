@@ -185,7 +185,7 @@ fn batches_and_refusals() {
     let error = file
         .set(
             "/slide[1]/shape[1]",
-            props! { litchi_ops::Key::wire("strike") => true },
+            props! { litchi_ops::Key::wire("textWarp") => "archUp" },
         )
         .map(drop)
         .unwrap_err();
@@ -355,4 +355,195 @@ fn a_created_deck_takes_run_formatting() {
             )
         });
     assert_eq!(prop(&changed, path, "bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn shape_text_overrides_spans_without_changing_shared_styles() {
+    use litchi_ops::Key;
+    let xml = FLAT.replace("See ", r##"See <text:span text:style-name="T">a</text:span><text:span text:style-name="T">b</text:span>"##)
+        .replace("</office:automatic-styles>",r##"<style:style style:name="T" style:family="text"><style:text-properties fo:background-color="#123456" fo:letter-spacing="2pt" style:text-line-through-style="none"/></style:style></office:automatic-styles>"##)
+        .replace("</draw:page>", r#"<draw:frame><draw:text-box><text:p text:style-name="P1"><text:span text:style-name="T">sibling</text:span></text:p></draw:text-box></draw:frame></draw:page>"#);
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let shape = "/slide[1]/shape[1]";
+    let run = "/slide[1]/shape[1]/p[1]/r[2]";
+    let sibling = "/slide[1]/shape[2]";
+    assert_eq!(prop(&file, shape, "highlight"), None);
+    let edit = || {
+        props! {
+            Key::wire("strike") => "double", Key::wire("align") => "right",
+            Key::wire("highlight") => "#445566", Key::wire("spacing") => -0.5,
+            Key::wire("cap") => "all", Key::wire("lang") => "fr-CA",
+            Key::wire("font.latin") => "Liberation Sans", Key::wire("font.ea") => "Noto Serif",
+            Key::wire("font.cs") => "Amiri", Key::wire("direction") => "rtl",
+            Key::wire("lineSpacing") => "120%", Key::wire("spaceBefore") => "3pt",
+            Key::wire("spaceAfter") => "4pt"
+        }
+    };
+    let commit = file.edit(|tx| tx.set(shape, edit()).map(drop)).unwrap();
+    let updated = reopen(commit.file());
+    for (name, value) in [
+        ("strike", "double"),
+        ("highlight", "#445566"),
+        ("spacing", "-0.5"),
+        ("cap", "all"),
+        ("lang", "fr-CA"),
+        ("font.latin", "Liberation Sans"),
+        ("font.ea", "Noto Serif"),
+        ("font.cs", "Amiri"),
+    ] {
+        for path in [shape, run] {
+            assert_eq!(
+                prop(&updated, path, name).as_deref(),
+                Some(value),
+                "{path} {name}"
+            );
+        }
+    }
+    assert_eq!(prop(&updated, shape, "direction").as_deref(), Some("rtl"));
+    assert_eq!(prop(&updated, shape, "align").as_deref(), Some("right"));
+    assert_eq!(
+        prop(&updated, shape, "lineSpacing").as_deref(),
+        Some("120%")
+    );
+    assert_eq!(
+        prop(&updated, run, "style"),
+        prop(&updated, "/slide[1]/shape[1]/p[1]/r[3]", "style")
+    );
+    assert_eq!(
+        prop(&updated, sibling, "highlight").as_deref(),
+        Some("#123456")
+    );
+    assert_eq!(prop(&updated, sibling, "align").as_deref(), Some("center"));
+    assert_eq!(
+        updated.set(shape, edit()).unwrap().to_bytes().unwrap(),
+        updated.to_bytes().unwrap()
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn paragraph_and_run_styles_survive_reopening() {
+    use litchi_ops::Key;
+    let file = open("odf/corpus/impress-basic.odp");
+    let p = "/slide[1]/shape[2]/p[1]";
+    let updated=file.set(p,props!{ Key::wire("align") => "center", Key::wire("marginLeft") => "1cm",
+        Key::wire("marginRight") => "2cm",Key::wire("indent") => "-3pt",Key::wire("lineSpacing") => "20pt"}).unwrap();
+    let updated = reopen(
+        &updated
+            .set(
+                RUN,
+                props! {Key::wire("superscript")=>true,Key::wire("highlight")=>"#AAFF33"},
+            )
+            .unwrap(),
+    );
+    assert_eq!(prop(&updated, p, "marginLeft").as_deref(), Some("1cm"));
+    assert_eq!(prop(&updated, p, "marginRight").as_deref(), Some("2cm"));
+    assert_eq!(prop(&updated, RUN, "superscript").as_deref(), Some("true"));
+    assert_eq!(prop(&updated, "/slide[1]/shape[2]", "highlight"), None);
+    assert_eq!(prop(&updated, "/slide[1]/shape[2]", "align"), None);
+    let lowered = updated
+        .set(RUN, props! {Key::wire("subscript")=>true})
+        .unwrap();
+    assert_eq!(prop(&lowered, RUN, "superscript").as_deref(), Some("false"));
+    let raised = lowered
+        .set(RUN, props! {Key::wire("baseline")=>"12%"})
+        .unwrap();
+    assert_eq!(prop(&raised, RUN, "baseline").as_deref(), Some("12%"));
+    assert!(
+        raised
+            .set(
+                RUN,
+                props! {Key::wire("superscript")=>true,Key::wire("subscript")=>true}
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn nested_spans_are_never_reported_as_uniform() {
+    let xml = FLAT
+        .replace(
+            "See ",
+            r#"<text:span>outer<text:span text:style-name="inner">inner</text:span></text:span>"#,
+        )
+        .replace(
+            "fo:font-weight=",
+            r#"fo:text-transform="uppercase" fo:font-weight="#,
+        );
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let shape = "/slide[1]/shape[1]";
+    assert_eq!(prop(&file, shape, "cap"), None);
+    let error = file
+        .set(shape, props! {litchi_ops::Key::wire("cap")=>"small"})
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+}
+
+#[test]
+fn inherited_values_and_empty_text_boxes() {
+    use litchi_ops::{Key, NewNode};
+    let xml=FLAT.replace("<office:styles>",r##"<office:styles><style:style style:name="Master" style:family="presentation"><style:text-properties fo:background-color="#44CC11"/></style:style>"##)
+        .replace("<draw:frame ",r#"<draw:frame presentation:style-name="Master" "#);
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let shape = "/slide[1]/shape[1]";
+    assert_eq!(prop(&file, shape, "highlight").as_deref(), Some("#44CC11"));
+    let equal = file
+        .set(
+            shape,
+            props! {Key::wire("highlight")=>"#44CC11",Key::wire("align")=>"center"},
+        )
+        .unwrap();
+    assert_eq!(equal.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let file = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("textbox")
+                .prop(Key::wire("width"), "6cm")
+                .prop(Key::wire("height"), "4cm")
+                .prop(Key::wire("textDirection"), "eaVert")
+                .prop(Key::wire("strike"), "single")
+                .prop(Key::wire("align"), "center"),
+        )
+        .unwrap()
+        .file;
+    let new = "/slide[1]/shape[2]";
+    let changed = file
+        .set(new, props! {Key::wire("text")=>"first\nsecond"})
+        .unwrap();
+    assert_eq!(prop(&changed, new, "strike").as_deref(), Some("single"));
+    assert_eq!(
+        prop(&changed, new, "textDirection").as_deref(),
+        Some("eaVert")
+    );
+    let changed=changed.set(new,props!{Key::wire("text")=>"one\ntwo\nthree",Key::wire("align")=>"left",Key::wire("textDirection")=>"horizontal"}).unwrap();
+    assert_eq!(prop(&changed, new, "align").as_deref(), Some("left"));
+    assert_eq!(
+        prop(&changed, new, "textDirection").as_deref(),
+        Some("horizontal")
+    );
+    let next = changed
+        .add(
+            new,
+            NewNode::wire("paragraph")
+                .prop(Key::wire("text"), "four")
+                .prop(Key::wire("align"), "right"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        prop(&next, "/slide[1]/shape[2]/p[4]", "align").as_deref(),
+        Some("right")
+    );
+    assert_eq!(prop(&next, new, "align"), None);
+    assert_eq!(prop(&next, shape, "highlight").as_deref(), Some("#44CC11"));
 }

@@ -540,9 +540,9 @@ pub(crate) struct Props<'a> {
     kind: Kind,
     values: PropValues<'a>,
     /// The character properties a story's runs share, resolved once on the
-    /// first such read, in `CHARACTER_KEYS` order. Boxed: most nodes never
+    /// first such read, in `shared_keys` order. Boxed: most nodes never
     /// read it, and the projection stays small.
-    shared: std::cell::OnceCell<Box<[Option<Value<'static>>; 6]>>,
+    shared: std::cell::OnceCell<Box<Shared>>,
 }
 
 enum PropValues<'a> {
@@ -568,11 +568,12 @@ enum PropValues<'a> {
     /// resolves to.
     Paragraph(
         &'a litchi_odp::scene::Paragraph,
-        litchi_odp::scene::TextProperties,
+        &'a Odp,
+        Box<litchi_odp::scene::TextProperties>,
     ),
     Run(
         &'a litchi_odp::scene::Run,
-        litchi_odp::scene::TextProperties,
+        Box<litchi_odp::scene::TextProperties>,
     ),
     Cell(&'a litchi_odp::scene::Cell, &'a Odp),
     Notes(Option<String>, Option<&'a Story>, &'a Odp),
@@ -598,7 +599,7 @@ enum PropValues<'a> {
 }
 
 impl<'a> Props<'a> {
-    fn new(node: &'a Node<'_>) -> Result<Self> {
+    pub(super) fn new(node: &'a Node<'_>) -> Result<Self> {
         let scene = node.scene;
         let values = match &node.item {
             Item::Presentation => PropValues::Root {
@@ -664,11 +665,12 @@ impl<'a> Props<'a> {
                 .story(story)
                 .and_then(|story| story.paragraphs().get(*index))
                 .map_or(Ok::<_, crate::Error>(PropValues::None), |paragraph| {
-                    let resolved = node
-                        .file
-                        .automatic_styles()?
-                        .resolve_paragraph(node.file.common_styles()?, paragraph);
-                    Ok(PropValues::Paragraph(paragraph, resolved))
+                    let resolved = paragraph_style(node, paragraph)?;
+                    Ok(PropValues::Paragraph(
+                        paragraph,
+                        node.file,
+                        Box::new(resolved),
+                    ))
                 })?,
             Item::Run(story, paragraph, index) => scene
                 .story(story)
@@ -682,8 +684,8 @@ impl<'a> Props<'a> {
                         let styles = node.file.automatic_styles()?;
                         let common = node.file.common_styles()?;
                         let mut resolved = styles.resolve_run(common, run);
-                        resolved.inherit(&styles.resolve_paragraph(common, paragraph));
-                        Ok(PropValues::Run(run, resolved))
+                        resolved.inherit(&paragraph_style(node, paragraph)?);
+                        Ok(PropValues::Run(run, Box::new(resolved)))
                     },
                 )?,
             Item::Cell(object, row, cell) => scene
@@ -774,6 +776,15 @@ impl<'a> Props<'a> {
                     && index >= super::spec::SHAPE_BASE.len() =>
             {
                 let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
+                if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
+                    let vertical = file.scene().ok()?.vertical_text(
+                        file.content_xml().ok()?,
+                        object,
+                        file.automatic_styles().ok()?,
+                        file.common_styles().ok()?,
+                    )?;
+                    return Some(Value::Token(if vertical { "eaVert" } else { "horizontal" }));
+                }
                 let style = graphic.get_or_init(|| {
                     object.style_name()?;
                     file.scene().ok()?.graphic_properties(
@@ -826,27 +837,30 @@ impl<'a> Props<'a> {
             },
             PropValues::Object(object, story, file, _) => match object_value(object, key) {
                 Some(value) => Some(value),
-                None if CHARACTER_KEYS.contains(&key) => self.shared(file, (*story)?, key),
-                None => None,
+                None => self.shared(file, (*story)?.paragraphs(), key),
             },
-            PropValues::Paragraph(paragraph, properties) => match key {
+            PropValues::Paragraph(paragraph, file, properties) => match key {
                 "style" => text(paragraph.style_name()),
                 "level" => Some(Value::Int(i64::from(paragraph.level()))),
+                key if key == "lang" || CHARACTER_KEYS.contains(&key) => {
+                    self.shared(file, std::slice::from_ref(*paragraph), key)
+                },
                 key => character(properties, key).map(Value::into_owned),
             },
             PropValues::Run(run, properties) => match key {
                 "style" => text(run.style_name()),
                 "link" => text(run.href()),
+                _ if run.has_nested_styles() => None,
                 key => character(properties, key).map(Value::into_owned),
             },
             PropValues::Cell(cell, file) => match key {
                 "colSpan" => Some(Value::Int(i64::from(cell.column_span()))),
                 "rowSpan" => Some(Value::Int(i64::from(cell.row_span()))),
-                key => self.shared(file, cell.story(), key),
+                key => self.shared(file, cell.story().paragraphs(), key),
             },
             PropValues::Notes(notes, story, file) => match key {
                 "text" => owned(notes.clone()),
-                key => self.shared(file, (*story)?, key),
+                key => self.shared(file, (*story)?.paragraphs(), key),
             },
             PropValues::Comment(info) => match key {
                 "text" => Some(Value::Text(Cow::Owned(annotation_text(info)))),
@@ -1059,35 +1073,89 @@ impl fmt::Debug for Props<'_> {
     }
 }
 
+type Shared = [Option<Value<'static>>; CHARACTER_KEYS.len() + super::text::SHAPE.len()];
+
+fn paragraph_style(
+    node: &Node<'_>,
+    paragraph: &litchi_odp::scene::Paragraph,
+) -> Result<litchi_odp::scene::TextProperties> {
+    let styles = node.file.automatic_styles()?;
+    let common = node.file.common_styles()?;
+    let mut properties = styles.resolve_paragraph(common, paragraph);
+    if let Some(object) = node.object().filter(|o| object_kind(o) == Kind::Shape)
+        && let Some(parent) = shape_style(node.file, object)
+    {
+        properties.inherit(&parent);
+    }
+    Ok(properties)
+}
+
+fn shape_style(file: &Odp, object: &Object) -> Option<litchi_odp::scene::TextProperties> {
+    Some(file.scene().ok()?.shape_text(
+        file.content_xml().ok()?,
+        object,
+        file.automatic_styles().ok()?,
+        file.common_styles().ok()?,
+    ))
+}
+
+fn shared_keys() -> impl Iterator<Item = &'static str> {
+    CHARACTER_KEYS
+        .iter()
+        .copied()
+        .chain(super::text::SHAPE.iter().map(|(_, spec)| spec.name))
+}
+
 impl Props<'_> {
     /// The character property `key` every run of `story` shares.
-    fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
-        let index = CHARACTER_KEYS
-            .iter()
-            .position(|candidate| *candidate == key)?;
-        self.shared
-            .get_or_init(|| Box::new(shared_characters(file, story)))[index]
+    fn shared(
+        &self,
+        file: &Odp,
+        paragraphs: &[litchi_odp::scene::Paragraph],
+        key: &str,
+    ) -> Option<Value<'static>> {
+        let index = shared_keys().position(|candidate| candidate == key)?;
+        self.shared.get_or_init(|| {
+            let inherited = match &self.values {
+                PropValues::Object(object, ..) => shape_style(file, object),
+                PropValues::Paragraph(_, _, resolved) => Some((**resolved).clone()),
+                _ => None,
+            };
+            Box::new(shared_characters(file, paragraphs, inherited.as_ref()))
+        })[index]
             .clone()
     }
 }
 
 /// The character properties every run of `story` shares, in
-/// `CHARACTER_KEYS` order: each run's style chain over its paragraph's; a
+/// `shared_keys` order: each run's style chain over its paragraph's; a
 /// paragraph without runs counts by its own. A property is `None` when the
 /// runs differ or none sets it.
-fn shared_characters(file: &Odp, story: &Story) -> [Option<Value<'static>>; 6] {
+fn shared_characters(
+    file: &Odp,
+    paragraphs: &[litchi_odp::scene::Paragraph],
+    inherited: Option<&litchi_odp::scene::TextProperties>,
+) -> Shared {
     let (Ok(styles), Ok(common)) = (file.automatic_styles(), file.common_styles()) else {
         return Default::default();
     };
-    let mut shared: [Option<Value<'static>>; 6] = Default::default();
-    let mut agreed = [true; 6];
+    let mut shared: Shared = Default::default();
+    let mut agreed = [true; CHARACTER_KEYS.len() + super::text::SHAPE.len()];
     let mut seen = false;
-    let mut each = |properties: &litchi_odp::scene::TextProperties| {
-        for (index, key) in CHARACTER_KEYS.iter().enumerate() {
+    let mut each = |properties: &litchi_odp::scene::TextProperties, nested: bool| {
+        for (index, key) in shared_keys().enumerate() {
             if !agreed[index] {
                 continue;
             }
-            let value = character(properties, key).map(Value::into_owned);
+            let value = if nested
+                && !super::text::PARAGRAPH
+                    .iter()
+                    .any(|(attr, spec)| attr.paragraph() && spec.name == key)
+            {
+                None
+            } else {
+                character(properties, key).map(Value::into_owned)
+            };
             if seen && value != shared[index] {
                 agreed[index] = false;
                 shared[index] = None;
@@ -1097,16 +1165,19 @@ fn shared_characters(file: &Odp, story: &Story) -> [Option<Value<'static>>; 6] {
         }
         seen = true;
     };
-    for paragraph in story.paragraphs() {
-        let base = styles.resolve_paragraph(common, paragraph);
+    for paragraph in paragraphs {
+        let mut base = styles.resolve_paragraph(common, paragraph);
+        if let Some(inherited) = inherited {
+            base.inherit(inherited);
+        }
         if paragraph.runs().is_empty() {
-            each(&base);
+            each(&base, false);
             continue;
         }
         for run in paragraph.runs() {
             let mut resolved = styles.resolve_run(common, run);
             resolved.inherit(&base);
-            each(&resolved);
+            each(&resolved, run.has_nested_styles());
         }
     }
     shared
@@ -1139,6 +1210,6 @@ fn character<'a>(
         "font" => properties
             .font()
             .map(|font| Value::Text(Cow::Borrowed(font))),
-        _ => None,
+        _ => super::text::read(properties, key),
     }
 }

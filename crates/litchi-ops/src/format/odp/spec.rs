@@ -280,7 +280,9 @@ pub(crate) static SHAPE_PROPS: &[PropSpec] = &extend::<
     _,
     { SHAPE_BASE.len() + super::graphic::SHAPE.len() },
 >(SHAPE_BASE, super::graphic::SHAPE);
-pub(super) static SHAPE_BASE: &[PropSpec] = &[
+pub(crate) static SHAPE_BASE: &[PropSpec] =
+    &extend::<_, { SHAPE_PLAIN.len() + super::text::SHAPE.len() }>(SHAPE_PLAIN, super::text::SHAPE);
+pub(super) static SHAPE_PLAIN: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
@@ -370,7 +372,11 @@ pub(crate) const CHARACTER_KEYS: &[&str] =
     &["bold", "italic", "underline", "size", "color", "font"];
 
 /// A paragraph: its text is the node text.
-pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &extend::<
+    _,
+    { PARAGRAPH_PLAIN.len() + super::text::PARAGRAPH.len() },
+>(PARAGRAPH_PLAIN, super::text::PARAGRAPH);
+pub(super) static PARAGRAPH_PLAIN: &[PropSpec] = &[
     PropSpec::new("style", ValueType::Text),
     PropSpec::new("level", ValueType::Int),
     PropSpec::new("bold", ValueType::Bool),
@@ -382,7 +388,9 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
 ];
 
 /// A run: its text is the node text.
-pub(crate) const RUN_PROPS: &[PropSpec] = &[
+pub(crate) static RUN_PROPS: &[PropSpec] =
+    &extend::<_, { RUN_PLAIN.len() + super::text::RUN.len() }>(RUN_PLAIN, super::text::RUN);
+pub(super) static RUN_PLAIN: &[PropSpec] = &[
     PropSpec::new("style", ValueType::Text),
     PropSpec::new("link", ValueType::Text),
     PropSpec::new("bold", ValueType::Bool),
