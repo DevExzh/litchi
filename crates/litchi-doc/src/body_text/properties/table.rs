@@ -191,6 +191,10 @@ fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties
         background_color: Some((rgb[0], rgb[1], rgb[2])),
         ..Default::default()
     };
+    // A populated Shd has the same ten bytes in both arrays.
+    let mut bytes = Vec::with_capacity(10);
+    append_shading(&mut bytes, Some(fill), false);
+    let offset = index * 10;
     // The ordinary array is used by older readers. The raw one distinguishes
     // style inheritance from an explicit unshaded cell.
     for (code, raw) in [
@@ -212,10 +216,8 @@ fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties
                 !raw || cell.direct_style.shading && !cell.shading_inherits_from_style,
             );
         }
-        let mut bytes = Vec::new();
-        append_shading(&mut bytes, Some(fill), raw);
-        let offset = index * 10;
-        array.splice(offset..array.len().min(offset + 10), bytes);
+        array.resize(array.len().max(offset + 10), 0);
+        array[offset..offset + 10].copy_from_slice(&bytes);
         put(body, code, &[], &array)?;
     }
     Ok(())
@@ -688,25 +690,12 @@ impl Edit {
         // Some inline tables have no stylesheet. Only load it if a row
         // uses one or the assignment requests a new style.
         let mut sheet = None;
-        for v in values {
-            if let TableValue::Style(id) = v {
-                let styles = self.editor.stylesheet().map_err(Error::Invalid)?;
-                if styles
-                    .get(*id)
-                    .is_none_or(|s| s.kind != crate::parts::styles::StyleKind::Table)
-                {
-                    return Err(INVALID);
-                }
-                sheet = Some(styles);
-            }
-        }
+        let needs_style = values.iter().any(|v| matches!(v, TableValue::Style(_)));
         // Rows and revisions are both in main-story order.
         use crate::tracked_revision::RevisionKind;
-        let mut revisions = self
-            .editor
-            .revisions()
-            .map_err(Error::Invalid)?
-            .into_iter()
+        let revisions = self.editor.revisions().map_err(Error::Invalid)?;
+        let mut revisions = revisions
+            .iter()
             .filter(|r| {
                 matches!(
                     r.kind,
@@ -726,7 +715,7 @@ impl Edit {
                 .row_mark_properties(mark)
                 .map_err(Error::Invalid)?
                 .ok_or(COMPLEX)?;
-            let cells = row.cells().map_err(Error::Invalid)?;
+            let cells = row.cells_slice();
             if cells.iter().any(|c| {
                 c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
             }) {
@@ -741,11 +730,22 @@ impl Edit {
                 .filter(|_| !self.auxiliary_changed)
                 .and_then(|i| cells.get(usize::from(i))?.properties());
             if sheet.is_none()
-                && records_of(&body)?
-                    .iter()
-                    .any(|s| s.opcode == op::SPRM_T_ISTD)
+                && (needs_style
+                    || records_of(&body)?
+                        .iter()
+                        .any(|s| s.opcode == op::SPRM_T_ISTD))
             {
-                sheet = Some(self.editor.stylesheet().map_err(Error::Invalid)?);
+                let styles = self.editor.stylesheet().map_err(Error::Invalid)?;
+                for v in values {
+                    if let TableValue::Style(id) = v
+                        && styles
+                            .get(*id)
+                            .is_none_or(|s| s.kind != crate::parts::styles::StyleKind::Table)
+                    {
+                        return Err(INVALID);
+                    }
+                }
+                sheet = Some(styles);
             }
             let formatted =
                 format_row(body, column, values, cells.len(), sheet.as_ref(), resolved)?;
@@ -792,6 +792,20 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_derived_table_widths_allow_grid_rounding() -> Result<()> {
+        let body = vec![0x08, 0xd6, 6, 0, 1, 0, 0, 100, 0];
+        let set = |body, column, width| {
+            format_row(body, column, &[TableValue::Width(width)], 1, None, None)
+        };
+        assert!(set(body.clone(), None, 102)?.is_empty());
+        assert!(!set(body.clone(), Some(0), 101)?.is_empty());
+        let explicit = set(body, None, 103)?;
+        assert!(!explicit.is_empty());
+        assert!(!set(explicit, None, 102)?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn equal_grid_does_not_hide_a_cell_width_range() -> Result<()> {

@@ -25,10 +25,12 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{LengthSpec, Scalar, ValueType};
 
+#[cold]
 fn unsupported(message: &'static str) -> Error {
     Error::new(Code::UnsupportedCapability, message).with_format(FileFormat::Doc)
 }
 
+#[cold]
 fn invalid(message: &'static str, key: &str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())

@@ -46,32 +46,40 @@ fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
 }
 
 fn border(s: &str, key: &str) -> Result<BorderStyle> {
+    static STYLES: &[(&str, BorderType)] = &[
+        ("none", BorderType::None),
+        ("nil", BorderType::None),
+        ("single", BorderType::Single),
+        ("solid", BorderType::Single),
+        ("double", BorderType::Double),
+        ("thick", BorderType::Thick),
+        ("dashed", BorderType::Dashed),
+        ("dash", BorderType::Dashed),
+        ("dotted", BorderType::Dotted),
+        ("dot", BorderType::Dotted),
+    ];
     let bad = || invalid("use a DOC border such as single;8;#336699", key);
-    let mut parts = s.split(';').map(str::trim);
-    let style = parts.next().ok_or_else(bad)?;
-    let border_type = match style.to_ascii_lowercase().as_str() {
-        "none" | "nil" => BorderType::None,
-        "single" | "solid" => BorderType::Single,
-        "double" => BorderType::Double,
-        "thick" => BorderType::Thick,
-        "dashed" | "dash" => BorderType::Dashed,
-        "dotted" | "dot" => BorderType::Dotted,
-        _ => return Err(bad()),
+    let mut parts = ["", "", "", "0"];
+    for (i, part) in s.split(';').enumerate() {
+        *parts.get_mut(i).ok_or_else(bad)? = part.trim();
+    }
+    let [style, width, color, spacing] = parts;
+    let &(_, border_type) = STYLES
+        .iter()
+        .find(|(name, _)| style.eq_ignore_ascii_case(name))
+        .ok_or_else(bad)?;
+    let width = if width.is_empty() {
+        4
+    } else {
+        width.parse().map_err(|_| bad())?
     };
-    let width = match parts.next() {
-        None | Some("") => 4,
-        Some(n) => n
-            .parse::<u8>()
-            .ok()
-            .filter(|n| (2..=96).contains(n))
-            .ok_or_else(bad)?,
+    let color = if color.is_empty() {
+        None
+    } else {
+        edit::color(&PropValue::from(color))?.map(|[r, g, b]| (r, g, b))
     };
-    let color = match parts.next() {
-        None | Some("") => None,
-        Some(c) => edit::color(&PropValue::from(c))?.map(|[r, g, b]| (r, g, b)),
-    };
-    let spacing = parts.next().unwrap_or("0").parse().map_err(|_| bad())?;
-    if parts.next().is_some() || spacing > 31 {
+    let spacing = spacing.parse().map_err(|_| bad())?;
+    if !(2..=96).contains(&width) || spacing > 31 {
         return Err(bad());
     }
     Ok(BorderStyle {
@@ -142,13 +150,13 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                 _ => Align::Right,
             }),
             (Kind::Table, 4) => V::Indent(number()?),
-            (Kind::Table, 5) => V::Columns(
-                literal()?
-                    .split(',')
-                    .take(64)
-                    .map(|s| distance(&s.trim().into(), key))
-                    .collect::<Result<_>>()?,
-            ),
+            (Kind::Table, 5) => {
+                let mut widths = Vec::new();
+                for s in literal()?.split(',').take(64) {
+                    widths.push(distance(&s.trim().into(), key)?);
+                }
+                V::Columns(widths)
+            },
             (Kind::Table, 6) => V::CellSpacing(number()?),
             (Kind::Table, 7) => V::Padding(15, number()?),
             (Kind::Table, 8) => {
@@ -200,10 +208,10 @@ pub(super) fn stage(
         },
         Item::Row(row) => edit.set_row_values(row, None, &values),
         Item::Cell(..) => {
-            let (row, column) = node
-                .cell_row()?
-                .ok_or_else(|| unsupported("DOC cell has no owning row"))?;
-            edit.set_row_values(&row, Some(column), &values)
+            let missing = || unsupported("DOC cell has no owning row");
+            let (table, row, column) = node.cell_owner()?.ok_or_else(missing)?;
+            let row = table.iter_rows().nth(row).ok_or_else(missing)?;
+            edit.set_row_values(row, Some(column), &values)
         },
         _ => return Err(unsupported("expected a DOC table, row or cell")),
     };

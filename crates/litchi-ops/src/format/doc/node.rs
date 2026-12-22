@@ -452,8 +452,8 @@ impl<'f> Node<'f> {
             .then(|| Position::new(steps.positions[1]))
     }
 
-    /// Recover a selected cell's row using the resolved positional steps.
-    pub(super) fn cell_row(&self) -> Result<Option<(litchi_doc::Row, u8)>> {
+    /// Recover the owning table and coordinates without cloning its rows.
+    pub(super) fn cell_owner(&self) -> Result<Option<(litchi_doc::Table, usize, u8)>> {
         let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {
             return Ok(None);
         };
@@ -465,11 +465,7 @@ impl<'f> Node<'f> {
         else {
             return Ok(None);
         };
-        Ok(table
-            .rows()?
-            .into_iter()
-            .nth(row)
-            .zip(u8::try_from(cell).ok()))
+        Ok(u8::try_from(cell).ok().map(|col| (table, row, col)))
     }
 
     /// The node's own position among its kind's siblings.

@@ -215,6 +215,10 @@ impl Row {
         Ok((*self.cells).clone())
     }
 
+    pub(crate) fn cells_slice(&self) -> &[Cell] {
+        &self.cells
+    }
+
     /// Get the row properties.
     #[must_use]
     pub fn properties(&self) -> Option<&TableProperties> {
