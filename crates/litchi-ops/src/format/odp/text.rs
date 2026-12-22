@@ -10,7 +10,7 @@ use litchi_odp::scene::{TextAttribute as Attr, TextProperties, TextPropertyUpdat
 static STRIKE: Tokens = Tokens::new(
     "strike",
     &["single", "double", "none"],
-    &[("sngStrike", 0), ("dblStrike", 1), ("noStrike", 2)],
+    &[("dblstrike", 1), ("nostrike", 2), ("sngstrike", 0)],
 );
 static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &[]);
 static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);

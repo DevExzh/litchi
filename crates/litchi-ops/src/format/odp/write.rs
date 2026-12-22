@@ -835,7 +835,7 @@ fn set_metadata(
         return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
     }
     let after = if changed {
-        file.with_package(next)?
+        file.with_package(next, true)?
     } else {
         file.clone()
     };
@@ -876,7 +876,15 @@ pub(crate) fn commit_changes(
     }) {
         edit.splice_scene(group).map_err(leaf_error)?;
     }
-    finish(file, edit, changes.len(), limits)
+    let styles_changed = file.is_flat()
+        && (formatting
+            || changes.iter().any(|c| {
+                matches!(
+                    c,
+                    Change::InsertStyledTextBox { .. } | Change::SetGraphicProperties { .. }
+                )
+            }));
+    finish(file, edit, changes.len(), limits, !styles_changed)
 }
 
 fn check_snapshot(package: &litchi_odp::Package, limits: &SemanticLimits) -> Result<()> {
@@ -892,6 +900,7 @@ fn finish(
     edit: litchi_odp::edit::Edit,
     operations: usize,
     limits: &SemanticLimits,
+    reuse_projection: bool,
 ) -> Result<WriteCommit> {
     let commit = edit
         .commit()
@@ -904,7 +913,7 @@ fn finish(
         return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
     }
     let after = if changed {
-        file.with_package(package)?
+        file.with_package(package, reuse_projection)?
     } else {
         file.clone()
     };

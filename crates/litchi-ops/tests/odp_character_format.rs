@@ -43,7 +43,8 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let file = open("odf/corpus/impress-basic.odp");
     // `T1` sets 24pt and nothing else.
     assert_eq!(prop(&file, RUN, "size").as_deref(), Some("24pt"));
-    assert_eq!(prop(&file, RUN, "bold"), None);
+    // The frame inherits normal weight from the Default-outline1 presentation style.
+    assert_eq!(prop(&file, RUN, "bold").as_deref(), Some("false"));
     let source = content(&file);
     let changed = file
         .set(
@@ -81,7 +82,10 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
         prop(&changed, "/slide[1]/shape[2]/p[2]/r[1]", "style").as_deref(),
         Some("T1")
     );
-    assert_eq!(prop(&changed, "/slide[1]/shape[2]/p[2]/r[1]", "bold"), None);
+    assert_eq!(
+        prop(&changed, "/slide[1]/shape[2]/p[2]/r[1]", "bold").as_deref(),
+        Some("false")
+    );
     // Only the span's start tag and the new style differ.
     let after = content(&changed);
     let definition = after
