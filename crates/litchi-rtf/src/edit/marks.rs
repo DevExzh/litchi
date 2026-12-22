@@ -1595,12 +1595,11 @@ fn check_style_name_encoding(
                     raw = text.bytes().map(char::from).collect::<String>();
                     text = &raw;
                 }
-                while fallback > 0
-                    && let Some(c) = text.chars().next()
-                {
+                let mut chars = text.chars();
+                while fallback > 0 && chars.next().is_some() {
                     fallback -= 1;
-                    text = &text[c.len_utf8()..];
                 }
+                let text = chars.as_str();
                 let (name, end) = text
                     .split_once(';')
                     .map_or((text, false), |(name, _)| (name, true));
