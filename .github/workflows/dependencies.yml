@@ -1,0 +1,46 @@
+name: Dependency policy
+
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.cargo/**'
+      - 'vendor/**'
+      - 'deny.toml'
+      - 'rust-toolchain.toml'
+      - 'tools/fuzz_targets.py'
+      - '.github/workflows/dependencies.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.cargo/**'
+      - 'vendor/**'
+      - 'deny.toml'
+      - 'rust-toolchain.toml'
+      - 'tools/fuzz_targets.py'
+      - '.github/workflows/dependencies.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: taiki-e/install-action@v2.91.4
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check fuzz workspace patches
+        run: python3 tools/fuzz_targets.py
+      - name: Check advisories, bans, licenses and sources
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          cargo deny --locked --all-features check
