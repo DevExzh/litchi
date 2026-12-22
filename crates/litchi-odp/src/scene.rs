@@ -747,7 +747,7 @@ pub struct Run {
     pub(crate) text: String,
     /// The field element of a field run its formatting span wraps.
     pub(crate) field: Option<WrappedField>,
-    pub(crate) nested_styles: bool,
+    pub(crate) nested_styles: Box<[String]>,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
 }
@@ -790,7 +790,7 @@ impl Run {
     /// Whether the run contains additional inline styles outside its projected style chain.
     #[must_use]
     pub fn has_nested_styles(&self) -> bool {
-        self.nested_styles
+        !self.nested_styles.is_empty()
     }
 
     /// A link's `xlink:href`.

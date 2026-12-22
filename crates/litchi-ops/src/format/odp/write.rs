@@ -670,12 +670,17 @@ fn plan_node(node: &Node<'_>, values: Values, plan: &mut Plan) -> Result<()> {
                 });
             }
             if !values.format.is_empty() {
-                if node
+                if let Some(item) = node
                     .scene()
                     .story(story)
                     .and_then(|s| s.paragraphs().get(*paragraph))
                     .and_then(|p| p.runs().get(*run))
-                    .is_some_and(litchi_odp::scene::Run::has_nested_styles)
+                    && item.has_nested_styles()
+                    && node.file().automatic_styles()?.nested_override(
+                        node.file().common_styles()?,
+                        item,
+                        &values.format,
+                    )
                 {
                     return Err(unsupported_target(
                         "the ODP run contains nested text styles",
@@ -784,7 +789,7 @@ fn format_story(
             continue;
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
-            if item.has_nested_styles() {
+            if styles.nested_override(common, item, &character) {
                 return Err(unsupported_target(
                     "the ODP paragraph contains nested text styles",
                 ));

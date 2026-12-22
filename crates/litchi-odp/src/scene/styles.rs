@@ -72,6 +72,19 @@ impl TextAttribute {
         format!("{prefix}:{name}")
     }
 
+    // Multiple ODF attributes can jointly determine a single character property.
+    fn property(self) -> Self {
+        use TextAttribute::*;
+        match self {
+            AsianName => Asian,
+            ComplexName => Complex,
+            LanguageTag | Country => Language,
+            StrikeType => Strike,
+            Variant => Transform,
+            _ => self,
+        }
+    }
+
     fn overridden_reference(self) -> Option<Self> {
         match self {
             Self::Asian => Some(Self::AsianName),
@@ -155,6 +168,12 @@ impl TextProperties {
             .iter()
             .find(|(k, _)| *k == key)
             .map(|(_, v)| v.as_ref())
+    }
+
+    fn defines(&self, key: TextAttribute) -> bool {
+        self.attributes
+            .iter()
+            .any(|(other, _)| other.property() == key.property())
     }
 
     /// Whether this style sets the attribute or a reference that takes precedence.
@@ -452,6 +471,74 @@ impl AutomaticStyles {
             },
             _ => TextProperties::default(),
         }
+    }
+
+    // A nested span can override only properties set along its named chain.
+    fn nested<'a>(
+        &'a self,
+        common: &'a CommonStyles,
+        run: &'a super::Run,
+    ) -> impl Iterator<Item = &'a TextProperties> {
+        run.nested_styles
+            .iter()
+            .flat_map(move |name| self.chain(common, "text", Some(name)))
+            .filter(|style| !style.name.is_empty())
+            .map(|style| &style.text)
+    }
+
+    /// Resolve a run over its paragraph, omitting character properties that
+    /// an independently styled part of the run can override.
+    #[must_use]
+    pub fn resolve_run_in(
+        &self,
+        common: &CommonStyles,
+        run: &super::Run,
+        paragraph: &TextProperties,
+    ) -> TextProperties {
+        let mut resolved = self.resolve_run(common, run);
+        resolved.inherit(paragraph);
+        for inner in self.nested(common, run) {
+            if inner.font_weight.is_some() {
+                resolved.font_weight = None;
+            }
+            if inner.font_style.is_some() {
+                resolved.font_style = None;
+            }
+            if inner.underline.is_some() {
+                resolved.underline = None;
+            }
+            if inner.font_size.is_some() {
+                resolved.font_size = None;
+            }
+            if inner.color.is_some() {
+                resolved.color = None;
+            }
+            if inner.font().is_some() {
+                resolved.font_name = None;
+                resolved.font_family = None;
+            }
+            resolved.attributes.retain(|(key, _)| !inner.defines(*key));
+        }
+        resolved
+    }
+
+    /// Whether the update would be shadowed by a style inside the run.
+    #[must_use]
+    pub fn nested_override(
+        &self,
+        common: &CommonStyles,
+        run: &super::Run,
+        update: &TextPropertyUpdate,
+    ) -> bool {
+        self.nested(common, run).any(|inner| {
+            update.bold.is_some() && inner.font_weight.is_some()
+                || update.italic.is_some() && inner.font_style.is_some()
+                || update.underline.is_some() && inner.underline.is_some()
+                || update.size.is_some() && inner.font_size.is_some()
+                || update.color.is_some() && inner.color.is_some()
+                || update.font.is_some() && inner.font().is_some()
+                || update.attributes.iter().any(|(key, _)| inner.defines(*key))
+        })
     }
 
     /// Whether a style of any family has `name`.

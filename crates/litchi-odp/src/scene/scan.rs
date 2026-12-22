@@ -214,7 +214,7 @@ struct RunBuilder {
     children: u8,
     child: Option<Child>,
     direct_text: bool,
-    inline_styles: u8,
+    inline_styles: Vec<String>,
 }
 
 /// The first direct child element of a run.
@@ -242,7 +242,7 @@ impl RunBuilder {
             children: 0,
             child: None,
             direct_text: false,
-            inline_styles: 0,
+            inline_styles: Vec::new(),
         }
     }
 
@@ -519,10 +519,10 @@ impl Scanner<'_> {
             Some(Frame::Run | Frame::InRun) => {
                 if ns == Some(TEXT_NS)
                     && matches!(local, b"span" | b"a")
-                    && (self.attribute(element, TEXT_NS, b"style-name")?.is_some() || local == b"a")
+                    && let Some(name) = self.attribute(element, TEXT_NS, b"style-name")?
                     && let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
                 {
-                    run.inline_styles = run.inline_styles.saturating_add(1);
+                    run.inline_styles.push(name);
                 }
                 if parent == Some(Frame::Run) {
                     self.note_run_child(ns, local, element, start, end)?;
@@ -1134,7 +1134,7 @@ impl Scanner<'_> {
                     href: None,
                     text: plain.text.finish(),
                     field: None,
-                    nested_styles: false,
+                    nested_styles: Box::default(),
                     inner_span: None,
                 },
             );
@@ -1393,6 +1393,10 @@ impl Scanner<'_> {
                         // A link holding one span carries that span's
                         // formatting.
                         Some((_, true, tag, _, _, style)) if kind == RunKind::Link => {
+                            // The link's sole span is already part of the projected chain.
+                            if style.is_some() {
+                                run.inline_styles.remove(0);
+                            }
                             inner_span = Some((tag, style));
                         },
                         _ => {},
@@ -1414,8 +1418,7 @@ impl Scanner<'_> {
                                 href: run.href,
                                 text,
                                 field,
-                                nested_styles: run.inline_styles
-                                    > u8::from(matches!(inner_span, Some((_, Some(_))))),
+                                nested_styles: run.inline_styles.into_boxed_slice(),
                                 inner_span,
                             },
                         );

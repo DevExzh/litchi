@@ -475,6 +475,7 @@ fn paragraph_and_run_styles_survive_reopening() {
 #[test]
 fn nested_spans_are_never_reported_as_uniform() {
     let xml = FLAT
+        .replace("</office:styles>",r#"<style:style style:family="text" style:name="inner"><style:text-properties fo:text-transform="none"/></style:style></office:styles>"#)
         .replace(
             "See ",
             r#"<text:span>outer<text:span text:style-name="inner">inner</text:span></text:span>"#,

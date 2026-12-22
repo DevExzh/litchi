@@ -683,8 +683,8 @@ impl<'a> Props<'a> {
                         // its paragraph.
                         let styles = node.file.automatic_styles()?;
                         let common = node.file.common_styles()?;
-                        let mut resolved = styles.resolve_run(common, run);
-                        resolved.inherit(&paragraph_style(node, paragraph)?);
+                        let resolved =
+                            styles.resolve_run_in(common, run, &paragraph_style(node, paragraph)?);
                         Ok(PropValues::Run(run, Box::new(resolved)))
                     },
                 )?,
@@ -850,7 +850,6 @@ impl<'a> Props<'a> {
             PropValues::Run(run, properties) => match key {
                 "style" => text(run.style_name()),
                 "link" => text(run.href()),
-                _ if run.has_nested_styles() => None,
                 key => character(properties, key).map(Value::into_owned),
             },
             PropValues::Cell(cell, file) => match key {
@@ -1142,20 +1141,12 @@ fn shared_characters(
     let mut shared: Shared = Default::default();
     let mut agreed = [true; CHARACTER_KEYS.len() + super::text::SHAPE.len()];
     let mut seen = false;
-    let mut each = |properties: &litchi_odp::scene::TextProperties, nested: bool| {
+    let mut each = |properties: &litchi_odp::scene::TextProperties| {
         for (index, key) in shared_keys().enumerate() {
             if !agreed[index] {
                 continue;
             }
-            let value = if nested
-                && !super::text::PARAGRAPH
-                    .iter()
-                    .any(|(attr, spec)| attr.paragraph() && spec.name == key)
-            {
-                None
-            } else {
-                character(properties, key).map(Value::into_owned)
-            };
+            let value = character(properties, key).map(Value::into_owned);
             if seen && value != shared[index] {
                 agreed[index] = false;
                 shared[index] = None;
@@ -1171,13 +1162,11 @@ fn shared_characters(
             base.inherit(inherited);
         }
         if paragraph.runs().is_empty() {
-            each(&base, false);
+            each(&base);
             continue;
         }
         for run in paragraph.runs() {
-            let mut resolved = styles.resolve_run(common, run);
-            resolved.inherit(&base);
-            each(&resolved, run.has_nested_styles());
+            each(&styles.resolve_run_in(common, run, &base));
         }
     }
     shared
