@@ -660,3 +660,39 @@ fn new_title_precedes_auto_title_deleted() {
     let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
     assert!(xml.contains("</c:title><c:autoTitleDeleted"));
 }
+
+#[test]
+fn of_pie_labels_precede_split_settings_and_keep_deleted_series_labels() {
+    use super::formatting::{Font, Formatting, PlotChange};
+    let deleted = r#"<c:dLbls><c:delete val="1"/></c:dLbls>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <c:chart><c:plotArea><c:ofPieChart><c:ofPieType val="pie"/>
+        <c:ser><c:idx val="0"/><c:order val="0"/><c:dLbls><c:showPercent val="1"/></c:dLbls></c:ser>
+        <c:ser><c:idx val="1"/><c:order val="1"/>{deleted}</c:ser><c:splitType val="pos"/><c:splitPos val="2"/><c:secondPieSize val="75"/>
+        </c:ofPieChart></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let fmt = Formatting {
+        labels: Font {
+            bold: Some(true),
+            ..Font::default()
+        },
+        ..Formatting::default()
+    };
+    let labeled = fmt.apply(xml.as_bytes()).unwrap();
+    assert!(
+        std::str::from_utf8(&labeled)
+            .unwrap()
+            .contains("</c:dLbls><c:splitType")
+    );
+    let updated = Formatting {
+        plot_options: vec![PlotChange::LeaderLines(true)],
+        ..Formatting::default()
+    }
+    .apply(xml.as_bytes())
+    .unwrap();
+    let updated = std::str::from_utf8(&updated).unwrap();
+    assert!(updated.contains(deleted));
+    assert!(updated.contains("</c:ser><c:splitType"));
+    assert_eq!(updated.matches("showLeaderLines").count(), 1);
+}

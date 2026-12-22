@@ -3,7 +3,9 @@ use super::{invalid, read_write, text_value, write_only};
 use crate::error::Result;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{Base, Color, ColorContext, Length, LengthSpec, Scalar, ValueType};
-use litchi_drawingml::chart::edit::formatting::{Border, Color as Paint, Fill, Font, Formatting};
+use litchi_drawingml::chart::edit::formatting::{
+    Border, Color as Paint, Fill, Font, Formatting, PlotChange,
+};
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
@@ -145,7 +147,7 @@ fn fill(text: &str, gradient: bool) -> Option<Fill> {
         .then_some(Fill::Linear(colors, angle))
 }
 
-pub(super) fn border(text: &str) -> Option<Border> {
+pub(super) fn border(text: &str, field: Field) -> Option<Border> {
     use litchi_drawingml::line::PresetDash;
     let mut parts = text.split(':');
     let color = color(parts.next()?)?;
@@ -163,9 +165,11 @@ pub(super) fn border(text: &str) -> Option<Border> {
         .as_deref()
     {
         None => None,
-        Some("dot") => Some(PresetDash::SystemDot),
-        Some("dash") => Some(PresetDash::SystemDash),
-        Some("dashdot") => Some(PresetDash::SystemDashDot),
+        // Plot strokes expose the exact DrawingML preset. Area borders
+        // keep their existing short aliases for the system presets.
+        Some("dot") if !field.is_plot() => Some(PresetDash::SystemDot),
+        Some("dash") if !field.is_plot() => Some(PresetDash::SystemDash),
+        Some("dashdot") if !field.is_plot() => Some(PresetDash::SystemDashDot),
         Some("dashdotdot") => Some(PresetDash::SystemDashDotDot),
         Some("longdash") => Some(PresetDash::LargeDash),
         Some("longdashdot") => Some(PresetDash::LargeDashDot),
@@ -183,6 +187,7 @@ pub(super) fn border(text: &str) -> Option<Border> {
 pub(crate) struct Changes {
     pub(crate) format: Formatting,
     assigned: u64,
+    plots: Vec<(Field, PlotChange)>,
 }
 
 impl Changes {
@@ -192,9 +197,12 @@ impl Changes {
             .name
     }
 
-    pub(super) fn check_spec(&self, spec: &super::Spec) -> Result<()> {
-        for field in self.plot_fields() {
-            super::plot::check_spec(field, spec)?;
+    pub(super) fn check_spec(&mut self, spec: &super::Spec) -> Result<()> {
+        for &(field, change) in &self.plots {
+            super::plot::check_spec(field, change, spec)?;
+            if change != PlotChange::LeaderLines(false) {
+                self.format.plot_options.push(change);
+            }
         }
         if spec.variant().kind.is_extended() {
             return Err(invalid(
@@ -210,15 +218,21 @@ impl Changes {
         )
     }
 
-    fn plot_fields(&self) -> impl Iterator<Item = Field> {
-        super::FORMAT_PROPS[super::TEXT_START + Field::Blanks as usize..]
-            .iter()
-            .filter_map(|(key, _)| match key {
-                super::FormatKey::Formatting(field) if self.assigned & (1 << *field as u8) != 0 => {
-                    Some(*field)
-                },
-                _ => None,
-            })
+    // Compare all settings with the original labels and series before an edit
+    // can change their defaults or add formatting containers.
+    pub(super) fn prepare_plot(&mut self, chart: &super::Chart) -> Result<()> {
+        for &(field, change) in &self.plots {
+            if super::plot::needs_change(field, change, chart)? {
+                self.format.plot_options.push(change);
+            } else {
+                self.assigned &= !(1 << field as u8);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.assigned == 0
     }
 
     pub(crate) fn check_chart(
@@ -229,9 +243,6 @@ impl Changes {
     ) -> Result<()> {
         use super::TypeGroup;
         let groups = &chart.plot_area.type_groups;
-        for field in self.plot_fields() {
-            super::plot::check_chart(field, chart)?;
-        }
         self.check(
             title,
             legend,
@@ -291,7 +302,7 @@ impl Changes {
 
     #[cfg(feature = "xlsb")]
     pub(crate) fn check_binary(
-        &self,
+        &mut self,
         summary: &super::Summary,
         title: bool,
         legend: bool,
@@ -300,6 +311,7 @@ impl Changes {
             .chart
             .as_deref()
             .ok_or_else(|| invalid("formatting requires a classic chart", self.property()))?;
+        self.prepare_plot(chart)?;
         self.check_chart(chart, title, legend)
     }
 }
@@ -359,7 +371,7 @@ pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>
             let border = if text.eq_ignore_ascii_case("none") {
                 None
             } else {
-                Some(border(text).ok_or_else(bad)?)
+                Some(border(text, key).ok_or_else(bad)?)
             };
             if key == Field::PlotBorder {
                 f.plot.border = Some(border)
@@ -383,9 +395,14 @@ pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>
         Field::Perspective if (0.0..=240.).contains(&number) => f.perspective = Some(number as u8),
         Field::RotateX if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
         Field::RotateY if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
-        field if field.is_plot() => f
-            .plot_options
-            .push(super::plot::parse(field, text, flag, number)?),
+        field if field.is_plot() => {
+            let option = super::plot::parse(field, text, flag, number)?;
+            if let Some((_, old)) = change.plots.iter_mut().find(|(k, _)| *k == field) {
+                *old = option;
+            } else {
+                change.plots.push((field, option));
+            }
+        },
         _ => return Err(bad()),
     }
     Ok(())

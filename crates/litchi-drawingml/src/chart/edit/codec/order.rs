@@ -21,7 +21,7 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
             "dLbl delete numFmt spPr txPr dLblPos showLegendKey showVal showCatName showSerName showPercent showBubbleSize separator showLeaderLines leaderLines extLst"
         },
         group if group.ends_with(b"Chart") => {
-            "ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents shape axId extLst"
+            "ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap splitType splitPos custSplit secondPieSize serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents shape axId extLst"
         },
 
         b"ser" => {

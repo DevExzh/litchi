@@ -1453,11 +1453,11 @@ impl AddProps {
     pub(crate) fn into_chart(
         mut self,
     ) -> Result<(Spec, axis::Changes, Option<Box<formatting::Changes>>)> {
-        let formatting = self.formatting.take();
+        let mut formatting = self.formatting.take();
         let mut changes = std::mem::take(&mut self.axis_changes);
         let spec = self.into_spec()?;
         axis::validate_spec(&spec, &mut changes)?;
-        if let Some(change) = &formatting {
+        if let Some(change) = &mut formatting {
             change.check_spec(&spec)?;
         }
         Ok((spec, changes, formatting))
@@ -2545,6 +2545,15 @@ impl ChartEdit {
         }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
+        if let Some(change) = &mut self.formatting {
+            change.prepare_plot(snapshot.value())?;
+            if change.is_empty() {
+                self.formatting = None;
+                if self.is_empty() {
+                    return Ok(None);
+                }
+            }
+        }
         let mut edit = snapshot.edit();
         if !embedded {
             edit.use_worksheet_spelling();

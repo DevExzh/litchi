@@ -103,20 +103,57 @@ impl Patch {
                         self.child(group, "serLines")?;
                     }
                 },
-                P::LeaderLines(v) => {
-                    let labels = self.child(group, "dLbls")?;
-                    if self.doc.child(labels, b"delete", C)?.is_some() {
-                        return Err(Error::Invalid("data labels are deleted".into()));
-                    }
-                    self.val(labels, "showLeaderLines", flag(v))?;
-                },
+                P::LeaderLines(v) => self.group_and_series(group, "showLeaderLines", flag(v))?,
                 P::GapDepth(v) => self.val(group, "gapDepth", &v.to_string())?,
-                P::Shape(v) => self.val(group, "shape", v.xml_value())?,
+                P::Shape(v) => self.group_and_series(group, "shape", v.xml_value())?,
                 P::BubbleScale(v) => self.val(group, "bubbleScale", &v.get().to_string())?,
                 P::ShowNegative(v) => self.val(group, "showNegBubbles", flag(v))?,
                 P::Size(v) => self.val(group, "sizeRepresents", v.xml_value())?,
                 _ => unreachable!("chart and plot area settings handled above"),
             }
+        }
+        Ok(())
+    }
+
+    // Series override their group. Collect the replacements against one
+    // index so an insertion cannot shift the remaining series.
+    fn group_and_series(&mut self, group: usize, name: &str, value: &str) -> Result<()> {
+        let update = self.update();
+        let mut edits = Vec::new();
+        let series = self.doc.direct(group).filter(|&i| {
+            let node = self.doc.node(i);
+            node.local == b"ser" && self.doc.matches_namespace(node, C)
+        });
+        for parent in std::iter::once(group).chain(series) {
+            let target = if name == "showLeaderLines" {
+                let Some(labels) = update.find(parent, "dLbls", C) else {
+                    continue;
+                };
+                if update.find(labels, "delete", C).is_some() {
+                    continue;
+                }
+                labels
+            } else {
+                parent
+            };
+            if let Some(i) = update.find(target, name, C) {
+                let patch = update.attribute(i, "val", value, true)?;
+                if patch.0.end != 0 {
+                    edits.push(patch);
+                }
+            } else if (name == "shape" && parent == group && value != "box")
+                || name == "showLeaderLines"
+            {
+                let leaf = update.leaf(
+                    &self.doc.prefix(target),
+                    name,
+                    &format!(r#" val="{value}""#),
+                );
+                edits.push(update.insert_ordered(target, name, C, leaf)?);
+            }
+        }
+        if !edits.is_empty() {
+            self.replace(apply_ranges(&self.xml, edits)?)?;
         }
         Ok(())
     }

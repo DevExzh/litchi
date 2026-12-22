@@ -58,13 +58,15 @@ updates every group that supports it. A query reports the value when those
 groups agree.
 
 - `dispBlanksAs` accepts `gap`, `zero` or `span`. Set `plotvisonly` to
-  `false` to include hidden cells and `dataTable` to `true` to show the data.
+  `false` to include hidden cells. Use `dataTable=true` on charts with a
+  bar, column, line, area or stock group.
 - Line, area and stock charts accept `droplines`. Flat line and stock charts
   also accept `hilowlines` and `updownbars`. Use `true` or `false`, a line
   style such as `808080:0.5:dash`, or a gap and two bar colors such as
   `150:00AA00:FF0000`.
 - Use `serlines` on flat bar and column charts or pie-of-pie charts, and
-  `leaderlines` on pie and doughnut labels.
+  `leaderlines` on visible pie and doughnut labels. Enable the labels first
+  with a setting such as `dataLabels=percent`.
 - 3D bar, column, area and line charts accept `gapdepth` from 0 to 500.
   For 3D bars and columns, `shape` accepts `box`, `cone`, `coneToMax`,
   `cylinder`, `pyramid` or `pyramidToMax`.
@@ -74,6 +76,10 @@ groups agree.
 On XLSX charts, `anchor=D2:J18` spans the cells D2 through J18
 inclusive. The anchor takes precedence over individual
 position and size properties.
+
+Some edits, including `data`, `chartType` and `dataLabels`, rebuild the chart.
+They can be refused if rebuilding would lose settings such as `droplines`,
+`updownbars` or `dataTable`. Make those edits before applying plot options.
 
 ## Chart axes
 

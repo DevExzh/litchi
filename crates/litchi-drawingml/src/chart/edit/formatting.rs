@@ -227,7 +227,7 @@ impl crate::chart::Lines {
             .ok()?
             .unwrap_or(9525);
         child(&mut reader, &[b"solidFill"])?;
-        let color = color(&mut reader, false)?;
+        let color = color(&mut reader, true)?;
         let dash = child(&mut reader, &[b"prstDash"])
             .and_then(|e| attribute(&e, b"val", reader.decoder()).ok()??.parse().ok());
         Some(Border { color, width, dash })
@@ -238,7 +238,7 @@ impl crate::chart::Lines {
     pub fn fill_color(&self) -> Option<Rgb> {
         let mut reader = fragment(self.shape_properties.as_ref()?.as_xml())?;
         child(&mut reader, &[b"solidFill"])?;
-        match color(&mut reader, false)? {
+        match color(&mut reader, true)? {
             Color::Rgb(rgb) => Some(rgb),
             Color::Scheme(_) => None,
         }

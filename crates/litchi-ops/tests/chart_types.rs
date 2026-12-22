@@ -1200,6 +1200,9 @@ fn plot_options_are_family_specific() {
         let mut chart = NewNode::wire("chart")
             .prop(Key::wire("chartType"), family)
             .prop(Key::wire("data"), "A:1,2");
+        if family == "pie" {
+            chart = chart.prop(Key::wire("dataLabels"), "percent");
+        }
         for &(key, value) in pairs {
             chart = chart.prop(Key::wire(key), value);
         }
@@ -1242,4 +1245,38 @@ fn worksheet_chart_anchor_uses_two_cell_markers() {
         file.set(path, props! {Key::wire("anchor")=>"D2:B3"})
             .is_err()
     );
+}
+
+#[test]
+fn visible_pie_labels_and_table_support_are_checked_before_editing() {
+    use litchi_ops::Key;
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/spreadsheet/45540_classic_Header.xlsx"
+    ))
+    .unwrap();
+    let path = "/sheet[3]/chart[1]";
+    assert_eq!(prop(&file, path, "leaderlines").as_deref(), Some("true"));
+    let changed = ok(file.set(path, props! {Key::wire("leaderlines")=>false}));
+    assert_eq!(
+        prop(&reopen(&changed, false), path, "leaderlines").as_deref(),
+        Some("false")
+    );
+    let error = changed
+        .set(path, props! {Key::wire("dataTable")=>true})
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("dataTable"));
+    for option in ["leaderlines", "dataTable"] {
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), "pie")
+            .prop(Key::wire("data"), "A:1,2")
+            .prop(Key::wire(option), true);
+        assert_eq!(
+            workbook()
+                .add("/Sheet1", chart)
+                .unwrap_err()
+                .property_wire(),
+            Some(option)
+        );
+    }
 }
