@@ -361,11 +361,11 @@ pub(super) fn plan(
         .fold(size_of::<NamedStyleUpdate>(), |bytes, (_, value)| {
             bytes.saturating_add(value.as_text().map_or(0, str::len))
         });
-    Ok(Some(super::Planned::Style(Box::new(Set {
+    Ok(Some(super::Planned::Style(Set {
         ordinal: style.ordinal(),
         family,
         id: id.into_owned(),
         changes,
         bytes,
-    }))))
+    })))
 }

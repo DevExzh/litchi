@@ -1700,7 +1700,7 @@ pub(crate) fn table_columns(table: LeafNode<'_>) -> usize {
 /// handle.
 pub(crate) enum Planned {
     Body(BodyPlan),
-    Style(Box<styles::Set>),
+    Style(styles::Set),
 }
 
 pub(crate) struct BodyPlan {
