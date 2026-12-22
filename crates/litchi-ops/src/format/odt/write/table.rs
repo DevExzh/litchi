@@ -97,11 +97,16 @@ impl Update {
                         text
                     },
                     P::Width => dimension(&text, key)?,
-                    P::ColumnWidths => text
-                        .split(',')
-                        .map(|w| dimension(w, key))
-                        .collect::<Result<Vec<_>>>()?
-                        .join(","),
+                    P::ColumnWidths => {
+                        let mut widths = String::new();
+                        for w in text.split(',') {
+                            if !widths.is_empty() {
+                                widths.push(',');
+                            }
+                            widths.push_str(&dimension(w, key)?);
+                        }
+                        widths
+                    },
                     _ => border(&text, key)?,
                 },
                 _ => return Err(wrong(key)),
@@ -156,11 +161,11 @@ impl Update {
         let mut rows = rows.peekable();
         let mut first = true;
         while let Some(row) = rows.next() {
+            let mut left = true;
             let mut cells = row
                 .children()
                 .filter(|c| matches!(c.kind(), LeafKind::Cell | LeafKind::CoveredCell))
                 .peekable();
-            let mut left = true;
             while let Some(cell) = cells.next() {
                 if cell.kind() == LeafKind::CoveredCell
                     || (self.grid[2..].iter().any(Option::is_some)

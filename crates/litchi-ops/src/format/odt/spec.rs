@@ -446,35 +446,33 @@ const fn cell_text(mut spec: PropSpec) -> PropSpec {
 
 /// The leaf property at a table, row or cell formatting index.
 pub(super) fn table_key(kind: Kind, index: usize) -> Option<litchi_odt::body::TableProperty> {
-    use litchi_odt::body::TableProperty::*;
-    match kind {
-        Kind::Table => [Width, Align, Indent, ColumnWidths]
-            .get(index.checked_sub(4)?)
-            .copied(),
-        Kind::Row => [Height, ExactHeight, KeepTogether, Header]
-            .get(index.checked_sub(1)?)
-            .copied(),
-        Kind::Cell => [
-            Fill,
-            VerticalAlign,
-            Fill,
-            Padding,
-            PaddingTop,
-            PaddingBottom,
-            PaddingLeft,
-            PaddingRight,
-            Border,
-            BorderTop,
-            BorderBottom,
-            BorderLeft,
-            BorderRight,
-            DiagonalDown,
-            DiagonalUp,
-        ]
-        .get(index.checked_sub(5)?)
-        .copied(),
-        _ => None,
-    }
+    use litchi_odt::body::TableProperty::{self as P, *};
+    static TABLE: &[P] = &[Width, Align, Indent, ColumnWidths];
+    static ROW: &[P] = &[Height, ExactHeight, KeepTogether, Header];
+    static CELL: &[P] = &[
+        Fill,
+        VerticalAlign,
+        Fill,
+        Padding,
+        PaddingTop,
+        PaddingBottom,
+        PaddingLeft,
+        PaddingRight,
+        Border,
+        BorderTop,
+        BorderBottom,
+        BorderLeft,
+        BorderRight,
+        DiagonalDown,
+        DiagonalUp,
+    ];
+    let (keys, start) = match kind {
+        Kind::Table => (TABLE, 4),
+        Kind::Row => (ROW, 1),
+        Kind::Cell => (CELL, 5),
+        _ => return None,
+    };
+    keys.get(index.checked_sub(start)?).copied()
 }
 
 pub(crate) const SECTION_PROPS: &[PropSpec] = &[

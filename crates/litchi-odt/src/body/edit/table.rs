@@ -240,37 +240,48 @@ impl BodyEdits {
         let replacing = self.nodes.get(&id.0).is_some_and(|e| e.text.is_some());
         let mut found = false;
         if !replacing {
-            let mut stack = vec![cell.children()];
+            // Walk only the text containers of this cell, skipping nested tables.
+            let mut next = cell.children().next();
             let mut count = 0;
-            while let Some(children) = stack.last_mut() {
-                let Some(child) = children.next() else {
-                    stack.pop();
-                    continue;
-                };
-                match child.kind() {
-                    Kind::Paragraph | Kind::Heading => {
-                        found = true;
-                        if !paragraph.is_empty() {
-                            self.set_paragraph_properties(body, child.id(), paragraph)?;
-                        }
-                    },
-                    Kind::Text | Kind::Span => {},
-                    Kind::List | Kind::ListItem | Kind::Section | Kind::Hyperlink => {
-                        stack.push(child.children());
-                        continue;
-                    },
-                    _ => continue,
+            while let Some(child) = next {
+                let kind = child.kind();
+                let block = matches!(kind, Kind::Paragraph | Kind::Heading);
+                if block {
+                    found = true;
+                    if !paragraph.is_empty() {
+                        self.set_paragraph_properties(body, child.id(), paragraph)?;
+                    }
                 }
-                count += 1;
-                if count > super::MAX_GENERATED_CELLS {
-                    return Err(invalid("too many formatted nodes in an ODT cell"));
-                }
-                if !text.is_empty() {
+                if (block || kind.is_run()) && !text.is_empty() {
+                    count += 1;
+                    if count > super::MAX_GENERATED_CELLS {
+                        return Err(invalid("too many formatted nodes in an ODT cell"));
+                    }
                     self.set_text_properties(body, child.id(), text)?;
                 }
-                if !child.kind().is_run() {
-                    stack.push(child.children());
+                if (block
+                    || matches!(
+                        kind,
+                        Kind::List | Kind::ListItem | Kind::Section | Kind::Hyperlink
+                    ))
+                    && let Some(first) = child.children().next()
+                {
+                    next = Some(first);
+                    continue;
                 }
+                let mut current = child;
+                next = loop {
+                    if let Some(sibling) = current.next_sibling() {
+                        break Some(sibling);
+                    }
+                    let Some(parent) = current.parent() else {
+                        break None;
+                    };
+                    if parent.id() == id {
+                        break None;
+                    }
+                    current = parent;
+                };
             }
         }
         if !found {
@@ -310,10 +321,9 @@ impl BodyEdits {
         let target = node(body, id)?;
         for (key, v) in updates {
             if target.kind() != key.attribute().0 || !key.accepts(v) {
-                return Err(invalid(format!(
-                    "invalid ODT {key:?} property for {:?}",
-                    target.kind()
-                )));
+                return Err(invalid(
+                    "invalid ODT property or value for this table element",
+                ));
             }
         }
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
@@ -326,13 +336,13 @@ impl BodyEdits {
     }
 }
 
-const SIDES: [TableProperty; 4] = [
+static SIDES: [TableProperty; 4] = [
     TableProperty::BorderTop,
     TableProperty::BorderBottom,
     TableProperty::BorderLeft,
     TableProperty::BorderRight,
 ];
-const PADDING: [TableProperty; 4] = [
+static PADDING: [TableProperty; 4] = [
     TableProperty::PaddingTop,
     TableProperty::PaddingBottom,
     TableProperty::PaddingLeft,
@@ -347,7 +357,7 @@ pub(super) fn format(
     out: &mut Vec<Splice>,
 ) -> Result<()> {
     use TableProperty::*;
-    let mut changes: Vec<Change> = Vec::new();
+    let mut changes: Vec<Change> = Vec::with_capacity(updates.len());
     for (key, value) in updates {
         if *key == Header {
             continue;
@@ -384,9 +394,9 @@ pub(super) fn format(
             },
             _ => {},
         }
-        for (all, sides) in [(Padding, PADDING), (Border, SIDES)] {
+        for (all, sides) in [(Padding, &PADDING), (Border, &SIDES)] {
             if *key == all {
-                for side in sides {
+                for &side in sides {
                     changes.push((Ns::Fo, side.attribute().2, None));
                 }
             } else if sides.contains(key) {
@@ -400,7 +410,7 @@ pub(super) fn format(
                 };
                 if let Some(old) = old {
                     changes.push((Ns::Fo, short, None));
-                    for side in sides {
+                    for &side in sides {
                         let value = if from_source {
                             target.table_property(side).map(Cow::into_owned)
                         } else {
@@ -449,8 +459,19 @@ impl StyleAllocator {
         base: Option<&str>,
         changes: &[Change],
     ) -> Result<String> {
-        let key = format!("{family}|{base:?}|{changes:?}");
-        if let Some(name) = self.table_names.get(&key) {
+        // XML values cannot contain NUL. Keep the key independent of prefix spellings.
+        let mut key = format!("{family}\0{}", base.unwrap_or_default());
+        for (ns, local, value) in changes {
+            key.push('\0');
+            key.push(*ns as u8 as char);
+            key.push_str(local);
+            if let Some(value) = value {
+                key.push('=');
+                key.push_str(value);
+            }
+        }
+        // Bound lookups on wide tables with a distinct width for every column.
+        if let Some((_, name)) = self.keys.iter().rev().take(128).find(|(k, _)| *k == key) {
             return Ok(name.clone());
         }
         let name = loop {
@@ -502,7 +523,7 @@ impl StyleAllocator {
             return Err(invalid("ODT table styles exceed package size"));
         }
         self.definitions.push(out);
-        self.table_names.insert(key, name.clone());
+        self.keys.push((key, name.clone()));
         Ok(name)
     }
 }
@@ -594,18 +615,20 @@ pub(super) fn headers(
     nodes: &super::BTreeMap<u32, super::NodeEdit>,
     out: &mut Vec<Splice>,
 ) -> Result<()> {
-    let mut tables = super::HashSet::new();
+    let mut tables = Vec::new();
     for (&id, edit) in nodes {
         if edit.table.iter().any(|(k, _)| *k == TableProperty::Header) {
             let parent = node(body, NodeId(id))?
                 .parent()
                 .ok_or_else(|| invalid("missing ODT table"))?;
-            tables.insert(parent.id());
+            tables.push(parent.id().0);
         }
     }
     let p = body.prefixes();
+    tables.sort_unstable();
+    tables.dedup();
     for id in tables {
-        let table = node(body, id)?;
+        let table = node(body, NodeId(id))?;
         let content = &body.content()[table.content_range()];
         let start = table.content_range().start;
         let mut last = None;

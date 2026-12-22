@@ -1595,7 +1595,6 @@ enum StyleFamily {
 #[derive(Debug, Default)]
 struct StyleAllocator {
     keys: Vec<(String, String)>,
-    table_names: BTreeMap<String, String>,
     table_bytes: usize,
     definitions: Vec<String>,
     names: HashSet<String>,
