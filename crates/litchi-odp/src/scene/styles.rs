@@ -109,7 +109,8 @@ impl TextAttribute {
                 Ok(value::LineHeight::Percent(n)) => n.value() > 0.,
                 _ => false,
             },
-            Before | After | Left | Right | Indent | Spacing => value::parse_length(value).is_ok(),
+            Before | After => value::parse_length(value).is_ok_and(|n| n.value() >= 0.),
+            Left | Right | Indent | Spacing => value::parse_length(value).is_ok(),
             Strike => matches!(value, "solid" | "none"),
             StrikeType => matches!(value, "single" | "double" | "none"),
             Highlight => parse_color(value).is_ok(),
@@ -117,7 +118,9 @@ impl TextAttribute {
             Variant => matches!(value, "small-caps" | "normal"),
             Position => {
                 matches!(value, "super 58%" | "sub 58%" | "0% 100%")
-                    || value.parse::<Percent>().is_ok()
+                    || value
+                        .parse::<Percent>()
+                        .is_ok_and(|offset| offset.value().abs() <= 100.)
             },
             Kerning => matches!(value, "true" | "false"),
             Language => {

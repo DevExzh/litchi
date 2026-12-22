@@ -207,7 +207,13 @@ pub(super) fn stage(
             }
             put(Attr::Country, country.unwrap_or("none"));
         },
-        (Attr::Spacing, Scalar::Number(n)) if n.is_finite() => put(attr, &format!("{n}pt")),
+        (Attr::Spacing, Scalar::Number(n)) => {
+            let raw = format!("{n}pt");
+            if !Length::parse(&raw).is_ok_and(|value| value.points() == n) {
+                return Err(invalid());
+            }
+            put(attr, &raw);
+        },
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
         (Attr::Asian | Attr::Complex, Scalar::Text(font)) => put(attr, font),
         (Attr::Highlight, Scalar::Color(c)) => put(attr, &super::write::rgb(c)?.to_hex_string()),
