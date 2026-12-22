@@ -71,8 +71,25 @@ properties!(AXIS, AXIS_KEYS;
     MinorGrid "minorGridlines" Bool, Orientation "axisOrientation" Text,
 );
 
-const ROOT: &str = "/office:document-content/office:body/office:chart/chart:chart";
+macro_rules! chart_path {
+    ($suffix:literal) => {
+        concat!(
+            "/office:document-content/office:body/office:chart/chart:chart",
+            $suffix
+        )
+    };
+}
+const ROOT: &str = chart_path!("");
 const STYLES: &str = "/office:document-content/office:automatic-styles";
+const TITLE: &str = chart_path!("/chart:title");
+const LEGEND: &str = chart_path!("/chart:legend");
+const PLOT: &str = chart_path!("/chart:plot-area");
+
+#[inline(never)]
+fn axis_path(index: usize) -> String {
+    format!("{PLOT}/chart:axis[{}]", index + 1)
+}
+
 static LEGENDS: [(&str, &str); 6] = [
     ("none", ""),
     ("bottom", "bottom"),
@@ -375,6 +392,7 @@ fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
     None
 }
 
+#[inline(never)]
 fn change(xml: &mut Vec<u8>, path: &str, action: Action, fragment: &str) -> Result<()> {
     change_count(xml, path, action, fragment, 1)
 }
@@ -398,16 +416,34 @@ fn change_count(
     Ok(())
 }
 
+// Keep the XPath assignment and escaping in a single place for all
+// property groups and style references.
+#[inline(never)]
+fn set_attribute(
+    xml: &mut Vec<u8>,
+    path: &str,
+    key: &str,
+    value: &str,
+    targets: usize,
+) -> Result<()> {
+    change_count(
+        xml,
+        path,
+        Action::SetAttr,
+        &[key, "=", value].concat(),
+        targets,
+    )
+}
+
 fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> {
-    let path = format!("{ROOT}/chart:legend");
     if v.is_empty() {
         if elem.is_some() {
-            change(xml, &path, Action::Remove, "")?
+            change(xml, LEGEND, Action::Remove, "")?
         }
     } else if elem.is_none() {
         change(
             xml,
-            &format!("{ROOT}/chart:plot-area"),
+            PLOT,
             Action::InsertBefore,
             &format!(
                 r#"<chart:legend chart:legend-position="{v}" style:legend-expansion="balanced"/>"#
@@ -421,12 +457,7 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
                 "topRight conflicts with the existing legend alignment",
             ));
         }
-        change(
-            xml,
-            &path,
-            Action::SetAttr,
-            &format!("chart:legend-position={v}"),
-        )?;
+        set_attribute(xml, LEGEND, "chart:legend-position", v, 1)?;
     }
     Ok(())
 }
@@ -438,10 +469,10 @@ fn set_title(
     existing: Option<&Element>,
     text: &str,
 ) -> Result<()> {
-    let path = format!("{parent}/chart:title");
+    let path = || [parent, "/chart:title"].concat();
     if text.is_empty() {
         if existing.is_some() {
-            change(xml, &path, Action::Remove, "")?
+            change(xml, &path(), Action::Remove, "")?
         }
         return Ok(());
     }
@@ -451,7 +482,7 @@ fn set_title(
     // CDATA keeps whitespace between escaped characters through the
     // fragment splicer's indentation removal.
     let text = text.replace("]]>", "]]]]><![CDATA[>");
-    let text = format!("<![CDATA[{text}]]>");
+    let text = ["<![CDATA[", &text, "]]>"].concat();
     if let Some(title) = existing
         && !title.children().is_empty()
     {
@@ -463,15 +494,20 @@ fn set_title(
             .ok_or_else(|| unsupported("the title has no text paragraph"))?;
         return Ok(());
     }
-    let p = format!("<text:p>{text}</text:p>");
-    match existing {
-        None => change(
+    if existing.is_none() {
+        change(
             xml,
             parent,
             Action::Prepend,
-            &format!("<chart:title>{p}</chart:title>"),
-        ),
-        Some(_) => change(xml, &path, Action::Append, &p),
+            &["<chart:title><text:p>", &text, "</text:p></chart:title>"].concat(),
+        )
+    } else {
+        change(
+            xml,
+            &path(),
+            Action::Append,
+            &["<text:p>", &text, "</text:p>"].concat(),
+        )
     }
 }
 
@@ -531,31 +567,28 @@ fn writable_style(
             )?;
         }
         change(xml, STYLES, Action::Append, &copy)?;
-        change(
+        set_attribute(
             xml,
-            &format!("{STYLES}/style:style[last()]"),
-            Action::SetAttr,
-            &format!("style:name={name}"),
+            "/office:document-content/office:automatic-styles/style:style[last()]",
+            "style:name",
+            &name,
+            1,
         )?;
-        change_count(
-            xml,
-            owner,
-            Action::SetAttr,
-            &format!("{attr}={name}"),
-            targets,
-        )?;
+        set_attribute(xml, owner, attr, &name, targets)?;
         ordinal
     };
-    let path = format!("{STYLES}/style:style[{ordinal}]");
+    let mut path = format!("{STYLES}/style:style[{ordinal}]");
     if !has_group {
         let position = if group(key) == "style:chart-properties" {
             Action::Prepend
         } else {
             Action::Append
         };
-        change(xml, &path, position, &format!("<{}/>", group(key)))?;
+        change(xml, &path, position, &["<", group(key), "/>"].concat())?;
     }
-    Ok(format!("{path}/{}", group(key)))
+    path.push('/');
+    path.push_str(group(key));
+    Ok(path)
 }
 
 // A text span overrides its chart title. Runs using one text style can
@@ -569,7 +602,6 @@ fn writable_title_style(
     if replacement.map_or(title.is_none(), str::is_empty) {
         return Err(unsupported("set a chart title before formatting it"));
     }
-    let mut owner = format!("{ROOT}/chart:title");
     if let Some(t) = title {
         if t.children().len() > 1 {
             return Err(unsupported("a chart title must have a single paragraph"));
@@ -600,12 +632,17 @@ fn writable_title_style(
                 ));
             }
             if name.is_some() {
-                owner.push_str("/text:p/text:span");
-                return writable_style(xml, &owner, first, key, count);
+                return writable_style(
+                    xml,
+                    chart_path!("/chart:title/text:p/text:span"),
+                    first,
+                    key,
+                    count,
+                );
             }
         }
     }
-    writable_style(xml, &owner, title, key, 1)
+    writable_style(xml, TITLE, title, key, 1)
 }
 
 fn admit(
@@ -773,7 +810,6 @@ impl Model {
         let elem = self.element(axis, k);
         let title = matches!(k, Font | Size | Bold | Color);
         let target = self.target(axis, k);
-        let axis_path = |i: usize| format!("{ROOT}/chart:plot-area/chart:axis[{}]", i + 1);
         let path = || {
             target
                 .map(axis_path)
@@ -848,8 +884,7 @@ impl Model {
                         slot.insert(resolved?)
                     },
                 };
-                let assignment = format!("{}={v}", k.attribute());
-                change(&mut draft.xml, style, Action::SetAttr, &assignment)?;
+                set_attribute(&mut draft.xml, style, k.attribute(), v, 1)?;
                 if k == Visible && axis.is_none() {
                     let i = self
                         .target(None, CatTitle)
@@ -861,7 +896,7 @@ impl Model {
                         k,
                         1,
                     )?;
-                    change(&mut draft.xml, &other, Action::SetAttr, &assignment)?;
+                    set_attribute(&mut draft.xml, &other, k.attribute(), v, 1)?;
                 }
             },
         }
