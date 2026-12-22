@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Format existing RTF tables, rows and cells, including widths, padding, borders, cell fills and row heights.
+- DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
+- XLSB users can add formatted cells without overwriting values or formulas, set worksheet direction, and edit document properties at the workbook root.
+- XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
@@ -33,8 +35,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
@@ -764,7 +768,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
+- Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.

@@ -246,7 +246,23 @@ fn exercise_lock_rewrites(source: &[u8], snapshot: codec::TableInfoSnapshot) {
             inverse_options,
         )
         .expect("inverse lock rewrite must execute");
-        assert_eq!(inverse, before, "lock rewrite inverse was not byte exact");
+        // The writer emits an explicit lock field at the end of the drawable
+        // envelope, so the inverse restores the source bytes exactly only
+        // when the source had no lock field. Otherwise the field may move.
+        if snapshot.locked().is_none() {
+            assert_eq!(inverse, before, "lock rewrite inverse was not byte exact");
+        } else {
+            assert_eq!(
+                inverse.len(),
+                before.len(),
+                "lock rewrite inverse changed size"
+            );
+            let restored =
+                codec::decode_table_info(&inverse, codec::DecodeOptions::for_source(&inverse))
+                    .expect("inverse lock candidate must remain a strict TableInfo");
+            assert_eq!(restored.table_model(), snapshot.table_model());
+            assert_eq!(restored.locked(), snapshot.locked());
+        }
 
         let (one_shot, one_shot_report) =
             codec::rewrite_table_info_lock_with_report(source, write, options)

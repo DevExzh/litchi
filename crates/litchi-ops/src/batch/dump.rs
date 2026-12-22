@@ -139,7 +139,7 @@ impl File {
     ///
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
-    /// sheets, cells and row layout; PPTX slides (by layout name),
+    /// sheets and cells, with row layout except in ODS. PPTX slides (by layout name),
     /// placeholders, shapes and notes.
     ///
     /// # Errors
@@ -357,6 +357,27 @@ impl Out {
         ));
     }
 
+    /// Reports once per document that `key` depends on the source tables.
+    fn skip_rtf_table_entry(&mut self, key: &'static str) {
+        if self
+            .warnings
+            .iter()
+            .any(|warning| warning.property_wire() == Some(key))
+        {
+            return;
+        }
+        self.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!(
+                    "dump skipped {key}: a new RTF document has no matching font or color table entry"
+                ),
+            )
+            .with_property_wire(key)
+            .with_format(FileFormat::Rtf),
+        );
+    }
+
     /// The node's readable properties that `command` can write to its
     /// element, in property-table order, minus `exclude`.
     fn props(
@@ -400,6 +421,7 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
+        let mut table_entries: Vec<&'static str> = Vec::new();
         for prop in node.view().format()? {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
@@ -461,6 +483,15 @@ impl Out {
                 );
                 continue;
             }
+            // RTF selects fonts and colours from tables that a new document
+            // does not share, so the replay could not resolve them. The
+            // automatic values are the defaults of a new run.
+            if self.format == FileFormat::Rtf && matches!(key, "font" | "color" | "highlight") {
+                if !matches!(prop.to_string().as_str(), "auto" | "none") {
+                    table_entries.push(key);
+                }
+                continue;
+            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -503,6 +534,9 @@ impl Out {
                 }
             }
             props.push(crate::Key::wire(key), value);
+        }
+        for key in table_entries {
+            self.skip_rtf_table_entry(key);
         }
         for key in dropped {
             self.warnings.push(
@@ -1404,7 +1438,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
-    let mut hidden: Vec<usize> = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut blank_sheet = None;
+    #[cfg(feature = "xls")]
+    let mut sheet_settings = Vec::new();
+    let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Sheet {
@@ -1412,24 +1450,49 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             continue;
         }
         sheets += 1;
-        let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
+        // XLS replays tab color with the other sheet settings. Renames use
+        // the tab editor and must remain separate, including on the first tab.
+        let exclude: &[&str] = if separate {
+            &["hidden", "tabColor"]
+        } else {
+            &["hidden"]
+        };
+        let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if sheet_hidden(&child)? {
-            hidden.push(sheets);
+        if !separate && sheet_hidden(&child)? {
+            hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         sheet(out, &child, sheets, separate)?;
-        if format == FileFormat::Xls
-            && let Some(anchor) = child.view().format()?.find(|prop| prop.key() == "freeze")
-        {
-            out.set(
-                &format!("/sheet[{sheets}]"),
-                Props::new().with(crate::Key::wire("freeze"), anchor.to_string()),
-            );
+        #[cfg(feature = "xls")]
+        if separate {
+            let path = format!("/sheet[{sheets}]");
+            let mut props = Props::new();
+            for (key, value) in out.props(
+                &child,
+                ElementKind::Sheet,
+                Command::Set,
+                &["name", "hidden"],
+            )? {
+                if key.as_str() == "visibility" {
+                    hidden.push((sheets, Props::new().with(key, value)));
+                } else {
+                    props.push(key, value);
+                }
+            }
+            let settings = crate::format::xls::write::dump_sheet_settings(
+                &mut blank_sheet,
+                props,
+                &path,
+                &mut out.warnings,
+            )?;
+            if !settings.is_empty() {
+                sheet_settings.push((path, settings));
+            }
         }
     }
     if format == FileFormat::Xlsx {
@@ -1442,11 +1505,18 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
-    for index in hidden {
-        out.set(
-            &format!("/sheet[{index}]"),
-            Props::new().with(crate::Key::wire("hidden"), true),
+    if format == FileFormat::Ods && sheets > 0 && hidden.len() == sheets {
+        hidden.pop();
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump left one ODS sheet visible for replay",
+            )
+            .with_property_wire("hidden"),
         );
+    }
+    for (index, props) in hidden {
+        out.set(&format!("/sheet[{index}]"), props);
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1478,6 +1548,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
         out.set("/", metadata);
+        // Visibility edits require every worksheet to be unprotected.
+        // Apply sheet protection only after all tabs have their final state.
+        for (path, settings) in sheet_settings {
+            out.set(&path, settings);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -1560,13 +1635,26 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    // A source style name need not exist on a fresh workbook. A set per
+    // row would also split the consecutive cell writes into separate edits.
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_layout()?
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped ODS row and column layout on /sheet[{index}]"),
+        ));
+    }
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
             ElementKind::Row => {
-                let row_path = format!("/sheet[{index}]/{}", last_step(&child));
-                let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                out.set(&row_path, props);
+                if out.format != FileFormat::Ods {
+                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
+                    let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
+                    out.set(&row_path, props);
+                }
                 for cell in children(&child) {
                     let cell = cell?;
                     if cell.kind() == ElementKind::Cell {

@@ -380,3 +380,26 @@ fn table_layout_rejects_oversized_escaped_attributes_before_staging() {
         }
     }
 }
+
+#[test]
+fn cell_borders_follow_conformance_and_leave_alternate_content_intact() {
+    use crate::properties::{Border, BorderStyle};
+    let (_, path) = paths();
+    let alternate = r#"<mc:AlternateContent><mc:Choice Requires="v"><v:private/></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent>"#;
+    let body = format!(
+        r#"<w:tbl><w:tr><w:tc><w:tcPr><w:vAlign w:val="top"/><v:custom/></w:tcPr>{alternate}<w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"#
+    );
+    for (ns, left, right) in [(W, "left", "right"), (STRICT, "start", "end")] {
+        let mut edit = tree(ns, &body);
+        let original = String::from_utf8(edit.source().xml_bytes().to_vec()).unwrap();
+        edit.format_cell_at(&path, &mut |cell| {
+            let b = cell.borders.get_or_insert_default();
+            b.left = Some(Border::new(BorderStyle::from_xml("single").unwrap()));
+            b.right = b.left;
+            cell.no_wrap = Some(true);
+        })
+        .unwrap();
+        let expected = original.replace("<w:vAlign", &format!(r#"<w:tcBorders><w:{left} w:val="single"/><w:{right} w:val="single"/></w:tcBorders><w:noWrap/><w:vAlign"#));
+        assert_eq!(edit.projected().xml_bytes(), expected.as_bytes());
+    }
+}

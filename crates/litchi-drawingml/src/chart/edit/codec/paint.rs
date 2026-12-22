@@ -331,29 +331,28 @@ impl Formatting {
             .shape_properties
             .as_ref()
             .and_then(Fill::read);
-        for common in chart.plot_area.type_groups.iter().map(|g| g.common()) {
-            if let Some(tx) = common
-                .data_labels
-                .as_ref()
-                .and_then(|d| d.text_properties.as_ref())
-            {
-                f.labels = font(Some(tx));
-            }
-            for series in &common.series {
-                if let Some(tx) = series
-                    .data_labels
-                    .as_ref()
-                    .and_then(|d| d.text_properties.as_ref())
-                {
-                    f.labels = font(Some(tx));
-                }
-                if f.series.is_empty()
-                    && let Some(fill @ Fill::Linear(..)) =
-                        series.shape_properties.as_ref().and_then(Fill::read)
-                {
-                    f.series.push(fill)
-                }
-            }
+        let groups = chart.plot_area.type_groups.iter().map(|g| g.common());
+        // The last explicit series font takes precedence over its group.
+        // Select the winning fragment before decoding any text properties.
+        f.labels = font(groups.clone().rev().find_map(|group| {
+            group
+                .series
+                .iter()
+                .rev()
+                .filter_map(|s| s.data_labels.as_ref())
+                .chain(&group.data_labels)
+                .find_map(|labels| labels.text_properties.as_ref())
+        }));
+        // Only the first linear gradient is exposed. Most series have just
+        // a solid fill or an outline, which need no XML projection here.
+        if let Some(gradient) = groups
+            .flat_map(|g| &g.series)
+            .filter_map(|s| s.shape_properties.as_ref())
+            .filter(|sp| sp.as_xml().windows(8).any(|w| w == b"gradFill"))
+            .filter_map(Fill::read)
+            .find(|fill| matches!(fill, Fill::Linear(..)))
+        {
+            f.series.push(gradient);
         }
         f
     }
