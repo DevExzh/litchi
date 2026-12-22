@@ -3810,7 +3810,25 @@ fn rewrite_scoped_cell(
             .transpose()?;
         if !properties.borders.is_empty() {
             let edges = match tcpr {
-                Some(n) => drawing_children(cell, n, cell_scope.as_ref())?,
+                Some(n) => {
+                    // Only resolve the edges this edit reads. An unrelated
+                    // extension can share a local name with a diagonal.
+                    let mut edges = children(cell, n)?;
+                    edges.retain(|kid| {
+                        properties
+                            .borders
+                            .iter()
+                            .any(|(edge, _)| edge.local().as_bytes() == kid.local(cell))
+                    });
+                    guard::filter_scoped(
+                        cell,
+                        n,
+                        &edges,
+                        property_scope.as_ref(),
+                        guard::Namespace::Drawing,
+                        guard::Consumed::All,
+                    )?
+                },
                 None => Vec::new(),
             };
             for &(edge, border) in properties.borders {

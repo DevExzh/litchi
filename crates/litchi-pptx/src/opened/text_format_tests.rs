@@ -1438,6 +1438,9 @@ fn aliased_border_modifier_is_resolved_from_the_slide() -> Result<()> {
     )?;
     assert_eq!(changed, 1);
     assert!(!contains(&after.unwrap(), "q:shade"));
+    let foreign = r#"<v:lnTlToBr xmlns:v="urn:vendor"/>"#;
+    let xml = xml.replacen("</a:tcPr>", &format!("{foreign}</a:tcPr>"), 1);
+    assert!(stage(&xml, &[edit])?.contains(foreign));
     Ok(())
 }
 
