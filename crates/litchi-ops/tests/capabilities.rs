@@ -1092,10 +1092,19 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             )
         );
     }
-    // Merged ranges, sparklines and slicers are read-only nodes.
+    let spark = caps.element(litchi_ops::ElementKind::Sparkline).unwrap();
+    let ops = spark.operations();
+    assert!(ops.get && ops.query && ops.set && ops.add && ops.remove);
+    assert_eq!(
+        spark
+            .properties()
+            .filter(|p| p.get() && p.set() && p.add())
+            .count(),
+        21
+    );
+    // Merged ranges and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {
         let element = caps.element(kind).unwrap();

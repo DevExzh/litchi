@@ -384,6 +384,28 @@ impl XfExt {
         &self.properties
     }
 
+    /// Explicit RGB overrides in left, right, top, bottom and diagonal order.
+    /// Other color sources leave the indexed XF fallback to the caller.
+    #[must_use]
+    pub fn border_rgb_colors(&self) -> [Option<crate::Color>; 5] {
+        let mut colors = [None; 5];
+        for prop in self.properties() {
+            let (edge, color) = match prop {
+                ExtProp::BorderLeftColor(c) => (0, c),
+                ExtProp::BorderRightColor(c) => (1, c),
+                ExtProp::BorderTopColor(c) => (2, c),
+                ExtProp::BorderBottomColor(c) => (3, c),
+                ExtProp::BorderDiagonalColor(c) => (4, c),
+                _ => continue,
+            };
+            if color.color_type() == FullColorType::Rgb {
+                let [r, g, b, _] = color.value().to_le_bytes();
+                colors[edge] = Some(crate::Color::new(r, g, b));
+            }
+        }
+        colors
+    }
+
     /// Parse an `XFExt` record payload.
     pub(crate) fn parse(data: &[u8]) -> Result<Self> {
         if data.len() < FRT_HEADER_LEN + FIXED_TAIL_LEN {

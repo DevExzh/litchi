@@ -3,11 +3,17 @@ use litchi_sheet::number_format::builtin;
 
 #[cfg(feature = "xls")]
 pub(crate) fn xls(styles: &litchi_xls::Formatting, xf: u16) -> &str {
+    xls_code(styles, styles.resolved_cell_format(xf))
+}
+
+#[cfg(feature = "xls")]
+pub(crate) fn xls_code<'a>(
+    styles: &'a litchi_xls::Formatting,
+    format: Option<&litchi_xls::ExtendedFormat>,
+) -> &'a str {
     // A BIFF cell uses its XF's number format when it differs from its
     // parent style, including files that omit the format application flag.
-    let id = styles
-        .resolved_cell_format(xf)
-        .map_or(0, litchi_xls::ExtendedFormat::number_format_id);
+    let id = format.map_or(0, litchi_xls::ExtendedFormat::number_format_id);
     styles
         .number_format(id)
         .map(litchi_xls::NumberFormat::code)

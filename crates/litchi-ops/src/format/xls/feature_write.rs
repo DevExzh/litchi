@@ -57,6 +57,9 @@ pub(super) fn native(leaf: sf::edit::Error) -> Error {
         Leaf::Refused(refusal) if refusal.operation() == "set cell fill" => {
             super::write::fill_palette_error()
         },
+        Leaf::Refused(refusal) if refusal.operation().starts_with("border.") => {
+            super::write::border_palette_error(&refusal)
+        },
         Leaf::Refused(refusal) => error(refusal_code(refusal.kind()), refusal.reason()),
         Leaf::Limit {
             observed, maximum, ..
