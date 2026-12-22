@@ -19,6 +19,18 @@
     "theme.color.accent6": "#F79646",
     "theme.color.hlink": "#0000FF",
     "theme.color.folHlink": "#800080",
+    "theme.color.dk1": "#000000",
+    "theme.color.dk2": "#1F497D",
+    "theme.color.lt1": "#FFFFFF",
+    "theme.color.lt2": "#EEECE1",
+    "theme.font.major.latin": "Cambria",
+    "theme.font.major.eastAsia": "",
+    "theme.font.minor.latin": "Calibri",
+    "theme.font.minor.eastAsia": "",
+    "theme.name": "Larissa-Design",
+    "theme.colorScheme": "Larissa",
+    "theme.fontScheme": "Larissa",
+    "theme.formatScheme": "Larissa",
     "workbook.filterPrivacy": true
   },
   "children": [
