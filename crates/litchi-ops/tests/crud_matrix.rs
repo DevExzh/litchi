@@ -2493,6 +2493,18 @@ fn run_format(spec: &Spec) -> Report {
     report.transactions = transaction_rows(spec, &fixtures, &candidates, &mut |a: &Candidate| {
         let mut errors = Errors::default();
         let mut more = Vec::new();
+        // A blank XLSB sheet has no stored columns to enumerate. Compose
+        // two virtual columns so neither write overlaps the other.
+        if spec.format == FileFormat::Xlsb
+            && let Some(sheet) = a.path.strip_suffix("/col[A]")
+        {
+            more.push(Candidate {
+                path: format!("{sheet}/col[B]"),
+                key: "width".to_owned(),
+                value: "17".to_owned(),
+                ..a.clone()
+            });
+        }
         for instance in found_by_element[a.element].iter().take(10) {
             if instance.fixture != a.fixture || instance.path == a.path {
                 continue;

@@ -73,7 +73,8 @@ impl OpaqueInline {
     /// field (`w:fldSimple`, whose children are its cached result), a
     /// tracked insertion, deletion or move (`w:ins`, `w:del`, `w:moveTo`,
     /// `w:moveFrom`) or a bidirectional embedding or override (`w:dir`,
-    /// `w:bdo`). They are read as [`Paragraph::inlines`] reads a
+    /// `w:bdo`). For an inline content control (`w:sdt`), the children
+    /// come from its `w:sdtContent`. They are read as [`Paragraph::inlines`] reads a
     /// paragraph's children; the wrapper's own properties
     /// (`w:smartTagPr`, `w:customXmlPr`, `w:fldData`) are not children.
     ///
@@ -94,6 +95,7 @@ impl OpaqueInline {
             InlineKind::MoveFrom => b"moveFrom",
             InlineKind::BidiEmbedding => b"dir",
             InlineKind::BidiOverride => b"bdo",
+            InlineKind::ContentControl => b"sdtContent",
             _ => return Ok(None),
         };
         self.parse_children(root, &[b"smartTagPr", b"customXmlPr", b"fldData"])

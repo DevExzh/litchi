@@ -14,7 +14,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-web_functions = ["dep:urlencoding", "dep:sxd-document", "dep:sxd-xpath"]
+web_functions = ["dep:sxd-document", "dep:sxd-xpath"]
 
 [dependencies]
 chrono       = { workspace = true, features = ["now", "wasmbind"] }
@@ -26,7 +26,6 @@ rand         = { workspace = true, features = ["thread_rng"] }
 statrs       = { workspace = true }
 sxd-document = { workspace = true, optional = true }
 sxd-xpath    = { workspace = true, optional = true }
-urlencoding  = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio    = { workspace = true }

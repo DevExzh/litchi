@@ -654,3 +654,54 @@ fn region_text_replaces_header_and_footer_paragraphs() {
 fn length(text: &str) -> Length {
     litchi_odf_common::value::parse_length(text).expect("test length")
 }
+
+#[test]
+fn projected_style_edits_mirror_only_new_declarations() {
+    let held = r#"<s:style s:name="litchi_P1" s:family="paragraph"/>"#;
+    for automatic in [
+        "<o:automatic-styles/>".to_owned(),
+        format!("<o:automatic-styles>{held}</o:automatic-styles>"),
+    ] {
+        let source = format!(
+            r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+            xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+            xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+            o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">
+            <o:styles/>{automatic}<o:body><o:text><t:p>one</t:p><t:p>two</t:p></o:text></o:body></o:document>"#
+        );
+        let mut flat = crate::flat::Document::from_bytes(source.as_bytes()).unwrap();
+        let mut package = flat.to_package().unwrap();
+        let mut bold = TextPropertyUpdate::new();
+        bold.bold = Some(true);
+        for i in 0..2 {
+            let document = package.document().unwrap();
+            let id = document
+                .body()
+                .unwrap()
+                .root()
+                .children()
+                .nth(i)
+                .unwrap()
+                .id();
+            let mut edit = package.edit_flat_projection();
+            edit.set_text_properties(id, &bold).unwrap();
+            package = edit.commit().unwrap().into_parts().0;
+            flat = flat.republish(&package).unwrap();
+            let actual = package.document().unwrap();
+            let projected = flat.to_package().unwrap().document().unwrap();
+            assert_eq!(
+                actual.transaction_content_xml(),
+                projected.transaction_content_xml()
+            );
+            assert_eq!(
+                actual.transaction_styles_xml(),
+                projected.transaction_styles_xml()
+            );
+            assert_eq!(flat.xml().matches("fo:font-weight=").count(), 1);
+            if automatic.contains(held) {
+                assert!(flat.xml().contains(held));
+            }
+        }
+    }
+}
