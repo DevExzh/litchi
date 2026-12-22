@@ -216,9 +216,9 @@ pub(super) fn table_entry(cell: bool, key: &str) -> crate::Result<(usize, Entry<
     let specs: &[PropSpec] = if cell { &CELL.specs } else { TABLE_PROPS };
     let name = |i: usize| specs[i].name;
     let index = if cell {
-        CELL.index.resolve(key, name)?
+        CELL.index.resolve(key, &name)?
     } else {
-        TABLE.index.resolve(key, name)?
+        TABLE.index.resolve(key, &name)?
     };
     let spec = specs[index];
     Ok((

@@ -1,8 +1,8 @@
 //! One property declaration for read projection and strict write admission.
 //!
 //! Tables retain declaration order for node views, and build sorted lookup
-//! permutations at compile time. Setter enums belong to the format handler;
-//! lookup and coercion introduce no dynamic dispatch or document model.
+//! permutations at compile time. The search reads names by index so it can
+//! be shared across formats. Setters remain specific to the format handler.
 
 // Write handlers are still landing. Read tables already use the same declarations.
 #![cfg_attr(
@@ -315,24 +315,32 @@ pub(crate) struct PropertyIndex<const N: usize, const A: usize> {
 }
 
 impl<const N: usize, const A: usize> PropertyIndex<N, A> {
-    fn lookup(&self, key: &str, name: impl Fn(usize) -> &'static str) -> Option<usize> {
-        if let Ok(position) = self
-            .order
-            .binary_search_by(|&i| compare(name(i), key).cmp(&0))
-        {
-            return Some(self.order[position]);
-        }
-        let position = self
-            .alias_order
-            .binary_search_by(|&i| compare(self.aliases[i].name, key).cmp(&0))
-            .ok()?;
-        Some(self.aliases[self.alias_order[position]].entry)
+    fn lookup(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Option<usize> {
+        lookup_index(key, &self.order, &self.aliases, &self.alias_order, name)
     }
 
-    pub(crate) fn resolve(&self, key: &str, name: impl Fn(usize) -> &'static str) -> Result<usize> {
-        self.lookup(key, &name)
-            .ok_or_else(|| unknown_property(key, N, &self.aliases, &name))
+    pub(crate) fn resolve(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Result<usize> {
+        self.lookup(key, name)
+            .ok_or_else(|| unknown_property(key, N, &self.aliases, name))
     }
+}
+
+// Keep both binary searches independent of table sizes and setter types.
+#[inline(never)]
+fn lookup_index(
+    key: &str,
+    order: &[usize],
+    aliases: &[Alias],
+    alias_order: &[usize],
+    name: &dyn Fn(usize) -> &'static str,
+) -> Option<usize> {
+    if let Ok(position) = order.binary_search_by(|&i| compare(name(i), key).cmp(&0)) {
+        return Some(order[position]);
+    }
+    let position = alias_order
+        .binary_search_by(|&i| compare(aliases[i].name, key).cmp(&0))
+        .ok()?;
+    Some(aliases[alias_order[position]].entry)
 }
 
 impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
@@ -413,18 +421,17 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) fn lookup(&self, key: &str) -> Option<(usize, &Entry<S>)> {
-        let i = self.index.lookup(key, |i| self.entries[i].spec.name)?;
+        let i = self.index.lookup(key, &|i| self.entries[i].spec.name)?;
         Some((i, &self.entries[i]))
     }
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, &Entry<S>)> {
-        let i = self.index.resolve(key, |i| self.entries[i].spec.name)?;
+        let i = self.index.resolve(key, &|i| self.entries[i].spec.name)?;
         Ok((i, &self.entries[i]))
     }
 }
 
-// Erase the setter and table dimensions only on a miss. Reading names by
-// index keeps one copy of the suggestion code without a second name table.
+// Only construct the suggestion candidates on a miss.
 #[cold]
 #[inline(never)]
 fn unknown_property(
