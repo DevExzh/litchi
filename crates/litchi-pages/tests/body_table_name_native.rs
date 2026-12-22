@@ -15,6 +15,7 @@ use std::path::Path;
 use litchi_iwa_archive::Limits as ArchiveLimits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
 use litchi_pages::table::dimension::Dimension;
 use litchi_pages::{
@@ -22,7 +23,6 @@ use litchi_pages::{
     table::name::transaction::Error as BodyTableNameError,
     table::name::transaction::LimitKind as BodyTableNameLimitKind,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -266,7 +266,8 @@ fn rewrite_metadata(
         .iter()
         .position(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing PackageMetadata message")?;
-    let mut metadata = tsp::PackageMetadata::decode(object.messages[index].data.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(object.messages[index].data.as_slice())?;
     mutate(&mut metadata)?;
     object.replace_message_preserving_header(
         index,
@@ -326,7 +327,7 @@ fn first_unrelated_uuid(source: &[u8], selected: u64) -> TestResult<u64> {
         .iter()
         .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing PackageMetadata message")?;
-    let metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     metadata
         .components
         .iter()

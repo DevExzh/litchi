@@ -6,9 +6,9 @@ use litchi_iwa_common::decode_varint_from_bytes;
 use litchi_iwa_core::{
     Archive, ArchiveInfo, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{Package, Position, SlideSelector, slide::delete};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const NODE_IDS: [u64; 3] = [3, 5, 7];
@@ -935,7 +935,9 @@ fn metadata(package: &[u8]) -> TestResult<tsp::PackageMetadata> {
                 .find(|message| message.type_ == 11_006)
         })
         .ok_or_else(|| io::Error::other("missing synthetic PackageMetadata"))?;
-    Ok(tsp::PackageMetadata::decode(message.data.as_slice())?)
+    Ok(tsp::PackageMetadata::decode_from_slice(
+        message.data.as_slice(),
+    )?)
 }
 
 #[test]

@@ -13,11 +13,11 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::shape::geometry::{Point, Size};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector, slide::media::data::MediaPart, slide::movie::Options,
 };
-use prost::Message as _;
 use sha1::{Digest as _, Sha1};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -136,7 +136,7 @@ fn metadata_from_source(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
     if payloads.next().is_some() {
         return Err(io::Error::other("multiple PackageMetadata payloads").into());
     }
-    Ok(tsp::PackageMetadata::decode(payload)?)
+    Ok(tsp::PackageMetadata::decode_from_slice(payload)?)
 }
 
 fn data_identifier(package: &Package, bytes: &[u8]) -> TestResult<u64> {

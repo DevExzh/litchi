@@ -12,6 +12,7 @@ use litchi_iwa_common::{
     varint::{decode_varint_from_bytes, encode_varint},
     wire::{RawWireFields, append_length_delimited_field, append_varint_field},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsce, tsk, tst};
 use litchi_numbers::cell::data_format::{
     date_time::transaction as date_time_transaction,
@@ -25,7 +26,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CachedScalar, CellDataFormatKind, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -302,14 +302,14 @@ fn add_formula_entry(source: &[u8], key: u32) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| {
                 message.type_ == fixture::TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| {
                             list.list_type == tst::table_data_list::ListType::Formula as i32
                         })
                         .unwrap_or(false)
             })
             .ok_or_else(|| io::Error::other("formula list message is missing"))?;
-        let mut list = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         list.entries.push(tst::table_data_list::ListEntry {
             key,
             refcount: 1,
@@ -508,7 +508,7 @@ fn duration_read_maps_style_units_and_automatic_flag_without_native_leakage() ->
     );
 
     let payload = fixture::format_payload_by_key(&source()?, fixture::FIRST_FORMAT_KEY)?;
-    let native = tsk::FormatStructArchive::decode(payload.as_slice())?;
+    let native = tsk::FormatStructArchive::decode_from_slice(payload.as_slice())?;
     assert_eq!(
         native.format_type,
         Some(fixture::NATIVE_DURATION_FORMAT_TYPE)
@@ -664,7 +664,7 @@ fn duration_all_styles_ranges_and_unit_policies_round_trip() -> TestResult {
                     );
                     let key = fixture::format_keys(&bytes)?[0]
                         .ok_or_else(|| io::Error::other("Duration key is missing after rewrite"))?;
-                    let native = tsk::FormatStructArchive::decode(
+                    let native = tsk::FormatStructArchive::decode_from_slice(
                         fixture::format_payload_by_key(&bytes, key)?.as_slice(),
                     )?;
                     assert_eq!(
@@ -1265,7 +1265,7 @@ fn duration_does_not_reuse_a_number_or_fraction_entry() -> TestResult {
             before_payload
         );
         assert_eq!(
-            tsk::FormatStructArchive::decode(
+            tsk::FormatStructArchive::decode_from_slice(
                 fixture::format_payload_by_key(&target, new_key)?.as_slice()
             )?
             .format_type,
@@ -1524,7 +1524,7 @@ fn duration_malformed_format_entries_fail_closed_and_remain_atomic() -> TestResu
     assert_rejected_or_owner(&rewrite_payload(&source, &wrong_boolean_wire)?)?;
 
     // Native 268 with an overlong terminating zero is refused by the strict
-    // codec even though prost can decode the same mathematical value.
+    // codec even though the native decoder can decode the same mathematical value.
     let mut noncanonical = vec![0x08, 0x8c, 0x82, 0x00];
     for (field, value) in [(7, 1), (15, 4), (16, 32), (40, 1)] {
         append_varint_field(&mut noncanonical, field, value)?;
@@ -1821,8 +1821,9 @@ fn duration_reopened_package_keeps_family_and_selector_equivalence() -> TestResu
     assert_eq!(by_name, by_index);
     let key = fixture::format_keys(&bytes)?[0]
         .ok_or_else(|| io::Error::other("reopened Duration key is missing"))?;
-    let native =
-        tsk::FormatStructArchive::decode(fixture::format_payload_by_key(&bytes, key)?.as_slice())?;
+    let native = tsk::FormatStructArchive::decode_from_slice(
+        fixture::format_payload_by_key(&bytes, key)?.as_slice(),
+    )?;
     assert_eq!(
         native.format_type,
         Some(fixture::NATIVE_DURATION_FORMAT_TYPE)

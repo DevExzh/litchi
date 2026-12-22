@@ -17,6 +17,7 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::slide::table::lock::State;
 use litchi_keynote::{
@@ -29,7 +30,6 @@ use litchi_keynote::{
     slide::table::lock::transaction::Patch as SlideTableLockStatePatch,
     slide::table::lock::transaction::Path as SlideTableLockStatePath,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -726,7 +726,7 @@ fn archive_info_mismatch(package: &[u8]) -> TestResult<Vec<u8>> {
 
 fn missing_model_route(package: &[u8]) -> TestResult<Vec<u8>> {
     let payload = table_info_payload(package, TABLE_INFOS[0])?;
-    let mut info = tst::TableInfoArchive::decode(payload.as_slice())?;
+    let mut info = tst::TableInfoArchive::decode_from_slice(payload.as_slice())?;
     info.table_model = reference(999_999);
     replace_table_info_payload(package, TABLE_INFOS[0], info.encode_to_vec())
 }
@@ -741,7 +741,8 @@ fn duplicate_slide_z_order(package: &[u8]) -> TestResult<Vec<u8>> {
             .iter()
             .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing slide message"))?;
-        let mut slide = kn::SlideArchive::decode(object.messages[index].data.as_slice())?;
+        let mut slide =
+            kn::SlideArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         slide.drawables_z_order.push(reference(TABLE_INFOS[0]));
         object.replace_message_preserving_header(
             index,

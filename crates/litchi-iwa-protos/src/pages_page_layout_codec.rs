@@ -643,7 +643,7 @@ fn take<'a>(s: &mut &'a [u8], n: usize) -> Result<&'a [u8], DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use buffa::Message as _;
     fn opts(s: &[u8], r: u32) -> DecodeOptions {
         DecodeOptions::new(
             s.len().max(1),
@@ -653,7 +653,7 @@ mod tests {
         )
     }
     #[test]
-    fn prost_parity_and_presence() -> Result<(), Box<dyn std::error::Error>> {
+    fn native_parity_and_presence() -> Result<(), Box<dyn std::error::Error>> {
         let s = crate::tp::DocumentArchive {
             super_: crate::tsa::DocumentArchive::default(),
             page_width: Some(612.0),

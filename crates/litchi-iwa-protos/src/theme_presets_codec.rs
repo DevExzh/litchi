@@ -2060,7 +2060,7 @@ fn list_from_slot(slot: usize) -> Option<ThemePresetList> {
 mod tests {
     use super::*;
     use crate::{tsa, tsch, tsd, tsp, tst, tswp};
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn reference(identifier: u64) -> ThemeReferenceSnapshot {
         ThemeReferenceSnapshot::new(identifier)
@@ -2088,7 +2088,7 @@ mod tests {
     }
 
     #[test]
-    fn all_families_and_typed_lists_match_native_prost_bytes() {
+    fn all_families_and_typed_lists_match_native_native_bytes() {
         let list = [reference(11), reference(12)];
         let text = ThemePresetArchiveBuilder::new(ThemePresetFamily::Text)
             .with_reference_list(ThemePresetList::TextListStyle, &list)

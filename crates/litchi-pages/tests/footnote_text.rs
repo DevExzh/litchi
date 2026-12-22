@@ -1,9 +1,9 @@
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::to_bytes};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsp, tswp};
 use litchi_pages::footnote::body::{Position, Selector};
 use litchi_pages::{Package, footnote::text::Error as FootnoteTextError};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

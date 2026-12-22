@@ -18,6 +18,7 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::slide::table::dimension::{Dimension, Points, Size};
 use litchi_keynote::{
@@ -30,7 +31,6 @@ use litchi_keynote::{
     slide::table::dimension::transaction::Patch as SlideTableDimensionPatch,
     slide::table::dimension::transaction::Path as SlideTableDimensionPath,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -544,7 +544,7 @@ fn table_info_geometry(package: &[u8], identifier: u64) -> TestResult<tsp::Size>
         .iter()
         .find(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("missing table-info message"))?;
-    let info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+    let info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
     info.super_
         .geometry
         .and_then(|geometry| geometry.size)
@@ -883,7 +883,7 @@ where
             .iter_mut()
             .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing metadata message"))?;
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata);
         message.data = metadata.encode_to_vec();
         Ok(())

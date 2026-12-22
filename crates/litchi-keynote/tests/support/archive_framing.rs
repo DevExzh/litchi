@@ -15,8 +15,8 @@ use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field};
 use litchi_iwa_common::{WireLimits, decode_varint_from_bytes, encode_varint_into};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
-use prost::Message as _;
 
 type FramingResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -274,7 +274,7 @@ fn next_object(
     let (header_length, prefix) = decode_varint_from_bytes(&stream[*position..])
         .map_err(|_| io::Error::other("bad header length"))?;
     let header = *position + prefix..*position + prefix + header_length as usize;
-    let info = tsp::ArchiveInfo::decode(&stream[header.clone()])?;
+    let info = tsp::ArchiveInfo::decode_from_slice(&stream[header.clone()])?;
     let body_length: usize = info
         .message_infos
         .iter()

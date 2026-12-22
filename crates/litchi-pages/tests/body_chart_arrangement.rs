@@ -13,12 +13,12 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsch, tsd, tsp, tswp};
 use litchi_pages::{
     BodyChartSelector, ChartArrangement, Package,
     chart::arrangement::Error as BodyChartArrangementError,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const FOREIGN_MEMBER: &str = "Index/Foreign.iwa";
@@ -533,7 +533,7 @@ fn assert_payload_edges_remain_intact(source: &[u8]) -> TestResult {
         .iter()
         .find(|message| message.type_ == ROOT_MESSAGE_TYPE)
         .ok_or("missing document root payload")?;
-    let root = tp::DocumentArchive::decode(root.data.as_slice())?;
+    let root = tp::DocumentArchive::decode_from_slice(root.data.as_slice())?;
     assert_eq!(
         root.body_storage
             .ok_or("missing body storage payload reference")?
@@ -554,7 +554,7 @@ fn assert_payload_edges_remain_intact(source: &[u8]) -> TestResult {
         .find(|message| message.type_ == ATTACHMENT_MESSAGE_TYPE)
         .ok_or("missing first attachment payload")?;
     assert_eq!(
-        tswp::DrawableAttachmentArchive::decode(attachment.data.as_slice())?
+        tswp::DrawableAttachmentArchive::decode_from_slice(attachment.data.as_slice())?
             .drawable
             .ok_or("missing attachment drawable payload reference")?
             .identifier,
@@ -602,7 +602,7 @@ fn no_op_is_exact_and_preserves_explicit_proto2_defaults() -> TestResult {
     let source_bytes = synthetic_package(FixtureOptions::default())?;
     let package = Package::from_bytes(&source_bytes)?;
     let before = chart_payload_from_package(&package, CHART_IDENTIFIERS[0])?;
-    let drawable = tsch::ChartDrawableArchive::decode(before.as_slice())?;
+    let drawable = tsch::ChartDrawableArchive::decode_from_slice(before.as_slice())?;
     let drawable = drawable.super_.ok_or("chart drawable super is missing")?;
     assert_eq!(drawable.locked, Some(false));
     assert_eq!(drawable.aspect_ratio_locked, Some(false));
@@ -649,9 +649,10 @@ fn changed_arrangement_preserves_unknowns_metadata_zip_and_inverts_exactly() -> 
         UNKNOWN_ZORDER_FIELD,
         UNKNOWN_ZORDER_VALUE
     )?);
-    let changed_drawable = tsch::ChartDrawableArchive::decode(changed_payload.as_slice())?
-        .super_
-        .ok_or("chart drawable super is missing after edit")?;
+    let changed_drawable =
+        tsch::ChartDrawableArchive::decode_from_slice(changed_payload.as_slice())?
+            .super_
+            .ok_or("chart drawable super is missing after edit")?;
     assert_eq!(changed_drawable.locked, Some(true));
     assert_eq!(changed_drawable.aspect_ratio_locked, Some(true));
     assert_eq!(
