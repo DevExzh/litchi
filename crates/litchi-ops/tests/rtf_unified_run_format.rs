@@ -936,3 +936,19 @@ fn batch_builds_independent_runs_and_reuses_the_new_palette() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn ordinary_add_batches_keep_run_inheritance() {
+    use litchi_ops::{batch, create};
+    let items = batch::from_bytes(br##"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"First","highlight":"#123456","size":"12pt","bold":false,"italic":false,"underline":"none","vertAlign":"baseline","charSpacing":"0pt"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Next","size":"12pt","bold":false,"italic":false,"underline":"none","vertAlign":"baseline","charSpacing":"0pt"}}
+    ]"##, &batch::SourceLimits::default()).unwrap();
+    let blank = create(litchi_core::FileFormat::Rtf).unwrap();
+    let ordinary = blank.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(
+        property(ordinary.file(), "/body/p[1]/r[2]", "highlight"),
+        "#123456"
+    );
+}

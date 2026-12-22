@@ -346,6 +346,7 @@ impl File {
         self.preflight_batch()?;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
+            let mut replay = false;
             for (index, item) in items.into_iter().enumerate() {
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
@@ -368,7 +369,10 @@ impl File {
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
                 }
-                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
+                if index == 0 {
+                    replay = verb == Verb::Meta;
+                }
+                if coalesce && verb == Verb::Add && edit.supports_coalesced_add(replay) {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {

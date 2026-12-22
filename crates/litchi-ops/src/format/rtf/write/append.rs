@@ -1,5 +1,5 @@
 //! Atomic replay of the fully specified paragraph and run additions in a dump.
-//! Partial run additions inherit a neighbour and keep the ordinary scalar path.
+//! Each run starts at its paragraph’s default character state.
 
 use super::{
     Commit, EditOptions, NativeLimits, NewNode, ParagraphLayoutPatch, Path, PathArg, Position,
@@ -70,16 +70,6 @@ impl Appends {
             && !parent.raw
             && let Some(coalesce::Target::Paragraph(p)) = coalesce::direct_target(parent.path())
             && p.get().checked_add(1) == Some(self.paragraphs.len())
-            && [
-                "size",
-                "bold",
-                "italic",
-                "underline",
-                "vertAlign",
-                "charSpacing",
-            ]
-            .iter()
-            .all(|&key| node.props().get(Key::wire(key)).is_some())
         {
             let (text, patch) =
                 super::run_add_properties(&self.base, node.props(), &mut self.tables)?;

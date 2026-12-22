@@ -1506,10 +1506,12 @@ impl Edit {
     }
 
     /// Whether this edit currently owns a format with an add coalescer.
-    pub(crate) fn supports_coalesced_add(&self) -> bool {
+    pub(crate) fn supports_coalesced_add(&self, _replay: bool) -> bool {
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
-            return true;
+            // Ordinary RTF appends inherit the preceding run. A dump names each
+            // run's formatting independently, including omitted highlights.
+            return _replay;
         }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
