@@ -500,7 +500,7 @@ impl<'a> Edit<'a> {
     /// # Errors
     ///
     /// As for [`Self::commit`], including inconsistent match offsets.
-    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+    pub fn commit_replacements(self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         let position = self.position()?;
         let snapshot = self.resolve()?.clone();
         let before_text = snapshot.text;
@@ -1251,7 +1251,7 @@ fn rewrite_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
-    matches: &[std::ops::Range<usize>],
+    matches: &[Range<usize>],
 ) -> Result<(Package, usize), Error> {
     let record = source
         .slide_record_at(position.get())
@@ -1379,7 +1379,7 @@ fn rewrite_owned_storage_matches(
     slide_node_identifier: u64,
     span: Range<usize>,
     replacement: &str,
-    matches: &[std::ops::Range<usize>],
+    matches: &[Range<usize>],
 ) -> Result<(Package, usize), Error> {
     validate_replacement(replacement)?;
     let catalog = physical_catalog(source)?;

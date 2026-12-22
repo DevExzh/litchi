@@ -344,7 +344,7 @@ impl<'a> Edit<'a> {
     /// # Errors
     ///
     /// As for [`Self::commit`], including inconsistent match offsets.
-    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+    pub fn commit_replacements(self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         self.source.validate().map_err(map_package_error)?;
         if section_text_at(self.source, self.position)? != self.before {
             return Err(Error::InvalidSource);
@@ -1159,7 +1159,7 @@ fn rewrite_package_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
-    matches: &[std::ops::Range<usize>],
+    matches: &[Range<usize>],
 ) -> Result<(Package, usize), Error> {
     let source_body = native_body(source)?;
     let absolute_span = absolute_body_span(source, &source_body, position, span)?;

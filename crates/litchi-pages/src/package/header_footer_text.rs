@@ -542,10 +542,7 @@ impl Edit<'_> {
     /// # Errors
     ///
     /// As for [`Self::commit`], including inconsistent match offsets.
-    pub fn commit_replacements(
-        mut self,
-        matches: &[std::ops::Range<usize>],
-    ) -> Result<Commit, Error> {
+    pub fn commit_replacements(mut self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         self.resolve()?;
         commit_edit(self, matches)
     }
@@ -1156,7 +1153,7 @@ fn source_preview_count(source: &Package) -> usize {
         .count()
 }
 
-fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[Range<usize>]) -> Result<Commit, Error> {
     let mut budget = TransactionBudget::new(edit.source)?;
     budget.charge(LimitKind::Allocations, edit.selector.retained_allocations())?;
     edit.source.validate().map_err(map_package_error)?;
@@ -1209,7 +1206,7 @@ fn publish_rewrite(
     after: &str,
     aliases: &[ResolvedSelector],
     budget: &mut TransactionBudget,
-    matches: &[std::ops::Range<usize>],
+    matches: &[Range<usize>],
 ) -> Result<Commit, Error> {
     validate_authored(after)?;
     let selected_component = component_name_for_object(source, selector.storage_id, budget)?;
@@ -2201,7 +2198,7 @@ fn rewrite_storage_component(
     before: &str,
     after: &str,
     budget: &mut TransactionBudget,
-    matches: &[std::ops::Range<usize>],
+    matches: &[Range<usize>],
 ) -> Result<ComponentRewrite, Error> {
     let component_name = component_name_for_object(source, storage_id, budget)?;
     let component = source

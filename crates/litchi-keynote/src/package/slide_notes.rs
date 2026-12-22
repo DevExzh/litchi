@@ -359,7 +359,7 @@ impl<'a> Edit<'a> {
     /// # Errors
     ///
     /// As for [`Self::commit`], including inconsistent match offsets.
-    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+    pub fn commit_replacements(self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         let current = notes_snapshot_at(self.source, self.position)?.ok_or(Error::InvalidSource)?;
         if current.note_identifier != self.note_identifier
             || current.storage_identifier != self.storage_identifier
@@ -923,7 +923,7 @@ fn rewrite_notes(
     span: TextSpan,
     replacement: &str,
     expected: &str,
-    match_ranges: &[std::ops::Range<usize>],
+    match_ranges: &[Range<usize>],
 ) -> Result<Package, Error> {
     let snapshot = notes_snapshot_at(source, position)?.ok_or(Error::InvalidSource)?;
     if snapshot.note_identifier != expected_note_identifier
