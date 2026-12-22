@@ -761,6 +761,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing XLSB title formatting when adding text.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
