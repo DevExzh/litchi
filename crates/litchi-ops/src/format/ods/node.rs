@@ -663,14 +663,10 @@ fn workbook_value(metadata: &litchi_core::Metadata, key: WorkbookKey) -> Option<
         WorkbookKey::Category => text(&metadata.category),
         WorkbookKey::LastModifiedBy => text(&metadata.last_modified_by),
         WorkbookKey::RevisionNumber => text(&metadata.revision),
-        WorkbookKey::Created => metadata
-            .created
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+        WorkbookKey::Created => metadata.created.and_then(crate::format::workbook::utc_text),
         WorkbookKey::Modified => metadata
             .modified
-            .and_then(litchi_core::metadata::Timestamp::utc)
-            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
+            .and_then(crate::format::workbook::utc_text),
         _ => None,
     }
 }
