@@ -766,6 +766,25 @@ fn outline_colour_preserves_local_and_inherited_dashes() {
 }
 
 #[test]
+fn style_edits_preserve_styles_referenced_by_class_lists() {
+    let style = r#"<style:style style:name="shared" style:family="graphic"/>"#;
+    for prefix in ["draw", "presentation"] {
+        let objects = format!(
+            r#"<draw:rect draw:style-name="shared"/><draw:rect {prefix}:class-names="other&#9;sh&#97;red last"/>"#
+        );
+        let path = "/slide[1]/shape[1]";
+        let edited = drawing_with_styles(style, &objects, "")
+            .set(path, props! { litchi_ops::Key::wire("fill") => "abcdef" })
+            .unwrap();
+        assert!(content(&edited).contains(style));
+        assert_eq!(
+            prop(&reopen(&edited), path, "fill").as_deref(),
+            Some("#ABCDEF")
+        );
+    }
+}
+
+#[test]
 fn repeated_style_edits_preserve_identity_and_compact_percentages() {
     use litchi_ops::Key;
     let path = "/slide[1]/shape[1]";
@@ -795,6 +814,117 @@ fn repeated_style_edits_preserve_identity_and_compact_percentages() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert!(prop(&open("odf/odp/tdf169979.odp"), path, "margin").is_none());
+}
+
+#[test]
+fn rotated_zero_coordinates_allow_translation_on_either_axis() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    for (coords, x, y) in [
+        (r#"svg:x="0cm" svg:y="0cm""#, "0cm", "0cm"),
+        (r#"svg:x="0in""#, "0in", "0cm"),
+        (r#"svg:y="-0.0mm""#, "0cm", "-0.0mm"),
+        (r#"svg:x="0" svg:y="0pt""#, "0", "0pt"),
+    ] {
+        let shape = format!(r#"<draw:rect {coords} draw:transform="rotate (0.3)"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        let moved = file.set(path, props! { Key::wire("x") => "4cm" }).unwrap();
+        assert!(content(&moved).contains(&format!("rotate (0.3) translate (4cm {y})")));
+        let moved = file.set(path, props! { Key::wire("y") => "5cm" }).unwrap();
+        assert!(content(&moved).contains(&format!("rotate (0.3) translate ({x} 5cm)")));
+        let both = reopen(
+            &file
+                .set(
+                    path,
+                    props! { Key::wire("x") => "4cm", Key::wire("y") => "5cm" },
+                )
+                .unwrap(),
+        );
+        assert!(content(&both).contains("rotate (0.3) translate (4cm 5cm)"));
+        assert_eq!(prop(&both, path, "x").as_deref(), Some("4cm"));
+        assert_eq!(prop(&both, path, "y").as_deref(), Some("5cm"));
+    }
+}
+
+#[test]
+fn rotated_invalid_or_nonzero_offsets_are_not_ignored() {
+    for coords in [
+        r#"svg:x="0bad""#,
+        r#"svg:y="unknown""#,
+        r#"svg:x="0cm" svg:y="1mm""#,
+    ] {
+        let shape = format!(r#"<draw:rect {coords} draw:transform="rotate (0.3)"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        let error = file
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("x") => "4cm" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{coords}");
+    }
+}
+
+#[test]
+fn rotating_an_svg_position_precludes_appending_a_translation() {
+    let file = drawing_with_styles(
+        "",
+        r#"<draw:rect svg:x="2cm" svg:y="14cm" draw:transform="rotate (0.3)"/>"#,
+        "",
+    );
+    for axis in ["x", "y"] {
+        let error = file
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire(axis) => "4cm" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+}
+
+#[test]
+fn trailing_zero_angles_preserve_the_translation() {
+    let path = "/slide[1]/shape[1]";
+    for tail in [
+        "rotate (0)",
+        "skewX(0)",
+        "skewY (-0.0)",
+        "rotate(0) skewX (0rad), skewY(0deg)",
+    ] {
+        let shape = format!(r#"<draw:rect draw:transform="translate (1cm 2cm) {tail}"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        assert_eq!(prop(&file, path, "x").as_deref(), Some("1cm"), "{tail}");
+        let moved = reopen(
+            &file
+                .set(path, props! { litchi_ops::Key::wire("y") => "5cm" })
+                .unwrap(),
+        );
+        assert!(content(&moved).contains(&format!("translate (1cm 5cm) {tail}")));
+        assert_eq!(prop(&moved, path, "y").as_deref(), Some("5cm"));
+    }
+}
+
+#[test]
+fn ambiguous_translations_are_neither_read_nor_edited() {
+    let path = "/slide[1]/shape[1]";
+    for tail in [
+        "rotate (0.3)",
+        "skewX (0) skewY (1)",
+        "rotate (0bad)",
+        "scale (0)",
+        ",",
+    ] {
+        let shape = format!(r#"<draw:rect draw:transform="translate (6cm 14cm) {tail}"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        for axis in ["x", "y"] {
+            assert_eq!(prop(&file, path, axis), None, "{tail}");
+            let error = file
+                .set(path, props! { litchi_ops::Key::wire(axis) => "4cm" })
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{tail}");
+        }
+    }
 }
 
 #[test]
