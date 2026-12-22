@@ -65,18 +65,25 @@ impl Format {
         matches!(self, Self::Effect(..) | Self::Highlight(_))
     }
 
-    fn run_only(&self) -> bool {
-        !matches!(
-            self,
-            Self::Bold(_)
-                | Self::Italic(_)
-                | Self::Underline(_)
-                | Self::Size(_)
-                | Self::Color(_)
-                | Self::Font(_)
-                | Self::FontSlots(_)
-                | Self::Style(_)
-        )
+    fn run_only_key(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Effect(effect, _) => effect.wire_name(),
+            Self::Highlight(_) => "highlight",
+            Self::Script(..) => "vertAlign",
+            Self::Spacing(_) => "charSpacing",
+            Self::RightToLeft(_) => "rtl",
+            Self::ComplexBold(_) => "bold.cs",
+            Self::ComplexItalic(_) => "italic.cs",
+            Self::NoProof(_) => "noproof",
+            Self::ComplexSize(_) => "size.cs",
+            Self::Kerning(_) => "kern",
+            Self::Position(_) => "position",
+            Self::ScriptFont(ScriptFont::Latin, _) => "font.latin",
+            Self::ScriptFont(ScriptFont::EastAsian, _) => "font.ea",
+            Self::ScriptFont(ScriptFont::Complex, _) => "font.cs",
+            Self::Fill(_) => "fill",
+            _ => return None,
+        })
     }
 
     fn font_names(&self) -> impl Iterator<Item = &str> {
@@ -252,7 +259,9 @@ struct Assignment {
 
 impl Assignment {
     fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
+        use super::spec::{RUN_PROPS, RUN_SCRIPT};
         let mut assignment = Self::default();
+        let mut seen = [None; RUN_PROPS.len() - RUN_SCRIPT];
         for (key, value) in props.iter() {
             let name = key.as_str();
             if name.eq_ignore_ascii_case("text") {
@@ -314,7 +323,21 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
-            } else if let Some(format) = run_script(name, value)? {
+            } else if let Some((index, format)) = run_script(name, value)? {
+                // Compare parsed values so equivalent spellings share one edit.
+                let slot = match index {
+                    10 => 0,  // direction and rtl
+                    12 => 11, // shading and fill
+                    _ => index,
+                };
+                let key = RUN_PROPS[RUN_SCRIPT + index].name;
+                if let Some((previous, position)) = seen[slot] {
+                    if assignment.formats[position] != format {
+                        return Err(conflict(previous, key));
+                    }
+                    continue;
+                }
+                seen[slot] = Some((key, assignment.formats.len()));
                 assignment.formats.push(format);
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
@@ -356,6 +379,15 @@ impl Assignment {
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Doc));
             }
+        }
+        if let Some((_, index)) = seen[7]
+            && let Format::ScriptFont(ScriptFont::Latin, latin) = &assignment.formats[index]
+            && assignment
+                .formats
+                .iter()
+                .any(|f| matches!(f,Format::Font(name) if name!=latin))
+        {
+            return Err(conflict("font", "font.latin"));
         }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
@@ -686,6 +718,15 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
+fn conflict(first: &'static str, second: &'static str) -> Error {
+    Error::new(
+        Code::InvalidValue,
+        format!("conflicting DOC assignments to `{first}` and `{second}`"),
+    )
+    .with_property_wire(second)
+    .with_format(FileFormat::Doc)
+}
+
 fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key)
@@ -804,7 +845,8 @@ impl AppendedRun {
             .formats
             .iter()
             .filter(|format| {
-                matches!(format, Format::Underline(_)) || format.run_only() && !format.is_effect()
+                matches!(format, Format::Underline(_))
+                    || format.run_only_key().is_some() && !format.is_effect()
             })
             .peekable();
         if selected.peek().is_some() {
@@ -890,7 +932,7 @@ fn fill(value: &PropValue<'_>) -> Result<[u8; 3]> {
         .ok_or_else(|| invalid("DOC fill requires opaque RGB", "fill"))
 }
 
-fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
+fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<(usize, Format)>> {
     use super::spec::{RUN_PROPS, RUN_SCRIPT};
     let Some((index, spec)) = RUN_PROPS[RUN_SCRIPT..]
         .iter()
@@ -900,7 +942,7 @@ fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
         return Ok(None);
     };
     let key = spec.name;
-    Ok(Some(match index {
+    let format = match index {
         0 => Format::RightToLeft(boolean(value, key)?),
         1 => Format::ComplexBold(boolean(value, key)?),
         2 => Format::ComplexItalic(boolean(value, key)?),
@@ -940,7 +982,8 @@ fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
         11 | 12 => Format::Fill(fill(value)?),
         10 => Format::RightToLeft(super::marks_write::token(value, spec.ty, key)? == "rtl"),
         _ => return Ok(None),
-    }))
+    };
+    Ok(Some((index, format)))
 }
 
 fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
@@ -1493,10 +1536,26 @@ impl Doc {
                 }
                 assignment.paragraph_overrides();
             }
-            let effects = assignment.formats.iter().any(Format::run_only);
-            if effects && assignment.text.is_some() {
-                return Err(effect_target_error());
+            let run_key = assignment.formats.iter().find_map(Format::run_only_key);
+            if let Some(key) = run_key {
+                if matches!(targets.first(), Some(Target::Paragraph { .. })) {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        format!("DOC `{key}` requires a run target"),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Doc));
+                }
+                if assignment.text.is_some() {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        format!("set DOC `text` and `{key}` separately"),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Doc));
+                }
             }
+            let effects = run_key.is_some();
             // Identical direct sprmCKul bytes can be masked by a later
             // sprmCIstd or reset. Check effective formatting even on a no-op.
             let underline = assignment

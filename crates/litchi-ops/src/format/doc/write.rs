@@ -106,6 +106,13 @@ impl Doc {
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
                     return Ok(None);
                 };
+                // Let the ordinary parser reconcile repeated keys and aliases.
+                if layout.iter().any(|prior| {
+                    matches!((prior, setting),
+                    (ParagraphValue::Flag(a,_), ParagraphValue::Flag(b,_)) if *a==b)
+                }) {
+                    return Ok(None);
+                }
                 layout.push(setting);
             }
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;

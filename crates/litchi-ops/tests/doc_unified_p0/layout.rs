@@ -1821,3 +1821,40 @@ fn run_style_switch_preserves_requested_complex_bold() {
 fn run_style_switch_preserves_requested_bold() {
     switch_style("bold");
 }
+
+#[test]
+fn conflicting_format_keys_are_named() {
+    let file = super::rich_doc();
+    let source = open_bytes(file.clone()).unwrap();
+    for (a, x, b, y) in [
+        ("direction", "ltr", "rtl", "true"),
+        ("fill", "FF0000", "shading", "00FF00"),
+        ("kern", "10", "kern", "20"),
+        ("font.latin", "Arial", "font", "Courier New"),
+        ("kern", "20", "text", "abc"),
+    ] {
+        let e = source
+            .set("/body/p[2]/r[1]", props! {Key::wire(a)=>x,Key::wire(b)=>y})
+            .unwrap_err();
+        assert!(e.message().contains(a) && e.message().contains(b), "{e}");
+    }
+    let e = source
+        .set("/body/p[1]", props! {Key::wire("noproof")=>true})
+        .unwrap_err();
+    assert!(e.message().contains("noproof"), "{e}");
+    assert_eq!(source.to_bytes().unwrap(), file);
+}
+
+#[test]
+fn agreeing_direction_keys_share_one_paragraph_setting() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    for path in ["/body/p[2]", "/body/p[2]/r[1]"] {
+        let both = props! {Key::wire("rtl")=>true,Key::wire("direction")=>"rtl"};
+        let edited = file.set(path, both.clone()).unwrap();
+        assert_eq!(prop(&edited, path, "direction").as_deref(), Some("rtl"));
+        assert_eq!(
+            reopen(&edited).set(path, both).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
+    }
+}
