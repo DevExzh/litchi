@@ -16,25 +16,15 @@ use crate::{DocumentView, Result};
 pub(super) fn convert(
     view: &DocumentView<'_>,
     options: &MarkdownOptions,
-    export: Option<&super::MarkdownExport>,
-) -> Result<super::MarkdownOutput> {
-    #[cfg(any(feature = "doc", feature = "docx"))]
-    let images = super::inline::ImageBudget::new(export);
-    let text = convert_in_format(
+    images: &super::inline::ImageBudget,
+) -> Result<String> {
+    convert_in_format(
         view,
         options,
-        export.is_some_and(|e| e.omit_empty),
-        #[cfg(any(feature = "doc", feature = "docx"))]
-        &images,
+        images.export.is_some_and(|e| e.omit_empty),
+        images,
     )
-    .map_err(|error| super::in_format(error, view.format()))?;
-    Ok(super::MarkdownOutput {
-        text,
-        #[cfg(any(feature = "doc", feature = "docx"))]
-        assets: images.into_assets(),
-        #[cfg(not(any(feature = "doc", feature = "docx")))]
-        assets: Vec::new(),
-    })
+    .map_err(|error| super::in_format(error, view.format()))
 }
 
 #[cfg_attr(
@@ -48,7 +38,7 @@ fn convert_in_format(
     view: &DocumentView<'_>,
     options: &MarkdownOptions,
     omit_empty: bool,
-    #[cfg(any(feature = "doc", feature = "docx"))] images: &super::inline::ImageBudget,
+    images: &super::inline::ImageBudget,
 ) -> Result<String> {
     #[cfg(feature = "odt")]
     #[allow(
@@ -56,7 +46,7 @@ fn convert_in_format(
         reason = "an ODT-only build has one document variant"
     )]
     if let Inner::Odt(odt) = view.inner() {
-        return finish_odt(odt.owner(), odt_markdown(odt, options, omit_empty));
+        return finish_odt(odt.owner(), odt_markdown(odt, options, omit_empty, images));
     }
     validate_projection(view)?;
 
@@ -83,7 +73,8 @@ fn convert_in_format(
     #[cfg(feature = "rtf")]
     let rtf_context = match view.inner() {
         Inner::Rtf(rtf) => Some(super::rtf::RtfContext::new(
-            rtf.document(),
+            rtf,
+            images,
             options.line_break_style,
             omit_empty,
         )?)
@@ -164,6 +155,8 @@ fn convert_in_format(
             DocumentElement::Table(table) => {
                 writer.write_table_in(
                     &table,
+                    #[cfg(feature = "docx")]
+                    docx_bundle.as_ref().map(|bundle| bundle.package),
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
                     #[cfg(feature = "rtf")]
@@ -378,6 +371,7 @@ fn odt_markdown(
     odt: &crate::format::odt::Odt,
     options: &MarkdownOptions,
     omit_empty: bool,
+    budget: &super::inline::ImageBudget,
 ) -> Result<String> {
     use crate::view::document::{Paragraph, Table};
     use litchi_odt::elements::parser::OrderElement;
@@ -393,14 +387,52 @@ fn odt_markdown(
             "Markdown export cannot preserve ODT {kind} without its source placement context"
         ))
     };
-    if let Some(feature) = content.placement_feature().map_err(super::odt_error)? {
-        use litchi_odt::PlacementFeature;
-        return Err(unsupported(match feature {
-            PlacementFeature::Hyperlinks => "hyperlinks",
-            PlacementFeature::Footnotes => "footnotes",
-            PlacementFeature::Images => "images",
-        }));
-    }
+    use litchi_odt::PlacementFeature;
+    let illustrated = match content.placement_feature().map_err(super::odt_error)? {
+        Some(PlacementFeature::Hyperlinks) => return Err(unsupported("hyperlinks")),
+        Some(PlacementFeature::Footnotes) => return Err(unsupported("footnotes")),
+        Some(PlacementFeature::Images) if budget.export.is_none() => {
+            return Err(unsupported("images"));
+        },
+        Some(PlacementFeature::Images) => true,
+        None => false,
+    };
+    let blocks = content.display_blocks(illustrated).map_err(|err| {
+        if illustrated {
+            unsupported("images")
+        } else {
+            super::odt_error(err)
+        }
+    })?;
+    let write_pictures = |writer: &mut MarkdownWriter,
+                          pictures: &[litchi_odf_common::media::Image]| {
+        for picture in pictures {
+            let bytes = match odt.owner() {
+                OdtOwner::Eager(doc) => doc.image_bytes(picture),
+                #[cfg(any(unix, windows))]
+                OdtOwner::Source(doc) => doc.image_bytes(picture),
+            }
+            .ok()
+            .flatten();
+            let alt = picture
+                .frame
+                .as_ref()
+                .and_then(|f| {
+                    f.description
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or(f.title.as_deref())
+                })
+                .unwrap_or_default();
+            if let Some(image) = budget.picture(
+                picture.package_path().unwrap_or_default(),
+                bytes.as_deref().unwrap_or_default(),
+                alt,
+            ) {
+                writer.write_odt_picture(&image);
+            }
+        }
+    };
 
     let mut writer = MarkdownWriter::new(*options);
     writer.omit_empty = omit_empty;
@@ -408,7 +440,7 @@ fn odt_markdown(
         writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
     }
     let mut levels = Vec::new();
-    for (element, label) in content.labeled_elements().map_err(super::odt_error)? {
+    for (element, label, pictures) in blocks {
         let (paragraph, level) = match element {
             OrderElement::Paragraph(p) => (p, None),
             OrderElement::NumberedParagraph(p) => (p.into_paragraph(), None),
@@ -429,6 +461,7 @@ fn odt_markdown(
             OrderElement::Table(t) => {
                 levels.clear();
                 writer.write_table(&Table::Odt(Box::new(t)))?;
+                write_pictures(&mut writer, &pictures);
                 continue;
             },
             OrderElement::List(_) => continue,
@@ -455,6 +488,7 @@ fn odt_markdown(
             #[cfg(feature = "rtf")]
             None,
         )?;
+        write_pictures(&mut writer, &pictures);
     }
     Ok(writer.finish())
 }
@@ -713,6 +747,8 @@ fn doc_note_definitions(
                 )?,
                 DocumentElement::Table(table) => writer.write_table_in(
                     &table,
+                    #[cfg(feature = "docx")]
+                    None,
                     Some(context),
                     #[cfg(feature = "rtf")]
                     None,

@@ -29,7 +29,7 @@ fn preserve_wire(value: &str) -> Result<Box<str>> {
 /// can be resolved later without holding on to the shapes.
 struct PageOutput<'a> {
     manual_break: char,
-    texts: Option<&'a mut Vec<String>>,
+    texts: Option<&'a mut crate::codec::SlideTexts>,
 }
 
 impl Parser {
@@ -926,7 +926,7 @@ impl Parser {
         reader: R,
         styles_xml: Option<&str>,
         manual_break: char,
-        texts: Option<&mut Vec<String>>,
+        texts: Option<&mut crate::codec::SlideTexts>,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
         let mut tolerance = ToleranceReport::default();
         let slides = Self::parse_pages_with_styles::<false, R>(
@@ -948,14 +948,14 @@ impl Parser {
         content: &str,
         styles: Option<&str>,
     ) -> Result<Vec<String>> {
-        let mut texts = Vec::new();
+        let mut texts = crate::codec::SlideTexts::default();
         Self::parse_slides_with_report_from_reader(
             content.as_bytes(),
             styles,
             '\x0b',
             Some(&mut texts),
         )?;
-        Ok(texts)
+        Ok(texts.values)
     }
 
     /// Parse one slide while retaining full-document validation semantics.
@@ -1093,9 +1093,10 @@ impl Parser {
         let mut reader = NsReader::from_reader(reader);
         let mut buf = Vec::new();
         let mut slides = Vec::new();
+        let mut has_pictures = false;
         let mut push_slide = |slide: Slide| {
             if let Some(texts) = &mut texts {
-                texts.push(slide.all_text());
+                texts.values.push(slide.all_text());
             } else {
                 slides.push(slide);
             }
@@ -1511,6 +1512,12 @@ impl Parser {
                         },
                         Element::Image if !shape_stack.is_empty() => {
                             if let Some(builder) = shape_stack.last_mut() {
+                                // A table or embedded object can own an image preview.
+                                has_pictures |= !in_notes
+                                    && !matches!(
+                                        builder.shape_type,
+                                        ShapeType::Table | ShapeType::GraphicFrame
+                                    );
                                 builder.shape_type = ShapeType::Picture;
                                 builder.image_href =
                                     Self::get_attr(&*reader, element, XLINK_NAMESPACE, b"href")?;
@@ -1913,6 +1920,12 @@ impl Parser {
                         },
                         Element::Image => {
                             if let Some(builder) = shape_stack.last_mut() {
+                                // A table or embedded object can own an image preview.
+                                has_pictures |= !in_notes
+                                    && !matches!(
+                                        builder.shape_type,
+                                        ShapeType::Table | ShapeType::GraphicFrame
+                                    );
                                 builder.shape_type = ShapeType::Picture;
                                 builder.image_href =
                                     Self::get_attr(&*reader, element, XLINK_NAMESPACE, b"href")?;
@@ -2234,6 +2247,9 @@ impl Parser {
                 .unwrap_or(&default_transition)
                 .clone();
             slide.transition = (!transition.is_empty()).then_some(transition);
+        }
+        if let Some(output) = texts {
+            output.has_pictures = has_pictures;
         }
         Ok(slides)
     }

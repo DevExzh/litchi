@@ -7,6 +7,7 @@
 //! editor. Every selection publishes as one native transaction.
 
 use litchi_rtf::HeaderFooterType;
+use litchi_rtf::edit::TableTarget;
 use litchi_rtf::edit::{EditOptions, HeaderFooterParagraph, SemanticLimits as NativeLimits};
 use litchi_rtf::table::TableCellPath;
 
@@ -21,8 +22,8 @@ use litchi_core::FileFormat;
 /// One retained destination story selected by a mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Target {
-    /// A top-level table cell: table, row and cell positions.
-    Cell(usize, usize, usize),
+    /// A top-level table, row or cell.
+    Grid(TableTarget),
     /// One header/footer paragraph: section, story position, paragraph.
     StoryParagraph(usize, usize, usize),
     /// A whole single-paragraph header/footer: section and story position.
@@ -37,9 +38,11 @@ impl Target {
     /// The destination story `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::Table { table, .. } => Self::Grid(TableTarget::Table(table)),
+            Item::Row { table, row, .. } => Self::Grid(TableTarget::Row(table, row)),
             Item::Cell {
                 table, row, cell, ..
-            } => Self::Cell(table, row, cell),
+            } => Self::Grid(TableTarget::Cell(table, row, cell)),
             Item::StoryParagraph {
                 section,
                 story,
@@ -134,7 +137,7 @@ pub(super) fn replacement_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
     })
 }
 
-fn native_options(limits: &SemanticLimits) -> Result<EditOptions> {
+pub(super) fn native_options(limits: &SemanticLimits) -> Result<EditOptions> {
     let native = NativeLimits::builder()
         .max_operations(limits.max_operations())
         .map_err(Error::from)?
@@ -178,12 +181,13 @@ fn story_kind(file: &Rtf, section: usize, story: usize) -> Result<HeaderFooterTy
 pub(super) fn current_len(file: &Rtf, target: Target) -> usize {
     let package = &file.0.package;
     match target {
-        Target::Cell(table, row, cell) => package
+        Target::Grid(TableTarget::Cell(table, row, cell)) => package
             .tables()
             .get(table)
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or(0, |value| value.text().len()),
+        Target::Grid(_) => 0,
         Target::StoryParagraph(section, story, paragraph) => package
             .sections()
             .get(section)
@@ -246,7 +250,7 @@ pub(super) fn resolve(file: &Rtf, path: DirectPath) -> Result<Target> {
                 .and_then(|value| value.rows().get(row))
                 .and_then(|value| value.cells().get(cell))
                 .ok_or_else(|| missing("the RTF table cell does not exist"))?;
-            Target::Cell(table, row, cell)
+            Target::Grid(TableTarget::Cell(table, row, cell))
         },
         DirectPath::Story {
             headers,
@@ -295,12 +299,13 @@ fn single_paragraph_error() -> Error {
 pub(super) fn current_text(file: &Rtf, target: Target) -> &str {
     let package = &file.0.package;
     match target {
-        Target::Cell(table, row, cell) => package
+        Target::Grid(TableTarget::Cell(table, row, cell)) => package
             .tables()
             .get(table)
             .and_then(|value| value.rows().get(row))
             .and_then(|value| value.cells().get(cell))
             .map_or("", |value| value.text()),
+        Target::Grid(_) => "",
         Target::StoryParagraph(section, story, paragraph) => package
             .sections()
             .get(section)
@@ -332,8 +337,14 @@ pub(super) fn stage(
     text: &str,
 ) -> Result<()> {
     let staged = match target {
-        Target::Cell(table, row, cell) => {
+        Target::Grid(TableTarget::Cell(table, row, cell)) => {
             edit.set_table_cell_text(TableCellPath::outer(table, row, cell), text)
+        },
+        Target::Grid(_) => {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "RTF text requires a table cell",
+            ));
         },
         Target::StoryParagraph(section, story, paragraph) => {
             let kind = story_kind(file, section, story)?;
@@ -366,6 +377,14 @@ pub(super) fn publish_texts(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if matches!(targets.first(), Some(Target::Grid(_)))
+        && props
+            .iter()
+            .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
+    {
+        return super::table::set(file, targets, props, limits)
+            .map_err(|err| err.with_format(FileFormat::Rtf));
+    }
     let text = replacement_text(props)?;
     bound(
         LimitKind::Operations,
@@ -419,7 +438,11 @@ pub(super) fn remove_pictures(
     finish(file, edit.commit().map_err(Error::from)?, limits)
 }
 
-fn finish(file: &Rtf, native: litchi_rtf::edit::Commit, limits: &SemanticLimits) -> Result<Commit> {
+pub(super) fn finish(
+    file: &Rtf,
+    native: litchi_rtf::edit::Commit,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
     let changed = native.diagnostics().changed();
     let operations = native.diagnostics().operation_count();
     let (package, patch) = native.into_parts();

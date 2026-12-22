@@ -191,6 +191,12 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let first = original.add("/Data", value()).unwrap();
+        let indexed = value().at(litchi_ops::Placement::Position(litchi_core::Position::new(
+            1,
+        )));
+        let error = original.add("/Data", indexed).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument);
+        assert!(error.suggestion().unwrap().contains("ref"));
         assert_eq!(first.path.to_string(), "/sheet[1]/D1");
         let second = first.file.add("/Data/row[2]", value()).unwrap();
         assert_eq!(second.path.to_string(), "/sheet[1]/C2");
@@ -264,6 +270,25 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
             );
         }
         assert_eq!(original.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn blank_workbook_keeps_bottom_alignment_when_setting_only_horizontal() {
+    let edited = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            A1,
+            props! { litchi_ops::Key::wire("alignment.horizontal") => "center" },
+        )
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            cell_property(&file, A1, "alignment.vertical").as_deref(),
+            Some("bottom")
+        );
     }
 }
 

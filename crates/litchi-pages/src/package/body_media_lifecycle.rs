@@ -984,6 +984,18 @@ impl Media {
 }
 
 impl Package {
+    /// Borrow the original embedded image at a body image position in text order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown image, absent data or invalid source graph.
+    pub fn body_image_data(&self, image: impl Into<crate::ImageSelector>) -> Result<&[u8], Error> {
+        let id = asset_identifier(self, DrawableSelector::from(image.into()), Asset::Data)?;
+        litchi_iwa_table::structure::metadata::embedded_media(&self.state.source, id)
+            .map_err(|_| Error::InvalidSource)?
+            .ok_or_else(|| Refusal::NotMaterialized.into())
+    }
+
     /// The body's images, movies and audio clips: images first, then movies,
     /// then audio clips, each in text-flow order.
     ///

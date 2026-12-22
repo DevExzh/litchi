@@ -134,6 +134,16 @@ impl Slide<'_> {
         self.parsed_shapes().map(|(_, tolerance)| tolerance)
     }
 
+    /// Whether the drawing can contain a picture reference. The OfficeArt
+    /// pib property has ID 0x0104 with two flag bits in the high byte.
+    #[must_use]
+    pub fn may_have_pictures(&self) -> bool {
+        self.drawing_payload().is_some_and(|data| {
+            data.windows(2)
+                .any(|bytes| bytes[0] == 4 && bytes[1] & 0x3f == 1)
+        })
+    }
+
     /// The payload of this slide's first `PPDrawing` child, exactly the
     /// bytes [`Self::shapes`] parses (incremental readback).
     pub(crate) fn drawing_payload(&self) -> Option<&[u8]> {
