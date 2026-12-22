@@ -965,6 +965,15 @@ impl Edit {
         })
     }
 
+    /// Replace a main or title master's local opaque fill by master ID.
+    ///
+    /// # Errors
+    ///
+    /// Refuses inherited, ambiguous or non-solid backgrounds and signed changes.
+    pub fn set_master_background(&mut self, id: u32, rgb: [u8; 3]) -> Result<()> {
+        self.stage(1, |inner| inner.set_master_background(id, rgb))
+    }
+
     /// Assign an opaque solid RGB background to one slide. A changed fill
     /// overrides just the background part of its master inheritance.
     ///

@@ -171,6 +171,10 @@ impl Transaction {
         if !found {
             return Err(unsupported());
         }
+        self.publish_pages(rewrites)
+    }
+
+    pub(super) fn publish_pages(&mut self, rewrites: Vec<records::Rewrite>) -> Result<()> {
         if !rewrites.is_empty() {
             self.require_change_allowed()?;
             self.working = records::publish(&self.working, &rewrites)?;

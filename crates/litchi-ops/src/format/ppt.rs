@@ -62,6 +62,7 @@ pub(crate) use spec::{SPEC, legacy_props};
 pub(crate) const SETTABLE: &[&str] = &[
     "presentation",
     "theme",
+    "slideMaster",
     "table",
     "group",
     "connector",

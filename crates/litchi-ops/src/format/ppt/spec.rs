@@ -1092,7 +1092,12 @@ static MODEL3D_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "3D models are PowerPoint 2019 OOXML objects; the legacy binary format has no 3D-model record",
 );
-const MASTER_PROPS: &[PropSpec] = &[
+static MASTER_PROPS: &[PropSpec] = &[
+    {
+        let mut bg = PropSpec::new("background", ValueType::Text);
+        bg.access.set = true;
+        bg
+    },
     PropSpec::new("masterId", ValueType::Int),
     PropSpec::new("masterType", ValueType::Text),
     PropSpec::new("parentMasterId", ValueType::Int),

@@ -173,6 +173,7 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
+    MasterBackground(u32, [u8; 3]),
     Scheme([Option<[u8; 3]>; 8]),
     Dimensions(
         litchi_ppt::DocumentDimensions,
@@ -188,6 +189,7 @@ enum Plan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TargetIdentity {
+    Master(u32),
     Theme,
     Presentation,
     Slide(usize),
@@ -1385,6 +1387,7 @@ fn append_node<'f>(
     let identity = match node.element() {
         Kind::Presentation => TargetIdentity::Presentation,
         Kind::Theme => TargetIdentity::Theme,
+        Kind::SlideMaster => TargetIdentity::Master(master_id(&node)?),
         Kind::Slide => TargetIdentity::Slide(
             node.slide_position()
                 .ok_or_else(|| unsupported_target("slide target has no position"))?,
@@ -1796,6 +1799,15 @@ fn dimension_plan(
     Ok(plans)
 }
 
+fn master_id(node: &Node<'_>) -> Result<u32> {
+    if let Some(super::elements::Element::Master(m)) = node.element_item()
+        && let Some(id) = m.id
+    {
+        return Ok(id);
+    }
+    Err(unsupported_target("missing slide master"))
+}
+
 fn build_plans(
     nodes: Vec<Node<'_>>,
     props: &Props<'_>,
@@ -1805,6 +1817,24 @@ fn build_plans(
         && matches!(root.element(), Kind::Presentation | Kind::Theme)
     {
         return dimension_plan(root, props, limits);
+    }
+    if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
+        if props.len() != 1
+            || !props
+                .iter()
+                .all(|(k, _)| k.eq_ignore_ascii_case("background"))
+        {
+            return Err(unsupported_target(
+                "only solid slide master backgrounds can be edited",
+            ));
+        }
+        let rgb = admit_slide_props(&nodes, props, limits)?
+            .background
+            .ok_or_else(|| invalid_geometry("expected a solid master background"))?;
+        return nodes
+            .iter()
+            .map(|node| Ok(Plan::MasterBackground(master_id(node)?, rgb)))
+            .collect();
     }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
@@ -2676,6 +2706,7 @@ fn stage_plans(
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::MasterBackground(..)
             | Plan::Scheme(_)
             | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
@@ -2790,6 +2821,9 @@ fn stage_plans(
                 indent,
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
+                .map_err(native_edit_error)?,
+            Plan::MasterBackground(id, rgb) => edit
+                .set_master_background(id, rgb)
                 .map_err(native_edit_error)?,
             Plan::Scheme(colors) => edit.set_scheme_colors(colors).map_err(native_edit_error)?,
             Plan::PhotoAlbum(Some(change)) => {
