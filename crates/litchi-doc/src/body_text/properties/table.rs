@@ -1,9 +1,10 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
+use crate::parts::styles::StyleSheet;
 use crate::parts::tap::{
-    BorderStyle, CellShading, TableJustification, TextDirection, VerticalAlignment,
-    VerticalMergeStatus,
+    BorderStyle, BorderType, CellProperties, CellShading, TableJustification, TableProperties,
+    TableWidth, TextDirection, VerticalAlignment, VerticalMergeStatus, WidthType,
 };
 use crate::parts::tap_parser::TapParser;
 use crate::sprm::Grpprl;
@@ -65,6 +66,17 @@ fn put(body: &mut Vec<u8>, code: u16, key: &[u8], value: &[u8]) -> Result<()> {
     let records = records_of(body)?;
     let mut next = Vec::with_capacity(body.len() + 3 + key.len() + value.len());
     for s in records.iter() {
+        if code == op::SPRM_T_CELL_PADDING_DEFAULT && s.opcode == code {
+            // A later default must not undo the new sides. Keep the other
+            // sides at their original position, even across cell overrides.
+            let remaining = s.operand_bytes()[2] & !key[2];
+            if remaining != 0 {
+                let at = next.len();
+                next.extend_from_slice(&body[s.offset..s.offset + s.size]);
+                next[at + 5] = remaining;
+            }
+            continue;
+        }
         if s.opcode == code && s.operand_bytes().starts_with(key) {
             continue;
         }
@@ -170,12 +182,7 @@ fn grid_layout(body: &mut [u8], first: usize, widths: &[i16], origin: Option<i16
     Ok(())
 }
 
-fn shade(
-    body: &mut Vec<u8>,
-    index: usize,
-    rgb: [u8; 3],
-    cells: &[crate::parts::tap::CellProperties],
-) -> Result<()> {
+fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties]) -> Result<()> {
     let fill = CellShading {
         background_color: Some((rgb[0], rgb[1], rgb[2])),
         ..Default::default()
@@ -210,11 +217,121 @@ fn shade(
     Ok(())
 }
 
+fn twips(n: i16) -> TableWidth {
+    TableWidth {
+        width_type: WidthType::Twips,
+        value: n,
+    }
+}
+
+fn width_is(tap: &TableProperties, column: Option<u8>, width: i16) -> bool {
+    let (preferred, first, last) = match column {
+        Some(i) => {
+            let i = usize::from(i);
+            (tap.cell_properties[i].preferred_width, i, i + 1)
+        },
+        None => (tap.preferred_width, 0, tap.cell_count),
+    };
+    if let Some(p) = preferred {
+        return p == twips(width);
+    }
+    tap.cell_boundaries.get(last).is_some_and(|&edge| {
+        i32::from(edge) - i32::from(tap.cell_boundaries[first]) == i32::from(width)
+    })
+}
+
+fn padding_matches(cell: &CellProperties, mask: u8, width: i16) -> bool {
+    [
+        cell.padding_top,
+        cell.padding_left,
+        cell.padding_bottom,
+        cell.padding_right,
+    ]
+    .iter()
+    .enumerate()
+    .all(|(i, &value)| mask & (1 << i) == 0 || value == Some(width))
+}
+
+// A default applies to every cell except sides explicitly overridden by
+// sprmTCellPadding. Check the defaults themselves as well as the parsed TAP.
+fn default_padding_matches(
+    body: &[u8],
+    tap: &TableProperties,
+    mask: u8,
+    width: i16,
+) -> Result<bool> {
+    let mut matching = 0;
+    let mut overrides = [0u8; 63];
+    for s in records_of(body)?.iter() {
+        let data = s.operand_bytes();
+        match s.opcode {
+            op::SPRM_T_CELL_PADDING_DEFAULT => {
+                matching &= !data[2];
+                if data[3] == 3 && i16::from_le_bytes([data[4], data[5]]) == width {
+                    matching |= data[2];
+                }
+            },
+            op::SPRM_T_CELL_PADDING => {
+                for m in &mut overrides[usize::from(data[0])..usize::from(data[1])] {
+                    *m |= data[2];
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(matching & mask == mask
+        && tap
+            .cell_properties
+            .iter()
+            .zip(overrides)
+            .all(|(cell, skip)| padding_matches(cell, mask & !skip, width)))
+}
+
+fn same_value(
+    tap: &TableProperties,
+    column: Option<u8>,
+    resolved: Option<&CellProperties>,
+    value: &TableValue,
+) -> bool {
+    use TableValue as V;
+    if let Some(i) = column {
+        let c = resolved.unwrap_or(&tap.cell_properties[usize::from(i)]);
+        return match *value {
+            V::Fill([r, g, b]) => c.background_color == Some((r, g, b)),
+            V::Vertical(v) => c.vertical_alignment == v,
+            V::NoWrap(b) => c.no_wrap == b,
+            V::FitText(b) => c.fit_text == b,
+            V::Direction(d) => c.text_direction == d,
+            V::Padding(m, w) if (1..=15).contains(&m) => padding_matches(c, m, w),
+            V::Width(w) if w > 0 => width_is(tap, column, w),
+            _ => false,
+        };
+    }
+    match *value {
+        V::Style(id) => tap.table_style_index == Some(id),
+        V::Height(h) => tap.row_height.unwrap_or(0) == h || (h > 0 && tap.row_height == Some(-h)),
+        V::Header(b) => tap.is_header_row == b,
+        V::CantSplit(b) => tap.allow_row_break != b,
+        V::Align(a) => tap.justification == a,
+        V::Indent(i) => tap.preferred_indent == Some(twips(i)),
+        V::CellSpacing(n) => tap.cell_spacing.map_or(0, |v| i32::from(v.width)) == i32::from(n),
+        V::Width(w) if w > 0 => width_is(tap, None, w),
+        V::Columns(ref widths) if widths.len() == tap.cell_count => tap
+            .cell_boundaries
+            .windows(2)
+            .zip(widths)
+            .all(|(e, &w)| w > 0 && i32::from(e[1]) - i32::from(e[0]) == i32::from(w)),
+        _ => false,
+    }
+}
+
 fn format_row(
     mut body: Vec<u8>,
     column: Option<u8>,
     values: &[TableValue],
     expected: usize,
+    sheet: Option<&StyleSheet>,
+    resolved: Option<&CellProperties>,
 ) -> Result<Vec<u8>> {
     use TableValue as V;
     let arena = bumpalo::Bump::new();
@@ -245,7 +362,15 @@ fn format_row(
 
         def.operand_byte().ok_or(COMPLEX)?
     };
-    let tap = parser.parse_tap(&body).map_err(Error::Invalid)?;
+    let parse = |bytes: &[u8]| match sheet {
+        Some(styles) => parser.parse_tap_with_stylesheet(
+            bytes,
+            styles,
+            &mut crate::leniency::ToleranceReport::default(),
+        ),
+        None => parser.parse_tap(bytes),
+    };
+    let mut tap = parse(&body).map_err(Error::Invalid)?;
     if tap.cell_count != expected
         || count == 0
         || tap.cell_count != usize::from(count)
@@ -259,15 +384,26 @@ fn format_row(
     }
     let cell = column.unwrap_or(0);
 
-    let mut borders = [
-        tap.border_top,
-        tap.border_left,
-        tap.border_bottom,
-        tap.border_right,
-        tap.border_horizontal,
-        tap.border_vertical,
-    ];
-    for value in values {
+    // Resolve a requested style first, regardless of property order. Direct
+    // formatting then sees the new style and keeps its other five borders.
+    // An explicit width must survive a simultaneous grid change, even
+    // when the new grid happens to have the same total.
+    let change_grid = values
+        .iter()
+        .any(|v| matches!(v, V::Columns(_)) && !same_value(&tap, column, resolved, v));
+    let is_style = |v: &&V| matches!(v, V::Style(_));
+    let mut changed = false;
+    for value in values
+        .iter()
+        .filter(is_style)
+        .chain(values.iter().filter(|v| !is_style(v)))
+    {
+        let resolved = resolved.filter(|_| !changed);
+        if same_value(&tap, column, resolved, value)
+            && !(change_grid && matches!(value, V::Width(_)) && tap.preferred_width.is_none())
+        {
+            continue;
+        }
         if body.len() + 2 > super::paragraph::MAX_PAPX_BYTES {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
@@ -308,15 +444,48 @@ fn format_row(
             },
             (Some(i), &V::Width(w)) => grid_layout(&mut body, usize::from(i), &[w], None)?,
             (None, V::Columns(ws)) if ws.len() == expected => grid_layout(&mut body, 0, ws, None)?,
-            (_, &V::Padding(mask, _)) if (1..=15).contains(&mask) => {
+            (_, &V::Padding(mask, width)) if (1..=15).contains(&mask) => {
                 let code = if column.is_some() {
                     op::SPRM_T_CELL_PADDING
                 } else {
+                    if default_padding_matches(&body, &tap, mask, width)? {
+                        continue;
+                    }
                     op::SPRM_T_CELL_PADDING_DEFAULT
                 };
                 put(&mut body, code, &[cell, cell + 1, mask], &[3, lo, hi])?;
             },
             (_, &V::Border(mask, border)) if (1..=63).contains(&mask) => {
+                let mut borders = if column.is_some() {
+                    let b = resolved
+                        .unwrap_or(&tap.cell_properties[usize::from(cell)])
+                        .borders;
+                    [
+                        b.top,
+                        b.left,
+                        b.bottom,
+                        b.right,
+                        b.diagonal_down,
+                        b.diagonal_up,
+                    ]
+                } else {
+                    [
+                        tap.border_top,
+                        tap.border_left,
+                        tap.border_bottom,
+                        tap.border_right,
+                        tap.border_horizontal,
+                        tap.border_vertical,
+                    ]
+                };
+                let target = (border.border_type != BorderType::None).then_some(border);
+                if borders
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &b)| mask & (1 << i) == 0 || b == target)
+                {
+                    continue;
+                }
                 let mut bytes = Vec::new();
                 if column.is_some() {
                     append_full_border(&mut bytes, Some(border), true).map_err(|_error| INVALID)?;
@@ -348,10 +517,19 @@ fn format_row(
                 put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[3, lo, hi])?
             },
             (None, &V::Indent(indent)) => {
-                // Keep TDefTable's physical origin in sync with the preferred
-                // indent for readers that lay out from the cell centers.
-                grid_layout(&mut body, 0, &[], Some(indent))?;
-                let left = indent.checked_add(tap.gap_half).ok_or(INVALID)?;
+                // Some producers align the edge with the indent, others
+                // offset it by the half-gap. Preserve the existing offset.
+                let old = tap
+                    .preferred_indent
+                    .filter(|w| w.width_type == WidthType::Twips)
+                    .map_or(0, |w| w.value);
+                let origin = i32::from(tap.cell_boundaries[0]) + i32::from(indent) - i32::from(old);
+                let origin = i16::try_from(origin)
+                    .ok()
+                    .filter(|n| (-31680..=31680).contains(n))
+                    .ok_or(INVALID)?;
+                grid_layout(&mut body, 0, &[], Some(origin))?;
+                let left = origin.checked_add(tap.gap_half).ok_or(INVALID)?;
                 put(&mut body, op::SPRM_T_DXA_LEFT, &[], &left.to_le_bytes())?;
                 put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?;
             },
@@ -373,8 +551,17 @@ fn format_row(
             },
             _ => return Err(INVALID),
         }
+        changed = true;
+        tap = parse(&body).map_err(|_error| INVALID)?;
+        if let (None, V::Padding(mask, width)) = (column, value)
+            && !default_padding_matches(&body, &tap, *mask, *width)?
+        {
+            return Err(INVALID);
+        }
     }
-    parser.parse_tap(&body).map_err(|_error| INVALID)?;
+    if !changed {
+        body.clear();
+    }
     Ok(body)
 }
 
@@ -388,18 +575,31 @@ impl Edit {
         if values.is_empty() || rows.is_empty() {
             return Err(INVALID);
         }
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         for v in values {
             if let TableValue::Style(id) = v
-                && self
-                    .editor
-                    .stylesheet()
-                    .map_err(Error::Invalid)?
+                && sheet
                     .get(*id)
                     .is_none_or(|s| s.kind != crate::parts::styles::StyleKind::Table)
             {
                 return Err(INVALID);
             }
         }
+        // Table width is reported from the first row. The other rows can
+        // have slightly different derived widths due to grid rounding.
+        let mut filtered;
+        let values = if rows.len() > 1
+            && !self.auxiliary_changed
+            && !values.iter().any(|v| matches!(v, TableValue::Columns(_)))
+            && let Some(first) = rows[0].properties()
+        {
+            filtered = values.to_vec();
+            filtered
+                .retain(|v| !matches!(v,TableValue::Width(w) if *w>0 && width_is(first,None,*w)));
+            &filtered
+        } else {
+            values
+        };
         // Rows and revisions are both in main-story order.
         use crate::tracked_revision::RevisionKind;
         let mut revisions = self
@@ -426,7 +626,8 @@ impl Edit {
                 .row_mark_properties(mark)
                 .map_err(Error::Invalid)?
                 .ok_or(COMPLEX)?;
-            if row.cells().map_err(Error::Invalid)?.iter().any(|c| {
+            let cells = row.cells().map_err(Error::Invalid)?;
+            if cells.iter().any(|c| {
                 c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
             }) {
                 return Err(COMPLEX);
@@ -436,13 +637,15 @@ impl Edit {
                 return Err(Error::Refused(Refusal::TrackedText));
             }
             let body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+            let resolved = column
+                .filter(|_| !self.auxiliary_changed)
+                .and_then(|i| cells.get(usize::from(i))?.properties());
+            let formatted = format_row(body, column, values, cells.len(), Some(&sheet), resolved)?;
+            if formatted.is_empty() {
+                continue;
+            }
             let mut after = before[..2].to_vec();
-            after.extend(format_row(
-                body,
-                column,
-                values,
-                row.cell_count().map_err(Error::Invalid)?,
-            )?);
+            after.extend(formatted);
             if before == after {
                 continue;
             }
@@ -483,6 +686,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_padding_removes_only_overlapping_sides_and_keeps_cell_overrides() -> Result<()> {
+        let body = vec![
+            0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0, 0x34, 0xd6, 6, 0, 1, 15, 3, 50, 0, 0x32,
+            0xd6, 6, 0, 1, 2, 3, 244, 1, 0x34, 0xd6, 6, 0, 1, 2, 3, 58, 0,
+        ];
+        let edit = format_row(body, None, &[TableValue::Padding(2, 300)], 2, None, None)?;
+        let arena = bumpalo::Bump::new();
+        let parser = TapParser::new(&arena);
+        let tap = parser.parse_tap(&edit).map_err(Error::Invalid)?;
+        assert_eq!(tap.cell_properties[0].padding_left, Some(500));
+        assert_eq!(tap.cell_properties[1].padding_left, Some(300));
+        assert_eq!(tap.cell_properties[1].padding_bottom, Some(50));
+        let edit = format_row(edit, None, &[TableValue::Padding(15, 300)], 2, None, None)?;
+        let tap = parser.parse_tap(&edit).map_err(Error::Invalid)?;
+        assert_eq!(tap.cell_properties[0].padding_left, Some(500));
+        assert!(padding_matches(&tap.cell_properties[1], 15, 300));
+        assert_eq!(
+            records_of(&edit)?
+                .iter()
+                .filter(|s| s.opcode == op::SPRM_T_CELL_PADDING_DEFAULT)
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn indent_preserves_the_original_gap_offset() -> Result<()> {
+        for origin in [-108i16, 0] {
+            let mut body = vec![2, 0x96, 108, 0, 8, 0xd6, 6, 0, 1];
+            body.extend(origin.to_le_bytes());
+            body.extend((origin + 800).to_le_bytes());
+            body.extend([0x61, 0xf6, 3, 0, 0]);
+            let edited = format_row(body, None, &[TableValue::Indent(240)], 1, None, None)?;
+            let tap = TapParser::new(&bumpalo::Bump::new())
+                .parse_tap(&edited)
+                .map_err(Error::Invalid)?;
+            assert_eq!(tap.cell_boundaries, [origin + 240, origin + 1040]);
+            assert_eq!(tap.indent_left, origin + 348);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn repeated_shading_arrays_preserve_the_last_value_for_each_cell() -> Result<()> {
         let mut body = vec![0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0];
         let first = [0, 0, 0, 255, 1, 2, 3, 0, 0, 0];
@@ -492,7 +739,7 @@ mod tests {
         body.extend(second);
         body.extend([0x70, 0xd6, 10]);
         body.extend(first);
-        let edited = format_row(body, Some(0), &[TableValue::Fill([7, 8, 9])], 2)?;
+        let edited = format_row(body, Some(0), &[TableValue::Fill([7, 8, 9])], 2, None, None)?;
         let tap = TapParser::new(&bumpalo::Bump::new())
             .parse_tap(&edited)
             .map_err(Error::Invalid)?;
@@ -510,7 +757,7 @@ mod tests {
             0xfe, 0x25, 0x43,
         ];
         let values = [TableValue::NoWrap(false)];
-        let edited = format_row(body.clone(), Some(1), &values, 2)?;
+        let edited = format_row(body.clone(), Some(1), &values, 2, None, None)?;
         body.extend([0x39, 0xd6, 3, 1, 2, 0]);
         assert_eq!(edited, body);
         let tap = TapParser::new(&bumpalo::Bump::new())
@@ -518,7 +765,7 @@ mod tests {
             .map_err(Error::Invalid)?;
         assert!(tap.cell_properties[0].no_wrap);
         assert!(!tap.cell_properties[1].no_wrap);
-        assert_eq!(format_row(edited, Some(1), &values, 2)?, body);
+        assert!(format_row(edited, Some(1), &values, 2, None, None)?.is_empty());
         Ok(())
     }
 }

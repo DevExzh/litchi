@@ -851,18 +851,17 @@ impl<'a> NodeProps<'a> {
                 _ => None,
             },
             Self::Table(table) => match index {
-                3 => Some(Value::Token(match table.justification()? {
-                    litchi_doc::parts::tap::TableJustification::Left => "left",
-                    litchi_doc::parts::tap::TableJustification::Center => "center",
-                    litchi_doc::parts::tap::TableJustification::Right => "right",
-                })),
-                4 => table
-                    .properties()?
-                    .preferred_indent
-                    .map(super::parts::width_value),
-                6 => Some(Value::Int(i64::from(
-                    table.properties()?.cell_spacing?.width,
-                ))),
+                3 => Some(Value::Token(
+                    match uniform(table, |p| Some(p.justification))? {
+                        litchi_doc::parts::tap::TableJustification::Left => "left",
+                        litchi_doc::parts::tap::TableJustification::Center => "center",
+                        litchi_doc::parts::tap::TableJustification::Right => "right",
+                    },
+                )),
+                4 => uniform(table, |p| p.preferred_indent).map(super::parts::width_value),
+                6 => Some(Value::Int(i64::from(uniform(table, |p| {
+                    Some(p.cell_spacing?.width)
+                })?))),
                 2 => {
                     let p = table.properties()?;
                     p.preferred_width
@@ -891,6 +890,11 @@ impl<'a> NodeProps<'a> {
                     i32::from(row.height()?).abs(),
                 ))),
                 3 => Some(Value::Bool(!row.properties()?.allow_row_break)),
+                4 => Some(Value::Token(if row.height()? < 0 {
+                    "exact"
+                } else {
+                    "atLeast"
+                })),
                 _ => None,
             },
             Self::Cell(cell, grid_width) => match index {
@@ -1081,4 +1085,15 @@ impl<'f> Project<'f> for Node<'f> {
     fn children(&self, _: &ViewOptions) -> ViewChildren<'_, 'f> {
         self.children()
     }
+}
+
+/// Report a row property at table scope only when every row supplies it.
+fn uniform<T: PartialEq>(
+    table: &litchi_doc::Table,
+    field: impl Fn(&litchi_doc::parts::tap::TableProperties) -> Option<T>,
+) -> Option<T> {
+    let mut rows = table.iter_rows();
+    let first = field(rows.next()?.properties()?)?;
+    rows.all(|row| row.properties().and_then(&field).as_ref() == Some(&first))
+        .then_some(first)
 }

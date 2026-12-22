@@ -201,3 +201,137 @@ fn formatting_many_rows_rebuilds_the_pages_once() {
                 == litchi_doc::parts::tap::TableJustification::Center)
     );
 }
+
+fn read(file: &litchi_ops::File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|v| v.key() == key)
+        .map(|v| v.to_string())
+}
+
+#[test]
+fn table_style_keeps_other_sides_when_overriding_one_border() {
+    use litchi_doc::{StyleKind, writer::StyleDefinition};
+    let mut borders = vec![0x13, 0xd6, 48];
+    for _ in 0..6 {
+        borders.extend([0, 0, 255, 0, 8, 1, 0, 0]);
+    }
+    let mut b = Builder::new();
+    let mut style = StyleDefinition::new(StyleKind::Table, "Boxed");
+    style.property_sets[0] = borders;
+    b.add_style(style).unwrap();
+    b.add_table(2, 2).unwrap();
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    let table = "/body/tbl[1]";
+    let blue = ("style", "Boxed");
+    let red = ("border.top", "single;8;FF0000");
+    let styled = file.set(table, Props::from_wire([blue])).unwrap();
+    for result in [
+        styled.set(table, Props::from_wire([red])),
+        file.set(table, Props::from_wire([blue, red])),
+        file.set(table, Props::from_wire([red, blue])),
+    ] {
+        let saved = Package::from_bytes(&result.unwrap().to_bytes().unwrap()).unwrap();
+        for r in saved.document().tables().unwrap()[0].iter_rows() {
+            let p = r.properties().unwrap();
+            assert_eq!(p.border_top.unwrap().color, Some((255, 0, 0)));
+            for side in [
+                p.border_left,
+                p.border_bottom,
+                p.border_right,
+                p.border_horizontal,
+                p.border_vertical,
+            ] {
+                assert_eq!(side.unwrap().color, Some((0, 0, 255)));
+            }
+        }
+    }
+}
+
+#[test]
+fn reported_table_row_and_cell_values_are_exact_noops() {
+    let t = "/body/tbl[1]";
+    let r = "/body/tbl[1]/tr[1]";
+    let file = open_bytes(
+        include_bytes!("../../../test-data/ole/doc/HeaderFooterProblematic.doc").to_vec(),
+    )
+    .unwrap();
+    let before = file.to_bytes().unwrap();
+    for (path, keys) in [
+        (t, &["align", "width"][..]),
+        (r, &["header", "cantSplit"]),
+        ("/body/tbl[1]/tr[1]/tc[1]", &["width"]),
+        (
+            "/body/tbl[1]/tr[59]/tc[2]",
+            &["valign", "nowrap", "tcFitText", "textDirection"],
+        ),
+    ] {
+        let values = Props::from_wire(keys.iter().map(|&k| (k, read(&file, path, k).unwrap())));
+        assert_eq!(
+            file.set(path, values).unwrap().to_bytes().unwrap(),
+            before,
+            "{path}"
+        );
+    }
+    let exact = file
+        .set(r, Props::from_wire([("height.exact", "40pt")]))
+        .unwrap();
+    assert_eq!(read(&exact, r, "height.rule").as_deref(), Some("exact"));
+    let reported = read(&exact, r, "height").unwrap();
+    assert_eq!(
+        exact
+            .set(r, Props::from_wire([("height", reported)]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        exact.to_bytes().unwrap()
+    );
+    let changed = exact
+        .set(r, Props::from_wire([("height", "42pt")]))
+        .unwrap();
+    assert_eq!(read(&changed, r, "height.rule").as_deref(), Some("atLeast"));
+}
+
+#[test]
+fn mixed_row_values_are_not_reported_as_table_properties() {
+    use litchi_doc::{body_text::TableValue as V, parts::tap::TableJustification as A};
+    let src = Package::from_bytes(&document(2)).unwrap();
+    let rows = src.document().tables().unwrap()[0].rows().unwrap();
+    let mut e = src.edit().unwrap();
+    e.set_row_values(
+        &rows[0],
+        None,
+        &[
+            V::Align(A::Center),
+            V::Indent(400),
+            V::CellSpacing(20),
+            V::Width(6000),
+        ],
+    )
+    .unwrap();
+    e.set_row_values(
+        &rows[1],
+        None,
+        &[
+            V::Align(A::Right),
+            V::Indent(100),
+            V::CellSpacing(50),
+            V::Width(4000),
+        ],
+    )
+    .unwrap();
+    let file = open_bytes(e.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    let t = "/body/tbl[1]";
+    for key in ["align", "indent", "cellSpacing"] {
+        assert_eq!(read(&file, t, key), None);
+    }
+    assert_eq!(read(&file, t, "width").as_deref(), Some("6000dxa"));
+    let same = file
+        .set(t, Props::from_wire([("align", "center")]))
+        .unwrap();
+    assert_eq!(read(&same, t, "align").as_deref(), Some("center"));
+    assert_eq!(read(&same, t, "indent"), None);
+}

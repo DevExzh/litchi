@@ -1032,6 +1032,17 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "height.rule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
