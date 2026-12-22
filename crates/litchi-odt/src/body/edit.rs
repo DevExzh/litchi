@@ -11,6 +11,7 @@
 //! through audited source-provenance splices: every byte outside the
 //! changed ranges keeps its source spelling.
 
+mod cell;
 pub(super) mod ruby;
 pub(super) mod table;
 
@@ -123,6 +124,11 @@ pub enum NewNode {
     },
     /// An empty row with as many cells as the table's first row spans.
     Row,
+    /// An empty row with direct height and pagination properties.
+    StyledRow {
+        /// Row height and keep-together values in OpenDocument spelling.
+        properties: Vec<(table::TableProperty, String)>,
+    },
     /// A list of plain items.
     List {
         /// One paragraph per item.
@@ -168,7 +174,7 @@ impl NewNode {
             Self::Hyperlink { .. } => Kind::Hyperlink,
             Self::Bookmark { .. } => Kind::Bookmark,
             Self::Table { .. } => Kind::Table,
-            Self::Row => Kind::Row,
+            Self::Row | Self::StyledRow { .. } => Kind::Row,
             Self::List { .. } => Kind::List,
             Self::ListItem { .. } => Kind::ListItem,
             Self::Section { .. } => Kind::Section,
@@ -261,6 +267,7 @@ enum Fragment {
 /// Body edits staged against one source tree.
 #[derive(Debug, Default)]
 pub(crate) struct BodyEdits {
+    cell_formats: Vec<NodeId>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
     /// Inserted fragments per offset, in final order.
@@ -554,6 +561,12 @@ impl BodyEdits {
             ))
         })?;
         validate_attribute(body, attribute, value.as_deref())?;
+        if kind == Kind::Table
+            && attribute == Attribute::StyleName
+            && target.style_name().as_deref() == value.as_deref()
+        {
+            return Ok(());
+        }
         if kind == Kind::Text {
             // Plain character data needs a span to carry its style.
             if let Some(style) = &value {
@@ -967,20 +980,26 @@ impl BodyEdits {
                 }
                 out.push_str("/>");
                 for _ in 0..*rows {
-                    render_row(&mut out, prefixes, *columns);
+                    render_row(&mut out, prefixes, *columns, None);
                 }
                 out.push_str("</");
                 out.push_str(ta);
                 out.push_str(":table>");
             },
-            NewNode::Row => {
+            NewNode::Row | NewNode::StyledRow { .. } => {
                 let columns = table_columns(parent);
                 if columns == 0 || columns > MAX_GENERATED_CELLS {
                     return Err(invalid(
                         "a row can only be added to an ODT table whose first row has cells",
                     ));
                 }
-                render_row(&mut out, prefixes, columns);
+                let style = match new {
+                    NewNode::StyledRow { properties } => {
+                        Some(table::row_style(body, properties, &mut self.styles)?)
+                    },
+                    _ => None,
+                };
+                render_row(&mut out, prefixes, columns, style.as_deref());
             },
             NewNode::List { items } => {
                 if items.is_empty() || items.len() > MAX_GENERATED_CELLS {
@@ -1136,13 +1155,7 @@ fn require_bound(prefixes: &Prefixes, ns: Ns) -> Result<()> {
 }
 
 fn check_text_style(body: Body<'_>, name: &str) -> Result<()> {
-    if body
-        .automatic_style(name)
-        .or_else(|| body.common_style(name))
-        .and_then(Style::family)
-        .as_deref()
-        == Some("text")
-    {
+    if body.style_in_family(name, "text").is_some() {
         Ok(())
     } else {
         Err(invalid("an ODT run needs an existing character style"))
@@ -1447,9 +1460,12 @@ fn render_item(out: &mut String, prefixes: &Prefixes, text: &str) {
     out.push('>');
 }
 
-fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize) {
+fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Option<&str>) {
     out.push('<');
     prefixes.push_name(out, Ns::Table, "table-row");
+    if let Some(name) = style {
+        push_attribute(out, prefixes, Ns::Table, "style-name", name);
+    }
     out.push('>');
     for _ in 0..columns {
         out.push('<');
@@ -1595,10 +1611,9 @@ enum StyleFamily {
 /// Derived automatic styles, deduplicated by base and edit.
 #[derive(Debug, Default)]
 struct StyleAllocator {
-    keys: Vec<(String, String)>,
+    keys: std::collections::HashMap<String, String>,
     table_bytes: usize,
     definitions: Vec<String>,
-    names: HashSet<String>,
     counter: usize,
 }
 
@@ -1612,7 +1627,7 @@ impl StyleAllocator {
         paragraph: Option<&ParagraphPropertyUpdate>,
     ) -> Result<String> {
         let key = format!("{family:?}|{base:?}|{text:?}|{paragraph:?}");
-        if let Some((_, name)) = self.keys.iter().find(|(held, _)| *held == key) {
+        if let Some(name) = self.keys.get(&key) {
             return Ok(name.clone());
         }
         let prefixes = body.prefixes();
@@ -1622,9 +1637,7 @@ impl StyleAllocator {
                 StyleFamily::Text => format!("litchi_T{}", self.counter),
                 StyleFamily::Paragraph => format!("litchi_P{}", self.counter),
             };
-            if body.automatic_style(&candidate).is_none()
-                && body.common_style(&candidate).is_none()
-                && !self.names.contains(&candidate)
+            if body.automatic_style(&candidate).is_none() && body.common_style(&candidate).is_none()
             {
                 break candidate;
             }
@@ -1634,7 +1647,12 @@ impl StyleAllocator {
             .map(ParagraphPropertyUpdate::attributes)
             .unwrap_or_default();
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
-        let automatic = base.and_then(|base| body.automatic_style(base));
+        let family_name = match family {
+            StyleFamily::Text => "text",
+            StyleFamily::Paragraph => "paragraph",
+        };
+        let automatic = base
+            .and_then(|name| body.family_style(&body.tree().automatic_names, name, family_name));
         let definition = match automatic {
             Some(style) => clone_style(
                 style,
@@ -1648,13 +1666,12 @@ impl StyleAllocator {
                 let mut out = String::from("<");
                 prefixes.push_name(&mut out, Ns::Style, "style");
                 push_attribute(&mut out, prefixes, Ns::Style, "name", &name);
-                let family_name = match family {
-                    StyleFamily::Text => "text",
-                    StyleFamily::Paragraph => "paragraph",
-                };
                 push_attribute(&mut out, prefixes, Ns::Style, "family", family_name);
                 if let Some(base) = base {
-                    if body.common_style(base).is_some() {
+                    if body
+                        .family_style(&body.tree().common_names, base, family_name)
+                        .is_some()
+                    {
                         push_attribute(&mut out, prefixes, Ns::Style, "parent-style-name", base);
                     }
                 }
@@ -1676,8 +1693,7 @@ impl StyleAllocator {
                 out
             },
         };
-        self.names.insert(name.clone());
-        self.keys.push((key, name.clone()));
+        self.keys.insert(key, name.clone());
         self.definitions.push(definition);
         Ok(name)
     }
@@ -1885,6 +1901,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    edits.expand_cells(body)?;
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2152,7 +2169,16 @@ fn node_splices(
                 xml::encode_text(&mut encoded, prefixes, text);
                 encoded
             },
-            None => content[target.range()].to_owned(),
+            None => {
+                let raw = &content[target.range()];
+                if raw.bytes().all(|b| b.is_ascii_whitespace()) {
+                    let mut encoded = String::new();
+                    xml::encode_text(&mut encoded, prefixes, raw);
+                    encoded
+                } else {
+                    raw.to_owned()
+                }
+            },
         };
         let bytes = match &new_style {
             Some(style) => {

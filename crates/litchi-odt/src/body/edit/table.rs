@@ -8,8 +8,7 @@ use litchi_odf_common::value::{
 
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, Splice, Style, StyleAllocator,
-    direct_children, end_tag, invalid, node, open_form, push_attribute, rewrite_tag,
-    start_tag_range, xml,
+    direct_children, end_tag, node, open_form, push_attribute, rewrite_tag, start_tag_range, xml,
 };
 
 /// An OpenDocument property of a table, row or cell.
@@ -64,6 +63,19 @@ pub enum TableProperty {
     ColumnWidths,
 }
 
+fn invalid(reason: &'static str) -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(RefusalKind::InvalidValue, "odt.table", reason))
+}
+pub(super) fn unsupported(reason: &'static str) -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(
+        RefusalKind::UnsupportedOperation,
+        "odt.table",
+        reason,
+    ))
+}
+
 type Change = (Ns, &'static str, Option<String>);
 
 impl TableProperty {
@@ -93,6 +105,35 @@ impl TableProperty {
             BorderRight => (Kind::Cell, Ns::Fo, "border-right"),
             DiagonalDown => (Kind::Cell, Ns::Style, "diagonal-tl-br"),
             DiagonalUp => (Kind::Cell, Ns::Style, "diagonal-bl-tr"),
+        }
+    }
+
+    fn sides(self) -> Option<&'static [Self; 4]> {
+        match self {
+            Self::Border => Some(&SIDES),
+            Self::Padding => Some(&PADDING),
+            _ => None,
+        }
+    }
+
+    fn same(self, old: &str, new: &str) -> bool {
+        use TableProperty::*;
+        if old.eq_ignore_ascii_case(new) {
+            return true;
+        }
+        match self {
+            Width | Indent | Height | ExactHeight | ColumnWidths | Padding | PaddingTop
+            | PaddingBottom | PaddingLeft | PaddingRight => {
+                let twips = |s: &str| {
+                    parse_length(s)
+                        .ok()?
+                        .to_inches()
+                        .ok()
+                        .map(|l| (l.value() * 1440.0).round_ties_even())
+                };
+                twips(old).is_some_and(|v| Some(v) == twips(new))
+            },
+            _ => false,
         }
     }
 
@@ -165,11 +206,82 @@ fn properties<'a>(style: Style<'a>, local: &str) -> Option<&'a str> {
 }
 
 impl<'a> Node<'a> {
-    fn table_base(self) -> Option<Cow<'a, str>> {
-        self.style_name().or_else(|| {
-            self.parent()?
-                .raw_attribute(Ns::Table, "default-cell-style-name")
-        })
+    pub(super) fn table_base(self) -> Option<Cow<'a, str>> {
+        if let Some(name) = self.style_name() {
+            return Some(name);
+        }
+        if self.kind() != Kind::Cell {
+            return None;
+        }
+        if let Some(row) = self
+            .parent()?
+            .raw_attribute(Ns::Table, "default-cell-style-name")
+        {
+            return Some(row);
+        }
+        let body = self.body();
+        let defaults = body
+            .tree()
+            .column_defaults
+            .get_or_init(|| super::super::parts::column_defaults(body));
+        let i = defaults
+            .binary_search_by_key(&self.id().0, |(id, _)| *id)
+            .ok()?;
+        attribute(
+            &body.content()[defaults[i].1.clone()],
+            body.prefixes(),
+            Ns::Table,
+            "default-cell-style-name",
+        )
+    }
+
+    /// Whether the table contains column, row or cell layout outside its own style.
+    #[must_use]
+    pub fn has_table_layout(self) -> bool {
+        self.kind() == Kind::Table
+            && (self.children().any(|row| {
+                row.kind() == Kind::Row
+                    && (row.style_name().is_some()
+                        || self.body.data(row.id()).header_row
+                        || row.children().any(|cell| cell.table_base().is_some()))
+            }) || direct_children(&self.body.content()[self.content_range()]).is_ok_and(
+                |children| {
+                    children.iter().any(|(name, range)| {
+                        let p = self.body.prefixes();
+                        p.is(name.as_bytes(), Ns::Table, "table-column")
+                            && attribute(
+                                &self.body.content()[self.content_range()][range.clone()],
+                                p,
+                                Ns::Table,
+                                "style-name",
+                            )
+                            .is_some()
+                    })
+                },
+            ))
+    }
+
+    pub(super) fn check_table_target(self, kind: Kind) -> Result<()> {
+        if self.kind() != kind {
+            return Err(unsupported("format an uncovered ODT cell, row or table"));
+        }
+        let repeated = |node: Node<'_>, key| {
+            node.raw_attribute(Ns::Table, key)
+                .is_some_and(|n| n.parse::<u32>() != Ok(1))
+        };
+        if (kind == Kind::Cell && repeated(self, "number-columns-repeated"))
+            || (if kind == Kind::Cell {
+                self.parent()
+            } else {
+                Some(self)
+            })
+            .is_some_and(|n| n.kind() == Kind::Row && repeated(n, "number-rows-repeated"))
+        {
+            return Err(unsupported(
+                "split the repeated ODT row or cell before formatting it",
+            ));
+        }
+        Ok(())
     }
 
     /// An ODF table attribute including named parents and four-side shorthands.
@@ -190,23 +302,44 @@ impl<'a> Node<'a> {
         {
             return None;
         }
-        self.style_value(key, self.table_base().as_deref())
+        let base = self.table_base();
+        let base = base.as_deref();
+        if let Some(sides) = key.sides() {
+            let value = self.style_value(sides[0], base)?;
+            for &side in &sides[1..] {
+                if !side.same(&value, &self.style_value(side, base)?) {
+                    return None;
+                }
+            }
+            return Some(value);
+        }
+        self.style_value(key, base)
     }
 
     fn style_value(self, key: TableProperty, base: Option<&str>) -> Option<Cow<'a, str>> {
         let (kind, ns, name) = key.attribute();
-        let body = self.body();
-        let base = base?;
-        let mut style = body
-            .automatic_style(base)
-            .or_else(|| body.common_style(base))?;
-        let local = format!("{}-properties", family(kind));
+        self.body.table_attribute(base?, family(kind), ns, name)
+    }
+}
+
+impl<'a> Body<'a> {
+    pub(in crate::body) fn table_attribute(
+        self,
+        base: &str,
+        family: &str,
+        ns: Ns,
+        name: &str,
+    ) -> Option<Cow<'a, str>> {
+        let mut style = self.style_in_family(base, family)?;
+        let local = match family {
+            "table" => "table-properties",
+            "table-row" => "table-row-properties",
+            "table-column" => "table-column-properties",
+            _ => "table-cell-properties",
+        };
         // Stop even for a cycle in the common styles.
-        for _ in 0..=body.tree().common_names.len().min(64) {
-            if style.family().as_deref() != Some(family(kind)) {
-                return None;
-            }
-            if let Some(tag) = properties(style, &local) {
+        for _ in 0..=self.tree().common_names.len().min(64) {
+            if let Some(tag) = properties(style, local) {
                 let (_, p) = style.source();
                 if let Some(value) = attribute(tag, p, ns, name).or_else(|| {
                     let (all, _) = name.split_once('-')?;
@@ -216,102 +349,21 @@ impl<'a> Node<'a> {
                 }) {
                     return Some(value);
                 }
+                // An explicit height mode supersedes the other mode on a parent.
+                if (name == "row-height" && attribute(tag, p, ns, "min-row-height").is_some())
+                    || (name == "min-row-height" && attribute(tag, p, ns, "row-height").is_some())
+                    || (name == "rel-width" && attribute(tag, p, ns, "width").is_some())
+                {
+                    return None;
+                }
             }
-            style = body.common_style(&style.parent_name()?)?;
+            style = self.family_style(&self.tree().common_names, &style.parent_name()?, family)?;
         }
         None
     }
 }
 
 impl BodyEdits {
-    pub(crate) fn set_cell_text_format(
-        &mut self,
-        body: Body<'_>,
-        id: NodeId,
-        text: &super::TextPropertyUpdate,
-        paragraph: &super::ParagraphPropertyUpdate,
-    ) -> Result<()> {
-        let cell = node(body, id)?;
-        if cell.kind() != Kind::Cell {
-            return Err(invalid("expected an ODT cell"));
-        }
-        text.validate()?;
-        paragraph.validate()?;
-        let replacing = self.nodes.get(&id.0).is_some_and(|e| e.text.is_some());
-        let mut found = false;
-        if !replacing {
-            // Walk only the text containers of this cell, skipping nested tables.
-            let mut next = cell.children().next();
-            let mut count = 0;
-            while let Some(child) = next {
-                let kind = child.kind();
-                let block = matches!(kind, Kind::Paragraph | Kind::Heading);
-                if block {
-                    found = true;
-                    if !paragraph.is_empty() {
-                        self.set_paragraph_properties(body, child.id(), paragraph)?;
-                    }
-                }
-                if (block || kind.is_run()) && !text.is_empty() {
-                    count += 1;
-                    if count > super::MAX_GENERATED_CELLS {
-                        return Err(invalid("too many formatted nodes in an ODT cell"));
-                    }
-                    self.set_text_properties(body, child.id(), text)?;
-                }
-                if (block
-                    || matches!(
-                        kind,
-                        Kind::List | Kind::ListItem | Kind::Section | Kind::Hyperlink
-                    ))
-                    && let Some(first) = child.children().next()
-                {
-                    next = Some(first);
-                    continue;
-                }
-                let mut current = child;
-                next = loop {
-                    if let Some(sibling) = current.next_sibling() {
-                        break Some(sibling);
-                    }
-                    let Some(parent) = current.parent() else {
-                        break None;
-                    };
-                    if parent.id() == id {
-                        break None;
-                    }
-                    current = parent;
-                };
-            }
-        }
-        if !found {
-            let base = cell
-                .children()
-                .find(|n| matches!(n.kind(), Kind::Paragraph | Kind::Heading))
-                .and_then(Node::style_name);
-            let name = self.styles.derive(
-                body,
-                super::StyleFamily::Paragraph,
-                base.as_deref(),
-                Some(text),
-                Some(paragraph),
-            )?;
-            if replacing {
-                self.edit_mut(id).cell_paragraph = Some(name);
-            } else {
-                let mut out = String::new();
-                super::render_paragraph(&mut out, body.prefixes(), Some(&name), "");
-                self.place(
-                    body,
-                    cell,
-                    super::Placement::End,
-                    super::Fragment::Markup(out),
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn set_table_properties(
         &mut self,
         body: Body<'_>,
@@ -319,8 +371,12 @@ impl BodyEdits {
         updates: &[(TableProperty, String)],
     ) -> Result<()> {
         let target = node(body, id)?;
+        let Some((first, _)) = updates.first() else {
+            return Ok(());
+        };
+        target.check_table_target(first.attribute().0)?;
         for (key, v) in updates {
-            if target.kind() != key.attribute().0 || !key.accepts(v) {
+            if key.attribute().0 != target.kind() || !key.accepts(v) {
                 return Err(invalid(
                     "invalid ODT property or value for this table element",
                 ));
@@ -336,13 +392,57 @@ impl BodyEdits {
         }
         let staged = &mut self.edit_mut(id).table;
         for (key, value) in updates {
-            staged.retain(|(k, _)| k != key);
+            staged.retain(|(k, _)| {
+                k != key
+                    && !key.sides().is_some_and(|s| s.contains(k))
+                    && !matches!(
+                        (k, key),
+                        (TableProperty::Height, TableProperty::ExactHeight)
+                            | (TableProperty::ExactHeight, TableProperty::Height)
+                    )
+            });
             staged.push((*key, value.clone()));
         }
         Ok(())
     }
 }
 
+fn row_property(changes: &mut Vec<Change>, key: TableProperty, value: &str) {
+    use TableProperty::*;
+    if matches!(key, Height | ExactHeight) {
+        let other = if key == Height { ExactHeight } else { Height };
+        changes.push((Ns::Style, other.attribute().2, None));
+        changes.push((
+            Ns::Style,
+            "use-optimal-row-height",
+            Some((key == Height).to_string()),
+        ));
+    }
+    let (_, ns, name) = key.attribute();
+    changes.push((ns, name, Some(value.to_owned())));
+}
+
+pub(super) fn row_style(
+    body: Body<'_>,
+    updates: &[(TableProperty, String)],
+    styles: &mut StyleAllocator,
+) -> Result<String> {
+    let mut changes = Vec::new();
+    for (key, value) in updates {
+        if key.attribute().0 != Kind::Row || *key == TableProperty::Header || !key.accepts(value) {
+            return Err(invalid("expected an ODT row height or pagination property"));
+        }
+        row_property(&mut changes, *key, value);
+    }
+    styles.table_style(body, "table-row", None, &changes)
+}
+
+static LINE_WIDTHS: [&str; 4] = [
+    "border-line-width-top",
+    "border-line-width-bottom",
+    "border-line-width-left",
+    "border-line-width-right",
+];
 static SIDES: [TableProperty; 4] = [
     TableProperty::BorderTop,
     TableProperty::BorderBottom,
@@ -365,13 +465,34 @@ pub(super) fn format(
     out: &mut Vec<Splice>,
 ) -> Result<()> {
     use TableProperty::*;
+    let base = target.table_base();
+    let base = attributes
+        .iter()
+        .find(|(ns, k, _)| *ns == Ns::Table && *k == "style-name")
+        .map_or(base.as_deref(), |(_, _, v)| v.as_deref());
     let mut changes: Vec<Change> = Vec::with_capacity(updates.len());
+    let align = || target.style_value(Align, base);
+    if updates.iter().any(|(k, _)| *k == Indent) {
+        let explicit = updates
+            .iter()
+            .find(|(k, _)| *k == Align)
+            .map(|(_, v)| v.as_str());
+        if matches!(explicit.or(align().as_deref()), Some("center" | "right"))
+            || explicit == Some("margins")
+        {
+            return Err(invalid(
+                "set the ODT table alignment to left before changing its indent",
+            ));
+        }
+    }
     for (key, value) in updates {
         if *key == Header {
             continue;
         }
         if *key == ColumnWidths {
-            let total = columns(target, value, styles, out)?;
+            let Some(total) = columns(target, value, styles, out)? else {
+                continue;
+            };
             if !updates
                 .iter()
                 .any(|(k, _)| matches!(k, Width | RelativeWidth))
@@ -382,23 +503,59 @@ pub(super) fn format(
             continue;
         }
         let (_, ns, name) = key.attribute();
+        let pending_side = changes.iter().any(|(n, k, _)| *n == ns && *k == name);
+        if !pending_side
+            && !matches!(key, Width if target.style_value(RelativeWidth, base).is_some())
+            && !matches!(key, Height if target.style_value(ExactHeight, base).is_some())
+            && (if target.kind() == Kind::Table {
+                target.style_value(*key, base)
+            } else {
+                target.table_property(*key)
+            })
+            .is_some_and(|v| key.same(&v, value))
+        {
+            continue;
+        }
         match key {
+            Border => {
+                changes.push((Ns::Style, "border-line-width", None));
+                for width in LINE_WIDTHS {
+                    changes.push((Ns::Style, width, None));
+                }
+            },
+            DiagonalDown => changes.push((Ns::Style, "diagonal-tl-br-widths", None)),
+            DiagonalUp => changes.push((Ns::Style, "diagonal-bl-tr-widths", None)),
+            _ if SIDES.contains(key) => {
+                let shorthand = "border-line-width";
+                if !changes.iter().any(|(_, k, _)| *k == shorthand)
+                    && let Some(style) = base.and_then(|n| {
+                        target.body().family_style(
+                            &target.body().tree().automatic_names,
+                            n,
+                            "table-cell",
+                        )
+                    })
+                    && let Some(tag) = properties(style, "table-cell-properties")
+                    && let Some(width) =
+                        attribute(tag, target.body().prefixes(), Ns::Style, shorthand)
+                {
+                    changes.push((Ns::Style, shorthand, None));
+                    for name in LINE_WIDTHS {
+                        if attribute(tag, target.body().prefixes(), Ns::Style, name).is_none() {
+                            changes.push((Ns::Style, name, Some(width.to_string())));
+                        }
+                    }
+                }
+                for (side, width) in SIDES.iter().zip(LINE_WIDTHS) {
+                    if key == side {
+                        changes.push((Ns::Style, width, None));
+                    }
+                }
+            },
             Width => changes.push((Ns::Style, "rel-width", None)),
-            Height | ExactHeight => {
-                changes.push((
-                    Ns::Style,
-                    if *key == Height {
-                        "row-height"
-                    } else {
-                        "min-row-height"
-                    },
-                    None,
-                ));
-                changes.push((
-                    Ns::Style,
-                    "use-optimal-row-height",
-                    Some((*key == Height).to_string()),
-                ));
+            Height | ExactHeight | KeepTogether => {
+                row_property(&mut changes, *key, value);
+                continue;
             },
             _ => {},
         }
@@ -414,7 +571,7 @@ pub(super) fn format(
                 let from_source = pending.is_none();
                 let old = match pending {
                     Some((_, _, v)) => v.clone(),
-                    None => target.table_property(all).map(Cow::into_owned),
+                    None => target.style_value(all, base).map(Cow::into_owned),
                 };
                 if let Some(old) = old {
                     changes.push((Ns::Fo, short, None));
@@ -438,11 +595,6 @@ pub(super) fn format(
     if changes.is_empty() {
         return Ok(());
     }
-    let base = target.table_base();
-    let base = attributes
-        .iter()
-        .find(|(ns, k, _)| *ns == Ns::Table && *k == "style-name")
-        .map_or(base.as_deref(), |(_, _, v)| v.as_deref());
     // Writer stretches an unaligned table to the page margins even with an explicit width.
     if target.kind() == Kind::Table
         && !updates.iter().any(|(k, _)| *k == Align)
@@ -479,8 +631,7 @@ impl StyleAllocator {
                 key.push_str(value);
             }
         }
-        // Bound lookups on wide tables with a distinct width for every column.
-        if let Some((_, name)) = self.keys.iter().rev().take(128).find(|(k, _)| *k == key) {
+        if let Some(name) = self.keys.get(&key) {
             return Ok(name.clone());
         }
         let name = loop {
@@ -492,10 +643,9 @@ impl StyleAllocator {
         };
         let p = body.prefixes();
         let local = format!("{family}-properties");
-        let mut out = if let Some(style) = base.and_then(|name| body.automatic_style(name)) {
-            if style.family().as_deref() != Some(family) {
-                return Err(invalid("wrong ODT table style family"));
-            }
+        let mut out = if let Some(style) =
+            base.and_then(|name| body.family_style(&body.tree().automatic_names, name, family))
+        {
             super::clone_style(style, p, &name, &[], &[], None)?
         } else {
             let mut tag = String::from("<");
@@ -503,7 +653,10 @@ impl StyleAllocator {
             push_attribute(&mut tag, p, Ns::Style, "name", &name);
             push_attribute(&mut tag, p, Ns::Style, "family", family);
             if let Some(base) = base {
-                if body.common_style(base).and_then(Style::family).as_deref() != Some(family) {
+                if body
+                    .family_style(&body.tree().common_names, base, family)
+                    .is_none()
+                {
                     return Err(invalid("ODT table style not found in the required family"));
                 }
                 push_attribute(&mut tag, p, Ns::Style, "parent-style-name", base);
@@ -532,7 +685,7 @@ impl StyleAllocator {
             return Err(invalid("ODT table styles exceed package size"));
         }
         self.definitions.push(out);
-        self.keys.push((key, name.clone()));
+        self.keys.insert(key, name.clone());
         Ok(name)
     }
 }
@@ -545,11 +698,12 @@ fn columns(
     widths: &str,
     styles: &mut StyleAllocator,
     out: &mut Vec<Splice>,
-) -> Result<f64> {
+) -> Result<Option<f64>> {
     let body = table.body();
     let mut points = 0.0;
     let p = body.prefixes();
     let mut values = widths.split(',');
+    let mut changed = false;
     let mismatch = || invalid("provide one width per declared ODT column");
     let start = table.content_range().start;
     let content = &body.content()[table.content_range()];
@@ -563,7 +717,7 @@ fn columns(
                 b"table-columns" | b"table-header-columns" | b"table-column-group"
             ))
         ) {
-            return Err(invalid(
+            return Err(unsupported(
                 "nested ODT column declarations require editing their group",
             ));
         }
@@ -572,7 +726,7 @@ fn columns(
         }
         let tag = &content[range.clone()];
         if !tag.ends_with("/>") {
-            return Err(invalid("ODT column declarations must be empty"));
+            return Err(unsupported("ODT column declarations must be empty"));
         }
         let base = attribute(tag, p, Ns::Table, "style-name");
         let repeat = attribute(tag, p, Ns::Table, "number-columns-repeated")
@@ -583,11 +737,25 @@ fn columns(
         if repeat == 0 || count > super::MAX_GENERATED_CELLS || total > super::MAX_PACKAGE_BYTES {
             return Err(mismatch());
         }
+        let old = base
+            .as_deref()
+            .and_then(|name| body.table_attribute(name, "table-column", Ns::Style, "column-width"));
+        let mut check = values.clone();
+        let same = old.is_some_and(|old| {
+            (0..repeat).all(|_| {
+                check
+                    .next()
+                    .is_some_and(|w| TableProperty::ColumnWidths.same(&old, w))
+            })
+        });
         let mut bytes = String::new();
         for _ in 0..repeat {
             let width = values.next().ok_or_else(mismatch)?;
             let length = parse_length(width).map_err(|_| mismatch())?;
             points += length.to_inches()?.value() * 72.0;
+            if same {
+                continue;
+            }
             let style = styles.table_style(
                 body,
                 "table-column",
@@ -607,6 +775,10 @@ fn columns(
                 ],
             ));
         }
+        if same {
+            continue;
+        }
+        changed = true;
         out.push(Splice {
             range: start + range.start..start + range.end,
             bytes,
@@ -616,7 +788,7 @@ fn columns(
     if values.next().is_some() || !points.is_finite() {
         return Err(mismatch());
     }
-    Ok(points)
+    Ok(changed.then_some(points))
 }
 
 // Move only the wrapper tags, leaving row contents and concurrent cell edits alone.
@@ -632,11 +804,13 @@ pub(super) fn headers(
     let start = table.content_range().start;
     let mut last = None;
     let mut ended = false;
+    let mut changed = false;
     for row in table.children().filter(|c| c.kind() == Kind::Row) {
         let header = nodes
             .get(&row.id().0)
             .and_then(|e| e.table.iter().find(|(k, _)| *k == TableProperty::Header))
             .map_or(body.data(row.id()).header_row, |(_, v)| v == "true");
+        changed |= header != body.data(row.id()).header_row;
         if header {
             if ended {
                 return Err(invalid("ODT header rows must form a leading group"));
@@ -645,6 +819,9 @@ pub(super) fn headers(
         } else {
             ended = true;
         }
+    }
+    if !changed {
+        return Ok(());
     }
     let mut wrapper = None;
     let mut first = None;
@@ -659,7 +836,9 @@ pub(super) fn headers(
         } else if p.is(name.as_bytes(), Ns::Table, "table-row-group")
             || p.is(name.as_bytes(), Ns::Table, "table-rows")
         {
-            return Err(invalid("grouped ODT rows cannot change header membership"));
+            return Err(unsupported(
+                "grouped ODT rows cannot change header membership",
+            ));
         }
     }
     let tag = format!("<{}:table-header-rows>", p.prefix(Ns::Table));

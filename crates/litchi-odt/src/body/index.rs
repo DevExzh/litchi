@@ -80,7 +80,6 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         }
     }
     automatic_names.sort_by(|left, right| left.0.cmp(&right.0));
-    automatic_names.dedup_by(|later, earlier| later.0 == earlier.0);
 
     let mut styles_out = builder.styles;
     let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
@@ -95,7 +94,6 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             }
         }
         common_names.sort_by(|left, right| left.0.cmp(&right.0));
-        common_names.dedup_by(|later, earlier| later.0 == earlier.0);
     }
     Ok(Tree {
         prefixes: builder.prefixes,
@@ -104,6 +102,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         styles: styles_out,
         automatic_names,
         common_names,
+        column_defaults: Default::default(),
         automatic_insert,
     })
 }
@@ -193,7 +192,11 @@ impl Builder<'_> {
         let Some((container, direct)) = self.container() else {
             return;
         };
-        if !direct || !self.nodes[container as usize].kind.holds_runs() {
+        let owner = &mut self.nodes[container as usize];
+        if !formatting && (owner.kind == Kind::Span || !direct && owner.kind.holds_runs()) {
+            owner.owns_text = true;
+        }
+        if !direct || !owner.kind.holds_runs() {
             return;
         }
         match self.segment {
@@ -243,11 +246,9 @@ impl Builder<'_> {
         let Some((mut parent, _)) = self.container() else {
             return Ok(Open::Plain);
         };
-        if self.nodes[parent as usize].kind == Kind::Span {
-            if kind == Kind::Span {
-                // Nested spans belong to the outer run.
-                return Ok(Open::Plain);
-            }
+        // Keep nested spans for effective formatting. Other nodes inside a
+        // run (e.g. notes) still belong to the enclosing paragraph.
+        while kind != Kind::Span && self.nodes[parent as usize].kind == Kind::Span {
             parent = self.nodes[parent as usize].parent;
         }
         let id = if empty {
@@ -288,6 +289,7 @@ impl Builder<'_> {
                 self.nodes.push(NodeData {
                     kind: Kind::Body,
                     header_row: false,
+                    owns_text: false,
                     parent: NONE,
                     first_child: NONE,
                     last_child: NONE,
@@ -381,6 +383,7 @@ impl Builder<'_> {
         let id = self.nodes.len() as u32;
         self.nodes.push(NodeData {
             kind,
+            owns_text: kind == Kind::Text,
             header_row: kind == Kind::Row && self.stack.last() == Some(&Open::HeaderRows),
             parent,
             first_child: NONE,
