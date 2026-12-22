@@ -95,14 +95,14 @@ impl Xlsx {
         use crate::value::Scalar;
         use xlsx::calculation_properties::Mode;
         use xlsx::workbook::settings::{
-            Calculation, Extended, Flags, ShowObjects, Update, theme::Colors,
+            Calculation, Extended, Flags, ShowObjects, Update, theme::Fields,
         };
 
         let mut update = Update::default();
         let mut extended = Extended::default();
         let mut calculation = Calculation::default();
         let mut flags = Flags::default();
-        let mut colors = Colors::default();
+        let mut theme = Fields::default();
         let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
         for (name, value) in props.iter() {
             let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str())?;
@@ -175,13 +175,17 @@ impl Xlsx {
                                 && v.transforms().is_empty()
                                 && v.spreadsheet_tint().is_none()
                             {
-                                colors[i] = Some([rgb.red(), rgb.green(), rgb.blue()]);
+                                theme.colors[i] = Some([rgb.red(), rgb.green(), rgb.blue()]);
                             } else {
                                 return Err(Error::new(
                                     Code::InvalidValue,
                                     "a theme slot requires an opaque RGB colour",
                                 ));
                             }
+                        },
+                        (Key::ThemeFont(i), Some(Scalar::Text(v))) => {
+                            xlsx::workbook::settings::theme::validate_typeface(i, v)?;
+                            theme.fonts[i] = Some(v.to_owned())
                         },
                         (Key::Application, Some(Scalar::Text(v))) => {
                             extended.application = Some(v.to_owned())
@@ -221,10 +225,12 @@ impl Xlsx {
             bytes = commit.patch().retained_bytes();
             target = commit.into_package();
         }
-        if colors.iter().any(Option::is_some) {
+        let edit_theme =
+            theme.colors.iter().any(Option::is_some) || theme.fonts.iter().any(Option::is_some);
+        if edit_theme {
             let options =
                 xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
-            let commit = target.set_theme_colors(colors, options)?;
+            let commit = target.set_theme_fields(theme.colors, theme.fonts, options)?;
             changed |= commit.diagnostics().changed();
             bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
@@ -263,9 +269,8 @@ impl Xlsx {
             bytes,
             maximum,
         )?;
-        commit.check_settings_ownership = flags != Flags::default()
-            || calculation != Calculation::default()
-            || colors.iter().any(Option::is_some);
+        commit.check_settings_ownership =
+            flags != Flags::default() || calculation != Calculation::default() || edit_theme;
         Ok(commit)
     }
 

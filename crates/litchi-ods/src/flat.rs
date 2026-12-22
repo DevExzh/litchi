@@ -340,6 +340,11 @@ impl Workbook {
         Ok(self.state.columns.get(sheet, column)?)
     }
 
+    /// Sheet, row and column attributes indexed with the worksheet runs.
+    pub fn layout_index(&self) -> &crate::worksheet::LayoutIndex {
+        &self.state.columns.layout
+    }
+
     #[must_use]
     pub fn sheets(&self) -> &[Sheet] {
         &self.state.sheets
