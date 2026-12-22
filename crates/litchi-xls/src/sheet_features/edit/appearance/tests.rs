@@ -1073,10 +1073,15 @@ fn mixed_format_changes_reuse_a_private_extended_xf() {
     edit.ensure_ready().unwrap();
     let read = |edit: &Edit| Styles::read(&edit.stream, &globals(&edit.stream).unwrap()).unwrap();
     let before = read(&edit);
-    let mut change = CellAppearance::default();
-    change.number_format = Some("0.00".into());
-    change.format.text_rotation = Some(90);
-    change.format.border_all = Some(crate::BorderStyle::Medium);
+    let change = CellAppearance {
+        number_format: Some("0.00".into()),
+        format: FormatChange {
+            text_rotation: Some(90),
+            border_all: Some(crate::BorderStyle::Medium),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     for col in [2, 3] {
         edit.set_cell_appearance(&[(0, Reference::new(2, col).unwrap())], &change)
             .unwrap();
