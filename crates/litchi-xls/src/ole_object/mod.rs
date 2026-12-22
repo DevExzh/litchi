@@ -13,6 +13,7 @@ mod validation;
 mod tests;
 
 pub use crate::error::Error;
+pub(crate) use codec::parse_subrecords;
 pub use edit::{Commit, Diagnostics, Edit, EditOptions, LimitKind, Patch, Snapshot};
 pub use litchi_ole_common::object::Limits;
 pub(crate) use semantic::validate_compound_file_for_publication;

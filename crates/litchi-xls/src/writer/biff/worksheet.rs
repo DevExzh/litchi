@@ -107,7 +107,11 @@ fn write_bool_record<W: Write>(writer: &mut W, record_type: u16, value: bool) ->
     Ok(())
 }
 
-fn write_header_footer<W: Write>(writer: &mut W, record_type: u16, text: &str) -> Result<()> {
+pub(crate) fn write_header_footer<W: Write>(
+    writer: &mut W,
+    record_type: u16,
+    text: &str,
+) -> Result<()> {
     let units = text.encode_utf16().collect::<Vec<_>>();
     if units.len() > 255 {
         return Err(Error::InvalidData(

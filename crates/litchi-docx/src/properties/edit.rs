@@ -31,7 +31,11 @@
 //! the elements edited here are the elements the readers read, and every
 //! splice is checked by reading the result back with those readers.
 
+mod cell;
 mod layout;
+
+pub(crate) use cell::{CellText, cell_refusal, cell_text, splice_cell};
+pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
 
@@ -784,6 +788,18 @@ fn run_changes(current: &Run, target: &Run) -> Result<Vec<Change>, Refusal> {
         &target.shading,
         |shading| Ok(shading_plan(shading)),
     )?;
+    if current.fit_text != target.fit_text {
+        changes.push(Change {
+            local: "fitText",
+            plan: target.fit_text.map(|(n, points)| {
+                single_value(
+                    Kind::Exact,
+                    super::Twips(i64::from(n)).table_width_value(points),
+                )
+            }),
+            holds: Some(&[]),
+        });
+    }
     field(
         &mut changes,
         "vertAlign",
@@ -1373,6 +1389,8 @@ struct Node {
     /// nested property containers.
     children: Vec<Node>,
     opaque_content: bool,
+    /// A run with phonetic guides owns inner runs with independent formatting.
+    has_ruby: bool,
 }
 
 impl Node {
@@ -1473,11 +1491,19 @@ fn scan(
         let word = written
             .as_ref()
             .is_some_and(|root| root.is_word(prefix, resolution));
+        if word
+            && local == b"ruby"
+            && let Some((parent, _)) = stack.last_mut()
+        {
+            parent.has_ruby = true;
+        }
         let parent_records = stack.last().is_some_and(|(_, record)| *record);
         let record = match level {
             1 => true,
             2 => word && local == container,
             3 => parent_records && word && nested.contains(&local),
+            // Clearing a cell border must see any extension inside the edge.
+            4 if container == b"tcPr" => parent_records && word && stack[2].0.is("tcBorders"),
             _ => false,
         };
         let node = Node {
@@ -1490,6 +1516,7 @@ fn scan(
             prefix: SmallVec::from_slice(prefix.unwrap_or_default()),
             children: Vec::new(),
             opaque_content: false,
+            has_ruby: false,
         };
         if empty {
             match stack.last_mut() {
@@ -1863,7 +1890,12 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
-                removable(node, change.holds)?;
+                if let Err(error) = removable(node, change.holds) {
+                    if container.is("tcBorders") {
+                        return Err(cell_refusal("remove the nested markup from the cell border before clearing or replacing it").into());
+                    }
+                    return Err(error);
+                }
                 edits.push(Edit {
                     start: node.start,
                     end: node.end,
@@ -2347,7 +2379,16 @@ pub(crate) fn splice_run(
     if changes.is_empty() {
         return Ok(None);
     }
-    let output = splice(xml, b"r", "rPr", RUN_ORDER, &[], &[], &changes, inherited)?;
+    let output = splice(
+        xml,
+        b"r",
+        "rPr",
+        RUN_ORDER,
+        &[b"fitText"],
+        &[],
+        &changes,
+        inherited,
+    )?;
     if !same_run(&super::run::parse(&output, inherited)?, target) {
         return Err(
             Error::InvalidFormat("run property splice failed typed readback".into()).into(),
