@@ -350,6 +350,8 @@ enum RunState {
     DocxReorder(crate::format::docx::reorder::Run),
     #[cfg(feature = "rtf")]
     Rtf(crate::format::rtf::write::coalesce::Run),
+    #[cfg(feature = "rtf")]
+    RtfAppends(Box<crate::format::rtf::write::append::Appends>),
     /// Direct RTF picture removals published as one native removal.
     #[cfg(feature = "rtf")]
     RtfPictures(crate::format::rtf::write::removal::PictureRun),
@@ -451,6 +453,12 @@ impl RunState {
             Self::Rtf(run) => published(
                 run.first_index(),
                 run.commit()
+                    .and_then(|(base, commit)| wrap_rtf(&base, commit, ())),
+            ),
+            #[cfg(feature = "rtf")]
+            Self::RtfAppends(run) => published(
+                Some(run.first),
+                run.commit(_limits)
                     .and_then(|(base, commit)| wrap_rtf(&base, commit, ())),
             ),
             #[cfg(feature = "rtf")]
@@ -1416,6 +1424,25 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(handle) = &self.current {
+            use crate::format::rtf::write::append::Appends;
+            let handle = handle.clone();
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            if matches!(self.pending, RunState::Idle)
+                && let Some(run) = Appends::start(&handle, &parent, &node, _item)?
+            {
+                self.begin(RunState::RtfAppends(Box::new(run)));
+            }
+            if let RunState::RtfAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&parent, &node, &self.limits)?
+            {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            return Ok(None);
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             use crate::format::doc::write::Appends;
@@ -1480,6 +1507,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "rtf")]
+        if matches!(self.current, File::Rtf(_)) {
+            return true;
+        }
         #[cfg(feature = "doc")]
         if matches!(self.current, File::Doc(_)) {
             return true;
@@ -1802,7 +1833,7 @@ impl Edit {
         index: usize,
     ) -> Result<Option<bool>> {
         use crate::format::rtf::write::removal::PictureRun;
-        if matches!(self.pending, RunState::Rtf(_)) {
+        if matches!(self.pending, RunState::Rtf(_) | RunState::RtfAppends(_)) {
             self.flush_pending()?;
         }
         if matches!(&self.pending, RunState::RtfPictures(run) if run.is_full()) {
@@ -2386,7 +2417,10 @@ impl Edit {
         }
         // A set closes pending picture removals.
         #[cfg(feature = "rtf")]
-        if matches!(self.pending, RunState::RtfPictures(_)) {
+        if matches!(
+            self.pending,
+            RunState::RtfPictures(_) | RunState::RtfAppends(_)
+        ) {
             self.flush_pending()?;
         }
         #[cfg(feature = "rtf")]

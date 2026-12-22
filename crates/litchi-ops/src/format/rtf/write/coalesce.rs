@@ -441,7 +441,8 @@ impl Run {
             }
             .into());
         }
-        make_plan(
+        let mut tables = super::RunTables::new(&self.base.0.package);
+        let plan = make_plan(
             &self.base,
             &SourceRef {
                 file: &self.base,
@@ -452,8 +453,10 @@ impl Run {
             props,
             &self.limits,
             self.staged_bytes,
-        )
-        .map(Some)
+            &mut tables,
+        )?;
+        // The scalar transaction owns the source and table extension together.
+        Ok(tables.is_empty().then_some(plan))
     }
 
     pub(crate) fn requires_barrier(&self, plan: &Plan) -> bool {
@@ -714,6 +717,7 @@ fn make_plan(
     props: &Props<'_>,
     limits: &SemanticLimits,
     staged_base: usize,
+    tables: &mut super::RunTables,
 ) -> Result<Plan> {
     match target {
         Target::DestinationPath(path) => {
@@ -735,6 +739,7 @@ fn make_plan(
                 props,
                 limits,
                 staged_base,
+                tables,
             )
         },
         Target::Destination(resolved) => {
@@ -819,7 +824,8 @@ fn make_plan(
         Target::Run { paragraph, run } => {
             let meta = source.get()?.run(paragraph, run)?;
             let text = run_text(props)?;
-            let format = run_format_patch(file, props, super::Resources::of(file, meta.format))?;
+            let format =
+                run_format_patch(file, props, super::Resources::of(file, meta.format), tables)?;
             let current_text = source_text(file, &meta.text);
             let text_changed = text.is_some_and(|value| value != current_text);
             let format_changed = format.changes(meta.format);

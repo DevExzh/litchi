@@ -287,13 +287,13 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
         .unwrap();
     assert_eq!(property(&half_point, "/body/p[1]/r[2]", "size"), "12.5pt");
     for props in [
-        props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("font")=>"replacement"}
+        props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("font")=>"bad;name"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("font")=>"New font"}
+        props! {litchi_ops::Key::wire("font")=>"bad\nname"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("color")=>"#008800"}
+        props! {litchi_ops::Key::wire("color")=>"#00880080"}
             .into_iter()
             .collect::<Props<'_>>(),
         props! {litchi_ops::Key::wire("align")=>"center"}
@@ -751,4 +751,63 @@ fn equal_values_preserve_each_slot_across_a_selection_and_in_styles() {
             .unwrap(),
         bytes
     );
+}
+
+#[test]
+fn table_additions_preserve_indices_unknown_groups_and_legacy_bytes() {
+    use litchi_ops::Key;
+    let path = "/body/p[1]/r[1]";
+    let values = props! {Key::wire("font")=>"雪 {文} 🚀", Key::wire("color")=>"#123456", Key::wire("highlight")=>"#123456"};
+    let original = b"{\\rtf1\\ansi\\ansicpg1252\\uc0\\deff0{\\*\\vendor keep \\{\\} \xe9}\\pard Caf\xe9{\\i fin}\\par}";
+    let source = open_bytes(original).unwrap();
+    let commit = source.edit(|edit| edit.set(path, values.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(raw.starts_with(r"{\rtf1\ansi\ansicpg1252\uc0\deff0{\fonttbl"));
+    assert_eq!(raw.matches(r"\red18\green52\blue86;").count(), 1);
+    assert!(
+        bytes
+            .windows(20)
+            .any(|w| w.starts_with(b"{\\*\\vendor keep \\{\\} \xe9"))
+    );
+    let file = open_bytes(&bytes[..]).unwrap();
+    assert_eq!(property(&file, path, "font"), "雪 {文} 🚀");
+    assert_eq!(property(&file, path, "highlight"), "#123456");
+    assert_eq!(property(&file, "/body/p[1]/r[2]", "color"), "auto");
+    assert_eq!(file.set(path, values).unwrap().to_bytes().unwrap(), bytes);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn append_to_sparse_tables_and_reuse_across_operations() {
+    use litchi_ops::{Key, NewNode};
+    let source = br"{\rtf1{\fonttbl{\f9 Arial;}}{\colortbl\red12;}\f9\cf0 One{\i Two}}";
+    let values = props! {Key::wire("font")=>"Aptos",Key::wire("color")=>"auto",Key::wire("highlight")=>"#000000"};
+    let file = open_bytes(source)
+        .unwrap()
+        .set(query("r"), values.clone())
+        .unwrap();
+    let added = file
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "Added")
+                .with_props(values)
+                .unwrap(),
+        )
+        .unwrap();
+    let raw = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+    assert!(raw.contains(r"{\f9 Arial;}{\f10\fnil\uc1 Aptos;}"));
+    assert!(raw.contains(r"{\colortbl\red12;;\red0\green0\blue0;}"));
+    assert_eq!(raw.matches("Aptos;").count(), 1);
+    assert_eq!(added.file.query("r[font=Aptos]").unwrap().count(), 3);
 }

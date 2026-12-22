@@ -166,6 +166,94 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
     Ok((source_bytes, cut))
 }
 
+fn paragraph_start(
+    group: &mut super::BoundedVec,
+    alignment: Option<crate::Alignment>,
+    layout: super::ParagraphLayoutPatch,
+) -> Result<super::ParagraphLayout, Error> {
+    group.append(br"{\pard\plain\uc1")?;
+    let default = crate::types::Paragraph::default();
+    let before = super::ParagraphLayout::from_raw(&default);
+    let mut after = before;
+    layout.apply(&mut after);
+    let (changes, _) = layout_controls(default, before, after)?;
+    for change in changes {
+        group.append(&change.control)?;
+    }
+    group.append(b" ")?;
+    if alignment.is_some() {
+        super::write_alignment(group, alignment)?;
+    }
+    Ok(after)
+}
+
+impl super::RunTables {
+    /// Populate a new document with formatted paragraphs and runs.
+    /// Insertions use the boundaries of the initially empty paragraphs.
+    ///
+    /// # Errors
+    /// Refuses a nonempty source, invalid boundaries, limits or a readback mismatch.
+    pub fn commit_body(
+        self,
+        paragraphs: &[(Option<crate::Alignment>, super::ParagraphLayoutPatch)],
+        runs: &[super::RunTextInsertion],
+        options: super::EditOptions,
+    ) -> Result<Commit, Error> {
+        let before = self.source.clone();
+        super::ensure_changed_publication_allowed(&before)?;
+        if before.paragraph_count() != 0 || paragraphs.is_empty() {
+            return Err(Error::unsupported_source(
+                "RTF body creation requires a blank document",
+            ));
+        }
+        let count = paragraphs.len().saturating_add(runs.len());
+        before
+            .edit_with_options(options)
+            .ensure_operation_room_for(count)?;
+        let source = if self.is_empty() {
+            before.clone()
+        } else {
+            self.extend()?
+        };
+        let bytes = source
+            .source_bytes()
+            .ok_or(Error::unsupported_source("missing RTF source"))?;
+        let at =
+            super::ordinary_paragraph_body_source_span(bytes, source.text(), source.options())?
+                .start;
+        let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
+        let mut expected = Vec::with_capacity(paragraphs.len());
+        for &(align, layout) in paragraphs {
+            expected.push(paragraph_start(&mut body, align, layout)?);
+            body.append(br"\par}")?;
+        }
+        let output = super::splice_body(bytes, at..at, &body.bytes, source.limits())?;
+        let mut snapshot = Package::from_bytes_with_options(&output, source.options())?;
+        if snapshot.paragraph_count() != paragraphs.len()
+            || snapshot
+                .body()
+                .paragraphs()
+                .zip(paragraphs)
+                .zip(expected)
+                .any(|((p, (align, _)), layout)| {
+                    !p.is_empty()
+                        || p.format().layout() != layout
+                        || align.is_some_and(|a| a != p.format().alignment())
+                })
+        {
+            return Err(Error::unsupported_source(
+                "inserted RTF paragraph layout failed readback",
+            ));
+        }
+        if !runs.is_empty() {
+            let mut edit = snapshot.edit_with_options(options);
+            edit.insert_body_runs(runs)?;
+            snapshot = edit.commit()?.into_package();
+        }
+        Ok(Commit::new(before, snapshot, count, Vec::new()))
+    }
+}
+
 impl super::Edit {
     /// Insert a formatted body paragraph as one source-bound edit.
     ///
@@ -223,19 +311,7 @@ impl super::Edit {
         if terminate {
             group.append(br"\par")?;
         }
-        group.append(br"{\pard\plain\uc1")?;
-        let default = crate::types::Paragraph::default();
-        let before = super::ParagraphLayout::from_raw(&default);
-        let mut after = before;
-        layout.apply(&mut after);
-        let (changes, _) = layout_controls(default, before, after)?;
-        for change in changes {
-            group.append(&change.control)?;
-        }
-        group.append(b" ")?;
-        if alignment.is_some() {
-            super::write_alignment(&mut group, alignment)?;
-        }
+        let after = paragraph_start(&mut group, alignment, layout)?;
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.
         group.append(b"{")?;

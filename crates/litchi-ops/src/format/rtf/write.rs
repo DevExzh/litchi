@@ -11,7 +11,7 @@ use litchi_rtf::Alignment;
 use litchi_rtf::UnderlineStyle;
 use litchi_rtf::edit::{
     EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
-    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTextInsertion,
+    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables, RunTextInsertion,
     RunTextReplacement, SemanticLimits as NativeLimits,
 };
 use std::num::NonZeroU16;
@@ -26,6 +26,7 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{LengthSpec, Scalar, ValueType};
 
+pub(crate) mod append;
 pub(crate) mod coalesce;
 mod destination;
 mod find;
@@ -198,7 +199,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
     }
     let props = node.props();
     let mut run = RunFormatPatch::new();
-    let properties = paragraph_fields(props, Some((file, &mut run)))?;
+    let mut tables = RunTables::new(&file.0.package);
+    let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -236,13 +238,15 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let mut edit = file.0.package.edit_with_options(options);
     let native =
         if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
-            edit.commit_formatted_paragraph(
-                Position::new(position),
-                text,
-                properties.alignment,
-                properties.layout.unwrap_or_default(),
-                run,
-            )
+            tables.commit(edit, |edit| {
+                edit.commit_formatted_paragraph(
+                    Position::new(position),
+                    text,
+                    properties.alignment,
+                    properties.layout.unwrap_or_default(),
+                    run,
+                )
+            })
         } else {
             edit.insert_paragraph(Position::new(position), text)
                 .map_err(Error::from)?;
@@ -298,7 +302,8 @@ fn add_run_with_limits<'n>(
         )
         .with_format(FileFormat::Rtf));
     };
-    let (text, patch) = run_add_properties(file, node.props())?;
+    let mut tables = RunTables::new(&file.0.package);
+    let (text, patch) = run_add_properties(file, node.props(), &mut tables)?;
     let count = source_paragraph.runs().count();
     let run = run_add_position(file, paragraph, count, node.placement())?;
 
@@ -325,7 +330,9 @@ fn add_run_with_limits<'n>(
     let mut edit = file.0.package.edit_with_options(options);
     edit.insert_run(paragraph, Position::new(run), text, patch)
         .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
+    let native = tables
+        .commit(edit, litchi_rtf::edit::Edit::commit)
+        .map_err(Error::from)?;
 
     let changed = native.diagnostics().changed();
     let operation_count = native.diagnostics().operation_count();
@@ -353,7 +360,11 @@ fn add_run_with_limits<'n>(
     ))
 }
 
-fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, RunFormatPatch)> {
+fn run_add_properties<'a>(
+    file: &Rtf,
+    props: &'a Props<'_>,
+    tables: &mut RunTables,
+) -> Result<(&'a str, RunFormatPatch)> {
     let text = run_text(props)?.ok_or_else(|| {
         Error::new(
             Code::MissingProperty,
@@ -362,7 +373,10 @@ fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, 
         .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })?;
-    Ok((text, run_format_patch(file, props, Resources::default())?))
+    Ok((
+        text,
+        run_format_patch(file, props, Resources::default(), tables)?,
+    ))
 }
 
 fn run_add_position(
@@ -540,7 +554,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, current, name, value)?;
+            patch = run_property(file, patch, current, name, value, None)?;
         }
         let native = file
             .0
@@ -580,10 +594,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     )?;
     let positions = match resolved {
         MutationTargets::Run(targets) => {
+            let mut tables = RunTables::new(&file.0.package);
             return publish_run_updates(
                 file,
                 targets.as_slice(),
-                run_format_patch(file, &props, current.unwrap_or_default())?,
+                run_format_patch(file, &props, current.unwrap_or_default(), &mut tables)?,
+                tables,
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
@@ -949,6 +965,7 @@ fn publish_run_updates(
     file: &Rtf,
     targets: &[(Position, Position)],
     patch: RunFormatPatch,
+    tables: RunTables,
     text: Option<&str>,
     before_text_bytes: usize,
     limits: &SemanticLimits,
@@ -1010,7 +1027,9 @@ fn publish_run_updates(
             edit.patch_body_run_formats(updates.as_slice())
                 .map_err(Error::from)?;
         }
-        edit.commit().map_err(Error::from)?
+        tables
+            .commit(edit, litchi_rtf::edit::Edit::commit)
+            .map_err(Error::from)?
     };
 
     publish_format(file, native, limits)
@@ -1130,6 +1149,7 @@ fn run_format_patch(
     file: &Rtf,
     props: &Props<'_>,
     current: Resources<'_>,
+    tables: &mut RunTables,
 ) -> Result<RunFormatPatch> {
     if props.is_empty() {
         return Ok(RunFormatPatch::new());
@@ -1140,7 +1160,7 @@ fn run_format_patch(
         if name.eq_ignore_ascii_case("text") {
             continue;
         }
-        patch = run_property(file, patch, current, name, value)?;
+        patch = run_property(file, patch, current, name, value, Some(tables))?;
     }
     Ok(patch)
 }
@@ -1151,6 +1171,7 @@ fn run_property(
     current: Resources<'_>,
     name: &str,
     value: &PropValue<'_>,
+    tables: Option<&mut RunTables>,
 ) -> Result<RunFormatPatch> {
     use litchi_rtf::edit::Script;
     let unsupported = || {
@@ -1177,6 +1198,11 @@ fn run_property(
             // The existing slot disambiguates equal names without retargeting the run.
             if current.font == Some(name) && patch.font_name(source).is_none() {
                 return Ok(patch);
+            }
+            if let Some(tables) = tables {
+                return tables
+                    .font(patch, name)
+                    .map_err(|e| Error::from(e).with_property_wire(spec.name));
             }
             patch.with_font(source, name).ok_or_else(|| {
                 Error::new(
@@ -1210,10 +1236,16 @@ fn run_property(
                     if current.color == Some(paint) && patch.foreground(source).is_none() {
                         return Ok(patch);
                     }
+                    if let Some(tables) = tables {
+                        return tables.foreground(patch, paint).map_err(Error::from);
+                    }
                     patch.with_foreground(source, paint)
                 } else {
                     if current.highlight == Some(paint) && patch.highlight(source).is_none() {
                         return Ok(patch);
+                    }
+                    if let Some(tables) = tables {
+                        return tables.highlight(patch, paint).map_err(Error::from);
                     }
                     patch.with_highlight(source, paint)
                 }
@@ -1446,6 +1478,7 @@ pub(crate) fn remove_with_limits<'p>(
                 file,
                 targets.as_slice(),
                 RunFormatPatch::new(),
+                RunTables::new(&file.0.package),
                 Some(""),
                 removed_bytes,
                 limits,
@@ -1787,7 +1820,7 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
 
 fn paragraph_fields<'a>(
     props: &'a Props<'_>,
-    mut initial: Option<(&Rtf, &mut RunFormatPatch)>,
+    mut initial: Option<(&Rtf, &mut RunFormatPatch, &mut RunTables)>,
 ) -> Result<ParagraphProperties<'a>> {
     let mut has_text = false;
     for (key, value) in props.iter() {
@@ -1808,10 +1841,17 @@ fn paragraph_fields<'a>(
         if spec.is_some_and(|p| p.access.set) {
             continue;
         }
-        if let Some((file, run)) = initial.as_mut()
+        if let Some((file, run, tables)) = initial.as_mut()
             && spec.is_some_and(|p| p.access.add)
         {
-            **run = run_property(file, **run, Resources::default(), key.as_str(), value)?;
+            **run = run_property(
+                file,
+                **run,
+                Resources::default(),
+                key.as_str(),
+                value,
+                Some(tables),
+            )?;
             continue;
         }
         return Err(Error::new(
