@@ -2026,3 +2026,261 @@ fn default_font_uses_the_master_even_with_a_distinct_presentation_theme() {
         assert_eq!(file.get("/theme").unwrap_err().code(), Code::InvalidValue);
     }
 }
+
+#[test]
+fn connector_presets_keep_existing_connections() {
+    let bytes = fixture("ooxml/pptx/connectorConnection.pptx");
+    let path = "/slide[1]/connector[1]";
+    assert_reapply(&bytes, path, "shape");
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(
+        value(&file, path, "shape").as_deref(),
+        Some("bentConnector5")
+    );
+    let changed = file
+        .set(
+            path,
+            props! {Key::wire("shape") => "curve", Key::wire("tailEnd") => "arrow"},
+        )
+        .unwrap();
+    let saved = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    for (key, expected) in [
+        ("shape", "curvedConnector3"),
+        ("tailEnd", "arrow"),
+        ("startShape", "8"),
+        ("startIdx", "0"),
+        ("endShape", "9"),
+        ("endIdx", "2"),
+    ] {
+        assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+    }
+}
+
+#[test]
+fn add_and_style_a_connector_beside_a_named_shape() {
+    let file = open_bytes(fixture("ooxml/pptx/connectorConnection.pptx")).unwrap();
+    let named = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "1in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("name"), "A & B"),
+        )
+        .unwrap();
+    assert_eq!(
+        value(&named.file, &named.path.to_string(), "name").as_deref(),
+        Some("A & B")
+    );
+    let path = "/slide[1]/connector[2]";
+    let added = named
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("connector")
+                .prop(Key::wire("shape"), "bentConnector2")
+                .prop(Key::wire("x"), "-1cm")
+                .prop(Key::wire("y"), "1cm")
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), 0)
+                .prop(Key::wire("name"), "Path & arrow")
+                .prop(Key::wire("color"), "112233")
+                .prop(Key::wire("lineWidth"), "2pt")
+                .prop(Key::wire("lineDash"), "longdash")
+                .prop(Key::wire("lineJoin"), "miter")
+                .prop(Key::wire("miterLimit"), 800000)
+                .prop(Key::wire("headEnd"), "oval")
+                .prop(Key::wire("tailEnd"), "arrow"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), path);
+    let saved = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+    for (key, expected) in [
+        ("shape", "bentConnector3"),
+        ("name", "Path & arrow"),
+        ("color", "#112233"),
+        ("lineDash", "lgDash"),
+        ("lineJoin", "miter"),
+        ("miterLimit", "800000"),
+        ("headEnd", "oval"),
+        ("tailEnd", "arrow"),
+    ] {
+        assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+    }
+    assert_eq!(value(&saved, path, "startShape"), None);
+    let before = saved.to_bytes().unwrap();
+    for (key, bad) in [
+        ("shape", "rect"),
+        ("height", "-1cm"),
+        ("startIdx", "2"),
+        ("name", ""),
+    ] {
+        assert!(
+            saved
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("connector").prop(Key::wire(key), bad)
+                )
+                .is_err()
+        );
+    }
+    assert_eq!(before, saved.to_bytes().unwrap());
+    saved.remove(path).unwrap();
+
+    let line = saved
+        .add(
+            "/slide[1]",
+            NewNode::wire("connector").prop(Key::wire("shape"), "line"),
+        )
+        .unwrap();
+    let reopened = open_bytes(line.file.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        value(&reopened, &line.path.to_string(), "shape").as_deref(),
+        Some("line")
+    );
+    let straight = reopened
+        .set(path, props! {Key::wire("shape") => "line"})
+        .unwrap();
+    assert_eq!(value(&straight, path, "shape").as_deref(), Some("line"));
+}
+
+#[test]
+fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
+    let file = open_bytes(fixture(SHAPES)).unwrap();
+    let guides = "adj1:val 6000,adj2:val 12000";
+    let added = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("geometry"), "leftArrow")
+                .prop(Key::wire("adj"), guides)
+                .prop(Key::wire("width"), "1in")
+                .prop(Key::wire("height"), "1in"),
+        )
+        .unwrap();
+    let path = added.path.to_string();
+    let bytes = added.file.to_bytes().unwrap();
+    assert_reapply(&bytes, &path, "adj");
+    let saved = open_bytes(bytes).unwrap();
+    assert_eq!(value(&saved, &path, "adj").as_deref(), Some(guides));
+    assert!(slide_xml(&saved).contains(r#"<a:prstGeom prst="leftArrow"><a:avLst>"#));
+    let changed = saved
+        .set(path.as_str(), props! {Key::wire("adj") => "adj1:val 80000"})
+        .unwrap();
+    assert_eq!(
+        value(&changed, &path, "adj").as_deref(),
+        Some("adj1:val 80000")
+    );
+    assert_eq!(
+        value(&changed, &path, "geometry").as_deref(),
+        Some("leftArrow")
+    );
+    let changed = changed
+        .set(
+            path.as_str(),
+            props! {Key::wire("geometry") => "roundRect", Key::wire("adj") => "adj:val 16667"},
+        )
+        .unwrap();
+    assert_eq!(
+        value(&changed, &path, "adj").as_deref(),
+        Some("adj:val 16667")
+    );
+    let reshaped = changed
+        .set(
+            path.as_str(),
+            props! { Key::wire("adj") => "adj:val 16667", Key::wire("geometry") => "triangle" },
+        )
+        .unwrap();
+    assert_eq!(
+        value(&reshaped, &path, "adj").as_deref(),
+        Some("adj:val 16667")
+    );
+    let cleared = reshaped
+        .set(
+            path.as_str(),
+            props! {Key::wire("adj") => litchi_ops::PropValue::Null},
+        )
+        .unwrap();
+    let reopened = open_bytes(cleared.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, &path, "adj"), None);
+    assert_eq!(
+        value(&reopened, &path, "geometry").as_deref(),
+        Some("triangle")
+    );
+    assert!(slide_xml(&reopened).contains(r#"<a:prstGeom prst="triangle"><a:avLst/>"#));
+    for (preset, invalid) in [
+        ("leftArrow", "g0"),
+        ("leftArrow", "adj3"),
+        ("rect", "adj1"),
+        ("roundRect", "adj1"),
+    ] {
+        let failure = saved.set(path.as_str(), props!{Key::wire("geometry") => preset, Key::wire("adj") => format!("{invalid}:val 1")}).unwrap_err();
+        assert_eq!(failure.code(), Code::InvalidValue, "{preset}.{invalid}");
+    }
+    for bad in [
+        "adj",
+        "adj:val",
+        "adj:val 2,adj:val 3",
+        "adj:bogus 1",
+        "bad name:val 5",
+        "adj1:val 99999999999999",
+        "adj:val 1e9",
+        "adj:val w",
+        "adj:*/ w 1 2",
+    ] {
+        let failure = changed
+            .set(path.as_str(), props! {Key::wire("adj") => bad})
+            .unwrap_err();
+        assert_eq!(failure.code(), Code::InvalidValue, "{bad}");
+        assert_eq!(failure.property_wire(), Some("adj"), "{bad}");
+    }
+}
+
+#[test]
+fn unnamed_shapes_replay_with_a_generated_name() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, create};
+
+    let blank = create(FileFormat::Pptx).unwrap();
+    let slide = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file;
+    let plain = edit_part(&slide.to_bytes().unwrap(), SLIDE, |xml| {
+        replace(
+            xml,
+            "</p:spTree>",
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+                r#"<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>"#,
+                "<p:txBody><a:bodyPr/><a:p><a:r><a:t>Hi</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>"
+            ),
+        )
+    });
+    for (bytes, index, text) in [
+        (plain, 1, "Hi"),
+        (fixture("ooxml/pptx/shape-soft-edges.pptx"), 2, "Soft edge"),
+    ] {
+        let file = open_bytes(bytes).unwrap();
+        let path = format!("/slide[1]/shape[{index}]");
+        assert_eq!(value(&file, &path, "name").as_deref(), Some(""));
+        let dump = file.dump().unwrap();
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert!(value(replay.file(), &path, "name").is_some_and(|s| !s.is_empty()));
+        assert_eq!(
+            replay
+                .file()
+                .get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(text)
+        );
+    }
+}
