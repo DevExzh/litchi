@@ -173,7 +173,8 @@ pub fn read(worksheet_xml: &[u8], limits: &SourceLimits) -> Result<Bindings> {
                     .checked_sub(1)
                     .ok_or_else(|| invalid("unbalanced worksheet XML element"))?;
                 let (namespace, local) = resolved_name(&reader, element.name())?;
-                if namespace == XM_NAMESPACE.as_bytes() && local == b"f" && depth == 5 {
+                if in_formula && namespace == XM_NAMESPACE.as_bytes() && local == b"f" && depth == 5
+                {
                     in_formula = false;
                     binding
                         .as_mut()

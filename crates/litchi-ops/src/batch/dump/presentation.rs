@@ -79,7 +79,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             slide_props.push(crate::Key::wire("name"), "");
         }
         out.set(&path, slide_props);
-        out.omitted_paint = false;
+        let mut omitted_paint = false;
         let mut added = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
@@ -96,7 +96,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     placeholders[slot].1 = true;
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
-                    let mut props = out.props(
+                    let mut props = shape_props(
+                        out,
+                        &mut omitted_paint,
                         &shape,
                         ElementKind::Placeholder,
                         Command::Set,
@@ -191,7 +193,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         for shape in added {
-            let props = out.props(&shape, ElementKind::Shape, Command::Add, &["text"])?;
+            let props = shape_props(
+                out,
+                &mut omitted_paint,
+                &shape,
+                ElementKind::Shape,
+                Command::Add,
+                &["text"],
+            )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
             // Text goes through `set`, whose `\n` separates paragraphs.
@@ -203,7 +212,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 );
             }
         }
-        if out.omitted_paint {
+        if omitted_paint {
             out.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
@@ -225,4 +234,20 @@ fn placeholder_type(node: &Node<'_>) -> Result<Option<String>> {
         .format()?
         .find(|prop| prop.key() == "phType")
         .map(|prop| prop.to_string()))
+}
+
+// A slide reports omitted paint once, even if several of its shapes
+// have colors or effects the batch vocabulary cannot express.
+fn shape_props(
+    out: &mut Out,
+    _omitted: &mut bool,
+    node: &Node<'_>,
+    kind: ElementKind,
+    command: Command,
+    exclude: &[&str],
+) -> Result<Props<'static>> {
+    let format = node.view().format()?;
+    #[cfg(feature = "pptx")]
+    let format = format.for_pptx_dump(kind, _omitted);
+    out.props_from(node, kind, command, exclude, Some(format))
 }
