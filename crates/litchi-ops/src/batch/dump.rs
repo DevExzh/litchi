@@ -1448,14 +1448,33 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
+    #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
         // The date system and OLE document properties use separate transactions.
         let mut metadata = Props::new();
+        // Stage each property as replay would. The reader tolerates values
+        // outside the writer's limits, and earlier text can change the code page.
+        let mut target = litchi_ole_common::property_set::SummaryProperties::new();
         for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
             if key.as_str() == "workbook.date1904" {
                 out.set("/", Props::new().with(key, value));
+                continue;
+            }
+            let assignment = Props::new().with(key.clone(), value);
+            if crate::format::ole_metadata::apply(&mut target, &assignment, format).is_ok() {
+                metadata.extend(assignment);
             } else {
-                metadata.push(key, value);
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "dump skipped {} at / because the XLS writer cannot store its value",
+                            key.as_str()
+                        ),
+                    )
+                    .with_property_wire(key.as_str())
+                    .with_format(format),
+                );
             }
         }
         out.set("/", metadata);

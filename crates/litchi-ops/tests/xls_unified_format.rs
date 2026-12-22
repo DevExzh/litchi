@@ -1566,3 +1566,112 @@ fn sheet_freeze_replaces_both_axes_and_preserves_other_views() {
         }
     }
 }
+
+mod metadata_dump {
+    use super::{Code, File, FileFormat, fixture, property, text};
+    use litchi_ole_common::property_set::{
+        Binding, CodePage, Edit, Section, Value, document_summary as doc,
+        summary_information as info,
+    };
+    use litchi_ops::{BatchMode, create, open_bytes};
+
+    // Model producer values outside the typed writer's profile with generic OLE properties.
+    fn replay(fields: &[(u32, &str)], category: &str, skipped: &[&str]) -> File {
+        let mut edit = Edit::new(fixture(), litchi_cfb::OleFileLimits::default()).unwrap();
+        for (binding, values) in [
+            (Binding::SummaryInformation, fields),
+            (
+                Binding::DocumentSummaryInformation,
+                &[(doc::CATEGORY, category)][..],
+            ),
+        ] {
+            let mut section = Section::new(binding.format_identifier());
+            section.set_page(CodePage::Utf16Le);
+            for &(id, value) in values {
+                section.add(id, Value::Lpwstr(value.to_owned())).unwrap();
+            }
+            edit.replace(binding, section).unwrap();
+        }
+        let file = open_bytes(edit.finish().unwrap()).unwrap();
+        let dump = file.dump().unwrap();
+        let rebuilt = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(dump.warnings().len(), skipped.len());
+        for key in skipped {
+            assert!(property(&file, "/", key).is_some(), "{key}");
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|warning| warning.code() == Code::UnsupportedProperty
+                        && warning.format() == Some(FileFormat::Xls)
+                        && warning.property_wire() == Some(*key)),
+                "{key}"
+            );
+            assert!(property(rebuilt.file(), "/", key).is_none(), "{key}");
+        }
+        assert_eq!(text(rebuilt.file(), "/Data/A1"), "1.5");
+        rebuilt.into_file()
+    }
+
+    #[test]
+    fn skips_unwritable_revision_numbers_only() {
+        for revision in ["1.0", "a", "-1", "", "18446744073709551616"] {
+            let file = replay(
+                &[(info::REVISION_NUMBER, revision), (info::TITLE, "Budget")],
+                "Sales",
+                &["revisionNumber"],
+            );
+            assert_eq!(property(&file, "/", "title").as_deref(), Some("Budget"));
+        }
+        let file = replay(&[(info::REVISION_NUMBER, "007")], "Sales", &[]);
+        assert_eq!(
+            property(&file, "/", "revisionNumber").as_deref(),
+            Some("007")
+        );
+    }
+
+    #[test]
+    fn skips_oversized_text_in_both_summary_sections() {
+        let long = "表".repeat(info::MAX_TEXT_BYTES / 3 + 1);
+        let file = replay(
+            &[
+                (info::TITLE, &long),
+                (info::AUTHOR, &long),
+                (info::SUBJECT, &long),
+                (info::COMMENTS, &long),
+                (info::LAST_AUTHOR, &long),
+                (info::REVISION_NUMBER, "2"),
+            ],
+            &long,
+            &[
+                "title",
+                "author",
+                "subject",
+                "description",
+                "lastModifiedBy",
+                "category",
+            ],
+        );
+        assert_eq!(property(&file, "/", "revisionNumber").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn checks_keyword_length_after_joining() {
+        let keywords = "a,".to_owned() + &"x".repeat(info::MAX_TEXT_BYTES - 3);
+        let file = replay(&[(info::KEYWORDS, &keywords)], "Sales", &["keywords"]);
+        assert_eq!(property(&file, "/", "category").as_deref(), Some("Sales"));
+    }
+
+    #[test]
+    fn accounts_for_the_code_page_selected_by_earlier_properties() {
+        let author = "x".repeat(info::MAX_TEXT_BYTES / 2);
+        let file = replay(
+            &[(info::TITLE, "表"), (info::AUTHOR, &author)],
+            "Sales",
+            &["author"],
+        );
+        assert_eq!(property(&file, "/", "title").as_deref(), Some("表"));
+    }
+}
