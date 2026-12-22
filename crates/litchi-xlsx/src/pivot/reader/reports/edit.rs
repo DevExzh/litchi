@@ -41,7 +41,10 @@ impl crate::Package {
         let limits = pkg.read_limits();
         validate_xml_limits(xml, limits)?;
         let parsed = super::parse(xml, "")?;
-        let outer_row = parsed.row_indexes.first().copied();
+        let outer = [
+            parsed.row_indexes.first().copied(),
+            parsed.column_indexes.first().copied(),
+        ];
         let table = parsed.build()?;
         if let Some(name) = &change.name
             && *name != table.name
@@ -68,7 +71,7 @@ impl crate::Package {
                 }
             }
         }
-        let (output, grid_changed) = rewrite(xml, change, outer_row)?;
+        let (output, grid_changed) = rewrite(xml, change, outer)?;
         validate_xml_limits(&output, limits)?;
         // The saved worksheet and rowItems/colItems are refreshed together
         // by the spreadsheet application. The field items must be valid now.
@@ -307,9 +310,20 @@ impl Items {
     }
 }
 
-fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec<u8>, bool)> {
-    let compact = change.layout.map(|l| l == Layout::Compact);
-    let outline = change.layout.map(|l| l != Layout::Tabular);
+// [MS-XLSX] defines the pivotField extension.
+const FIELD_URI: &str = "{2946ED86-A175-432a-8AC1-64E0C546D7DE}";
+
+fn label_extension(p: &str) -> String {
+    format!(
+        r#"<{p}ext uri="{FIELD_URI}"><x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/></{p}ext>"#
+    )
+}
+
+fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Vec<u8>, bool)> {
+    let mut compact = change.layout.map(|l| l == Layout::Compact);
+    let mut outline = change
+        .layout
+        .map(|l| matches!(l, Layout::Compact | Layout::Outline));
     let mut out = Output {
         xml,
         bytes: Vec::with_capacity(xml.len()),
@@ -320,16 +334,41 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
     let mut before = None;
     let mut root_prefix = "";
     let mut parent_name = "";
-    let mut field_open = 0..0;
+    let mut field_open: Range<usize> = 0..0;
     let mut field = 0usize;
-    let edit_fields =
-        change.blank_rows.is_some() || change.layout.is_some() || change.subtotals.is_some();
+    let subtotals = change.subtotals.is_some() || change.default_subtotal.is_some();
+    let edit_fields = change.blank_rows.is_some()
+        || change.layout.is_some()
+        || subtotals
+        || change.repeat_labels.is_some();
+    let mut repeat = None;
+    let mut extensions: Option<(Range<usize>, &str)> = None;
+    let mut field_extension = false;
+    let mut seen_extension = false;
+    let mut labels = false;
+    let mut field_name = "";
     let mut row_found = false;
     let mut axis = false;
     let mut subtotal = None;
     let mut items = Items::default();
     let mut changes = Changes::new();
     let end = visit(xml, &mut |tag, element, span| {
+        if ((tag == Tag::Field && element.is_none())
+            || (tag == Tag::Extensions && element.is_some()))
+            && subtotal == Some(true)
+            && items.open.is_empty()
+        {
+            let p = prefix(field_name);
+            let mut child = format!(r#"<{p}items count="1"><{p}item t="default"/></{p}items>"#);
+            if repeat == Some(true) && xml[field_open.clone()].ends_with(b"/>") {
+                let ext = label_extension(p);
+                child.push_str(&format!("<{p}extLst>{ext}</{p}extLst>"));
+                labels = true;
+            }
+            out.insert(field_open.clone(), field_open.end, field_name, &child)?;
+            subtotal = None;
+            grid_changed = true;
+        }
         let Some(e) = element else {
             if let Some(enabled) = subtotal {
                 match tag {
@@ -342,17 +381,30 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
                         }
                     },
                     Tag::Items => {
-                        grid_changed |= items.finish(&mut out, span, parent_name, enabled)?
-                    },
-                    Tag::Field if enabled && items.open.is_empty() => {
-                        let p = prefix(parent_name);
-                        let child =
-                            format!(r#"<{p}items count="1"><{p}item t="default"/></{p}items>"#);
-                        out.insert(field_open.clone(), field_open.end, parent_name, &child)?;
-                        grid_changed = true;
+                        grid_changed |=
+                            items.finish(&mut out, span.clone(), parent_name, enabled)?
                     },
                     _ => {},
                 }
+            }
+            let add_labels = repeat == Some(true) && !labels;
+            if tag == Tag::Extensions && add_labels {
+                let (open, name) = extensions
+                    .clone()
+                    .ok_or_else(|| invalid("missing pivot extensions"))?;
+                if seen_extension {
+                    return Err(invalid("missing extended pivot field"));
+                }
+                out.insert(open, span.start, name, &label_extension(prefix(name)))?;
+                labels = true;
+                grid_changed = true;
+            }
+            if tag == Tag::Field && add_labels {
+                let p = prefix(field_name);
+                let ext = label_extension(p);
+                let child = format!("<{p}extLst>{ext}</{p}extLst>");
+                out.insert(field_open.clone(), span.start, field_name, &child)?;
+                grid_changed = true;
             }
             return Ok(());
         };
@@ -365,6 +417,13 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
             Tag::Alternate => return Err(invalid("ambiguous pivot settings")),
             Tag::Root => {
                 root_prefix = prefix(name()?);
+                if change.layout == Some(Layout::Classic)
+                    && optional_bool(e, b"gridDropZones", e.decoder(), "gridDropZones")?
+                        == Some(true)
+                {
+                    compact = None;
+                    outline = None;
+                }
                 // A compact report can omit outline and outlineData. Keep
                 // that spelling when both compact flags are already effective.
                 flags(
@@ -389,30 +448,52 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
                     &[
                         ("rowGrandTotals", change.row_grand_totals, true),
                         ("colGrandTotals", change.col_grand_totals, true),
-                        ("gridDropZones", change.layout.map(|_| false), false),
+                        (
+                            "gridDropZones",
+                            change.layout.map(|l| l == Layout::Classic),
+                            false,
+                        ),
                         ("outline", root_outline, false),
                         ("outlineData", root_outline, false),
                     ],
                 )?;
+                if change.repeat_labels == Some(true)
+                    && optional_u32(e, b"updatedVersion", e.decoder(), "updatedVersion")?
+                        .unwrap_or(0)
+                        < 6
+                {
+                    changes.push(("updatedVersion", Some("6".into())));
+                }
                 grid_changed = !changes.is_empty();
                 text(&mut changes, Some(e), "name", change.name.as_deref())?;
             },
             Tag::Field if edit_fields => {
-                let outer = outer_row.map(|i| i as usize) == Some(field);
+                let index = Some(field as u32);
                 field += 1;
                 subtotal = None;
+                repeat = None;
                 let side = unqualified_attribute_value(e, b"axis", e.decoder())?;
-                if !matches!(side.as_deref(), Some("axisRow" | "axisCol")) {
-                    return Ok(());
-                }
+                let row = match side.as_deref() {
+                    Some("axisRow") => true,
+                    Some("axisCol") => false,
+                    _ => return Ok(()),
+                };
+                let first = outer[usize::from(!row)] == index;
                 axis = true;
-                subtotal = change.subtotals;
-                if subtotal.is_some() {
+                subtotal = change
+                    .default_subtotal
+                    .or(change.subtotals.filter(|_| first));
+                repeat = change.repeat_labels.filter(|&on| !on || first);
+                if subtotal.is_some() || repeat.is_some() {
                     items = Items::default();
                     field_open = span.clone();
-                    parent_name = name()?;
+                    field_name = name()?;
+                    extensions = None;
+                    field_extension = false;
+                    seen_extension = false;
+                    labels = false;
                 }
-                let blank = if outer && side.as_deref() == Some("axisRow") {
+                let blank = if first && row {
                     row_found = true;
                     change.blank_rows
                 } else {
@@ -428,6 +509,31 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
                         ("defaultSubtotal", subtotal, true),
                     ],
                 )?;
+                grid_changed |= !changes.is_empty();
+            },
+            Tag::Extensions if repeat.is_some() => {
+                if extensions.replace((span.clone(), name()?)).is_some() {
+                    return Err(invalid("duplicate pivot field extension list"));
+                }
+                return Ok(());
+            },
+            Tag::Extension if repeat.is_some() => {
+                field_extension = unqualified_attribute_value(e, b"uri", e.decoder())?
+                    .is_some_and(|uri| uri.eq_ignore_ascii_case(FIELD_URI));
+                if field_extension {
+                    super::super::validation::mark_once(
+                        &mut seen_extension,
+                        "extended pivot field",
+                    )?;
+                }
+                return Ok(());
+            },
+            Tag::Labels if repeat.is_some() => {
+                if !field_extension || labels {
+                    return Err(invalid("ambiguous extended pivot field"));
+                }
+                labels = true;
+                flags(&mut changes, Some(e), &[("fillDownLabels", repeat, false)])?;
                 grid_changed |= !changes.is_empty();
             },
             Tag::Items if subtotal.is_some() => {
@@ -469,10 +575,10 @@ fn rewrite(xml: &[u8], change: &Settings, outer_row: Option<u32>) -> Result<(Vec
         }
         Ok(())
     })?;
-    if !row_found && change.blank_rows.is_some() {
+    if !row_found && change.blank_rows == Some(true) {
         return Err(invalid("blank rows require a row field"));
     }
-    if !axis && change.subtotals.is_some() {
+    if !axis && (subtotals || change.repeat_labels == Some(true)) {
         return Err(invalid("pivot has no matching axis field"));
     }
     if !styled {
@@ -505,13 +611,13 @@ mod tests {
             },
             ..Settings::default()
         };
-        let edited = rewrite(xml, &settings, None).unwrap().0;
+        let edited = rewrite(xml, &settings, [None; 2]).unwrap().0;
         let expected = std::str::from_utf8(xml).unwrap().replace(
             "<s:filters/>",
             r#"<s:pivotTableStyleInfo name="A &amp; B"/><s:filters/>"#,
         );
         assert_eq!(edited, expected.as_bytes());
-        assert_eq!(rewrite(&edited, &settings, None).unwrap().0, edited);
+        assert_eq!(rewrite(&edited, &settings, [None; 2]).unwrap().0, edited);
     }
 
     #[test]
@@ -524,7 +630,7 @@ mod tests {
                     subtotals: Some(on),
                     ..Settings::default()
                 },
-                Some(0),
+                [Some(0), Some(1)],
             )
             .unwrap()
             .0
@@ -547,6 +653,27 @@ mod tests {
     }
 
     #[test]
+    fn repeat_labels_preserve_other_extensions_and_prefixed_fields() {
+        let xml = br#"<s:pivotTableDefinition xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main" updatedVersion="2"><s:pivotFields><s:pivotField axis="axisRow"><s:extLst><s:ext uri="other"><keep/></s:ext></s:extLst></s:pivotField><s:pivotField axis="axisCol"/></s:pivotFields></s:pivotTableDefinition>"#;
+        let change = Settings {
+            repeat_labels: Some(true),
+            subtotals: Some(true),
+            ..Settings::default()
+        };
+        let (output, refresh) = rewrite(xml, &change, [Some(0), Some(1)]).unwrap();
+        assert!(refresh);
+        let text = std::str::from_utf8(&output).unwrap();
+        assert!(text.contains(r#"updatedVersion="6""#));
+        assert!(text.contains(r#"<s:ext uri="other"><keep/></s:ext><s:ext "#));
+        assert_eq!(text.matches("</s:items><s:extLst>").count(), 2);
+        assert_eq!(text.matches(FIELD_URI).count(), 2);
+        assert_eq!(
+            rewrite(&output, &change, [Some(0), Some(1)]).unwrap(),
+            (output, false)
+        );
+    }
+
+    #[test]
     fn implicit_layout_and_style_defaults_are_noops() {
         let xml=br#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><pivotFields><pivotField axis="axisRow"/></pivotFields></pivotTableDefinition>"#;
         let change = Settings {
@@ -558,7 +685,7 @@ mod tests {
             },
             ..Settings::default()
         };
-        let (result, refresh) = rewrite(xml, &change, Some(0)).unwrap();
+        let (result, refresh) = rewrite(xml, &change, [Some(0), None]).unwrap();
         assert!(!refresh);
         assert_eq!(result, xml);
     }
