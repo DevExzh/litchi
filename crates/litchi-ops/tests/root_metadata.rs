@@ -162,7 +162,7 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
             .iter()
             .map(|warning| warning.property_wire())
             .collect();
-        if format == FileFormat::Pptx {
+        if matches!(format, FileFormat::Docx | FileFormat::Pptx) {
             assert!(skipped.is_empty());
             assert_eq!(
                 root_value(commit.file(), "theme.color.dk1").as_deref(),
@@ -315,4 +315,278 @@ fn docx_root_writes_application_and_custom_properties() {
         root_value(&replayed, "extended.company").as_deref(),
         Some("Acme")
     );
+}
+
+#[test]
+fn docx_theme_slots_and_typefaces_follow_root_transactions() {
+    let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+    for mode in [litchi_ops::SourceMode::Eager, litchi_ops::SourceMode::Auto] {
+        let file = litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &litchi_ops::OpenOptions::new().source_mode(mode),
+        )
+        .unwrap();
+        assert_eq!(
+            root_value(&file, "theme.name").as_deref(),
+            Some("Office Theme")
+        );
+        for key in [
+            "theme.colorScheme",
+            "theme.fontScheme",
+            "theme.formatScheme",
+        ] {
+            assert_eq!(root_value(&file, key).as_deref(), Some("Office"));
+        }
+        assert_eq!(
+            root_value(&file, "theme.color.dk1").as_deref(),
+            Some("#000000")
+        );
+        assert_eq!(
+            root_value(&file, "theme.color.lt1").as_deref(),
+            Some("#FFFFFF")
+        );
+        let mut props = Props::new();
+        let mut expected = Vec::new();
+        for (i, slot) in [
+            "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "dk1", "dk2", "lt1",
+            "lt2", "hlink", "folHlink",
+        ]
+        .iter()
+        .enumerate()
+        {
+            expected.push((format!("theme.color.{slot}"), format!("#AC11{i:02X}")));
+        }
+        for family in ["major", "minor"] {
+            for script in ["latin", "eastAsia"] {
+                expected.push((
+                    format!("theme.font.{family}.{script}"),
+                    format!("{family} & '{script}'"),
+                ));
+            }
+        }
+        for (key, value) in &expected {
+            props = props.with(litchi_ops::Key::wire(key.as_str()), value.as_str());
+        }
+        let commit = file
+            .edit(|edit| {
+                edit.set("/", props.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(commit.diagnostics().changed());
+        let edited = commit.patch().apply(&file).unwrap();
+        let updated = edited.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(updated.clone()).unwrap();
+        for (key, value) in &expected {
+            assert_eq!(root_value(&reopened, key).as_ref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            reopened.set("/", props).unwrap().to_bytes().unwrap(),
+            updated
+        );
+        let restored = commit.patch().inverse().apply(&edited).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn docx_theme_refusals_are_atomic() {
+    let file = create(FileFormat::Docx).unwrap();
+    for (key, value) in [
+        ("theme.color.accent1", "accent2"),
+        ("theme.name", "A"),
+        ("theme.fontScheme", "B"),
+    ] {
+        let err = file
+            .set("/", Props::from_wire([("title", "draft"), (key, value)]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(metadata(&file).title.is_none());
+    }
+    assert_eq!(
+        file.set(
+            "/",
+            Props::from_wire([("theme.color.dk1", "123456"), ("THEME.COLOR.DK1", "987654")])
+        )
+        .unwrap_err()
+        .code(),
+        Code::InvalidArgument
+    );
+}
+
+#[test]
+fn docx_theme_read_and_write_choose_the_same_typed_target() {
+    use litchi_opc::{
+        BlobPart, PackURI,
+        constants::{content_type, relationship_type},
+    };
+    use litchi_ops::{OpenOptions, SourceMode};
+    let original = litchi_docx::Package::new().unwrap();
+    let theme = original.theme_xml().unwrap().unwrap();
+    let first = PackURI::new("/word/theme/theme1.xml").unwrap();
+    let second = PackURI::new("/word/theme/custom.xml").unwrap();
+    let mut edit = original.edit_opc();
+    edit.package_mut().add_part(Box::new(BlobPart::new_shared(
+        first.clone(),
+        "application/xml".into(),
+        theme.clone(),
+    )));
+    let untyped = edit.commit().unwrap().into_package();
+    let mut edit = original.edit_opc();
+    let opc = edit.package_mut();
+    opc.add_part(Box::new(BlobPart::new(
+        second,
+        content_type::OFC_THEME.into(),
+        std::str::from_utf8(&theme)
+            .unwrap()
+            .replace("Office Theme", "Custom")
+            .into_bytes(),
+    )));
+    let main = opc.main_document_part().unwrap().partname().clone();
+    opc.get_part_mut(&main)
+        .unwrap()
+        .rels_mut()
+        .add_relationship(
+            relationship_type::THEME.into(),
+            "theme/custom.xml".into(),
+            "aFirst".into(),
+            false,
+        );
+    let duplicate = edit.commit().unwrap().into_package();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let options = OpenOptions::new().source_mode(mode);
+        let set =
+            |file: &File| file.set("/", Props::from_wire([("theme.color.accent1", "E13759")]));
+        let file = litchi_ops::open_bytes_with(untyped.to_bytes().unwrap(), &options).unwrap();
+        assert_eq!(root_value(&file, "theme.name"), None);
+        assert_eq!(set(&file).unwrap_err().code(), Code::PathNotFound);
+        let file = litchi_ops::open_bytes_with(duplicate.to_bytes().unwrap(), &options).unwrap();
+        assert_eq!(root_value(&file, "theme.name").as_deref(), Some("Custom"));
+        let bytes = set(&file).unwrap().to_bytes().unwrap();
+        let saved = litchi_docx::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            saved.opc_package().get_part(&first).unwrap().blob(),
+            theme.as_slice()
+        );
+        let updated = litchi_ops::open_bytes_with(bytes, &options).unwrap();
+        assert_eq!(
+            root_value(&updated, "theme.color.accent1").as_deref(),
+            Some("#E13759")
+        );
+    }
+}
+
+#[test]
+fn docx_restoring_a_theme_rgb_is_a_byte_noop() {
+    let file = create(FileFormat::Docx).unwrap();
+    let key = "theme.color.accent2";
+    let original = root_value(&file, key).unwrap();
+    let restored = file
+        .edit(|edit| {
+            edit.set("/", Props::from_wire([(key, "010203")]))?;
+            edit.set("/", Props::from_wire([(key, original.as_str())]))?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(!restored.diagnostics().changed());
+    assert_eq!(
+        file.to_bytes().unwrap(),
+        restored.file().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn docx_root_groups_share_one_commit_and_roll_back_together() {
+    use litchi_ops::{OpenOptions, SourceMode};
+    let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+    let keys = [
+        "title",
+        "docDefaults.bold",
+        "updateFields",
+        "theme.color.accent1",
+    ];
+    let values = [
+        PropValue::from("Hello"),
+        true.into(),
+        true.into(),
+        "112233".into(),
+    ];
+    let mixed = |items| Props::from_wire(keys.into_iter().zip(items));
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let commit = file
+            .edit(|edit| edit.set("/", mixed(values.clone())))
+            .unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert_eq!(commit.diagnostics().leaf_operations(), 3);
+        let edited = commit.patch().apply(&file).unwrap();
+        let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+        for (key, expected) in keys.into_iter().zip(["Hello", "true", "true", "#112233"]) {
+            assert_eq!(
+                root_value(&reopened, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let noop = edited
+            .edit(|edit| edit.set("/", mixed(values.clone())))
+            .unwrap();
+        assert!(noop.patch().is_noop());
+        assert_eq!(noop.diagnostics().leaf_operations(), 0);
+
+        for (i, replacement) in [
+            PropValue::from("Updated"),
+            false.into(),
+            false.into(),
+            "445566".into(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut items = values.clone();
+            items[i] = replacement.clone();
+            let one = edited
+                .edit(|edit| edit.set("/", Props::from_wire([(keys[i], replacement)])))
+                .unwrap();
+            let combined = edited.edit(|edit| edit.set("/", mixed(items))).unwrap();
+            assert!(combined.diagnostics().changed(), "{}", keys[i]);
+            assert_eq!(combined.diagnostics().commits(), 1);
+            assert_eq!(
+                combined.diagnostics().leaf_operations(),
+                one.diagnostics().leaf_operations()
+            );
+            assert_eq!(
+                combined.file().to_bytes().unwrap(),
+                one.file().to_bytes().unwrap()
+            );
+        }
+        for (i, bad) in [
+            PropValue::Bool(false),
+            "sideways".into(),
+            "invalid".into(),
+            "auto".into(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut items = values.clone();
+            items[i] = bad;
+            let error = file.edit(|edit| edit.set("/", mixed(items))).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(keys[i]));
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
 }

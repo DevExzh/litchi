@@ -25,6 +25,7 @@ enum Group {
     Metadata,
     Defaults,
     Settings,
+    Theme,
 }
 
 fn group(key: &str) -> Group {
@@ -35,6 +36,8 @@ fn group(key: &str) -> Group {
         Group::Defaults
     } else if super::settings::lookup(key).is_some() {
         Group::Settings
+    } else if super::theme::is_key(key) {
+        Group::Theme
     } else {
         Group::Metadata
     }
@@ -47,6 +50,7 @@ struct RootProps<'a> {
     metadata: Props<'a>,
     defaults: Props<'a>,
     settings: Props<'a>,
+    theme: Props<'a>,
 }
 
 impl<'a> RootProps<'a> {
@@ -56,6 +60,7 @@ impl<'a> RootProps<'a> {
             let target = match group(key.as_str()) {
                 Group::Defaults => &mut groups.defaults,
                 Group::Settings => &mut groups.settings,
+                Group::Theme => &mut groups.theme,
                 Group::Metadata => &mut groups.metadata,
             };
             target.push(key, value);
@@ -91,16 +96,14 @@ impl Docx {
         self.edit_policy()?;
         let options = litchi_docx::document::EditOptions::default()
             .max_snapshot_bytes(limits.max_snapshot_bytes());
-        let editor = super::merge::owning_editor(self, options)?;
-        let WorkEdit::Eager(mut edit) = WorkEdit::from(editor)? else {
-            return Err(super::element::refusal(
-                "root properties need the owning package editor",
-            ));
-        };
+        let mut edit = Box::new(self.property_package()?.edit_with_options(options)?);
         let defaults = (!groups.defaults.is_empty())
             .then(|| self.prepare_defaults(&groups.defaults))
             .transpose()?;
         super::settings::stage(&mut edit, &groups.settings, defaults, limits)?;
+        if !groups.theme.is_empty() {
+            self.stage_theme(&mut edit, &groups.theme)?;
+        }
         if groups.metadata.is_empty() {
             return WorkEdit::Eager(edit).commit(self);
         }
@@ -169,21 +172,23 @@ impl Docx {
         Ok(defaults)
     }
 
+    fn property_package(&self) -> Result<litchi_docx::Package> {
+        if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
+            return self.unsigned_package();
+        }
+        match self.owner() {
+            DocxOwner::Eager(package) => Ok(package.clone()),
+            DocxOwner::Source(package) => self.promoted(package),
+        }
+    }
+
     /// Commit the admitted document-property assignments of `props`; the
     /// handle's own edit policy applies (a signed document, one opened
     /// without its source, an authorized signature removal).
     fn commit_metadata(&self, props: &Props<'_>) -> Result<Docx> {
         self.edit_policy()?;
         let assignments = admit_metadata(props)?;
-        let package = if self.signature() == crate::format::signature::Signature::RemovalAuthorized
-        {
-            self.unsigned_package()?
-        } else {
-            match self.owner() {
-                DocxOwner::Eager(package) => package.clone(),
-                DocxOwner::Source(package) => self.promoted(package)?,
-            }
-        };
+        let package = self.property_package()?;
         let commit = apply_metadata(&package, &assignments)?;
         let changed = commit.diagnostics().changed();
         self.owner().check_source()?;

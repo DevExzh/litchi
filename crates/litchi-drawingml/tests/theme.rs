@@ -123,3 +123,174 @@ fn scheme_replacement_of_a_byte_order_marked_theme_matches_the_unmarked_one() {
         );
     }
 }
+
+#[test]
+fn typeface_edits_remove_only_obsolete_font_attributes() {
+    use theme::codec::{self, Limits};
+    let major = Face::new("Aptos").script("Jpan", "Yu Gothic").unwrap();
+    let fonts = FontSet::new("Headings", major.clone(), Face::new("Calibri"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            "typeface=\"Aptos\"",
+            "pitchFamily='34' typeface='Aptos' panose='02110004020202020204' charset='0'",
+        )
+        .replace(
+            "typeface=\"Calibri\"",
+            "typeface='Calibri' panose='020F0302020204030204'",
+        )
+        .replacen(
+            "ea typeface=\"\"",
+            "ea charset='1' typeface=\"\" pitchFamily='2'",
+            1,
+        )
+        .replace("a:", "d:")
+        .replace("xmlns:a=", "xmlns:d=")
+        .replace("fmtScheme name=\"Office\"", "fmtScheme name=\"Effects\"");
+    let (theme, format) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    assert_eq!(format.as_deref(), Some("Effects"));
+    assert_eq!(theme.fonts, fonts);
+    let mut next = major;
+    next.latin = "A & B".into();
+    next.east_asian = "Yu Mincho".into();
+    let fonts = FontSet::new("Headings", next, Face::new("Calibri"));
+    let updated = codec::replace_typefaces(xml.as_bytes(), &fonts, Limits::DEFAULT).unwrap();
+    let expected = xml
+        .replace(
+            "pitchFamily='34' typeface='Aptos' panose='02110004020202020204' charset='0'",
+            "typeface='A &amp; B'",
+        )
+        .replace(
+            "ea charset='1' typeface=\"\" pitchFamily='2'",
+            "ea typeface=\"Yu Mincho\"",
+        );
+    assert_eq!(updated, expected.as_bytes());
+    let larger = FontSet::new(
+        "Headings",
+        Face::new("Georgia".repeat(24)),
+        Face::new("Calibri"),
+    );
+    assert!(codec::replace_typefaces(xml.as_bytes(), &larger, Limits::new(xml.len())).is_err());
+}
+
+#[test]
+fn theme_properties_do_not_depend_on_every_slot_being_rgb() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            r#"<a:accent2><a:srgbClr val="4F81BD"/>"#,
+            r#"<a:accent2><a:srgbClr val="4F81BD"><a:lumMod val="75000"/></a:srgbClr>"#,
+        )
+        .replace(
+            r#"<a:accent4><a:srgbClr val="4F81BD"/>"#,
+            r#"<a:accent4><a:prstClr val="red"/>"#,
+        );
+    let (theme, format) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    assert_eq!(theme.name, "Brand");
+    assert_eq!(format.as_deref(), Some("Office"));
+    assert_eq!(theme.fonts, fonts);
+    let colors = palette();
+    for slot in Slot::ALL {
+        let expected = match slot {
+            Slot::Accent2 | Slot::Accent4 => None,
+            _ => colors.color(slot),
+        };
+        assert_eq!(theme.colors.color(slot), expected);
+    }
+    assert!(codec::read_for_edit(xml.as_bytes(), Limits::DEFAULT).is_err());
+}
+
+#[test]
+fn missing_east_asian_face_names_the_affected_font() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(r#"<a:ea typeface=""/>"#, "");
+    let update = FontSet::new(
+        "Office",
+        Face::new("Heading"),
+        Face::new("Body").east_asian("Mincho"),
+    );
+    let error = codec::replace_typefaces(xml.as_bytes(), &update, Limits::DEFAULT).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("minor theme font is missing its East Asian")
+    );
+}
+
+#[test]
+fn rgb_edits_reuse_the_slot_namespace_and_preserve_producer_formatting() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Aptos"), Face::new("Calibri"));
+    let original = palette();
+    let source = codec::encode_part("Brand", &original, &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace("a:", "d:")
+        .replace("xmlns:a=", "xmlns:d=")
+        .replace(codec::NAMESPACE, codec::STRICT_NAMESPACE)
+        .replace(
+            r#"<d:accent1><d:srgbClr val="4F81BD"/>"#,
+            "<d:accent1>\n <d:srgbClr val='4F81BD' />",
+        );
+    let colors = original
+        .clone()
+        .with(Slot::Accent1, Color::rgb("123456").unwrap());
+    let changed = codec::replace_rgb_slots(xml.as_bytes(), &colors, Limits::DEFAULT).unwrap();
+    assert_eq!(changed, xml.replace("'4F81BD'", "'123456'").as_bytes());
+    let restored = codec::replace_rgb_slots(&changed, &original, Limits::DEFAULT).unwrap();
+    assert_eq!(restored, xml.as_bytes());
+    let colors = colors.with(Slot::Dark1, Color::rgb("000000").unwrap());
+    let changed = codec::replace_rgb_slots(&changed, &colors, Limits::DEFAULT).unwrap();
+    assert!(
+        String::from_utf8(changed)
+            .unwrap()
+            .contains(r#"<d:dk1><d:srgbClr val="000000"/></d:dk1>"#)
+    );
+}
+
+#[test]
+fn colour_slot_writes_preserve_unrelated_transforms_and_replace_targeted_ones() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let rgb = r#"<a:srgbClr val="4F81BD"/>"#;
+    let transformed = r#"<a:srgbClr val="4F81BD"><a:lumMod val="75000"/></a:srgbClr>"#;
+    let system = r#"<a:sysClr val="windowText" lastClr="000000"><a:tint val="50000"/></a:sysClr>"#;
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            &format!("<a:accent2>{rgb}"),
+            &format!("<a:accent2>{transformed}"),
+        )
+        .replace(r#"<a:sysClr val="windowText" lastClr="000000"/>"#, system)
+        .replace(
+            &format!("<a:accent4>{rgb}"),
+            r#"<a:accent4><a:prstClr val="red"/>"#,
+        );
+    let (theme, _) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    let replacement = Color::rgb("112233").unwrap();
+    let explicit = r#"<a:srgbClr val="112233"/>"#;
+    for (slot, expected) in [
+        (
+            Slot::Accent1,
+            xml.replace(
+                &format!("<a:accent1>{rgb}"),
+                &format!("<a:accent1>{explicit}"),
+            ),
+        ),
+        (Slot::Accent2, xml.replace(transformed, explicit)),
+        (Slot::Dark1, xml.replace(system, explicit)),
+    ] {
+        let colors = theme.colors.clone().with(slot, replacement.clone());
+        let result = codec::replace_rgb_slots(xml.as_bytes(), &colors, Limits::DEFAULT).unwrap();
+        assert_eq!(std::str::from_utf8(&result).unwrap(), expected);
+    }
+}
