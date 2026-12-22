@@ -2406,7 +2406,13 @@ class NonIworkGateTests(unittest.TestCase):
                 self.assertIn("    runs-on: ubuntu-latest\n", body)
                 self.assertIn("    timeout-minutes: 90\n", body)
                 self.assertNotIn("    needs:", body)
-                self.assertNotIn("rust-cache", body)
+                # Pull requests only read the cache, so they cannot push main's
+                # entries out of the repository's limit.
+                self.assertEqual(body.count("uses: Swatinem/rust-cache@v2\n"), 1)
+                self.assertIn(f"          workspaces: '. -> target/{lane}-gate'\n", body)
+                self.assertRegex(
+                    body, r"          save-if: \$\{\{ github\.ref == 'refs/heads/main'[ }]"
+                )
                 self.assertIn(
                     f"      CARGO_TARGET_DIR: target/{lane}-gate\n", body
                 )
