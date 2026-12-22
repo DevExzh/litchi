@@ -675,7 +675,7 @@ fn encode_shading80(shading: Option<CellShading>) -> Option<u16> {
     Some(u16::from(foreground) | (u16::from(background) << 5) | ((shading.pattern as u16) << 10))
 }
 
-fn append_shading(output: &mut Vec<u8>, shading: Option<CellShading>, raw: bool) {
+pub(crate) fn append_shading(output: &mut Vec<u8>, shading: Option<CellShading>, raw: bool) {
     let Some(shading) = shading else {
         if raw {
             output.extend_from_slice(&[0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
@@ -856,7 +856,7 @@ fn border_type_code(border_type: BorderType) -> u8 {
     }
 }
 
-fn append_full_border(
+pub(crate) fn append_full_border(
     output: &mut Vec<u8>,
     border: Option<BorderStyle>,
     nil: bool,
