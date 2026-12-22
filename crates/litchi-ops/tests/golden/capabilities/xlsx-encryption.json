@@ -4077,11 +4077,11 @@
       "element": "sparkline",
       "parent": "sheet",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -4091,20 +4091,167 @@
       "properties": {
         "location": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "cell",
+            "ref"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dataRange": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "data",
+            "range"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineWeight": {
+          "type": "number",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "displayEmptyCellsAs": {
+          "type": "enum",
+          "values": [
+            "zero",
+            "gap",
+            "span"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markers": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "highPoint": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lowPoint": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "firstPoint": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lastPoint": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "negative": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "displayXAxis": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rightToLeft": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dateAxis": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "negativeColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markersColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "firstMarkerColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lastMarkerColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "highMarkerColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lowMarkerColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         }
       },

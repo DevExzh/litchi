@@ -50,7 +50,7 @@
 | Headers, footers, and printer settings | ✅ | ✅ | ✅ |
 | Worksheet and workbook protection | ✅ | ✅ | ✅ |
 | Revisions and collaboration metadata | 🟡 | ✅ | 🟡 |
-| Sparkline groups | 🟡 | ✅ | 🟡 |
+| Sparkline groups | ✅ | ✅ | ✅ |
 
 ## Charts, drawings, pivots, and external references
 
