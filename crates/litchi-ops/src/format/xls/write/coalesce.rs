@@ -21,7 +21,7 @@ use std::mem::size_of;
 pub(crate) enum Action {
     Set(NativeValue),
     NewRow(layout::LayoutAssignments),
-    Merge(Area),
+    Merge(Area, bool),
     Clear,
     Remove,
     Noop,
@@ -156,41 +156,66 @@ impl Xls {
             let Some(step) = path.path().steps().last() else {
                 return Ok(None);
             };
-            if step.cell_ref().is_none() {
-                if let [(key, value)] = props.as_slice()
-                    && key.eq_ignore_ascii_case("merge")
-                    && step.cell_range().is_some()
-                {
-                    let node = crate::path::resolve::get(&super::Nav::coordinates(self), path)?;
-                    let super::Item::Range(range) = node.item() else {
-                        return Ok(None);
-                    };
-                    let (row, col, end, last) = range.rect;
-                    let area = Area::new(row as u16, col as u16, end as u16, last as u16);
-                    let text = value.as_text().unwrap_or_default();
-                    let charge = text.len().max(WRITE_ENTRY_OVERHEAD);
-                    super::super::structure::admit(1, charge, limits)?;
-                    if !matches!(value, crate::PropValue::Bool(true))
-                        && !super::merges::enable(text)
-                        && super::super::feature_write::parse_area(text) != Some(area)
-                    {
-                        return Ok(None);
-                    }
-                    let sheet = node.sheet_position();
-                    let reference = Reference::new(row, col).map_err(native_value_error)?;
-                    return Ok(Some(Plan {
-                        target: CellTarget {
-                            sheet,
-                            reference,
-                            present: false,
-                            formula: false,
-                        },
-                        action: Action::Merge(area),
-                        staged_bytes: charge,
-                        changed: self.cell_merge(sheet, (row, col)) != Some(area),
-                        original: CellProofState::Absent,
-                    }));
+            if let [(key, value)] = props.as_slice()
+                && key.eq_ignore_ascii_case("merge")
+                && (step.cell_range().is_some() || step.cell_ref().is_some())
+            {
+                let node = crate::path::resolve::get(&super::Nav::coordinates(self), path)?;
+                let text = value.as_text().unwrap_or_default();
+                let charge = text.len().max(WRITE_ENTRY_OVERHEAD);
+                super::super::structure::admit(1, charge, limits)?;
+                let enabled = super::merges::toggle(value);
+                let sheet = node.sheet_position();
+                let area = match node.item() {
+                    super::Item::Range(range) => {
+                        let (r, c, end, last) = range.rect;
+                        let rect = Area::new(r as u16, c as u16, end as u16, last as u16);
+                        if enabled.is_none()
+                            && super::super::feature_write::parse_area(text) != Some(rect)
+                        {
+                            return Ok(None);
+                        }
+                        rect
+                    },
+                    super::Item::Cell(cell) if enabled == Some(false) => {
+                        let at = cell.at();
+                        let Some(rect) = self.cell_merge(sheet, at) else {
+                            return Ok(None);
+                        };
+                        if at != (rect.first_row.into(), rect.first_column.into()) {
+                            return Ok(None);
+                        }
+                        rect
+                    },
+                    super::Item::Cell(_) => {
+                        let Some(rect) = super::super::feature_write::parse_area(text) else {
+                            return Ok(None);
+                        };
+                        rect
+                    },
+                    _ => return Ok(None),
+                };
+                let (row, col) = (u32::from(area.first_row), u32::from(area.first_column));
+                let exists = self.cell_merge(sheet, (row, col)) == Some(area);
+                let add = enabled.unwrap_or(true);
+                if !add && !exists {
+                    return Ok(None);
                 }
+                let reference = Reference::new(row, col).map_err(native_value_error)?;
+                return Ok(Some(Plan {
+                    target: CellTarget {
+                        sheet,
+                        reference,
+                        present: false,
+                        formula: false,
+                    },
+                    action: Action::Merge(area, add),
+                    staged_bytes: charge,
+                    changed: add != exists,
+                    original: CellProofState::Absent,
+                }));
+            }
+            if step.cell_ref().is_none() {
                 if step.name() != "row"
                     || step.index().is_none()
                     || !matches!(path.path().steps(), [sheet, _] if sheet.name() == "sheet" && sheet.index().is_some())
@@ -456,12 +481,12 @@ impl Run {
 
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
         self.items.first().is_some_and(|first| {
-            if matches!(first.plan.action, Action::Merge(_))
-                || matches!(plan.action, Action::Merge(_))
+            if matches!(first.plan.action, Action::Merge(..))
+                || matches!(plan.action, Action::Merge(..))
             {
                 return !matches!(
                     (&first.plan.action, &plan.action),
-                    (Action::Merge(_), Action::Merge(_))
+                    (Action::Merge(_,a), Action::Merge(_,b)) if a==b
                 ) || first.plan.target.sheet != plan.target.sheet;
             }
             matches!(first.plan.action, Action::NewRow(_))
@@ -546,7 +571,7 @@ impl Run {
                     )
                     .map_err(native_edit_error)?;
             },
-            Action::Merge(_) | Action::Noop => {},
+            Action::Merge(..) | Action::Noop => {},
         }
         self.inserted.insert(
             plan.key(),
@@ -571,12 +596,12 @@ impl Run {
         } = self;
         let snapshot_limits = limits.with_snapshot_budget(max_snapshot_bytes);
         if let Some(first) = items.first()
-            && matches!(first.plan.action, Action::Merge(_))
+            && let Action::Merge(_, add) = first.plan.action
         {
             let areas: Vec<_> = items
                 .iter()
                 .map(|item| match item.plan.action {
-                    Action::Merge(area) => area,
+                    Action::Merge(area, _) => area,
                     _ => unreachable!("merge batches are isolated"),
                 })
                 .collect();
@@ -584,7 +609,11 @@ impl Run {
                 super::merges::apply(
                     &base,
                     first.plan.target.sheet,
-                    MergeChange::Add(&areas[..n]),
+                    if add {
+                        MergeChange::Add(&areas[..n])
+                    } else {
+                        MergeChange::Remove(&areas[..n])
+                    },
                     None,
                     &snapshot_limits,
                 )
@@ -659,7 +688,7 @@ fn logical_noop(items: &[Item]) -> bool {
             .or_insert_with(|| plan.original.clone());
         let state = final_values.entry(key).or_insert_with(|| original.clone());
         match &plan.action {
-            Action::NewRow(_) | Action::Merge(_) => return false,
+            Action::NewRow(_) | Action::Merge(..) => return false,
             Action::Set(value) => *state = CellProofState::Present(value.clone()),
             Action::Clear if plan.target.present => {
                 *state = CellProofState::Present(NativeValue::Blank);
@@ -704,7 +733,7 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
                 item.plan.target.reference,
             )
             .map_err(native_edit_error)?,
-        Action::Clear | Action::Remove | Action::Merge(_) | Action::Noop => {},
+        Action::Clear | Action::Remove | Action::Merge(..) | Action::Noop => {},
     }
     Ok(())
 }

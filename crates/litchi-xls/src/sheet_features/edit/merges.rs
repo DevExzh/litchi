@@ -11,8 +11,8 @@ use std::collections::HashSet;
 pub enum MergeChange<'a> {
     /// Merge each rectangle, keeping existing identical ranges.
     Add(&'a [Area]),
-    /// Remove only this exact merged rectangle.
-    Remove(Area),
+    /// Remove exact rectangles. A batch must name existing merges.
+    Remove(&'a [Area]),
     /// Remove all merges wholly contained in the rectangle.
     Sweep(Area),
     /// Remove the merge beginning at this cell.
@@ -193,11 +193,18 @@ impl Edit {
             MergeChange::Anchor(row, col) => {
                 ranges.retain(|a| (a.first_row, a.first_column) != (row, col))
             },
-            MergeChange::Remove(rect) => {
-                if ranges.iter().any(|a| a.overlaps(rect) && *a != rect) {
+            MergeChange::Remove([rect]) => {
+                if ranges.iter().any(|a| a.overlaps(*rect) && a != rect) {
                     return Err(invalid("unmerge requires the exact merged range"));
                 }
-                ranges.retain(|a| *a != rect);
+                ranges.retain(|a| a != rect);
+            },
+            MergeChange::Remove(exact) => {
+                let mut pending: HashSet<_> = exact.iter().copied().collect();
+                ranges.retain(|r| !pending.remove(r));
+                if !pending.is_empty() {
+                    return Err(invalid("unmerge requires exact merged ranges"));
+                }
             },
             MergeChange::Sweep(rect) => ranges.retain(|a| {
                 a.first_row < rect.first_row

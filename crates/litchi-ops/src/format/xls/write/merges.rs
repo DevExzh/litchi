@@ -21,14 +21,41 @@ fn invalid(message: &'static str) -> Error {
         .with_property_wire("merge")
 }
 
-pub(super) fn enable(text: &str) -> bool {
-    ["true", "1", "yes"]
-        .iter()
-        .any(|v| text.trim().eq_ignore_ascii_case(v))
+pub(super) fn toggle(value: &PropValue<'_>) -> Option<bool> {
+    match value {
+        PropValue::Bool(on) => Some(*on),
+        PropValue::Null => Some(false),
+        PropValue::Text(text) => {
+            let word = text.trim();
+            if ["true", "1", "yes"]
+                .iter()
+                .any(|v| word.eq_ignore_ascii_case(v))
+            {
+                Some(true)
+            } else if ["false", "", "0", "no", "none", "empty", "unmerge"]
+                .iter()
+                .any(|v| word.eq_ignore_ascii_case(v))
+            {
+                Some(false)
+            } else {
+                None
+            }
+        },
+        _ => None,
+    }
 }
 
 pub(super) fn has_merge(props: &Props<'_>) -> bool {
     props.iter().any(|(k, _)| k.eq_ignore_ascii_case("merge"))
+}
+
+pub(super) fn check_anchor(file: &Xls, sheet: usize, at: (u32, u32)) -> Result<()> {
+    if let Some(r) = file.cell_merge(sheet, at)
+        && (u32::from(r.first_row), u32::from(r.first_column)) != at
+    {
+        return Err(invalid("a covered cell cannot accept a value"));
+    }
+    Ok(())
 }
 
 pub(super) fn ranges(value: &PropValue<'_>, limits: &SemanticLimits) -> Result<Vec<Area>> {
@@ -79,42 +106,50 @@ pub(super) fn set(
         Item::Sheet(s) if s.handle.is_grid() && rest.is_empty() => None,
         _ => return Err(invalid("specify a cell, range or worksheet")),
     };
-    let text = match value {
-        PropValue::Null | PropValue::Bool(false) => "false",
-        PropValue::Bool(true) => "true",
-        _ => value
-            .as_text()
-            .ok_or_else(|| invalid("expected a boolean or range list"))?,
-    };
+    let text = value.as_text().unwrap_or_default();
     structure::admit(1, text.len().max(64), limits)?;
-    let word = text.trim();
     let list;
-    let change = if enable(word) {
-        let rect = rect
-            .as_ref()
-            .ok_or_else(|| invalid("merge=true requires a range"))?;
-        MergeChange::Add(std::slice::from_ref(rect))
-    } else if ["false", "", "0", "no", "none", "empty", "unmerge"]
-        .iter()
-        .any(|v| word.eq_ignore_ascii_case(v))
-    {
-        if let Some(r) = rect {
-            MergeChange::Remove(r)
-        } else if let Item::Cell(c) = node.item() {
-            let (row, col) = c.at();
-            MergeChange::Anchor(row as u16, col as u16)
-        } else {
-            return Err(invalid("unmerge requires a range or anchor cell"));
-        }
-    } else if word.eq_ignore_ascii_case("sweep") {
-        MergeChange::Sweep(rect.ok_or_else(|| invalid("sweep requires a range"))?)
-    } else {
-        list = ranges(value, limits)?;
-        if rect.is_some_and(|r| list.as_slice() != [r]) {
-            return Err(invalid("a range merge must match the addressed range"));
-        }
-        MergeChange::Add(&list)
+    let change = match toggle(value) {
+        Some(true) => MergeChange::Add(std::slice::from_ref(
+            rect.as_ref()
+                .ok_or_else(|| invalid("merge=true requires a range"))?,
+        )),
+        Some(false) => {
+            if let Some(r) = &rect {
+                MergeChange::Remove(std::slice::from_ref(r))
+            } else if let Item::Cell(c) = node.item() {
+                let (row, col) = c.at();
+                MergeChange::Anchor(row as u16, col as u16)
+            } else {
+                return Err(invalid("unmerge requires a range or anchor cell"));
+            }
+        },
+        None if text.trim().eq_ignore_ascii_case("sweep") => {
+            MergeChange::Sweep(rect.ok_or_else(|| invalid("sweep requires a range"))?)
+        },
+        None => {
+            list = ranges(value, limits)?;
+            if rect.is_some_and(|r| list.as_slice() != [r]) {
+                return Err(invalid("a range merge must match the addressed range"));
+            }
+            MergeChange::Add(&list)
+        },
     };
+    // An unchanged merge still covers its followers. Native validation checks
+    // new rectangles, so check companion writes against existing geometry here.
+    if rest.iter().any(|(key, _)| {
+        ["value", "text", "formula"]
+            .iter()
+            .any(|k| key.eq_ignore_ascii_case(k))
+    }) {
+        match node.item() {
+            Item::Cell(c) => check_anchor(file, sheet, c.at())?,
+            Item::Range(_) if matches!(change, MergeChange::Add(_)) => {
+                return Err(invalid("write the value to the top-left cell of a merge"));
+            },
+            _ => {},
+        }
+    }
     let prior = if rest.is_empty() {
         None
     } else {

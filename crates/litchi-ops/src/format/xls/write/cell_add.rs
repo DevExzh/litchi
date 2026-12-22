@@ -3,6 +3,7 @@
 
 use litchi_core::selector::{CellRef, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
+use litchi_xls::sheet_features::edit::MergeChange;
 
 use super::super::{feature_write, structure};
 use super::{
@@ -116,7 +117,12 @@ pub(crate) fn add_cell(
                 if merges.is_some() {
                     return Err(duplicate_cell_property("merge"));
                 }
-                merges = Some(super::merges::ranges(value, limits)?);
+                merges = Some(if super::merges::toggle(value) == Some(false) {
+                    structure::admit(1, value.as_text().map_or(0, str::len), limits)?;
+                    Vec::new()
+                } else {
+                    super::merges::ranges(value, limits)?
+                });
             },
             Access::SetAndAdd(CellSetter::Value | CellSetter::Formula | CellSetter::Clear) => {
                 payload.push(key.reborrow(), value.reborrow());
@@ -157,6 +163,9 @@ pub(crate) fn add_cell(
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file.editable_package()?.edit().map_err(native_edit_error)?;
     let at = destination(&edit, &parent, address)?;
+    if merges.is_some() {
+        super::merges::check_anchor(file, sheet, (at.row().into(), at.column().into()))?;
+    }
     match payload.assignment {
         CellAssignment::Formula(expression) => edit
             .insert_formula(sheet, at, &expression)
@@ -186,7 +195,11 @@ pub(crate) fn add_cell(
         super::merges::apply(
             file,
             sheet,
-            litchi_xls::sheet_features::edit::MergeChange::Add(&ranges),
+            if ranges.is_empty() {
+                MergeChange::Anchor(at.row(), at.column().into())
+            } else {
+                MergeChange::Add(&ranges)
+            },
             Some(commit),
             limits,
         )?

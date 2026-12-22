@@ -150,6 +150,30 @@ fn consecutive_merges_split_at_the_biff_limit_and_keep_one_replay_list() {
     assert!(dump.items().len() < 10);
     let replay = base.batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(dump.items(), replay.file().dump().unwrap().items());
+    let unmerged = file
+        .edit(|tx| {
+            for row in 1..=1027 {
+                let path = if row % 2 == 0 {
+                    format!("/sheet[1]/A{row}")
+                } else {
+                    format!("/sheet[1]/A{row}:C{row}")
+                };
+                tx.set(path.as_str(), props! {Key::wire("merge")=>false})?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(unmerged.file().get("/sheet[1]/mergeCell[1]").is_err());
+    assert_eq!(
+        unmerged
+            .patch()
+            .inverse()
+            .apply(unmerged.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
 }
 
 #[test]
@@ -184,4 +208,29 @@ fn adding_a_cell_with_an_existing_merge_keeps_the_cell_and_its_undo() {
             .unwrap(),
         bytes
     );
+}
+
+#[test]
+fn a_companion_value_cannot_be_hidden_by_an_existing_or_new_merge() {
+    let base = create(FileFormat::Xls).unwrap();
+    let merged = base
+        .set("/sheet[1]/A1:B1", props! {Key::wire("merge")=>true})
+        .unwrap();
+    for file in [&base, &merged] {
+        for props in [
+            props! {Key::wire("merge")=>"A1:B1",Key::wire("value")=>"lost"},
+            props! {Key::wire("value")=>"lost",Key::wire("merge")=>"A1:B1"},
+        ] {
+            assert!(file.set("/sheet[1]/B1", props).is_err());
+        }
+        assert!(
+            file.add(
+                "/sheet[1]/B1",
+                NewNode::wire("cell")
+                    .prop(Key::wire("value"), "lost")
+                    .prop(Key::wire("merge"), "A1:B1")
+            )
+            .is_err()
+        );
+    }
 }

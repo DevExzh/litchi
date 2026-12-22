@@ -165,12 +165,12 @@ mod tests {
         assert!(xls.0.links.0.get().is_none());
         let address = props.find(|p| p.key() == "link").unwrap().to_string();
         let indexes = xls.0.links.0.get().unwrap();
-        let entry = indexes[0].get().unwrap().as_ptr();
+        let entry = indexes[0].get().unwrap().links.as_ptr();
         assert!(indexes[1].get().is_none());
         assert!(link(&file, "/sheet[2]/A5").is_some());
         assert_eq!(link(&file, "/sheet[1]/A5").unwrap(), address);
         assert!(indexes[1].get().is_some());
-        assert_eq!(indexes[0].get().unwrap().as_ptr(), entry);
+        assert_eq!(indexes[0].get().unwrap().links.as_ptr(), entry);
         assert!(indexes[2].get().is_none());
     }
 
