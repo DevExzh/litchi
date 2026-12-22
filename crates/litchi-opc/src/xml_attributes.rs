@@ -17,8 +17,8 @@ pub use xml_minifier::xml_attributes::{SeenNames, SeenNames as SharedSeenNames};
 #[doc(hidden)]
 #[inline]
 pub fn parse_decimal_u32(input: &[u8]) -> Option<u32> {
-    // The previous SIMD reader consumed at most one 16-byte block, including
-    // leading zeros. The scalar reader accepted any number of leading zeros.
+    // Builds with these CPU features accept at most 16 bytes, including
+    // leading zeros. Other builds accept any number of leading zeros.
     let single_block = cfg!(any(
         all(target_arch = "aarch64", target_feature = "neon"),
         all(
