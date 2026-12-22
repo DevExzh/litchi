@@ -2,6 +2,8 @@ use crate::engine::{EvalCtx, evaluate_expression, flatten_range_expr, to_number}
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use std::ops::RangeInclusive;
+
 use jiff::{
     SignedDuration,
     civil::{self, DateTime, Time, Weekday},
@@ -30,8 +32,17 @@ pub(super) struct Date {
 const CYCLE_DAYS: i64 = 146097;
 
 impl Date {
+    const FIRST: Self = Self {
+        year: -262143,
+        civil: civil::date(1857, 1, 1),
+    };
+    const LAST: Self = Self {
+        year: 262142,
+        civil: civil::date(1742, 12, 31),
+    };
+
     pub(super) fn new(year: i32, month: i8, day: i8) -> Option<Self> {
-        if !(-262143..=262142).contains(&year) {
+        if !(Self::FIRST.year..=Self::LAST.year).contains(&year) {
             return None;
         }
         let civil = civil::Date::new(1600 + year.rem_euclid(400) as i16, month, day).ok()?;
@@ -347,21 +358,23 @@ pub(super) fn add_months(date: Date, months: i32) -> Option<Date> {
     )
 }
 
-pub(super) fn collect_holiday_dates(
+/// The holidays of a WORKDAY or NETWORKDAYS list, in days after the
+/// serial `start`.
+///
+/// Serials outside the calendar are kept: no walk can reach them.
+pub(super) fn collect_holiday_offsets(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     expr: &Expr,
-) -> Result<Vec<Date>> {
+    start: i64,
+) -> Result<Vec<i64>> {
     let range = flatten_range_expr(ctx, current_sheet, expr)?;
-    let mut out = Vec::new();
-    for v in &range.values {
-        if let Some(n) = to_number(v)
-            && let Some(d) = serial_to_excel_date(n, ctx.is_1904_date_system())
-        {
-            out.push(d);
-        }
-    }
-    Ok(out)
+    Ok(range
+        .values
+        .iter()
+        .filter_map(to_number)
+        .map(|serial| (serial.floor() as i64).saturating_sub(start))
+        .collect())
 }
 
 #[derive(Debug, Clone)]
@@ -377,32 +390,23 @@ impl Default for WeekendConfig {
 }
 
 impl WeekendConfig {
-    pub(super) fn is_weekend(&self, weekday: Weekday) -> bool {
+    /// The weekend as a bit set: bit 0 is Monday, bit 6 is Sunday.
+    fn day_bits(&self) -> u8 {
+        const SATURDAY_SUNDAY: u8 = 0b110_0000;
         match self {
-            WeekendConfig::Code(c) => match c {
-                1 => matches!(weekday, Weekday::Saturday | Weekday::Sunday),
-                2 => matches!(weekday, Weekday::Sunday | Weekday::Monday),
-                3 => matches!(weekday, Weekday::Monday | Weekday::Tuesday),
-                4 => matches!(weekday, Weekday::Tuesday | Weekday::Wednesday),
-                5 => matches!(weekday, Weekday::Wednesday | Weekday::Thursday),
-                6 => matches!(weekday, Weekday::Thursday | Weekday::Friday),
-                7 => matches!(weekday, Weekday::Friday | Weekday::Saturday),
-                11 => matches!(weekday, Weekday::Sunday),
-                12 => matches!(weekday, Weekday::Monday),
-                13 => matches!(weekday, Weekday::Tuesday),
-                14 => matches!(weekday, Weekday::Wednesday),
-                15 => matches!(weekday, Weekday::Thursday),
-                16 => matches!(weekday, Weekday::Friday),
-                17 => matches!(weekday, Weekday::Saturday),
-                _ => matches!(weekday, Weekday::Saturday | Weekday::Sunday), // Default
-            },
-            WeekendConfig::Pattern(p) => {
-                if p.len() != 7 {
-                    return matches!(weekday, Weekday::Saturday | Weekday::Sunday);
-                }
-                let idx = weekday.to_monday_zero_offset() as usize;
-                p.as_bytes().get(idx) == Some(&b'1')
-            },
+            WeekendConfig::Code(2) => 0b100_0001,
+            WeekendConfig::Code(3) => 0b000_0011,
+            WeekendConfig::Code(4) => 0b000_0110,
+            WeekendConfig::Code(5) => 0b000_1100,
+            WeekendConfig::Code(6) => 0b001_1000,
+            WeekendConfig::Code(7) => 0b011_0000,
+            WeekendConfig::Code(11) => 0b100_0000,
+            WeekendConfig::Code(code @ 12..=17) => 1 << (code - 12),
+            WeekendConfig::Pattern(days) if days.len() == 7 => days
+                .bytes()
+                .rev()
+                .fold(0, |bits, day| bits << 1 | u8::from(day == b'1')),
+            WeekendConfig::Code(_) | WeekendConfig::Pattern(_) => SATURDAY_SUNDAY,
         }
     }
 }
@@ -410,35 +414,42 @@ impl WeekendConfig {
 /// Which of the seven days from `start` on, walking by `step` (1 or -1)
 /// days, fall on a weekend. The pattern repeats every week.
 fn weekend_days(start: Date, step: i64, weekend: &WeekendConfig) -> [bool; 7] {
-    let mut weekday = start.civil.weekday();
-    std::array::from_fn(|_| {
-        let is_weekend = weekend.is_weekend(weekday);
-        weekday = weekday.wrapping_add(step);
-        is_weekend
+    let bits = weekend.day_bits();
+    let first = i64::from(start.civil.weekday().to_monday_zero_offset());
+    std::array::from_fn(|distance| {
+        let weekday = (first + step * distance as i64).rem_euclid(7);
+        bits >> weekday & 1 == 1
     })
 }
 
-/// Distances from `start`, walking by `step`, of the holidays that take
-/// away a workday: sorted, without repeats, weekends or days behind `start`.
-fn holiday_distances(start: Date, step: i64, holidays: &[Date], weekend: &[bool; 7]) -> Vec<i64> {
-    let mut distances: Vec<i64> = holidays
-        .iter()
-        .map(|day| day.days_since(start) * step)
-        .filter(|&distance| distance >= 0 && !weekend[(distance % 7) as usize])
-        .collect();
-    distances.sort_unstable();
-    distances.dedup();
-    distances
+/// Turn holiday offsets into distances walked by `step`, and keep those in
+/// `reach` that take away a workday: sorted, without repeats or weekends.
+fn holiday_distances(
+    mut holidays: Vec<i64>,
+    step: i64,
+    weekend: &[bool; 7],
+    reach: RangeInclusive<i64>,
+) -> Vec<i64> {
+    // Most of a long list is usually out of reach, so drop that before sorting.
+    holidays.retain_mut(|day| {
+        *day = day.saturating_mul(step);
+        reach.contains(day) && !weekend[day.rem_euclid(7) as usize]
+    });
+    holidays.sort_unstable();
+    holidays.dedup();
+    holidays
 }
 
+/// The WORKDAY result, in days after `start`. `None` when it is outside the
+/// calendar.
 pub(super) fn workday_core(
     start: Date,
     days: i64,
-    holidays: &[Date],
+    holidays: Vec<i64>,
     weekend: &WeekendConfig,
-) -> Option<Date> {
+) -> Option<i64> {
     if days == 0 {
-        return Some(start);
+        return Some(0);
     }
 
     // Even with no weekends an offset larger than the full workbook
@@ -470,46 +481,43 @@ pub(super) fn workday_core(
     };
     let mut count = days.abs();
     let mut distance = nth_workday(count);
-    for holiday in holiday_distances(start, step, holidays, &weekend) {
+    // Each holiday moves the end by one workday at most. The start itself is
+    // never counted.
+    let reach = 1..=nth_workday(count + holidays.len() as i64);
+    for holiday in holiday_distances(holidays, step, &weekend, reach) {
         if holiday > distance {
             break;
         }
-        // The start itself is never counted.
-        if holiday > 0 {
-            count += 1;
-            distance = nth_workday(count);
-        }
+        count += 1;
+        distance = nth_workday(count);
     }
-    start.plus_days(distance * step)
+    let room = if step > 0 {
+        Date::LAST.days_since(start)
+    } else {
+        start.days_since(Date::FIRST)
+    };
+    (distance <= room).then_some(distance * step)
 }
 
 pub(super) fn networkdays_core(
     start: Date,
     end: Date,
-    holidays: &[Date],
+    holidays: Vec<i64>,
     weekend: &WeekendConfig,
 ) -> i64 {
-    let (from, to, sign) = if start <= end {
-        (start, end, 1)
-    } else {
-        (end, start, -1)
-    };
+    let span = end.days_since(start);
+    let step = if span < 0 { -1 } else { 1 };
+    let days = span.abs() + 1;
 
     // Each weekday occurs once per complete week, whatever the weekend is.
-    let days = to.days_since(from) + 1;
-    let weekend = weekend_days(from, 1, weekend);
+    let weekend = weekend_days(start, step, weekend);
     let mut count = 0;
     for (offset, is_weekend) in (0..).zip(weekend) {
         if !is_weekend {
             count += days / 7 + i64::from(offset < days % 7);
         }
     }
-    for holiday in holiday_distances(from, 1, holidays, &weekend) {
-        if holiday >= days {
-            break;
-        }
-        count -= 1;
-    }
+    count -= holiday_distances(holidays, step, &weekend, 0..=days - 1).len() as i64;
 
-    count * sign
+    count * step
 }

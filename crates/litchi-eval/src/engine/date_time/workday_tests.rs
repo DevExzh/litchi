@@ -1,6 +1,4 @@
-use super::helpers::{
-    Date, WeekendConfig, date_to_excel_serial, networkdays_core, serial_to_excel_date, workday_core,
-};
+use super::helpers::{Date, WeekendConfig, networkdays_core, serial_to_excel_date, workday_core};
 use crate::engine::{evaluate_expression, test_helpers::TestEngine};
 use crate::parser::parse_expression;
 use litchi_core::sheet::CellValue;
@@ -13,12 +11,34 @@ fn day(serial: i64) -> Date {
     serial_to_excel_date(serial as f64, false).unwrap()
 }
 
-fn serial(date: Date) -> i64 {
-    date_to_excel_serial(date, false) as i64
+/// Weekday names from the WORKDAY.INTL weekend table, Monday first.
+fn is_weekend(serial: i64, weekend: &WeekendConfig) -> bool {
+    let weekday = day(serial).civil.weekday().to_monday_zero_offset() as usize;
+    let name = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][weekday];
+    let names = match weekend {
+        WeekendConfig::Pattern(days) if days.len() == 7 => {
+            return days.as_bytes()[weekday] == b'1';
+        },
+        WeekendConfig::Code(2) => "Sun Mon",
+        WeekendConfig::Code(3) => "Mon Tue",
+        WeekendConfig::Code(4) => "Tue Wed",
+        WeekendConfig::Code(5) => "Wed Thu",
+        WeekendConfig::Code(6) => "Thu Fri",
+        WeekendConfig::Code(7) => "Fri Sat",
+        WeekendConfig::Code(11) => "Sun",
+        WeekendConfig::Code(12) => "Mon",
+        WeekendConfig::Code(13) => "Tue",
+        WeekendConfig::Code(14) => "Wed",
+        WeekendConfig::Code(15) => "Thu",
+        WeekendConfig::Code(16) => "Fri",
+        WeekendConfig::Code(17) => "Sat",
+        _ => "Sat Sun",
+    };
+    names.contains(name)
 }
 
 fn is_workday(serial: i64, holidays: &[i64], weekend: &WeekendConfig) -> bool {
-    !weekend.is_weekend(day(serial).civil.weekday()) && !holidays.contains(&serial)
+    !is_weekend(serial, weekend) && !holidays.contains(&serial)
 }
 
 /// WORKDAY one day at a time.
@@ -36,10 +56,10 @@ fn walk(start: i64, days: i64, holidays: &[i64], weekend: &WeekendConfig) -> Opt
 }
 
 fn check(start: i64, holidays: &[i64], weekend: &WeekendConfig) {
-    let dates: Vec<Date> = holidays.iter().copied().map(day).collect();
+    let offsets: Vec<i64> = holidays.iter().map(|day| day - start).collect();
     for days in -24..=24 {
         assert_eq!(
-            workday_core(day(start), days, &dates, weekend).map(serial),
+            workday_core(day(start), days, offsets.clone(), weekend).map(|offset| start + offset),
             walk(start, days, holidays, weekend),
             "WORKDAY {start} {days} {holidays:?} {weekend:?}"
         );
@@ -51,7 +71,7 @@ fn check(start: i64, holidays: &[i64], weekend: &WeekendConfig) {
             .filter(|&at| is_workday(at, holidays, weekend))
             .count() as i64;
         assert_eq!(
-            networkdays_core(day(start), day(end), &dates, weekend),
+            networkdays_core(day(start), day(end), offsets.clone(), weekend),
             if days < 0 { -count } else { count },
             "NETWORKDAYS {start} {end} {holidays:?} {weekend:?}"
         );
@@ -110,8 +130,16 @@ fn walks_cross_the_start_of_the_1900_calendar() {
 fn walks_stop_at_both_ends_of_the_calendar() {
     for weekend in weekends() {
         for near in 0..9 {
-            check(LAST - near, &[LAST, LAST - 3], &weekend);
-            check(FIRST + near, &[FIRST + 2, FIRST], &weekend);
+            check(
+                LAST - near,
+                &[LAST + 1, LAST, LAST - 3, i64::MAX / 2],
+                &weekend,
+            );
+            check(
+                FIRST + near,
+                &[FIRST - 1, FIRST + 2, FIRST, i64::MIN / 2],
+                &weekend,
+            );
         }
     }
     let every_day = WeekendConfig::Pattern("0000000".into());
@@ -127,7 +155,7 @@ fn walks_stop_at_both_ends_of_the_calendar() {
         (FIRST + far - 1, -far, None),
     ] {
         assert_eq!(
-            workday_core(day(start), days, &[], &every_day).map(serial),
+            workday_core(day(start), days, vec![], &every_day).map(|offset| start + offset),
             expected,
             "{start} {days}"
         );
@@ -138,11 +166,70 @@ fn walks_stop_at_both_ends_of_the_calendar() {
 fn a_week_without_workdays_has_no_result() {
     let weekend = WeekendConfig::Pattern("1111111".into());
     let start = day(45351);
-    for holidays in [&[][..], &[day(45352)]] {
-        assert_eq!(workday_core(start, 0, holidays, &weekend), Some(start));
-        assert_eq!(workday_core(start, 1, holidays, &weekend), None);
-        assert_eq!(workday_core(start, -1, holidays, &weekend), None);
+    for holidays in [vec![], vec![1]] {
+        for (days, expected) in [(0, Some(0)), (1, None), (-1, None)] {
+            assert_eq!(
+                workday_core(start, days, holidays.clone(), &weekend),
+                expected
+            );
+        }
         assert_eq!(networkdays_core(start, day(46000), holidays, &weekend), 0);
+    }
+}
+
+#[test]
+fn each_holiday_stepped_over_can_bring_the_next_one_into_reach() {
+    let start = 45348;
+    for weekend in weekends() {
+        for length in [1, 2, 7, 40] {
+            // A run of holidays right after the start, on both sides, in
+            // reverse order and repeated.
+            let run: Vec<i64> = (1..=length)
+                .rev()
+                .flat_map(|distance| [start + distance, start - distance, start + distance])
+                .collect();
+            check(start, &run, &weekend);
+
+            // Every holiday lies on the day the count would end without it.
+            for step in [1, -1] {
+                let mut chain = vec![];
+                for _ in 0..length {
+                    chain.extend(walk(start, 3 * step, &chain, &weekend));
+                }
+                check(start, &chain, &weekend);
+            }
+        }
+    }
+}
+
+#[test]
+fn holiday_cells_outside_the_calendar_are_never_reached() {
+    for date1904 in [false, true] {
+        let engine = TestEngine::new().with_date_system(date1904);
+        let list = [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e300,
+            -1e300,
+            1e18,
+            96_000_000.0,
+            -97_000_000.0,
+            45352.75,
+        ];
+        for (row, holiday) in list.into_iter().enumerate() {
+            engine.set_cell("Sheet1", row as u32 + 1, 8, CellValue::Float(holiday));
+        }
+        for (formula, expected) in [
+            ("WORKDAY.INTL(45351,1,\"0000000\",H1:H8)", 45353.0),
+            ("WORKDAY.INTL(45353.5,-1,\"0000000\",H1:H8)", 45351.0),
+            ("NETWORKDAYS.INTL(45351,45353,\"0000000\",H1:H8)", 2.0),
+            ("NETWORKDAYS.INTL(45353,45351,\"0000000\",H1:H8)", -2.0),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            let result = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+            let number = crate::engine::to_number(&result);
+            assert_eq!(number, Some(expected), "{formula} date1904={date1904}");
+        }
     }
 }
 
