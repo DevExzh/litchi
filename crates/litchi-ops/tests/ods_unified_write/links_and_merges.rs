@@ -133,3 +133,19 @@ fn extended_cell_style_does_not_drop_link_or_merge_changes() {
     assert_eq!(props["link"], "https://example.org/");
     assert_eq!(props["merge"], "A1:B1");
 }
+
+#[test]
+fn adding_a_cell_must_create_the_requested_cell() {
+    use litchi_ops::Key;
+    let blank = litchi_ops::create(FileFormat::Ods).must();
+    for (key, value) in [("link", "none"), ("merge", "false"), ("merge", "C4:D5")] {
+        let cell = NewNode::wire("cell")
+            .prop(Key::wire("ref"), "A1")
+            .prop(Key::wire(key), value);
+        assert_eq!(
+            blank.add("/Sheet1", cell).unwrap_err().code(),
+            litchi_ops::Code::InvalidArgument
+        );
+    }
+    assert_eq!(blank.query("mergeCell").must().count(), 0);
+}

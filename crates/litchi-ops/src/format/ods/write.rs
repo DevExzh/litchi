@@ -472,7 +472,7 @@ fn set_targets(
     };
     match first.element() {
         Kind::Workbook => super::settings::set(file, props, limits),
-        Kind::Cell | Kind::Range => set_cells(file, targets, props, limits),
+        Kind::Cell | Kind::Range => set_cells(file, targets, props, limits, Operation::Set),
         Kind::Sheet | Kind::Row | Kind::Column => set_sheet(file, targets, props, limits),
         Kind::NamedRange => set_name(file, targets, props, limits),
         Kind::Comment => set_comment(file, targets, props, limits),
@@ -1150,7 +1150,13 @@ fn add(
             )
             .with_suggestion("set the cell's properties instead"));
         }
-        let commit = set_cells(file, &[Target::Cell { sheet, row, column }], &props, limits)?;
+        let commit = set_cells(
+            file,
+            &[Target::Cell { sheet, row, column }],
+            &props,
+            limits,
+            Operation::Add,
+        )?;
         let path = Path::from_steps([
             Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
             Step::new(

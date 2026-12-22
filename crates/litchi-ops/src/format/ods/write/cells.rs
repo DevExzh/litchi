@@ -603,6 +603,7 @@ pub(super) fn set_cells(
     targets: &[Target],
     props: &Props<'_>,
     limits: &SemanticLimits,
+    operation: Operation,
 ) -> Result<Commit> {
     let ranges = targets
         .iter()
@@ -660,6 +661,22 @@ pub(super) fn set_cells(
         }
     }
     let changes = cell_changes(file, targets, &assignments, limits)?;
+    // An explicit merge list may name rectangles away from the added cell.
+    // Only publish the add if its own address also acquired content.
+    if matches!(operation, Operation::Add)
+        && assignments.extras.is_some()
+        && let [Target::Cell { sheet, row, column }] = targets
+        && !changes
+            .get(sheet)
+            .and_then(|cells| cells.get(&(*row, *column)))
+            .is_some_and(index::is_content)
+    {
+        return Err(refusal(
+            Code::InvalidArgument,
+            "add a value, a hyperlink or a merge anchored at the new cell",
+        )
+        .with_property_wire("ref"));
+    }
     if changes.values().all(BTreeMap::is_empty) {
         return no_op(file, limits);
     }
