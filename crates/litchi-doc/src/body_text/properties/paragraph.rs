@@ -14,7 +14,7 @@ use crate::sprm_operations::{
 use litchi_core::Position;
 
 // A single-entry PAPX page needs two FCs, a BX and a count byte.
-const MAX_PAPX_BYTES: usize = 487;
+pub(super) const MAX_PAPX_BYTES: usize = 487;
 
 /// A direct paragraph setting for [`crate::Edit::set_paragraph_values`].
 /// Distances are whole twips (1/20 point), at most 31,680 in magnitude.

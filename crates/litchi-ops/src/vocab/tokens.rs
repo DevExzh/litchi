@@ -258,6 +258,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `displayEmptyCellsAs`.
+    DisplayEmptyCellsAs {
+        /// `zero`
+        Zero => "zero",
+        /// `gap`
+        Gap => "gap",
+        /// `span`
+        Span => "span",
+    }
+}
+token_enum! {
     /// The values of `edGrp`.
     EdGrp {
         /// `none`
@@ -2031,6 +2042,10 @@ pub mod slide {
 
 pub mod slide_layout {
     pub use super::Type;
+}
+
+pub mod sparkline {
+    pub use super::DisplayEmptyCellsAs;
 }
 
 pub mod style {

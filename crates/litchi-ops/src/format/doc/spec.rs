@@ -486,24 +486,8 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     ),
 ];
 
-/// Table properties, in [`super::node::NodeProps`] index order.
-pub(crate) const TABLE_PROPS: &[PropSpec] = &[
-    prop("rows", ValueType::Int, Access::READ),
-    prop("cols", ValueType::Int, Access::READ),
-    read("width", ValueType::Text),
-];
-
-/// Row properties, in [`super::node::NodeProps`] index order.
-pub(crate) const ROW_PROPS: &[PropSpec] = &[prop("header", ValueType::Bool, Access::READ)];
-
-/// Cell properties, in [`super::node::NodeProps`] index order.
-pub(crate) const CELL_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("fill", ValueType::Color(ColorContext::Word), Access::READ),
-    read("width", ValueType::Text),
-    read("vmerge", ValueType::Token(&MERGE)),
-    read("hmerge", ValueType::Token(&MERGE)),
-];
+mod table;
+pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
@@ -1446,6 +1430,9 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "tbl",
+    "tr",
+    "tc",
     "picture",
     "revision",
     "p",

@@ -121,12 +121,18 @@ fn read_registry() -> Registry {
             }
         }
     }
-    // PPT contributes subsets before PPTX. Keep the published PPTX order
-    // when combining their tokens into a single property vocabulary.
-    if let Some(pptx) = format_element_properties.get("pptx") {
-        for name in ["autoFit", "slideSize"] {
-            if let Some(domain) = pptx.values().find_map(|props| props.get(name)) {
-                let property = properties.get_mut(name).expect("registered PPTX property");
+    // Binary formats contribute subsets before the corresponding XML
+    // formats. Preserve the published token order and shared enum types.
+    for (format, keys) in [
+        ("pptx", ["autoFit", "slideSize"]),
+        ("docx", ["valign", "textDirection"]),
+    ] {
+        let Some(elements) = format_element_properties.get(format) else {
+            continue;
+        };
+        for name in keys {
+            if let Some(domain) = elements.values().find_map(|props| props.get(name)) {
+                let property = properties.get_mut(name).expect("registered property");
                 property.tokens.sort_by_key(|t| {
                     domain
                         .tokens

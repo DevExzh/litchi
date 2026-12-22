@@ -16,7 +16,8 @@
 //! refuses encrypted sources.
 
 mod run;
-use run::{Format, color, fill, run_effect, run_script, size, underline};
+pub(super) use run::color;
+use run::{Format, fill, run_effect, run_script, size, underline};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position, VerticalPosition};
