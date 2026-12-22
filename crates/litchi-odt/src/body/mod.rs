@@ -203,6 +203,7 @@ pub struct Tree {
     automatic_names: Vec<(Box<str>, u32)>,
     /// Common style indexes sorted by name.
     common_names: Vec<(Box<str>, u32)>,
+    has_common_formatting: bool,
     display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.

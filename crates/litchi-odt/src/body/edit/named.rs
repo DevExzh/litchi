@@ -426,12 +426,17 @@ fn referenced(source: &str, family: &str, name: &str, declaration: Option<usize>
     }
 }
 
+#[inline(never)]
+pub(super) fn sort_splices(splices: &mut [Splice]) {
+    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+}
+
 pub(super) fn publication(
     document: &super::Document,
     body: Body<'_>,
     mut splices: Vec<Splice>,
 ) -> Result<super::XmlSplicePublication> {
-    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+    sort_splices(&mut splices);
     let package = document.transaction_package();
     let part = super::XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
     let mut publication = super::XmlSplicePublication::new(part.clone());

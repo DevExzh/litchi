@@ -74,23 +74,22 @@ impl<'a> LeafNodeRef<'a> {
         *self.style.get_or_insert_with(|| {
             #[cfg(test)]
             LOOKUPS.set(LOOKUPS.get() + 1);
-            let family = if matches!(self.node.kind(), LeafKind::Paragraph | LeafKind::Heading) {
-                "paragraph"
-            } else {
-                "text"
-            };
-            self.node
-                .body()
-                .style_in_family(&self.node.style_name()?, family)
+            self.node.formatting_style(&self.node.style_name()?)
         })
     }
 
     fn common_name(&mut self) -> Option<Cow<'a, str>> {
-        match self.effective() {
+        let name = self.node.style_name();
+        let style = *self.style.get_or_insert_with(|| {
+            #[cfg(test)]
+            LOOKUPS.set(LOOKUPS.get() + 1);
+            self.node.formatting_style(name.as_deref()?)
+        });
+        match style {
             Some(style) if style.part() == litchi_odt::body::StylePart::Automatic => {
                 style.parent_name()
             },
-            _ => self.node.style_name(),
+            _ => name,
         }
     }
 }

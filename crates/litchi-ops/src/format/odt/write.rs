@@ -107,6 +107,7 @@ pub(crate) fn bound(kind: LimitKind, observed: usize, maximum: usize) -> Result<
 }
 
 /// Commit `edit` and adopt its package, charging the retained endpoint.
+#[inline(never)]
 pub(crate) fn finish(
     file: &Odt,
     edit: Edit,
