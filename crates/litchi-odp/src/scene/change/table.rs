@@ -104,6 +104,7 @@ impl<'a> Planner<'a> {
         let mut column_owner = None;
         // A selector may visit many owners of the same style. Only the
         // family, parent and overrides determine the copy.
+        let first = taken.len();
         let mut copies = Vec::new();
         for change in std::mem::take(&mut self.tables) {
             let Change::SetTableProperties { target, properties } = change else {
@@ -137,7 +138,11 @@ impl<'a> Planner<'a> {
                     taken.push(name);
                     copies.len() - 1
                 };
-                planner.tag(&tag, format!("{t}:style-name"), Some(taken[index].clone()));
+                planner.tag(
+                    &tag,
+                    format!("{t}:style-name"),
+                    Some(taken[first + index].clone()),
+                );
                 Ok(())
             };
             if let Some((row, col)) = target.cell {
@@ -301,7 +306,10 @@ impl<'a> Planner<'a> {
                         // Impress fits the grid to this frame. Preserve producer rounding
                         // when the grid itself was already the requested size.
                         if resized && old.and_then(parts::table_length) != Some(total) {
-                            let length = format!("{:.6}cm", f64::from(total) / 360000.);
+                            let mut length = format!("{:.6}", f64::from(total) / 360_000.);
+                            length
+                                .truncate(length.trim_end_matches('0').trim_end_matches('.').len());
+                            length.push_str("cm");
                             self.set_attribute(&target.object, axis, Some(&length))?;
                         }
                     },
