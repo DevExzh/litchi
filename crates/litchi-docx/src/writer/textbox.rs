@@ -115,9 +115,7 @@ impl TextBox {
             ));
         }
         Ok(Self {
-            // Matches the writer convention for inline pictures (`wp:docPr
-            // id="1"`); callers composing several shapes should assign
-            // distinct IDs with `set_id`.
+            // The document writer resolves collisions with other drawings.
             id: 1,
             name: name.into(),
             preset,

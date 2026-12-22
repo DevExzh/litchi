@@ -117,9 +117,7 @@ impl SmartArt {
         Ok(Self {
             smartart,
             name: "SmartArt".to_string(),
-            // Matches the writer convention for inline pictures (`wp:docPr
-            // id="1"`); callers composing several drawings should assign
-            // distinct IDs with `set_id`.
+            // The document writer resolves collisions with other drawings.
             doc_pr_id: 1,
             width_emu: DEFAULT_WIDTH_EMU,
             height_emu: DEFAULT_HEIGHT_EMU,
