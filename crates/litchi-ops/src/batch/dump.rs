@@ -1728,22 +1728,8 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     // A source style name need not exist on a fresh workbook. A set per
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
-    if let Some(node) = sheet.as_ods()
-        && node.dump_omits_layout()?
-    {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped ODS row and column layout on /sheet[{index}]"),
-        ));
-    }
-    #[cfg(feature = "ods")]
-    if let Some(node) = sheet.as_ods()
-        && node.dump_omits_cell_features()?
-    {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped ODS links and merged spans on /sheet[{index}]"),
-        ));
+    if let Some(node) = sheet.as_ods() {
+        node.warn_omitted_sheet_properties(&mut out.warnings, index)?;
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet

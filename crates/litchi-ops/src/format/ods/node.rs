@@ -316,7 +316,27 @@ impl<'f> Node<'f> {
         }
     }
 
-    pub(crate) fn dump_omits_cell_features(&self) -> Result<bool> {
+    pub(crate) fn warn_omitted_sheet_properties(
+        &self,
+        warnings: &mut Vec<Error>,
+        index: usize,
+    ) -> Result<()> {
+        if self.dump_omits_layout()? {
+            warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped ODS row and column layout on /sheet[{index}]"),
+            ));
+        }
+        if self.dump_omits_cell_features()? {
+            warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped ODS links and merged spans on /sheet[{index}]"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn dump_omits_cell_features(&self) -> Result<bool> {
         Ok(self
             .sheet()?
             .rows
