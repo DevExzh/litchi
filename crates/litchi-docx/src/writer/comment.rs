@@ -4,7 +4,7 @@
 )]
 /// Comment writer support for DOCX documents.
 use crate::error::Result;
-use chrono::DateTime;
+use litchi_core::metadata::OffsetDateTime;
 use litchi_core::xml::escape_xml;
 use std::collections::TryReserveError;
 use std::fmt::Write as FmtWrite;
@@ -62,7 +62,7 @@ impl Date {
         }) {
             return Err(DateError::InvalidXml);
         }
-        DateTime::parse_from_rfc3339(value).map_err(|_source_error| DateError::InvalidLexical)?;
+        OffsetDateTime::parse(value).ok_or(DateError::InvalidLexical)?;
 
         let mut owned = String::new();
         owned

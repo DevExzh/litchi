@@ -286,7 +286,7 @@ fn projects_existing_document_properties_fixture() {
     assert_eq!(metadata.author.as_deref(), Some("Sergey Vladimirov"));
     assert_eq!(metadata.revision_number.as_deref(), Some("0"));
     assert_eq!(
-        metadata.create_time.map(|value| value.timestamp()),
+        metadata.create_time.map(|value| value.as_second()),
         Some(1_309_939_357)
     );
 }
@@ -324,7 +324,7 @@ fn reads_undefined_filetime_and_word90_fixtures() {
     let metadata = PropertySetReader::get_metadata(&mut ole).unwrap();
     assert_eq!(metadata.last_printed_time, None);
     assert_eq!(
-        metadata.edit_time.map(|value| value.num_milliseconds()),
+        metadata.edit_time.map(|value| value.as_millis()),
         Some(180_000)
     );
 
@@ -358,12 +358,12 @@ fn rejects_unicode_and_vector_allocation_overflows() {
 fn filetime_conversion_is_checked() {
     const UNIX_EPOCH_FILETIME: u64 = 116_444_736_000_000_000;
     assert_eq!(
-        filetime_to_date(UNIX_EPOCH_FILETIME).map(|date| date.timestamp()),
+        filetime_to_date(UNIX_EPOCH_FILETIME).map(|date| date.as_second()),
         Some(0)
     );
     assert_eq!(
-        filetime_to_duration(10).map(|value| value.num_nanoseconds()),
-        Some(Some(1000))
+        filetime_to_duration(10).map(|value| value.as_nanos()),
+        Some(1000)
     );
     assert!(filetime_to_date(u64::MAX).is_none());
     assert!(filetime_to_duration(u64::MAX).is_none());

@@ -93,18 +93,71 @@ impl RevisionEditor {
         else {
             return Ok(None);
         };
-        let Some(run) = super::containing_papx(&self.papx, first) else {
-            return Ok(None);
+        Ok(self
+            .private_layout(first, last, &pieces)
+            .filter(|run| run.grpprl == before)
+            .map(|_| (first, last)))
+    }
+
+    fn private_layout(
+        &self,
+        first: u32,
+        last: u32,
+        pieces: &[(u32, u32)],
+    ) -> Option<&super::PapxRun> {
+        let run = super::containing_papx(&self.papx, first)?;
+        let start = pieces.partition_point(|&(_, b)| b <= run.start);
+        let shared = pieces[start..]
+            .iter()
+            .take_while(|&&(a, _)| a < run.end)
+            .any(|&(a, b)| a.max(run.start) < first || b.min(run.end) > last);
+        (run.end >= last && !shared).then_some(run)
+    }
+
+    fn character_interval(&self, cp: u32) -> Result<(u32, u32)> {
+        let first = self.fc_at_cp(cp)?;
+        let width = if super::containing_piece(&self.pieces, cp).is_some_and(|p| p.unicode) {
+            2
+        } else {
+            1
         };
-        if run.end < last
-            || run.grpprl != before
-            || pieces.iter().any(|&(a, b)| {
-                a < run.end && run.start < b && (a.max(run.start) < first || b.min(run.end) > last)
-            })
-        {
+        let last = first
+            .checked_add(width)
+            .ok_or_else(|| corrupted("paragraph mark FC overflow"))?;
+        Ok((first, last))
+    }
+
+    /// The row mark must be a single cell delimiter with both table flags.
+    pub(crate) fn row_mark_properties(&self, mark: u32) -> Result<Option<&[u8]>> {
+        if mark >= self.main_ccp {
             return Ok(None);
         }
-        Ok(Some((first, last)))
+        let (first, last) = self.character_interval(mark)?;
+        let bytes = self.word.get(first as usize..last as usize);
+        Ok(super::containing_papx(&self.papx, first)
+            .filter(|r| r.in_table() && r.row_end() && matches!(bytes, Some([7] | [7, 0])))
+            .map(|r| r.grpprl.as_slice()))
+    }
+
+    pub(crate) fn replace_row_layouts(&mut self, rows: &[(u32, Vec<u8>)]) -> Result<bool> {
+        self.check_layout_bounds()?;
+        let Some(&(first, _)) = rows.first() else {
+            return Ok(true);
+        };
+        // The piece ownership check covers all stories. A single CP can
+        // never contain an interior section boundary.
+        let Some(range) = self.private_text_range(first, first + 1)? else {
+            return Ok(false);
+        };
+        let mut changes = Vec::with_capacity(rows.len());
+        for (mark, after) in rows {
+            let (begin, limit) = self.character_interval(*mark)?;
+            if self.private_layout(begin, limit, &range.pieces).is_none() {
+                return Ok(false);
+            }
+            changes.push((*mark, begin, limit, after.as_slice()));
+        }
+        self.write_layouts(&changes)
     }
 
     /// Append only the pages intersecting the selected paragraph and a
@@ -117,6 +170,17 @@ impl RevisionEditor {
         before: &[u8],
         after: &[u8],
     ) -> Result<bool> {
+        self.check_layout_bounds()?;
+        let Some((begin, limit)) = self.layout_range(start, end, before)? else {
+            return Ok(false);
+        };
+        if before == after {
+            return Ok(true);
+        }
+        self.write_layouts(&[(start, begin, limit, after)])
+    }
+
+    fn check_layout_bounds(&self) -> Result<()> {
         if self.section_bounds == SectionBounds::InvalidSource {
             return Err(corrupted(
                 "paragraph layout requires valid original FIB and stream bounds",
@@ -125,43 +189,68 @@ impl RevisionEditor {
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
-        let Some((begin, limit)) = self.layout_range(start, end, before)? else {
-            return Ok(false);
-        };
-        if before == after {
-            return Ok(true);
-        }
+        Ok(())
+    }
+
+    /// Build one set of physical boundaries, then repack each affected
+    /// page once, including when several row marks share the page.
+    fn write_layouts(&mut self, changes: &[(u32, u32, u32, &[u8])]) -> Result<bool> {
         let (bounds, pages) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
         let (offset, size) = fib_pair(&self.word, PLCFBTE_PAPX)?;
         let plc = slice(&self.table, offset, size, "PlcfBtePapx")?;
-        // Readers scan forward until a PAPX end falls inside a piece.
-        // The preceding CR can be in a different piece, followed by a
-        // physical gap covered by the same run. End that run at the CR
-        // or the new formatting can appear on both paragraphs.
-        let mut stored = super::parse_papx(&self.word, &self.table)?;
-        // The serialized page can cover padding between appended pieces.
-        // Preserve its original start and split only after the actual mark.
-        super::properties::split_papx(&mut stored, limit);
-        let Some(run) = stored
-            .iter_mut()
-            .find(|run| run.start <= begin && run.end == limit)
-        else {
+        let original = super::parse_papx(&self.word, &self.table)?;
+        let mut cuts = Vec::with_capacity(changes.len());
+        for &(start, begin, limit, after) in changes {
+            cuts.push((limit, Some((begin, after))));
+            // End a preceding paragraph at its mark when the run
+            // extends over a gap between pieces.
+            if let Some(previous) = start.checked_sub(1) {
+                let (a, b) = self.character_interval(previous)?;
+                let Some(run) = super::containing_papx(&original, a) else {
+                    return Ok(false);
+                };
+                if run.end < b {
+                    return Ok(false);
+                }
+                if run.end != b {
+                    cuts.push((b, None));
+                }
+            }
+        }
+        cuts.sort_unstable_by_key(|&(end, _)| end);
+        let mut cuts = cuts.into_iter().peekable();
+        let mut stored = Vec::with_capacity(original.len());
+        let mut dirty = vec![false; pages.len()];
+        let mut page = 0;
+        for mut run in original {
+            while let Some((end, change)) = cuts.next_if(|&(end, _)| end <= run.end) {
+                if end <= run.start {
+                    return Ok(false);
+                }
+                while bounds.get(page + 1).is_some_and(|&b| b < end) {
+                    page += 1;
+                }
+                let Some(touched) = dirty.get_mut(page) else {
+                    return Ok(false);
+                };
+                *touched = true;
+                let mut part = run.clone();
+                part.end = end;
+                if let Some((begin, after)) = change {
+                    if part.start > begin {
+                        return Ok(false);
+                    }
+                    part.replace_grpprl(after.to_vec(), papx_table_state(after)?);
+                }
+                stored.push(part);
+                run.start = end;
+            }
+            if run.start < run.end {
+                stored.push(run);
+            }
+        }
+        if cuts.next().is_some() {
             return Ok(false);
-        };
-        run.replace_grpprl(after.to_vec(), papx_table_state(after)?);
-        let mut previous_end = None;
-        if let Some(previous) = start.checked_sub(1) {
-            let (a, b) = self.fc_intervals(previous, start)?[0];
-            let Some(run) = super::containing_papx(&stored, a) else {
-                return Ok(false);
-            };
-            if run.end < b {
-                return Ok(false);
-            }
-            if run.end != b {
-                previous_end = Some(b);
-                super::properties::split_papx(&mut stored, b);
-            }
         }
         let mut candidate = self.clone();
         let base = align512(candidate.word.len())?;
@@ -170,9 +259,7 @@ impl RevisionEditor {
         let mut numbers = Vec::new();
         for (index, window) in bounds.windows(2).enumerate() {
             let (first, last) = (window[0], window[1]);
-            if !(first..last).contains(&begin)
-                && !previous_end.is_some_and(|fc| first < fc && fc < last)
-            {
+            if !dirty[index] {
                 fcs.extend_from_slice(&first.to_le_bytes());
                 numbers
                     .extend_from_slice(&u32_at(plc, (pages.len() + 1 + index) * 4)?.to_le_bytes());

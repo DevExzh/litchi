@@ -999,7 +999,6 @@ mod tests {
         Presentation, ScriptEventListener, Shape, ShapeEventListener, Sound, SoundShow, Speed,
         Style, Type,
     };
-    use chrono::{NaiveDate, TimeZone, Utc};
     use litchi_core::ShapeType;
 
     #[test]
@@ -1020,19 +1019,8 @@ mod tests {
         builder.set_metadata(Metadata {
             title: Some("Title & details".to_string()),
             author: Some("Ada <Lovelace>".to_string()),
-            created: Some(
-                Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5)
-                    .single()
-                    .unwrap()
-                    .into(),
-            ),
-            modified: Some(
-                NaiveDate::from_ymd_opt(2024, 6, 7)
-                    .unwrap()
-                    .and_hms_opt(8, 9, 10)
-                    .unwrap()
-                    .into(),
-            ),
+            created: Some("2024-01-02T03:04:05Z".parse().unwrap()),
+            modified: Some("2024-06-07T08:09:10".parse().unwrap()),
             ..Default::default()
         });
 

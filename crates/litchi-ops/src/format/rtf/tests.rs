@@ -78,8 +78,7 @@ fn metadata_matches_the_facade_projection() {
     // {\revtim\yr2014\mo11\dy15\hr23\min9}`
     assert_eq!(metadata.author.as_deref(), Some("Hunglm"));
     assert_eq!(metadata.last_modified_by.as_deref(), Some("Hunglm"));
-    let stamp =
-        chrono::NaiveDate::from_ymd_opt(2014, 11, 15).and_then(|date| date.and_hms_opt(23, 9, 0));
+    let stamp = Timestamp::parse("2014-11-15T23:09:00").unwrap().unzoned();
     assert_eq!(metadata.created.and_then(Timestamp::unzoned), stamp);
     assert_eq!(metadata.modified.and_then(Timestamp::unzoned), stamp);
     // The remaining fields are the facade's field-for-field projection of
@@ -173,4 +172,20 @@ fn paragraph_move_resolves_before_and_after_after_detach() {
         )
         .expect("after move");
     assert_eq!(after.after.text().expect("text"), "First\nThird\nSecond");
+}
+
+#[test]
+fn rtf_date_components_must_form_a_valid_clock() {
+    let mut fields = litchi_rtf::metadata::Timestamp {
+        year: Some(2024),
+        month: Some(2),
+        day: Some(29),
+        ..Default::default()
+    };
+    assert!(timestamp_to_naive(Some(fields)).is_some());
+    fields.year = Some(2023);
+    assert!(timestamp_to_naive(Some(fields)).is_none());
+    fields.year = Some(2024);
+    fields.second = Some(60);
+    assert!(timestamp_to_naive(Some(fields)).is_none());
 }

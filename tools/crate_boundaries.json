@@ -424,6 +424,7 @@
     ],
     "litchi-sign": [
       "litchi-cfb",
+      "litchi-core",
       "soapberry-zip",
       "xml-minifier"
     ],
