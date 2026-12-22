@@ -148,3 +148,37 @@ fn a_replanned_target_does_not_publish_speculative_entries() {
     assert_eq!(property(changed.file(), FIRST, "color"), "#112233");
     assert_eq!(property(changed.file(), FIRST, "fill"), "#335577");
 }
+
+#[test]
+fn adding_a_fill_preserves_undefined_text_colors_on_writer_files() {
+    for (raw, path) in [
+        (
+            include_bytes!(
+                "../../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/fdo39001.rtf"
+            )
+            .as_slice(),
+            "/body/p[3]/r[1]",
+        ),
+        (
+            include_bytes!("../../../../test-data/rtf/para-bottom-margin.rtf").as_slice(),
+            FIRST,
+        ),
+    ] {
+        let file = open_bytes(raw).unwrap();
+        let changed = file
+            .set(path, props! {Key::wire("fill")=>"#FF0000"})
+            .unwrap();
+        let saved = changed.to_bytes().unwrap();
+        let reopened = open_bytes(saved.as_slice()).unwrap();
+        assert_eq!(property(&reopened, path, "fill"), "#FF0000");
+        for node in reopened.query("r").unwrap() {
+            let node = node.unwrap();
+            let run = node.as_rtf().unwrap().as_run().unwrap();
+            assert_eq!(run.format().foreground_color(), None);
+        }
+        let foreground = file
+            .set(path, props! {Key::wire("color")=>"#123456"})
+            .unwrap();
+        assert_eq!(property(&foreground, path, "color"), "#123456");
+    }
+}

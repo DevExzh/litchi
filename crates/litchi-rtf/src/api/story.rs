@@ -691,6 +691,32 @@ impl<'a> Format<'a> {
             .and_then(|reference| self.colors.resolve(reference))
     }
 
+    /// Resolve the character shading background in this run's palette.
+    pub fn shading_background(self) -> Option<crate::color::Value> {
+        self.colors
+            .resolve(self.raw.character_shading?.background_color?)
+    }
+
+    /// Whether this run has a shadow.
+    pub const fn shadow(self) -> bool {
+        self.raw.shadow
+    }
+
+    /// Whether this run is embossed.
+    pub const fn emboss(self) -> bool {
+        self.raw.emboss
+    }
+
+    /// Whether this run is engraved.
+    pub const fn imprint(self) -> bool {
+        self.raw.imprint
+    }
+
+    /// Whether spelling and grammar checks are disabled for this run.
+    pub const fn no_proof(self) -> bool {
+        self.raw.no_proof
+    }
+
     /// Resolve the explicit foreground RGB value.
     ///
     /// Automatic color and an unresolved reference both return `None`; use

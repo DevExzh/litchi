@@ -4807,7 +4807,7 @@ impl Edit {
             }) {
                 return commit_body_run_texts(self, operation_count);
             }
-            return commit_body_run_formats(self, operation_count);
+            return commit_body_run_formats(self, operation_count, None);
         }
 
         if matches!(
@@ -5773,7 +5773,11 @@ impl Edit {
     }
 }
 
-fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit, Error> {
+fn commit_body_run_formats(
+    edit: Edit,
+    operation_count: usize,
+    tables: Option<RunTables>,
+) -> Result<Commit, Error> {
     let semantic_delta = semantic_changes(&edit.operations, &[]);
     if semantic_delta.is_empty() {
         return Ok(Commit::new(
@@ -5856,9 +5860,13 @@ fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit,
             encoded_run_format_boundary_controls(target_bold, restore, edit.source.limits())?,
         ));
     }
-    replacements.sort_by_key(|replacement| replacement.0.start);
-    let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
-    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
+    let snapshot = if let Some(tables) = tables {
+        tables.splice(replacements)?
+    } else {
+        replacements.sort_by_key(|replacement| replacement.0.start);
+        let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
+        Package::from_bytes_with_options(&bytes, edit.source.options())?
+    };
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
     validate_run_format_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
