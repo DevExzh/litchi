@@ -216,9 +216,9 @@ impl Xls {
                 }));
             }
             if step.cell_ref().is_none() {
-                if step.name() != "row"
+                if !step.name().eq_ignore_ascii_case("row")
                     || step.index().is_none()
-                    || !matches!(path.path().steps(), [sheet, _] if sheet.name() == "sheet" && sheet.index().is_some())
+                    || !matches!(path.path().steps(), [sheet, _] if sheet.predicates().is_empty() || (sheet.name().eq_ignore_ascii_case("sheet") && sheet.index().is_some()))
                 {
                     return Ok(None);
                 }
@@ -238,7 +238,7 @@ impl Xls {
                     },
                     action: Action::NewRow(assignments),
                     staged_bytes: 16,
-                    changed: true,
+                    changed: false, // determined from the staged row
                     original: CellProofState::Absent,
                 }));
             }
@@ -498,7 +498,7 @@ impl Run {
                 .is_none_or(|bytes| bytes > limits.max_staged_bytes())
     }
 
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+    pub(crate) fn stage(&mut self, mut plan: Plan, index: usize) -> Result<bool> {
         if self.repeat_needs_barrier(&plan)
             || self
                 .staged_bytes
@@ -535,11 +535,13 @@ impl Run {
             .try_reserve(1)
             .map_err(|source| TransactionError::Allocation { source })?;
         match &plan.action {
-            Action::NewRow(row) => row.apply_row(
-                &mut self.edit,
-                plan.target.sheet,
-                plan.target.reference.row(),
-            )?,
+            Action::NewRow(row) => {
+                plan.changed = row.apply_row(
+                    &mut self.edit,
+                    plan.target.sheet,
+                    plan.target.reference.row(),
+                )?
+            },
             Action::Set(value) => {
                 let selector = Selector::Position(Position::new(plan.target.sheet));
                 if plan.target.present {
@@ -705,11 +707,13 @@ fn logical_noop(items: &[Item]) -> bool {
 
 fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result<()> {
     match &item.plan.action {
-        Action::NewRow(row) => row.apply_row(
-            edit,
-            item.plan.target.sheet,
-            item.plan.target.reference.row(),
-        )?,
+        Action::NewRow(row) => {
+            row.apply_row(
+                edit,
+                item.plan.target.sheet,
+                item.plan.target.reference.row(),
+            )?;
+        },
         Action::Set(value) => {
             let selector = Selector::Position(Position::new(item.plan.target.sheet));
             if item.plan.target.present {

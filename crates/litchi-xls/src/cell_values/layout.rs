@@ -163,16 +163,6 @@ fn frames_until_eof(bytes: &[u8]) -> Result<Vec<Frame>> {
     Ok(frames)
 }
 
-/// The worksheet's default row height in twips.
-fn default_row_height(stream: &[u8], frames: &[Frame]) -> Result<u16> {
-    match frames.iter().find(|frame| frame.kind == DEFAULT_ROW_HEIGHT) {
-        Some(frame) if frame.end - frame.start >= 8 => {
-            Ok(binary::read_u16_le_at(stream, frame.start + 6)? & 0x7fff)
-        },
-        _ => Ok(FALLBACK_ROW_HEIGHT),
-    }
-}
-
 /// Decode a `Row` record's layout state (the record includes its header).
 pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
     if record.len() < 20 {
@@ -192,40 +182,39 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
     })
 }
 
-/// Find the row and the offset from which to look for the next one.
-pub(super) fn find_row(
-    stream: &[u8],
-    offset: usize,
-    row: u16,
-) -> Result<Option<(RowState, usize)>> {
+/// Read the ROW and return the offset for the next ascending lookup.
+/// A search from the start also picks up the height for an absent row.
+pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize)> {
+    let mut height = None;
     for item in Records::new(&stream[offset..], litchi_biff::Limits::default())? {
         let record = item?;
         match record.kind().get() {
             EOF => break,
+            DEFAULT_ROW_HEIGHT if height.is_none() && record.payload().len() >= 4 => {
+                height = Some(binary::read_u16_le_at(record.payload(), 2)? & 0x7fff);
+            },
             ROW if binary::read_u16_le_at(record.payload(), 0)? == row => {
                 let start = offset + record.offset();
                 let end = start + 4 + record.payload().len();
-                return Ok(Some((row_record_state(&stream[start..end])?, end)));
+                return Ok((row_record_state(&stream[start..end])?, end));
             },
             _ => {},
         }
     }
-    Ok(None)
+    Ok((
+        RowState {
+            present: false,
+            height: height.unwrap_or(FALLBACK_ROW_HEIGHT),
+            custom: false,
+            hidden: false,
+            outline: Outline::default(),
+        },
+        stream.len(),
+    ))
 }
 
-/// Read one row's state from a worksheet substream.
 pub(super) fn row_state(stream: &[u8], row: u16) -> Result<RowState> {
-    if let Some((state, _)) = find_row(stream, 0, row)? {
-        return Ok(state);
-    }
-    let frames = frames_until_eof(stream)?;
-    Ok(RowState {
-        present: false,
-        height: default_row_height(stream, &frames)?,
-        custom: false,
-        hidden: false,
-        outline: Outline::default(),
-    })
+    Ok(find_row(stream, 0, row)?.0)
 }
 
 /// Read one column's state from a worksheet substream.
