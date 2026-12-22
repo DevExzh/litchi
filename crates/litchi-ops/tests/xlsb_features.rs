@@ -2011,6 +2011,45 @@ fn workbook_dump_restores_dates_and_calculation_in_one_item() {
 }
 
 #[test]
+fn workbook_dump_warns_on_unwritable_calculation_values_and_column_only_layout() {
+    use litchi_xlsb::{
+        builder::{Builder, Worksheet},
+        calc::{Delta, Mode},
+    };
+    let mut book = Builder::new();
+    book.calc_mut()
+        .set_mode(Mode::Manual)
+        .set_iters(0)
+        .set_delta(Delta::new(-1.0).unwrap());
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_column_width(3, 20.0);
+    book.add_worksheet(sheet);
+    book.add_worksheet(Worksheet::new("Plain"));
+    let source = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 3);
+    for key in ["calc.iterateCount", "calc.iterateDelta"] {
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|warning| warning.property_wire() == Some(key))
+        );
+    }
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.message().contains("/sheet[1]"))
+    );
+    let replay = workbook()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        prop(replay.file(), "/", "calc.mode").as_deref(),
+        Some("manual")
+    );
+}
+
+#[test]
 fn workbook_date_and_calculation_edits_keep_other_settings() {
     use litchi_ops::Key;
     let original = workbook();
