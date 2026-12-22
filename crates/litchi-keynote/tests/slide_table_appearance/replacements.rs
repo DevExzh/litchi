@@ -14,7 +14,13 @@ fn nested_shape_replacement_keeps_the_other_group_children() -> TestResult {
     edit.replace_text_matches::<litchi_keynote::slide::drawable::Error>(
         SlideSelector::index(0),
         DrawableSelector::index(group),
-        &mut |text| Ok((text == "Inside").then(|| ("New".into(), std::iter::once(0..6).collect()))),
+        &mut |text| {
+            assert!(
+                !text.contains("13.5"),
+                "a cached formula result was searched"
+            );
+            Ok((text == "Inside").then(|| ("New".into(), std::iter::once(0..6).collect())))
+        },
     )?;
     let edited = edit.commit()?;
     assert_eq!(

@@ -172,6 +172,35 @@ fn title_body_and_notes_share_one_patch() {
     assert_eq!(text(&all, "/slide[1]/notes"), "😀 🦀");
 }
 
+#[cfg(any(feature = "keynote", feature = "pages"))]
+#[test]
+fn table_search_skips_the_displayed_formula_result() {
+    let check = |fixture, path: &str, value: &str| {
+        let file = read(fixture);
+        assert_eq!(text(&file, path), value);
+        let before = file.to_bytes().unwrap();
+        assert_eq!(
+            file.replace(path, value, "final")
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    };
+    #[cfg(feature = "pages")]
+    check(
+        "pages/body-table-read-native.pages",
+        "/body/tbl[1]/tr[4]/tc[2]",
+        "5.5",
+    );
+    #[cfg(feature = "keynote")]
+    check(
+        "keynote/slide-table-read-native.key",
+        "/slide[1]/table[1]/tr[2]/tc[4]",
+        "13.5",
+    );
+}
+
 #[cfg(feature = "numbers")]
 #[test]
 fn cached_formula_matches_are_skipped() {

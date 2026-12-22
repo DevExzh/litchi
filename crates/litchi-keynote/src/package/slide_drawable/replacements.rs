@@ -103,6 +103,7 @@ impl Edit<'_> {
                                         source,
                                         &graph.tables,
                                         &mut budget,
+                                        text_cells,
                                     )
                                     .map_err(map_read_error)?,
                                 );
@@ -125,4 +126,26 @@ impl Edit<'_> {
         self.operations.extend(pending);
         Ok(())
     }
+}
+
+// Grouped tables have no writable cell route. Only literal text is
+// searchable, so a cached result must not block a shape edit.
+fn text_cells(table: &litchi_iwa_common::table::model::Table, limit: usize) -> Option<String> {
+    use crate::slide::table::cells::Value;
+
+    let mut text = String::new();
+    for cell in table.iter_cells() {
+        if let Value::Text(value) = cell.value() {
+            let more = value.len().checked_add(usize::from(!text.is_empty()))?;
+            if more > limit - text.len() {
+                return None;
+            }
+            text.try_reserve(more).ok()?;
+            if !text.is_empty() {
+                text.push('\t');
+            }
+            text.push_str(value);
+        }
+    }
+    Some(text)
 }
