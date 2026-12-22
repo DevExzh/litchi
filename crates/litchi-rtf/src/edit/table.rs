@@ -2,10 +2,12 @@
 
 use super::{Change, Commit, Edit, Error, splice_body_ranges};
 use crate::lexer::{ControlWord as C, Lexer, Token};
+use crate::table::{Row, Table};
 use crate::table::{
     TableCellTextFlow as Flow, TableCellVerticalAlignment as Vertical, TableRowAlignment as Align,
 };
-use crate::{Border, BorderStyle};
+use crate::{Border, BorderStyle, Package};
+use std::ops::Range;
 
 /// Zero-based position in the top-level table collection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -104,123 +106,611 @@ static ROW_SPACING: [[&str; 2]; 4] = [
     ["trspdr", "trspdfr"],
 ];
 
-impl TableFormat {
-    fn controls(&self, cell: bool) -> Result<Controls, Error> {
-        let mut out = Controls::default();
-        if let Some(width) = self.width {
-            if cell {
-                out.set(
-                    &["clftsWidth", "clwWidth"],
-                    &format!("\\clftsWidth3\\clwWidth{width}"),
-                );
-            } else {
-                out.set(
-                    &["trftsWidth", "trwWidth"],
-                    &format!("\\trftsWidth3\\trwWidth{width}"),
-                );
+type Selection = std::collections::BTreeMap<(usize, usize), Vec<usize>>;
+type Splices = Vec<(Range<usize>, Vec<u8>)>;
+
+struct Word<'a> {
+    name: &'a str,
+    control: &'a C<'a>,
+    span: &'a Range<usize>,
+    depth: usize,
+}
+
+// A row marker and its definition may be inside different formatting
+// groups. Only destinations hide their contents from the outer table.
+fn body_words<'a>(
+    tokens: &'a [Token<'a>],
+    spans: &'a [Range<usize>],
+    input: &'a str,
+) -> impl Iterator<Item = Word<'a>> {
+    let mut depth = 0usize;
+    let mut skip = None;
+    tokens
+        .iter()
+        .zip(spans)
+        .enumerate()
+        .filter_map(move |(i, (token, span))| {
+            match token {
+                Token::OpenBrace => {
+                    depth += 1;
+                    if skip.is_none() && super::ordinary_run_group_is_destination(tokens, i) {
+                        skip = Some(depth);
+                    }
+                },
+                Token::CloseBrace => {
+                    if skip == Some(depth) {
+                        skip = None;
+                    }
+                    depth = depth.saturating_sub(1);
+                },
+                Token::Control(C::IgnorableDestination | C::NestedTableProperties(_))
+                    if skip.is_none() =>
+                {
+                    skip = Some(depth)
+                },
+                Token::Control(control) if skip.is_none() => {
+                    let raw = input.get(span.clone())?.strip_prefix('\\')?;
+                    let name = raw.split(|ch: char| !ch.is_ascii_alphabetic()).next()?;
+                    return Some(Word {
+                        name,
+                        control,
+                        span,
+                        depth,
+                    });
+                },
+                _ => {},
             }
-        }
-        for (names, values) in [
-            (
-                if cell { &CELL_PADDING } else { &ROW_PADDING },
-                self.padding,
-            ),
-            (&ROW_SPACING, [self.spacing; 4]),
-        ] {
-            for (keys, value) in names.iter().zip(values) {
-                if let ([name, unit], Some(n)) = (keys, value) {
-                    out.set(keys, &format!("\\{name}{n}\\{unit}3"));
-                }
-            }
-        }
-        for (&key, border) in (if cell { &CELL_BORDERS } else { &ROW_BORDERS })
+            None
+        })
+}
+
+fn number(words: &[Word<'_>], name: &str) -> Option<i32> {
+    match words.iter().rev().find(|word| word.name == name)?.control {
+        C::TableRowHeight(n)
+        | C::TableRowLeft(n)
+        | C::TableIndentUnit(n)
+        | C::TableIndentValue(n)
+        | C::TableDistanceValue(_, n)
+        | C::TableDistanceUnit(_, n)
+        | C::TablePreferredWidthUnit(_, n)
+        | C::TablePreferredWidthValue(_, n)
+        | C::TableShadingAmount(_, n)
+        | C::TableShadingForeground(_, n)
+        | C::TableShadingBackground(_, n) => *n,
+        _ => None,
+    }
+}
+
+impl Controls {
+    fn choice(&mut self, words: &[Word<'_>], keys: &'static [&'static str], key: &'static str) {
+        if words
             .iter()
-            .zip(self.borders)
+            .rev()
+            .find(|w| keys.contains(&w.name))
+            .is_none_or(|w| w.name != key)
         {
+            self.replace.extend_from_slice(keys);
+            self.insert.push('\\');
+            self.insert.push_str(key);
+        }
+    }
+
+    fn flag(&mut self, words: &[Word<'_>], key: &'static str, value: Option<bool>) {
+        if let Some(on) = value
+            && words.iter().any(|w| w.name == key) != on
+        {
+            self.replace.push(key);
+            if on {
+                self.insert.push('\\');
+                self.insert.push_str(key);
+            }
+        }
+    }
+
+    fn distances(
+        &mut self,
+        words: &[Word<'_>],
+        names: &'static [[&str; 2]; 4],
+        values: [Option<u16>; 4],
+    ) {
+        for (keys, value) in names.iter().zip(values) {
+            if let ([name, unit], Some(n)) = (keys, value)
+                && (number(words, name) != Some(n.into()) || number(words, unit) != Some(3))
+            {
+                self.set(keys, &format!("\\{name}{n}\\{unit}3"));
+            }
+        }
+    }
+
+    fn borders(
+        &mut self,
+        names: &[&'static str; 6],
+        borders: [Option<Border>; 6],
+    ) -> Result<(), Error> {
+        for (&key, border) in names.iter().zip(borders) {
             let Some(b) = border else { continue };
             b.validate_table()?;
-            out.replace.push(key);
-            out.insert
+            self.replace.push(key);
+            self.insert
                 .push_str(&format!("\\{key}\\{}", b.style.control_word()));
             if b.style != BorderStyle::None {
-                out.insert.push_str(&format!(
+                self.insert.push_str(&format!(
                     "\\brdrw{}\\brdrcf{}\\brsp{}",
                     b.width, b.color_ref, b.space
                 ));
                 if b.shadow {
-                    out.insert.push_str("\\brdrsh");
+                    self.insert.push_str("\\brdrsh");
                 }
                 if b.frame {
-                    out.insert.push_str("\\brdrframe");
+                    self.insert.push_str("\\brdrframe");
                 }
             }
         }
-        for (key, value) in [
-            ("clFitText", self.fit),
-            ("clNoWrap", self.nowrap),
-            ("clhidemark", self.hide_mark),
-            ("trhdr", self.header),
-            ("trkeep", self.keep),
-        ] {
-            if let Some(on) = value {
-                out.replace.push(key);
-                if on {
-                    out.insert.push('\\');
-                    out.insert.push_str(key);
-                }
+        Ok(())
+    }
+
+    fn cell(
+        &mut self,
+        words: &[Word<'_>],
+        patch: &TableFormat,
+        source: &Package,
+    ) -> Result<(), Error> {
+        self.distances(words, &CELL_PADDING, patch.padding);
+        self.borders(&CELL_BORDERS, patch.borders)?;
+        self.flag(words, "clFitText", patch.fit);
+        self.flag(words, "clNoWrap", patch.nowrap);
+        self.flag(words, "clhidemark", patch.hide_mark);
+        if let Some(n) = patch.fill {
+            let key = if number(words, "clshdng") == Some(10000) {
+                "clcfpat"
+            } else {
+                "clcbpat"
+            };
+            let held = number(words, key)
+                .and_then(|id| usize::try_from(id).ok())
+                .and_then(|id| source.colors().at(id));
+            if held.is_none() || held != source.colors().resolve(n) {
+                self.set(
+                    &[
+                        "clcbpat",
+                        "clshdng",
+                        "clcfpat",
+                        "clshdngraw",
+                        "clshdrawnil",
+                        "clcbpatraw",
+                        "clcfpatraw",
+                    ],
+                    &format!("\\clcbpat{n}\\clshdng0"),
+                );
             }
         }
-        if let Some(n) = self.fill {
-            out.set(
-                &["clcbpat", "clshdng", "clcfpat", "clshdngraw", "clshdrawnil"],
-                &format!("\\clcbpat{n}\\clshdng0"),
-            );
-        }
-        if let Some(v) = self.vertical {
-            out.set(
+        if let Some(v) = patch.vertical {
+            self.choice(
+                words,
                 &["clvertalt", "clvertalc", "clvertalb"],
                 match v {
-                    Vertical::Top => "\\clvertalt",
-                    Vertical::Center => "\\clvertalc",
-                    Vertical::Bottom => "\\clvertalb",
+                    Vertical::Top => "clvertalt",
+                    Vertical::Center => "clvertalc",
+                    Vertical::Bottom => "clvertalb",
                 },
             );
         }
-        if let Some(flow) = self.flow {
-            out.set(
+        if let Some(flow) = patch.flow {
+            self.choice(
+                words,
                 &["cltxlrtb", "cltxtbrl", "cltxbtlr", "cltxlrtbv", "cltxtbrlv"],
                 match flow {
-                    Flow::LeftToRightTopToBottom => "\\cltxlrtb",
-                    Flow::RightToLeftTopToBottom => "\\cltxtbrl",
-                    Flow::LeftToRightBottomToTop => "\\cltxbtlr",
-                    Flow::LeftToRightTopToBottomVertical => "\\cltxlrtbv",
-                    Flow::TopToBottomRightToLeftVertical => "\\cltxtbrlv",
+                    Flow::LeftToRightTopToBottom => "cltxlrtb",
+                    Flow::RightToLeftTopToBottom => "cltxtbrl",
+                    Flow::LeftToRightBottomToTop => "cltxbtlr",
+                    Flow::LeftToRightTopToBottomVertical => "cltxlrtbv",
+                    Flow::TopToBottomRightToLeftVertical => "cltxtbrlv",
                 },
             );
         }
-        if let Some(align) = self.alignment {
-            out.set(
+        Ok(())
+    }
+
+    fn row(&mut self, words: &[Word<'_>], patch: &TableFormat) -> Result<(), Error> {
+        self.distances(words, &ROW_PADDING, patch.padding);
+        self.distances(words, &ROW_SPACING, [patch.spacing; 4]);
+        self.borders(&ROW_BORDERS, patch.borders)?;
+        self.flag(words, "trhdr", patch.header);
+        self.flag(words, "trkeep", patch.keep);
+        if let Some(align) = patch.alignment {
+            self.choice(
+                words,
                 &["trql", "trqc", "trqr"],
                 match align {
-                    Align::Left => "\\trql",
-                    Align::Center => "\\trqc",
-                    Align::Right => "\\trqr",
+                    Align::Left => "trql",
+                    Align::Center => "trqc",
+                    Align::Right => "trqr",
                 },
             );
         }
-        if let Some(n) = self.indent {
-            out.set(
+        if let Some(n) = patch.indent
+            && (number(words, "tblind") != Some(n) || number(words, "tblindtype") != Some(1))
+        {
+            self.set(
                 &["tblind", "tblindtype"],
                 &format!("\\tblind{n}\\tblindtype1"),
             );
         }
-        if let Some(n) = self.height {
-            out.set(&["trrh"], &format!("\\trrh{n}"));
+        if let Some(n) = patch.height {
+            let old = number(words, "trrh").unwrap_or(0);
+            // Setting the displayed magnitude must not turn exact into minimum.
+            if old != n && !(n > 0 && old == -n) {
+                self.set(&["trrh"], &format!("\\trrh{n}"));
+            }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    fn remove(&self, words: &[Word<'_>], edits: &mut Splices) {
+        if self.replace.is_empty() {
+            return;
+        }
+        let mut border = false;
+        for word in words {
+            let replace = self.replace.contains(&word.name);
+            let component = border
+                && (word.name == "brsp"
+                    || word.name == "brdrtbl"
+                    || (word.name.starts_with("brdr")
+                        && !matches!(
+                            word.control,
+                            C::Unknown(..)
+                                | C::BorderTop
+                                | C::BorderLeft
+                                | C::BorderBottom
+                                | C::BorderRight
+                        )));
+            // An unknown producer extension can separate a border selector
+            // from its style. Preserve it and keep the selector active.
+            if !matches!(word.control, C::Unknown(..)) {
+                border = component || (replace && matches!(word.control, C::TableBorder(..)));
+            }
+            if replace
+                || component
+                || (matches!(
+                    word.control,
+                    C::TableShadingPattern(crate::TableDistanceScope::Cell, ..)
+                ) && self.replace.contains(&"clcbpat"))
+            {
+                edits.push((word.span.clone(), Vec::new()));
+            }
+        }
     }
 }
 
+struct Rewrite<'a> {
+    edit: &'a Edit,
+    patch: &'a TableFormat,
+    edits: Splices,
+    added: usize,
+}
+
+impl Rewrite<'_> {
+    fn insert(&mut self, span: Range<usize>, bytes: &[u8]) -> Result<(), Error> {
+        if !bytes.is_empty() {
+            self.added = self.added.saturating_add(bytes.len());
+            self.edit.admit_replacement(self.added)?;
+            self.edits.push((span, bytes.to_vec()));
+        }
+        Ok(())
+    }
+
+    fn definition(
+        &mut self,
+        definition: &[Word<'_>],
+        selected: &[usize],
+        row: &Row<'_>,
+        r: usize,
+        row_count: usize,
+        input: &str,
+    ) -> Result<(), Error> {
+        let (start, words) = definition.split_first().ok_or_else(ambiguous)?;
+        let patch = self.patch;
+        let mut row_edit = Controls::default();
+        if selected.is_empty() {
+            row_edit.row(words, patch)?;
+        }
+        let left = number(words, "trleft").unwrap_or(0);
+        let mut previous = left;
+        let mut edge = left;
+        let mut cells = words.split_inclusive(|w| matches!(w.control, C::CellX(_)));
+        for i in 0..row.cell_count() {
+            let (boundary, cell) = cells
+                .next()
+                .and_then(|w| w.split_last())
+                .ok_or_else(ambiguous)?;
+            let C::CellX(old) = *boundary.control else {
+                return Err(ambiguous());
+            };
+            let mut change = Controls::default();
+            let chosen = selected.binary_search(&i).is_ok();
+            if chosen {
+                change.cell(cell, patch, &self.edit.source)?;
+            } else if selected.is_empty() {
+                // Explicit cell edges override row borders in Word. LibreOffice
+                // imports only the cell edges, including both sides of a seam.
+                let [top, bottom, left, right, h, v] = patch.borders;
+                change.borders(
+                    &CELL_BORDERS,
+                    [
+                        if r == 0 { top } else { h },
+                        if r + 1 == row_count { bottom } else { h },
+                        if i == 0 { left } else { v },
+                        if i + 1 == row.cell_count() { right } else { v },
+                        None,
+                        None,
+                    ],
+                )?;
+            }
+            let mut width = old.checked_sub(previous).ok_or_else(ambiguous)?;
+            let column = patch.columns.get(i).copied();
+            if let Some(w) = column.or(if chosen { patch.width } else { None }) {
+                let preferred = if number(cell, "clftsWidth") == Some(3) {
+                    number(cell, "clwWidth")
+                } else {
+                    None
+                };
+                if preferred.unwrap_or(width) != i32::from(w)
+                    || (column.is_some() && width != i32::from(w))
+                {
+                    width = i32::from(w);
+                    change.set(
+                        &["clftsWidth", "clwWidth"],
+                        &format!("\\clftsWidth3\\clwWidth{w}"),
+                    );
+                }
+            }
+            change.remove(cell, &mut self.edits);
+            // Keep the width of every following cell when a boundary moves.
+            edge = edge.checked_add(width).ok_or_else(ambiguous)?;
+            previous = old;
+            let pos = boundary.span.start;
+            let mut end = pos;
+            if edge != old {
+                end = boundary.span.end
+                    - usize::from(
+                        input
+                            .get(boundary.span.clone())
+                            .is_some_and(|s| s.ends_with(' ')),
+                    );
+                change.insert.push_str(&format!("\\cellx{edge}"));
+            }
+            self.insert(pos..end, change.insert.as_bytes())?;
+        }
+        if cells.next().is_some() {
+            return Err(ambiguous());
+        }
+        let twips = number(words, "trftsWidth") == Some(3);
+        let mut total = if selected.is_empty() {
+            patch.width.map(i32::from)
+        } else {
+            None
+        };
+        if !patch.columns.is_empty() || (edge != previous && twips) {
+            let sum = edge.checked_sub(left).ok_or_else(ambiguous)?;
+            if !(1..=crate::MAX_TABLE_GEOMETRY_TWIPS).contains(&sum)
+                || total.is_some_and(|n| n != sum)
+            {
+                return Err(Error::unsupported_operation(
+                    "RTF column widths need a matching total within the table width limit",
+                ));
+            }
+            total = Some(sum);
+        }
+        if let Some(n) = total
+            && (!twips || number(words, "trwWidth") != Some(n))
+        {
+            row_edit.set(
+                &["trftsWidth", "trwWidth"],
+                &format!("\\trftsWidth3\\trwWidth{n}"),
+            );
+        }
+        row_edit.remove(words, &mut self.edits);
+        // Never leave a cell border selected when emitting row controls.
+        let pos = start.span.end;
+        self.insert(pos..pos, row_edit.insert.as_bytes())
+    }
+}
+
+// Copy only a short, contiguous run of plain table controls. A definition
+// interrupted by groups, text or extensions cannot be replayed in a new scope.
+fn reusable(words: &[Word<'_>]) -> Option<Range<usize>> {
+    let first = words.first()?;
+    let range = first.span.start..words.last()?.span.end;
+    if first.depth != 1 || range.len() > 4096 {
+        return None;
+    }
+    let mut pos = range.start;
+    for word in words {
+        if word.span.start != pos
+            || matches!(word.control, C::Unknown(..))
+            || !["tr", "cl", "cellx", "brdr", "brsp", "tblind"]
+                .iter()
+                .any(|prefix| word.name.starts_with(prefix))
+        {
+            return None;
+        }
+        pos = word.span.end;
+    }
+    Some(range)
+}
+
+impl Rewrite<'_> {
+    fn plan(&mut self, input: &str, rows: &Selection) -> Result<(), Error> {
+        let source = &self.edit.source;
+        let arena = bumpalo::Bump::new();
+        let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
+            .for_document(source.options().leniency_value());
+        let (tokens, spans) = lexer.tokenize_with_spans()?;
+        let mut controls = body_words(&tokens, &spans, input);
+        let provenance = source.model().text_provenance();
+        let mut pending = None;
+        let mut remaining = rows.len();
+        let mut words = Vec::new();
+        for (t, table) in source.tables().iter().enumerate() {
+            for (r, row) in table.rows().iter().enumerate() {
+                let selected = rows.get(&(t, r));
+                if selected.is_none() && pending.is_none() {
+                    continue;
+                }
+                let first = provenance
+                    .cell((t, r, 0))
+                    .and_then(|s| s.terminator)
+                    .ok_or_else(ambiguous)?;
+                let count = row.cell_count();
+                if let Some(cells) = selected {
+                    remaining -= 1;
+                    if count == 0
+                        || cells.last().is_some_and(|&c| c >= count)
+                        || row.cells().iter().any(|c| {
+                            !c.nested_tables().is_empty() || c.merge() != Default::default()
+                        })
+                        || (!self.patch.columns.is_empty() && self.patch.columns.len() != count)
+                    {
+                        return Err(ambiguous());
+                    }
+                }
+                // Anchor each physical row on the parser's cell provenance.
+                // A preceding unselected row may still be in the token stream.
+                words.clear();
+                let mut depth = None;
+                let mut column = 0;
+                let mut anchor = false;
+                let mut in_table = None;
+                loop {
+                    let word = controls.next().ok_or_else(ambiguous)?;
+                    if word.span.start == first {
+                        anchor = true;
+                    }
+                    match word.control {
+                        C::TableRow if word.span.start < first => {
+                            words.clear();
+                            depth = None;
+                            column = 0;
+                            in_table = None;
+                            continue;
+                        },
+                        C::TableRow => break,
+                        C::TableRowDefaults => {
+                            depth = Some(word.depth);
+                            column = 0;
+                        },
+                        C::InTable if word.depth == 1 && in_table.is_none() => {
+                            in_table = Some(word.span.start)
+                        },
+                        _ => {},
+                    }
+                    if depth == Some(word.depth) && column < count {
+                        if matches!(word.control, C::CellX(_)) {
+                            column += 1;
+                        }
+                        words.push(word);
+                    }
+                }
+                if !anchor {
+                    return Err(ambiguous());
+                }
+                if words.is_empty() {
+                    if selected.is_some() {
+                        return Err(ambiguous());
+                    }
+                    // The previous definition persists even across a table
+                    // break. Restore it once, before the first inheriting cell.
+                    let range = pending.take().flatten().ok_or_else(ambiguous)?;
+                    let pos = in_table.filter(|&pos| pos < first).ok_or_else(ambiguous)?;
+                    self.insert(pos..pos, input.as_bytes().get(range).ok_or_else(ambiguous)?)?;
+                    continue;
+                }
+                pending = None;
+                let Some(cells) = selected else { continue };
+                let before = self.edits.len();
+                let mut restore = None;
+                for definition in
+                    words.chunk_by(|_, next| !matches!(next.control, C::TableRowDefaults))
+                {
+                    self.definition(definition, cells, row, r, table.row_count(), input)?;
+                    if definition.first().is_some_and(|w| w.depth == 1) {
+                        restore = reusable(definition);
+                    }
+                }
+                if self.edits.len() != before {
+                    pending = Some(restore);
+                }
+            }
+        }
+        if remaining != 0 {
+            return Err(ambiguous());
+        }
+        self.edits
+            .sort_unstable_by_key(|(span, _)| (span.start, span.end));
+        Ok(())
+    }
+}
+
+fn same_format(a: &Row<'_>, b: &Row<'_>) -> bool {
+    a.layout() == b.layout()
+        && a.geometry() == b.geometry()
+        && a.direction() == b.direction()
+        && a.padding() == b.padding()
+        && a.spacing() == b.spacing()
+        && a.borders() == b.borders()
+        && a.shading() == b.shading()
+        && a.table_style() == b.table_style()
+        && a.cell_defaults() == b.cell_defaults()
+        && a.positioning() == b.positioning()
+        && a.autoformat_flags() == b.autoformat_flags()
+        && a.banding() == b.banding()
+        && a.revision() == b.revision()
+        && a.table_rsid() == b.table_rsid()
+}
+
+fn unchanged(left: &Table<'_>, right: &Table<'_>, t: usize, rows: &Selection) -> bool {
+    if left.direction() != right.direction() || left.row_count() != right.row_count() {
+        return false;
+    }
+    for (r, (a, b)) in left.rows().iter().zip(right.rows()).enumerate() {
+        let selected = rows.get(&(t, r));
+        if a.cell_count() != b.cell_count() || (selected.is_none() && !same_format(a, b)) {
+            return false;
+        }
+        for (i, (x, y)) in a.cells().iter().zip(b.cells()).enumerate() {
+            if x.text() != y.text()
+                || x.paragraphs() != y.paragraphs()
+                || x.nested_tables().len() != y.nested_tables().len()
+            {
+                return false;
+            }
+            for (u, v) in x.nested_tables().iter().zip(y.nested_tables()) {
+                if u.text_offset != v.text_offset
+                    || !unchanged(&u.table, &v.table, usize::MAX, rows)
+                {
+                    return false;
+                }
+            }
+            if selected.is_some_and(|cells| cells.is_empty() || cells.binary_search(&i).is_ok()) {
+                continue;
+            }
+            if x.layout() != y.layout()
+                || x.padding() != y.padding()
+                || x.spacing() != y.spacing()
+                || x.shading() != y.shading()
+                || x.borders() != y.borders()
+                || x.merge() != y.merge()
+                || x.revision() != y.revision()
+                || x.preferred_width() != y.preferred_width()
+                || (selected.is_none() && x.right_boundary() != y.right_boundary())
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
 impl Edit {
     /// Apply one patch to a selection of tables, rows or cells in a fresh edit.
     ///
@@ -241,7 +731,7 @@ impl Edit {
         let source = &self.source;
         let bytes = source.source_bytes().ok_or_else(ambiguous)?;
         let input = std::str::from_utf8(bytes).map_err(|_| ambiguous())?;
-        let mut rows = std::collections::BTreeMap::<_, Vec<usize>>::new();
+        let mut rows = Selection::new();
         let first_target = targets.first().ok_or_else(ambiguous)?;
         let cell = matches!(first_target, TableTarget::Cell(..));
         let table = matches!(first_target, TableTarget::Table(_));
@@ -280,175 +770,52 @@ impl Edit {
                 },
             }
         }
-        let controls = patch.controls(cell)?;
-        let arena = bumpalo::Bump::new();
-        let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
-            .for_document(source.options().leniency_value());
-        let (tokens, spans) = lexer.tokenize_with_spans()?;
-        let mut edits = Vec::new();
-        let mut cursor = 0;
-        let mut added = 0usize;
-        for ((t, r), mut cells) in rows {
-            let row = source
-                .tables()
-                .get(t)
-                .and_then(|table| table.rows().get(r))
-                .ok_or_else(ambiguous)?;
-            let count = row.cell_count();
+        for cells in rows.values_mut() {
             cells.sort_unstable();
-            if count == 0
-                || cells.last().is_some_and(|&c| c >= count)
-                || row
-                    .cells()
-                    .iter()
-                    .any(|c| !c.nested_tables().is_empty() || c.merge() != Default::default())
-                || (!patch.columns.is_empty() && patch.columns.len() != count)
-            {
-                return Err(ambiguous());
-            }
-            // Anchor on the parser's first cell terminator, never a count of
-            // apparent rows in destinations, binary data or discarded groups.
-            let first = source
-                .model()
-                .text_provenance()
-                .cell((t, r, 0))
-                .and_then(|s| s.terminator)
-                .ok_or_else(ambiguous)?;
-            let start = spans.partition_point(|s| s.start < first);
-            let stop = start
-                + tokens
-                    .get(start..)
-                    .ok_or_else(ambiguous)?
-                    .iter()
-                    .position(|token| matches!(token, Token::Control(C::TableRow)))
-                    .ok_or_else(ambiguous)?;
-            let slice = tokens.get(cursor..stop).ok_or_else(ambiguous)?;
-            let begin = cursor
-                + slice
-                    .iter()
-                    .rposition(|token| matches!(token, Token::Control(C::TableRow)))
-                    .map_or(0, |i| i + 1);
-            cursor = stop + 1;
-            let mut column = None;
-            let mut depth = 0i32;
-            let mut border = false;
-            let mut edge = row.geometry().left_edge_twips().unwrap_or(0);
-            for (token, span) in tokens
-                .get(begin..stop)
-                .ok_or_else(ambiguous)?
-                .iter()
-                .zip(spans.get(begin..stop).ok_or_else(ambiguous)?)
-            {
-                match token {
-                    Token::OpenBrace if column.is_some() => {
-                        depth += 1;
-                        continue;
-                    },
-                    Token::CloseBrace if column.is_some() => {
-                        depth -= 1;
-                        if depth < 0 {
-                            return Err(ambiguous());
-                        }
-                        continue;
-                    },
-                    Token::Control(C::TableRowDefaults) if depth == 0 => {
-                        if column.is_some_and(|n| n != count) {
-                            return Err(ambiguous());
-                        }
-                        column = Some(0);
-                        edge = row.geometry().left_edge_twips().unwrap_or(0);
-                        continue;
-                    },
-                    Token::Control(_) if depth == 0 => {},
-                    _ => continue,
-                }
-                let Some(index) = column else { continue };
-                let selected = !cell || cells.binary_search(&index).is_ok();
-                if matches!(token, Token::Control(C::CellX(_))) {
-                    let mut insert = Vec::new();
-                    if selected && (cell || index == 0) {
-                        insert.extend_from_slice(controls.insert.as_bytes());
-                    }
-                    let mut end = span.start;
-                    if let Some(&width) = patch.columns.get(index) {
-                        edge = edge.checked_add(i32::from(width)).ok_or_else(ambiguous)?;
-                        insert.extend_from_slice(
-                            format!("\\clftsWidth3\\clwWidth{width}\\cellx{edge}").as_bytes(),
-                        );
-                        end = span.end
-                            - usize::from(
-                                bytes
-                                    .get(span.clone())
-                                    .is_some_and(|raw| raw.ends_with(b" ")),
-                            );
-                    }
-                    if !insert.is_empty() {
-                        added = added.saturating_add(insert.len());
-                        self.admit_replacement(added)?;
-                        edits.push((span.start..end, insert));
-                    }
-                    column = Some(index + 1);
-                    border = false;
-                    continue;
-                }
-                if !selected {
-                    continue;
-                }
-                let raw = input.get(span.clone()).ok_or_else(ambiguous)?;
-                let name = raw
-                    .strip_prefix('\\')
-                    .unwrap_or_default()
-                    .split(|ch: char| !ch.is_ascii_alphabetic())
-                    .next()
-                    .unwrap_or_default();
-                let replace = controls.replace.contains(&name);
-                // Border modifiers are local to their preceding side selector.
-                let component = border
-                    && !matches!(
-                        token,
-                        Token::Control(
-                            C::Unknown(..)
-                                | C::BorderTop
-                                | C::BorderLeft
-                                | C::BorderBottom
-                                | C::BorderRight
-                        )
-                    )
-                    && (name == "brsp" || name.starts_with("brdr"));
-                border =
-                    component || (replace && matches!(token, Token::Control(C::TableBorder(..))));
-                if replace
-                    || component
-                    || (patch.fill.is_some()
-                        && matches!(
-                            token,
-                            Token::Control(C::TableShadingPattern(
-                                crate::TableDistanceScope::Cell,
-                                ..
-                            ))
-                        ))
-                    || (!patch.columns.is_empty() && matches!(name, "clftsWidth" | "clwWidth"))
-                {
-                    edits.push((span.clone(), Vec::new()));
-                }
-            }
-            if column != Some(count) || depth != 0 {
-                return Err(ambiguous());
-            }
         }
-        let output = splice_body_ranges(bytes, &edits, source.limits())?;
-        if output == bytes {
+        let mut rewrite = Rewrite {
+            edit: &self,
+            patch,
+            edits: Vec::new(),
+            added: 0,
+        };
+        rewrite.plan(input, &rows)?;
+        let output = if rewrite.edits.is_empty() {
+            None
+        } else {
+            Some(splice_body_ranges(bytes, &rewrite.edits, source.limits())?)
+        };
+        let Some(output) = output.filter(|out| out != bytes) else {
             return Ok(Commit::new(
                 source.clone(),
                 self.source,
                 targets.len(),
                 Vec::new(),
             ));
-        }
+        };
         super::ensure_changed_publication_allowed(source)?;
-        let candidate = crate::Package::from_bytes_with_options(&output, source.options())?;
-        if source.text() != candidate.text() || source.tables().len() != candidate.tables().len() {
-            return Err(ambiguous());
+        let candidate = Package::from_bytes_with_options(&output, source.options()).map_err(
+            |err| match err {
+                crate::Error::MalformedDocument(_) | crate::Error::ParserError(_) => {
+                    Error::unsupported_source(
+                        "the edited RTF table definition cannot be reopened safely",
+                    )
+                },
+                other => Error::from(other),
+            },
+        )?;
+        if source.text() != candidate.text()
+            || source.tables().len() != candidate.tables().len()
+            || source
+                .tables()
+                .iter()
+                .zip(candidate.tables())
+                .enumerate()
+                .any(|(t, (a, b))| !unchanged(a, b, t, &rows))
+        {
+            return Err(Error::unsupported_source(
+                "RTF table formatting would change content outside the selection",
+            ));
         }
         let change = Change::RootTransfer {
             vocabulary: "mark.transfer",
