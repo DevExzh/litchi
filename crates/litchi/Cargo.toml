@@ -64,25 +64,23 @@ conversion = [
 ]
 
 # Format leaves
-doc = ["dep:litchi-doc", "cfb", "ole", "dep:litchi-ops", "litchi-ops/doc"]
-docx = ["dep:litchi-docx", "opc", "dep:litchi-ops", "litchi-ops/docx"]
-ppt = ["dep:litchi-ppt", "cfb", "ole", "dep:litchi-ops", "litchi-ops/ppt"]
+doc = ["dep:litchi-doc", "cfb", "ole", "litchi-ops/doc"]
+docx = ["dep:litchi-docx", "opc", "litchi-ops/docx"]
+ppt = ["dep:litchi-ppt", "cfb", "ole", "litchi-ops/ppt"]
 pptx = [
     "dep:litchi-pptx",
     "opc",
     "ooxml-common",
     "drawingml",
-    "dep:litchi-ops",
     "litchi-ops/pptx",
 ]
-xls = ["dep:litchi-xls", "cfb", "ole", "sheet", "dep:litchi-ops", "litchi-ops/xls"]
+xls = ["dep:litchi-xls", "cfb", "ole", "sheet", "litchi-ops/xls"]
 xlsx = [
     "dep:litchi-xlsx",
     "opc",
     "ooxml-common",
     "drawingml",
     "sheet",
-    "dep:litchi-ops",
     "litchi-ops/xlsx",
 ]
 xlsb = [
@@ -90,41 +88,37 @@ xlsb = [
     "opc",
     "ooxml-common",
     "sheet",
-    "dep:litchi-ops",
     "litchi-ops/xlsb",
 ]
-rtf = ["dep:litchi-rtf", "dep:litchi-ops", "litchi-ops/rtf"]
-odt = ["dep:litchi-odt", "odf-common", "dep:litchi-ops", "litchi-ops/odt"]
-ods = ["dep:litchi-ods", "odf-common", "sheet", "dep:litchi-ops", "litchi-ops/ods"]
-odp = ["dep:litchi-odp", "odf-common", "dep:litchi-ops", "litchi-ops/odp"]
+rtf = ["dep:litchi-rtf", "litchi-ops/rtf"]
+odt = ["dep:litchi-odt", "odf-common", "litchi-ops/odt"]
+ods = ["dep:litchi-ods", "odf-common", "sheet", "litchi-ops/ods"]
+odp = ["dep:litchi-odp", "odf-common", "litchi-ops/odp"]
 # OpenDocument HTML templates and master documents open through the unified
 # ODT adapter.
 oth = ["odt", "dep:litchi-oth", "litchi-ops/oth"]
 odm = ["odt", "dep:litchi-odm", "litchi-ops/odm"]
 # The OpenDocument object formats open through the unified object-tree
 # adapter.
-odg = ["odf-common", "dep:litchi-odg", "dep:litchi-ops", "litchi-ops/odg"]
-odc = ["odf-common", "dep:litchi-odc", "dep:litchi-ops", "litchi-ops/odc"]
-odi = ["odf-common", "dep:litchi-odi", "dep:litchi-ops", "litchi-ops/odi"]
-odb = ["odf-common", "dep:litchi-odb", "dep:litchi-ops", "litchi-ops/odb"]
-odf-formula = ["odf-common", "dep:litchi-ops", "litchi-ops/odf-formula"]
+odg = ["odf-common", "dep:litchi-odg", "litchi-ops/odg"]
+odc = ["odf-common", "dep:litchi-odc", "litchi-ops/odc"]
+odi = ["odf-common", "dep:litchi-odi", "litchi-ops/odi"]
+odb = ["odf-common", "dep:litchi-odb", "litchi-ops/odb"]
+odf-formula = ["odf-common", "litchi-ops/odf-formula"]
 pages = [
     "dep:litchi-pages",
     "dep:litchi-iwa-detect",
-    "dep:litchi-ops",
     "litchi-ops/pages",
 ]
 keynote = [
     "dep:litchi-keynote",
     "dep:litchi-iwa-detect",
-    "dep:litchi-ops",
     "litchi-ops/keynote",
 ]
 numbers = [
     "dep:litchi-numbers",
     "dep:litchi-iwa-detect",
     "sheet",
-    "dep:litchi-ops",
     "litchi-ops/numbers",
 ]
 iwork = ["pages", "keynote", "numbers"]
@@ -151,6 +145,7 @@ sign = [
 encryption = [
     "odf-encryption",
     "dep:litchi-crypto",
+    "litchi-crypto/ooxml",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",
     "litchi-ops?/encryption",
@@ -212,10 +207,9 @@ markdown = ["dep:litchi-markdown", "litchi-ops?/markdown"]
 yaml = ["dep:serde-saphyr", "litchi-ops?/yaml"]
 
 # Format and convenience aggregates
-legacy = ["doc", "ppt", "xls", "cfb", "ole"]
-ooxml = ["docx", "pptx", "xlsx", "xlsb", "opc", "ooxml-common", "drawingml"]
+legacy = ["doc", "ppt", "xls"]
+ooxml = ["docx", "pptx", "xlsx", "xlsb"]
 odf = [
-    "odt",
     "ods",
     "odp",
     "oth",
@@ -225,23 +219,15 @@ odf = [
     "odi",
     "odb",
     "odf-formula",
-    "odf-common",
 ]
 word = ["doc", "docx", "rtf", "odt", "pages"]
 slides = ["ppt", "pptx", "odp", "keynote"]
-spreadsheets = ["xls", "xlsx", "xlsb", "ods", "numbers", "sheet"]
+spreadsheets = ["xls", "xlsx", "xlsb", "ods", "numbers"]
 office = ["legacy", "ooxml", "odf", "rtf", "iwork"]
 all-formats = ["office"]
 all = [
     "conversion",
     "all-formats",
-    "cfb",
-    "ole",
-    "opc",
-    "ooxml-common",
-    "drawingml",
-    "odf-common",
-    "sheet",
     "sheet-text",
     "sign",
     "encryption",
@@ -249,7 +235,6 @@ all = [
     "equation",
     "automatic-fonts",
     "images",
-    "eval",
     "web-functions",
     "markdown",
     "yaml",
@@ -258,7 +243,7 @@ all = [
 [dependencies]
 litchi-cfb = { workspace = true, optional = true } # Compound File Binary substrate
 litchi-core = { workspace = true } # Common types, traits, and utilities
-litchi-crypto = { workspace = true, features = ["ooxml"], optional = true } # Office encryption support
+litchi-crypto = { workspace = true, optional = true } # Office encryption support
 litchi-doc = { workspace = true, optional = true } # Legacy Word binary support
 litchi-docx = { workspace = true, optional = true } # WordprocessingML support
 litchi-drawingml = { workspace = true, optional = true } # Shared DrawingML vocabulary
@@ -303,11 +288,11 @@ serde-saphyr = { workspace = true, optional = true } # YAML metadata serializati
 # `crates/litchi-iwa-protos/build.rs`.
 
 [dev-dependencies]
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 criterion = { workspace = true }
 litchi-ops = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
-tempfile = "3.27.0"
+tempfile = { workspace = true }
 tokio = { workspace = true }
 zip = { workspace = true }
 

@@ -18,6 +18,8 @@ default = []
 word = [
     "dep:litchi-doc",
     "dep:litchi-docx",
+    "dep:litchi-ole-common",
+    "dep:litchi-ooxml-common",
     "litchi-doc/equation",
     "litchi-docx/equation",
     "litchi-docx/vba-inspection",
@@ -29,6 +31,9 @@ slide = [
     "dep:litchi-ppt",
     "litchi-ppt/equation",
     "dep:litchi-pptx",
+    "dep:litchi-ole-common",
+    "dep:litchi-ooxml-common",
+    "dep:xml-minifier",
 ]
 # OpenDocument Text and Rich Text Format within the word family.
 odt = [
@@ -46,6 +51,7 @@ ods = [
     "dep:litchi-odf-common",
     "dep:quick-xml",
     "dep:soapberry-zip",
+    "dep:xml-minifier",
 ]
 # OpenDocument Presentation within the slide family.
 odp = ["legacy-odp"]
@@ -65,8 +71,8 @@ litchi-odf-common = { workspace = true, optional = true }
 litchi-odp      = { workspace = true, optional = true }
 litchi-ods      = { workspace = true, optional = true }
 litchi-odt      = { workspace = true, optional = true }
-litchi-ole-common = { workspace = true }
-litchi-ooxml-common = { workspace = true }
+litchi-ole-common = { workspace = true, optional = true }
+litchi-ooxml-common = { workspace = true, optional = true }
 litchi-opc      = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
@@ -80,12 +86,13 @@ roxmltree       = { workspace = true, optional = true }
 serde           = { workspace = true }
 soapberry-zip   = { workspace = true, optional = true }
 thiserror       = { workspace = true }
-xml-minifier    = { workspace = true }
+xml-minifier    = { workspace = true, optional = true }
 
 [dev-dependencies]
 litchi-eval = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
+xml-minifier = { workspace = true }
 
 [lints]
 workspace = true
