@@ -82,8 +82,7 @@ fn run_fixed_cases() {
 }
 
 fn normalize_input(data: &[u8]) -> Option<Vec<u8>> {
-    if data.starts_with(b"hex:") {
-        let encoded = &data[5..];
+    if let Some(encoded) = data.strip_prefix(b"hex:") {
         if encoded.len() > MAX_INPUT_BYTES.saturating_mul(2).saturating_add(1) {
             return None;
         }
