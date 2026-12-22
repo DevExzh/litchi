@@ -1078,11 +1078,3 @@ fn document_defaults_and_theme_typefaces_have_distinct_wire_keys() {
         "theme.font.minor.eastAsia"
     );
 }
-
-#[test]
-fn paragraph_and_mark_direction_have_distinct_keys() {
-    use litchi_ops::keys::paragraph;
-
-    assert_eq!(paragraph::RTL.name(), "markRPr.rtl");
-    assert_eq!(paragraph::LAYOUT_RTL.name(), "rtl");
-}

@@ -404,3 +404,11 @@ fn run_style_switch_reapplies_identical_direct_modifiers() {
         saved.set(path, request).unwrap().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn paragraph_and_mark_direction_have_distinct_keys() {
+    use litchi_ops::keys::paragraph;
+
+    assert_eq!(paragraph::RTL.name(), "markRPr.rtl");
+    assert_eq!(paragraph::LAYOUT_RTL.name(), "rtl");
+}
