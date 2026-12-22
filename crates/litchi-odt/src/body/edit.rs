@@ -11,6 +11,7 @@
 //! through audited source-provenance splices: every byte outside the
 //! changed ranges keeps its source spelling.
 
+pub(super) mod named;
 pub(super) mod ruby;
 
 use std::collections::{BTreeMap, HashSet};
@@ -275,8 +276,8 @@ pub(crate) struct BodyEdits {
     field_ranges: Option<Vec<Range<usize>>>,
     rubies: Option<Box<ruby::Rubies>>,
     ruby_edits: Vec<Splice>,
-    /// Header and footer text replacements: splices of `styles.xml`.
-    regions: Vec<(Range<usize>, String)>,
+    /// Named styles, header and footer replacements in `styles.xml`.
+    regions: Vec<Splice>,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
 }
@@ -521,7 +522,8 @@ impl BodyEdits {
             .ok_or_else(|| {
                 invalid("the ODT header or footer region does not exist in this document")
             })?;
-        if self.regions.iter().any(|(held, _)| {
+        if self.regions.iter().any(|splice| {
+            let held = &splice.range;
             overlaps(held, &range) || held.start == range.start || range.contains(&held.start)
         }) {
             return Err(invalid(
@@ -529,7 +531,11 @@ impl BodyEdits {
             ));
         }
         if let Some(splice) = region.text_replacement(text)? {
-            self.regions.push(splice);
+            self.regions.push(Splice {
+                range: splice.0,
+                bytes: splice.1,
+                start_tag: false,
+            });
         }
         Ok(())
     }
@@ -1134,10 +1140,10 @@ fn require_bound(prefixes: &Prefixes, ns: Ns) -> Result<()> {
 fn check_text_style(body: Body<'_>, name: &str) -> Result<()> {
     if body
         .automatic_style(name)
-        .or_else(|| body.common_style(name))
         .and_then(Style::family)
         .as_deref()
         == Some("text")
+        || body.common_style_in("text", name).is_some()
     {
         Ok(())
     } else {
@@ -2002,12 +2008,17 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut regions = std::mem::take(&mut edits.regions);
-        regions.sort_by_key(|(range, _)| range.start);
+        regions.sort_by_key(|splice| splice.range.start);
         let mut publication = XmlSplicePublication::new(part.clone());
-        for (range, bytes) in regions {
+        for Splice {
+            range,
+            bytes,
+            start_tag,
+        } in regions
+        {
             let source = &body.styles.as_bytes()[range.clone()];
             let proof = part.checked_range(range, source)?;
-            publication.replace(proof, classify(bytes, false)?)?;
+            publication.replace(proof, classify(bytes, start_tag)?)?;
         }
         publications.push(publication);
     }

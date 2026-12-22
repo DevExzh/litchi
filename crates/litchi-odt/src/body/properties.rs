@@ -28,7 +28,36 @@ pub struct TextProperties<'a> {
     variant: Option<Cow<'a, str>>,
 }
 
+// Resolve each slot independently. A local false or transparent value
+// still overrides the same property on a parent.
+macro_rules! inherit {
+    ($child:ident, $parent:ident, $($field:ident),*) => {
+        $(if $child.$field.is_none() { $child.$field = $parent.$field; })*
+    };
+}
+
 impl<'a> TextProperties<'a> {
+    pub(super) fn inherit(&mut self, parent: Self) {
+        if self.font().is_none() {
+            self.font_name = parent.font_name;
+            self.font_family = parent.font_family;
+        }
+        inherit!(
+            self,
+            parent,
+            font_weight,
+            font_style,
+            underline,
+            line_through,
+            font_size,
+            color,
+            background,
+            position,
+            transform,
+            variant
+        );
+    }
+
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut properties = Self::default();
         for (name, value) in xml::attributes(tag) {
@@ -186,6 +215,26 @@ pub struct ParagraphProperties<'a> {
 }
 
 impl<'a> ParagraphProperties<'a> {
+    pub(super) fn inherit(&mut self, parent: Self) {
+        inherit!(
+            self,
+            parent,
+            align,
+            margin_top,
+            margin_bottom,
+            margin_left,
+            margin_right,
+            text_indent,
+            line_height,
+            keep_with_next,
+            keep_lines,
+            widows,
+            orphans,
+            break_before,
+            background
+        );
+    }
+
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut properties = Self::default();
         for (name, value) in xml::attributes(tag) {

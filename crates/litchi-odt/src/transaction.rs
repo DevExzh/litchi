@@ -1021,6 +1021,28 @@ impl Edit {
         self.push(Operation::RemoveDynamicTextField { index: field.get() })
     }
 
+    /// Edit one paragraph or text style in the common styles collection.
+    /// References use the internal name in the same ODF family.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid properties, unresolved or cyclic parents, deletion
+    /// of a referenced style, and edits combined with other body edits.
+    pub fn edit_named_style(
+        &mut self,
+        family: &str,
+        name: &str,
+        change: crate::body::NamedStyleEdit<'_>,
+    ) -> FamilyResult<&mut Self> {
+        if !self.operations.is_empty() {
+            return Err(litchi_core::Error::InvalidFormat(
+                "a named style edit requires a separate transaction".into(),
+            )
+            .into());
+        }
+        self.stage_body(|edits, body| edits.edit_named_style(body, family, name, change))
+    }
+
     /// Stages insertion or replacement of one named ruby style.
     pub fn set_ruby_style(&mut self, style: &crate::ruby_family::Style) -> FamilyResult<&mut Self> {
         style.validate()?;
