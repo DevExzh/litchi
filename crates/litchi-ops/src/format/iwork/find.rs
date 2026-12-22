@@ -70,7 +70,6 @@ pub(super) struct Change {
 
 // The native editors have distinct error and patch types. Keep the
 // publication rule identical for each one, including whole-slot edits.
-#[cfg(any(feature = "pages", feature = "keynote"))]
 macro_rules! commit_text {
     ($chain:ident, $change:ident, $error:expr, $open:expr, $stage:ident $(, $span:expr)?) => {{
         let mut edit = $open.map_err($error)?;
@@ -81,7 +80,6 @@ macro_rules! commit_text {
         $chain.changed = true;
     }};
 }
-#[cfg(any(feature = "pages", feature = "keynote"))]
 pub(super) use commit_text;
 
 /// Keep the typed native error and give users a location without quoting
@@ -131,6 +129,7 @@ impl Search<'_> {
         self.matcher.find_iter(text).next().is_some()
     }
 
+    #[cfg(any(feature = "pages", feature = "keynote"))]
     pub(super) fn fixed(&self, text: &str) -> Result<()> {
         if self.contains(text) {
             return Err(Error::new(

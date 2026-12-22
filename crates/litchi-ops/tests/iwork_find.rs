@@ -406,3 +406,33 @@ fn floating_drawings_name_the_uneditable_target() {
         );
     }
 }
+
+#[cfg(feature = "numbers")]
+#[test]
+fn numbers_sheet_text_boxes_are_separate_from_cells() {
+    use litchi_numbers::sheet::drawable::{DrawableSelector, Geometry, Point, Size};
+    let file = read("numbers/basic.numbers");
+    let package = litchi_numbers::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let mut edit = package.edit_sheet_drawables(0).unwrap();
+    edit.add_text_box(
+        Geometry::new(
+            Point { x: 40., y: 60. },
+            Size {
+                width: 200.,
+                height: 50.,
+            },
+        ),
+        "draft box",
+    )
+    .unwrap();
+    let file = open_bytes(edit.commit().unwrap().into_package().to_bytes().unwrap()).unwrap();
+    replace(&file, "/sheet[1]/table[1]", 0);
+    let after = replace(&file, "/sheet[1]", 1);
+    let package = litchi_numbers::Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        package
+            .sheet_drawable_plain_text(0, DrawableSelector::text_box(0))
+            .unwrap(),
+        "🦀 box"
+    );
+}

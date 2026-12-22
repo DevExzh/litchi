@@ -1,4 +1,4 @@
-use super::super::find::{Scope, Search, record};
+use super::super::find::{Scope, Search, commit_text, record};
 use super::{
     CellValue, Chain, Change, Commit, Input, Iwork, Kind, Owner, Package, Result, TargetArg,
     Targets, commit::commit_table, targets,
@@ -19,13 +19,44 @@ pub(in crate::format::iwork) fn find(
     }
     let mut chain = Chain::new(package.clone());
     for (sheet, page) in package.sheets().iter().enumerate() {
+        let whole = scope.contains(&(Kind::Workbook as u8, [0; 4]))
+            || scope.contains(&(Kind::Sheet as u8, [sheet as u32, 0, 0, 0]));
+        // Like the sheet projection, tolerate an unavailable optional
+        // inventory. Once a text owner is listed its errors are material.
+        if whole && let Ok(drawables) = package.sheet_drawable_list(sheet) {
+            for item in drawables.iter().filter(|item| item.kind().has_text()) {
+                use litchi_numbers::sheet::drawable::plain_text::Error;
+                let selector = item.selector();
+                let error = |e: Error| {
+                    let code = match e {
+                        Error::Limit { .. } => crate::Code::LimitExceeded,
+                        Error::Allocation { .. } => crate::Code::InternalError,
+                        _ => crate::Code::UnsupportedCapability,
+                    };
+                    crate::Error::new(
+                        code,
+                        format!(
+                            "sheet {} {:?} {}: {e}",
+                            sheet + 1,
+                            item.kind(),
+                            item.kind_selector().as_index() + 1
+                        ),
+                    )
+                };
+                let edit = chain
+                    .package
+                    .edit_sheet_drawable_plain_text(sheet, selector)
+                    .map_err(error)?;
+                if let Some(change) = search.rewrite(edit.text())? {
+                    commit_text!(chain, change, error, Ok(edit), set);
+                }
+            }
+        }
         for (table, grid) in page.tables().enumerate() {
             let mut changes = Vec::new();
             let mut matches = Vec::new();
             let (s, t) = (sheet as u32, table as u32);
-            let all = scope.contains(&(Kind::Workbook as u8, [0; 4]))
-                || scope.contains(&(Kind::Sheet as u8, [s, 0, 0, 0]))
-                || scope.contains(&(Kind::Table as u8, [s, t, 0, 0]));
+            let all = whole || scope.contains(&(Kind::Table as u8, [s, t, 0, 0]));
             for cell in grid.iter_cells() {
                 let at = cell.position();
                 let (r, c) = (at.row(), at.column());
