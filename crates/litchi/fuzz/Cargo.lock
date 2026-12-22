@@ -349,18 +349,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1098,6 +1086,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "js-sys",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1268,8 +1293,8 @@ name = "litchi-core"
 version = "0.1.0"
 dependencies = [
  "base64",
- "chrono",
  "fast-float2",
+ "jiff",
  "libc",
  "litchi-simd",
  "memchr",
@@ -1332,7 +1357,6 @@ dependencies = [
  "base64",
  "bitflags",
  "caseless",
- "chrono",
  "litchi-core",
  "litchi-drawingml",
  "litchi-equation",
@@ -1372,7 +1396,7 @@ dependencies = [
 name = "litchi-eval"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "litchi-core",
  "litchi-sheet",
  "num-complex",
@@ -1434,7 +1458,7 @@ version = "0.1.0"
 name = "litchi-iwa-common"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "thiserror",
 ]
 
@@ -1626,8 +1650,8 @@ dependencies = [
  "bergshamra-c14n",
  "blowfish",
  "cbc",
- "chrono",
  "flate2 1.1.10",
+ "jiff",
  "litchi-core",
  "memchr",
  "p256",
@@ -1729,8 +1753,8 @@ version = "0.1.0"
 dependencies = [
  "atoi_simd",
  "base64",
- "chrono",
  "fast-float2",
+ "jiff",
  "litchi-core",
  "litchi-odf-common",
  "memchr",
@@ -1758,7 +1782,7 @@ dependencies = [
 name = "litchi-ole-common"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "litchi-cfb",
  "litchi-codepage",
  "litchi-core",
@@ -1771,7 +1795,7 @@ name = "litchi-ooxml-common"
 version = "0.1.0"
 dependencies = [
  "caseless",
- "chrono",
+ "jiff",
  "litchi-core",
  "litchi-opc",
  "litchi-vba",
@@ -1808,7 +1832,6 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "caseless",
- "chrono",
  "flate2 1.1.10",
  "litchi-biff",
  "litchi-cfb",
@@ -1894,7 +1917,6 @@ name = "litchi-ppt"
 version = "0.1.0"
 dependencies = [
  "bitflags",
- "chrono",
  "flate2 1.1.10",
  "litchi-cfb",
  "litchi-codepage",
@@ -1922,7 +1944,7 @@ dependencies = [
  "base64",
  "bitflags",
  "caseless",
- "chrono",
+ "jiff",
  "litchi-core",
  "litchi-drawingml",
  "litchi-ooxml-common",
@@ -1974,8 +1996,8 @@ name = "litchi-sign"
 version = "0.1.0"
 dependencies = [
  "base64",
- "chrono",
  "litchi-cfb",
+ "litchi-core",
  "p256",
  "quick-xml 0.41.0",
  "rsa",
@@ -2058,7 +2080,7 @@ name = "litchi-xlsb"
 version = "0.1.0"
 dependencies = [
  "bitflags",
- "chrono",
+ "jiff",
  "litchi-core",
  "litchi-drawingml",
  "litchi-ooxml-common",
@@ -2079,7 +2101,6 @@ dependencies = [
  "base64",
  "bitflags",
  "caseless",
- "chrono",
  "itoa",
  "litchi-core",
  "litchi-drawingml",
@@ -2399,6 +2420,21 @@ dependencies = [
  "cpubits",
  "cpufeatures",
  "universal-hash",
+]
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
 ]
 
 [[package]]
