@@ -299,6 +299,31 @@ fn source_shape_add_is_reversible_and_keeps_source_adoption() {
 }
 
 #[test]
+fn warnings_keep_text_boxes_without_a_direct_paint() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, Props};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [
+        ("opacity", "0.8"),
+        ("lineOpacity", "0.4"),
+        ("gradient", "radial:FFE66D-FF6B35-center"),
+    ] {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/slide[1]".into());
+        item.kind = Some("shape".into());
+        item.props = Some(Props::from_wire([
+            ("text", "Subtitle"),
+            ("width", "2in"),
+            ("height", "1in"),
+            (key, value),
+        ]));
+        let saved = slide().apply_with(&item, &warn).unwrap();
+        assert_eq!(saved.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(text(saved.file(), "/slide[1]/shape[1]"), "Subtitle");
+    }
+}
+
+#[test]
 fn shape_batches_preserve_atomic_and_best_effort_boundaries() {
     use litchi_ops::{BatchItem, BatchMode, ItemResult, Props};
     let source = slide();

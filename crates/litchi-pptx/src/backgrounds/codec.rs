@@ -543,7 +543,7 @@ impl SlideBackground {
     }
 
     /// Convert pattern type to XML value.
-    fn pattern_to_xml(pattern: PatternType) -> &'static str {
+    pub(crate) fn pattern_to_xml(pattern: PatternType) -> &'static str {
         match pattern {
             PatternType::Pct5 => "pct5",
             PatternType::Pct10 => "pct10",
@@ -600,5 +600,18 @@ impl SlideBackground {
             PatternType::Trellis => "trellis",
             PatternType::ZigZag => "zigZag",
         }
+    }
+}
+
+impl PatternType {
+    /// The DrawingML pattern preset name.
+    pub fn token(self) -> &'static str {
+        SlideBackground::pattern_to_xml(self)
+    }
+
+    /// Recognize a DrawingML pattern preset without falling back to a default.
+    pub fn from_token(token: &str) -> Option<Self> {
+        let preset = SlideBackground::pattern_from_xml(token);
+        (SlideBackground::pattern_to_xml(preset) == token).then_some(preset)
     }
 }
