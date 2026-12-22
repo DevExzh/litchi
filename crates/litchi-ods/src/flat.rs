@@ -828,9 +828,8 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
                 return Err(invalid("flat ODS XML document types are not accepted"));
             },
             Event::GeneralRef(reference) => {
-                let reference: &[u8] = reference.as_ref();
                 if phase != RootPhase::Open
-                    || !matches!(reference, b"amp" | b"lt" | b"gt" | b"apos" | b"quot")
+                    || crate::xml_reference::decode(reference.as_ref()).is_err()
                 {
                     return Err(invalid("flat ODS XML contains an unsupported entity"));
                 }

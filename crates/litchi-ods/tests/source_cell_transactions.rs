@@ -227,7 +227,7 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
     for unsafe_cell in [
         r#"<table:table-cell office:value-type="string">outside<text:p>inside</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p><![CDATA[opaque]]></text:p></table:table-cell>"#,
-        r#"<table:table-cell office:value-type="string"><text:p>a&amp;b</text:p></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="string">&amp;<text:p>inside</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><?xml version="1.0"?><text:p>opaque</text:p></table:table-cell>"#,
     ] {
         let row = format!(
@@ -248,7 +248,7 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
 #[test]
 fn source_cell_commit_rewrites_a_row_keeping_each_cell_paragraph() {
     let row = concat!(
-        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p/><text:p>third</text:p></table:table-cell>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>a&amp;b</text:p><text:p/><text:p>third</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p>editable</text:p></table:table-cell></table:table-row>"#,
     );
     let source = package(&content("", row), false).unwrap();
@@ -264,10 +264,10 @@ fn source_cell_commit_rewrites_a_row_keeping_each_cell_paragraph() {
     let reopened =
         SourceBackedSpreadsheet::from_read_at(Arc::new(OwnedSource::new(output.clone()))).unwrap();
     let xml = reopened.content_xml().unwrap();
-    assert!(xml.contains("<text:p>first</text:p><text:p></text:p><text:p>third</text:p>"));
+    assert!(xml.contains("<text:p>a&amp;b</text:p><text:p></text:p><text:p>third</text:p>"));
     assert!(xml.contains("<text:p>one</text:p><text:p>two</text:p>"));
     let workbook = Package::from_bytes(&output).unwrap().workbook().unwrap();
-    assert_eq!(cell_text(&workbook, 0, 0), Some("first\n\nthird"));
+    assert_eq!(cell_text(&workbook, 0, 0), Some("a&b\n\nthird"));
     assert_eq!(cell_text(&workbook, 0, 1), Some("one\ntwo"));
 }
 

@@ -67,6 +67,23 @@ impl<'a> TextContent<'a> {
     pub fn labeled_elements(
         &self,
     ) -> Result<impl Iterator<Item = (OrderElement, Option<ListLabel>)>> {
+        Ok(self
+            .display_blocks(false)?
+            .map(|(element, label, _)| (element, label)))
+    }
+
+    /// Display paragraphs and tables with their optional body pictures.
+    /// Image export omits tracked deletions and drawing metadata from the prose.
+    ///
+    /// # Errors
+    ///
+    /// Fails on an invalid projection or a picture with no owning display block.
+    pub fn display_blocks(
+        &self,
+        include_images: bool,
+    ) -> Result<impl Iterator<Item = (OrderElement, Option<ListLabel>, Vec<crate::Image>)>> {
+        let mut anchors = Vec::new();
+        let capture = include_images.then_some(&mut anchors);
         let mut labels = Vec::new();
         let content = crate::elements::text::display_source(&self.content, self.styles.as_deref());
         // Ordinary paragraphs need no counter, display-label or frame state.
@@ -74,10 +91,41 @@ impl<'a> TextContent<'a> {
             || find(content.as_bytes(), b"text-box").is_some()
         {
             let mut numbering = Numbering::new(&content, self.styles.as_deref());
-            Parser::ordered(&content, Some((&mut numbering, &mut labels)), true)?
+            Parser::ordered(&content, Some((&mut numbering, &mut labels)), true, capture)?
         } else {
-            Parser::ordered(&content, None, true)?
+            Parser::ordered(&content, None, true, capture)?
         };
+        let mut pictures = Vec::new();
+        if !anchors.is_empty() {
+            pictures
+                .try_reserve_exact(elements.len())
+                .map_err(|source| Error::Allocation {
+                    resource: "ODT block images",
+                    source,
+                })?;
+            pictures.resize_with(elements.len(), Vec::new);
+            use litchi_odf_common::media::positioned_images;
+            let images = match self.owner {
+                Owner::Eager(doc) => {
+                    positioned_images(&content, Some(&doc.transaction_package().package()?))
+                },
+                Owner::Source(doc) => positioned_images(&content, Some(&doc.package)),
+            }?;
+            // Resolve by exact tag offset. The media scanner may also have
+            // visited images in deleted content, outside the displayed flow.
+            let mut images = images.into_iter();
+            for (slot, at) in anchors {
+                let Some((_, image)) = images.find(|(offset, _)| *offset == at) else {
+                    return Err(Error::InvalidFormat("missing ODT picture at anchor".into()));
+                };
+                if elements.get(slot).is_none_or(Option::is_none) {
+                    return Err(Error::InvalidFormat("unanchored ODT picture".into()));
+                }
+                if image.alternative_index == 0 {
+                    pictures[slot].push(image);
+                }
+            }
+        }
         let mut labels = labels.into_iter().peekable();
         Ok(elements
             .into_iter()
@@ -87,7 +135,11 @@ impl<'a> TextContent<'a> {
                 let label = labels
                     .next_if(|(slot, _)| *slot == index)
                     .map(|(_, label)| label);
-                Some((element, label))
+                let attached = pictures
+                    .get_mut(index)
+                    .map(std::mem::take)
+                    .unwrap_or_default();
+                Some((element, label, attached))
             }))
     }
 
