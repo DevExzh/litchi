@@ -23,7 +23,7 @@ use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxEditor};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
-use crate::registry::Operation;
+use crate::registry::{Access, Operation};
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
@@ -81,6 +81,9 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
         let (_, entry) = super::spec::PICTURE_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        if value.is_null() && matches!(entry.access, Access::SetAndAdd(Setter::PictureAlt)) {
+            continue;
+        }
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 let text = |value: Option<Scalar<'_>>| match value {
