@@ -884,19 +884,46 @@ fn rotating_an_svg_position_precludes_appending_a_translation() {
 }
 
 #[test]
-fn a_translation_before_rotation_is_not_a_slide_position() {
-    let file = drawing_with_styles(
-        "",
-        r#"<draw:rect draw:transform="translate (6cm 14cm) rotate (0.3)"/>"#,
-        "",
-    );
+fn trailing_zero_angles_preserve_the_translation() {
     let path = "/slide[1]/shape[1]";
-    for axis in ["x", "y"] {
-        assert_eq!(prop(&file, path, axis), None);
-        let error = file
-            .set(path, props! { litchi_ops::Key::wire(axis) => "4cm" })
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+    for tail in [
+        "rotate (0)",
+        "skewX(0)",
+        "skewY (-0.0)",
+        "rotate(0) skewX (0rad), skewY(0deg)",
+    ] {
+        let shape = format!(r#"<draw:rect draw:transform="translate (1cm 2cm) {tail}"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        assert_eq!(prop(&file, path, "x").as_deref(), Some("1cm"), "{tail}");
+        let moved = reopen(
+            &file
+                .set(path, props! { litchi_ops::Key::wire("y") => "5cm" })
+                .unwrap(),
+        );
+        assert!(content(&moved).contains(&format!("translate (1cm 5cm) {tail}")));
+        assert_eq!(prop(&moved, path, "y").as_deref(), Some("5cm"));
+    }
+}
+
+#[test]
+fn ambiguous_translations_are_neither_read_nor_edited() {
+    let path = "/slide[1]/shape[1]";
+    for tail in [
+        "rotate (0.3)",
+        "skewX (0) skewY (1)",
+        "rotate (0bad)",
+        "scale (0)",
+        ",",
+    ] {
+        let shape = format!(r#"<draw:rect draw:transform="translate (6cm 14cm) {tail}"/>"#);
+        let file = drawing_with_styles("", &shape, "");
+        for axis in ["x", "y"] {
+            assert_eq!(prop(&file, path, axis), None, "{tail}");
+            let error = file
+                .set(path, props! { litchi_ops::Key::wire(axis) => "4cm" })
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{tail}");
+        }
     }
 }
 
