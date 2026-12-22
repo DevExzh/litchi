@@ -99,7 +99,7 @@ pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
-/// `autofit` (bool): column, row in ods, xlsb.
+/// `autofit` (bool): column, row in ods, xls, xlsb.
 pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
 /// `axis` (string): series in odc, odp.
@@ -3578,7 +3578,7 @@ pub mod column {
     use super::*;
 
     /// `autofit` (bool), scoped to the `column` element.
-    /// Declared by ods, xlsb.
+    /// Declared by ods, xls, xlsb.
     pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
     /// `collapsed` (bool), scoped to the `column` element.
@@ -3602,7 +3602,7 @@ pub mod column {
     pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 
     /// `outline` (int), scoped to the `column` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `column` element.
@@ -8564,7 +8564,7 @@ pub mod row {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `outline` (int), scoped to the `row` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `row` element.

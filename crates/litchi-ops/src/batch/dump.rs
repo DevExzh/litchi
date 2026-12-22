@@ -26,6 +26,8 @@ use crate::capabilities::{Capabilities, Support};
 use crate::node::{Node, Value, ViewOptions};
 use crate::{Code, Error, File, PropValue, Props, Result};
 
+mod sheet;
+
 /// A document as OfficeCLI v2 batch items.
 ///
 /// The first item declares `"command":"meta"` and `"dumpVersion":2`.
@@ -1767,28 +1769,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
-    for child in children(sheet) {
-        let child = child?;
-        match child.kind() {
-            ElementKind::Row => {
-                if !matches!(out.format, FileFormat::Ods | FileFormat::Xlsb) {
-                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
-                    let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                    out.set(&row_path, props);
-                }
-                for cell in children(&child) {
-                    let cell = cell?;
-                    if cell.kind() == ElementKind::Cell {
-                        cell_item(out, &cell, index, separate)?;
-                    } else {
-                        out.skip(&cell);
-                    }
-                }
-            },
-            ElementKind::Cell => cell_item(out, &child, index, separate)?,
-            _ => out.skip(&child),
-        }
-    }
+    sheet::rows_and_cells(out, sheet, index, separate)?;
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
     #[cfg(any(feature = "ods", feature = "xls"))]

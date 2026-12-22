@@ -232,11 +232,14 @@ enum LayoutTarget {
 }
 
 /// Admitted row or column layout assignments.
-#[derive(Default)]
-struct LayoutAssignments {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LayoutAssignments {
     /// Row height in twips, or column width in 1/256 character.
     size: Option<u16>,
     hidden: Option<bool>,
+    level: Option<u8>,
+    collapsed: Option<bool>,
+    autofit: Option<bool>,
 }
 
 fn resolve_layout_targets(
@@ -311,95 +314,200 @@ fn resolve_layout_targets(
 }
 
 fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAssignments> {
-    use super::spec::{COLUMN_WRITE_TABLE, ColumnSetter, ROW_WRITE_TABLE, RowSetter};
+    use super::spec::{COLUMN_WRITE_TABLE, LayoutSetter, ROW_WRITE_TABLE};
     use crate::registry::Operation;
     use crate::value::Scalar;
 
     let mut assignments = LayoutAssignments::default();
-    let duplicate = |name: &'static str| {
-        refusal(
-            Code::InvalidArgument,
-            "the same XLS layout property was supplied more than once",
-        )
-        .with_property_wire(name)
+    let table = match axis {
+        Axis::Row => &ROW_WRITE_TABLE,
+        Axis::Column => &COLUMN_WRITE_TABLE,
     };
+    let mut seen = [false; 4];
     for (key, value) in props.iter() {
         let with_key = |error: Error| {
             error
                 .with_format(FileFormat::Xls)
                 .with_property_wire(key.as_str().to_owned())
         };
-        match axis {
-            Axis::Row => {
-                let (_, entry) = ROW_WRITE_TABLE.resolve(key.as_str()).map_err(with_key)?;
-                let entry = *entry;
-                entry
-                    .prepare(Operation::Set, value, |setter, value| match (setter, value) {
-                        (RowSetter::Height, Some(Scalar::Length(length))) => {
-                            let twips = (length.points() * 20.0).round();
-                            if !(1.0..=8_180.0).contains(&twips) {
-                                return Err(refusal(
-                                    Code::InvalidValue,
-                                    "an XLS row height must be greater than zero and at most 409 points",
-                                )
-                                .with_property_wire("height"));
-                            }
-                            if assignments.size.replace(twips as u16).is_some() {
-                                return Err(duplicate("height"));
-                            }
-                            Ok(())
-                        },
-                        (RowSetter::Hidden, Some(Scalar::Bool(hidden))) => {
-                            if assignments.hidden.replace(hidden).is_some() {
-                                return Err(duplicate("hidden"));
-                            }
-                            Ok(())
-                        },
-                        _ => Err(refusal(Code::InvalidValue, "invalid XLS row layout value")),
-                    })
-                    .map_err(with_key)?;
-            },
-            Axis::Column => {
-                let (_, entry) = COLUMN_WRITE_TABLE.resolve(key.as_str()).map_err(with_key)?;
-                let entry = *entry;
-                entry
-                    .prepare(Operation::Set, value, |setter, value| {
-                        match (setter, value) {
-                            (ColumnSetter::Width, Some(Scalar::Number(width))) => {
-                                let units = (width * 256.0).round();
-                                if assignments.size.replace(units as u16).is_some() {
-                                    return Err(duplicate("width"));
-                                }
-                                Ok(())
-                            },
-                            (ColumnSetter::Width, Some(Scalar::Int(width)))
-                                if (0..=255).contains(&width) =>
-                            {
-                                if assignments.size.replace((width * 256) as u16).is_some() {
-                                    return Err(duplicate("width"));
-                                }
-                                Ok(())
-                            },
-                            (ColumnSetter::Hidden, Some(Scalar::Bool(hidden))) => {
-                                if assignments.hidden.replace(hidden).is_some() {
-                                    return Err(duplicate("hidden"));
-                                }
-                                Ok(())
-                            },
-                            _ => Err(refusal(
-                                Code::InvalidValue,
-                                "invalid XLS column layout value",
-                            )),
-                        }
-                    })
-                    .map_err(with_key)?;
-            },
+        if axis == Axis::Column
+            && key
+                .as_str()
+                .eq_ignore_ascii_case(super::spec::AUTOFIT.spec.name)
+        {
+            super::spec::AUTOFIT
+                .prepare(Operation::Set, value, |(), value| {
+                    let Some(Scalar::Bool(fit)) = value else {
+                        return Err(refusal(Code::InvalidValue, "autofit needs a boolean"));
+                    };
+                    if assignments.autofit.replace(fit).is_some() {
+                        return Err(refusal(Code::InvalidArgument, "autofit was assigned twice"));
+                    }
+                    Ok(())
+                })
+                .map_err(with_key)?;
+            continue;
         }
+        let (index, entry) = table.resolve(key.as_str()).map_err(with_key)?;
+        let mut entry = *entry;
+        entry.clear = index >= 2;
+        entry
+            .prepare(Operation::Set, value, |setter, value| {
+                if seen[index] {
+                    return Err(refusal(
+                        Code::InvalidArgument,
+                        "the same XLS layout property was supplied more than once",
+                    ));
+                }
+                seen[index] = true;
+                match (setter, value) {
+                    (LayoutSetter::Size, Some(Scalar::Length(length))) => {
+                        let twips = (length.points() * 20.0).round();
+                        if !(1.0..=8_180.0).contains(&twips) {
+                            return Err(refusal(
+                                Code::InvalidValue,
+                                "an XLS row height must be greater than zero and at most 409 points",
+                            ));
+                        }
+                        assignments.size = Some(twips as u16);
+                    },
+                    (LayoutSetter::Size, Some(Scalar::Number(width))) => {
+                        assignments.size = Some((width * 256.0).round() as u16);
+                    },
+                    (LayoutSetter::Size, Some(Scalar::Int(width))) if (0..=255).contains(&width) => {
+                        assignments.size = Some((width * 256) as u16);
+                    },
+                    (LayoutSetter::Hidden, Some(Scalar::Bool(hidden))) => {
+                        assignments.hidden = Some(hidden);
+                    },
+                    (LayoutSetter::Outline, Some(Scalar::Int(level))) => {
+                        assignments.level = Some(level as u8);
+                    },
+                    (LayoutSetter::Outline, None) => assignments.level = Some(0),
+                    (LayoutSetter::Collapsed, Some(Scalar::Bool(value))) => {
+                        assignments.collapsed = Some(value);
+                    },
+                    (LayoutSetter::Collapsed, None) => assignments.collapsed = Some(false),
+                    _ => return Err(refusal(Code::InvalidValue, "invalid XLS layout value")),
+                }
+                Ok(())
+            })
+            .map_err(with_key)?;
+    }
+    if assignments.autofit == Some(true) && assignments.size.is_some() {
+        return Err(refusal(
+            Code::InvalidArgument,
+            "choose either width or autofit",
+        ));
     }
     Ok(assignments)
 }
 
-/// Set row heights, column widths and hidden flags selected by a row or
+/// Estimate the widths of requested columns in one sparse walk per sheet.
+/// As in XLSB, use the longest line of the stored value or formula cache.
+fn fitted_widths(
+    file: &Xls,
+    sheet: usize,
+    targets: &[LayoutTarget],
+) -> Result<[u16; BIFF8_COLUMNS]> {
+    use crate::format::workbook::autofit::line_width;
+    use litchi_core::sheet::Cell as _;
+    use litchi_xls::worksheet::StoredCellView;
+
+    let handle = super::owner::SheetHandle::at(file, sheet)?
+        .ok_or_else(|| refusal(Code::InvalidPath, "the XLS worksheet is missing"))?;
+    let mut selected = [false; BIFF8_COLUMNS];
+    let mut widths = [0; BIFF8_COLUMNS];
+    for target in targets {
+        if let LayoutTarget::Column {
+            sheet: owner,
+            column,
+        } = target
+            && *owner == sheet
+        {
+            selected[usize::from(*column)] = true;
+        }
+    }
+    for cell in handle.eager_worksheet()?.stored_cell_views() {
+        let StoredCellView::Cell(cell) = cell else {
+            continue;
+        };
+        let col = cell.column() as usize;
+        if selected.get(col) != Some(&true) || widths[col] == 255 * 256 {
+            continue;
+        }
+        for line in super::node::display_value(cell.value()).lines() {
+            let width = line_width(line);
+            if width > 0 {
+                widths[col] = widths[col].max(((width + 2) * 256) as u16);
+            }
+        }
+    }
+    Ok(widths)
+}
+
+impl LayoutAssignments {
+    pub(super) fn apply_row(
+        self,
+        edit: &mut litchi_xls::Edit,
+        sheet: usize,
+        row: u16,
+    ) -> Result<()> {
+        let selector = Selector::Position(Position::new(sheet));
+        if self.level.is_some() || self.collapsed.is_some() {
+            edit.set_row_outline(selector, row, self.level, self.collapsed)
+                .map_err(native_edit_error)?;
+        }
+        if let Some(twips) = self.size {
+            edit.set_row_height(selector, row, twips)
+                .map_err(native_edit_error)?;
+        }
+        if let Some(hidden) = self.hidden {
+            edit.set_row_hidden(selector, row, hidden)
+                .map_err(native_edit_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// A dump writes row layout on a fresh sheet. Only group independent
+/// insertions, so each command's change status is known before commit.
+pub(super) fn new_row(
+    file: &Xls,
+    target: &TargetArg<'_>,
+    props: &crate::Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<(usize, u16, LayoutAssignments)>> {
+    if file.signature() != super::Signature::Unsigned || limits.max_staged_bytes() < 16 {
+        return Ok(None);
+    }
+    let Ok(assignments) = admit_layout(Axis::Row, props) else {
+        // Preserve ordinary path resolution and refusal precedence.
+        return Ok(None);
+    };
+    if assignments.size.is_none()
+        && assignments.hidden != Some(true)
+        && assignments.level.unwrap_or(0) == 0
+        && assignments.collapsed != Some(true)
+    {
+        return Ok(None);
+    }
+    let Some((Axis::Row, targets)) = resolve_layout_targets(file, target, limits)? else {
+        return Ok(None);
+    };
+    let [LayoutTarget::Row { sheet, row }] = targets.as_slice() else {
+        return Ok(None);
+    };
+    let Some(handle) = super::owner::SheetHandle::at(file, *sheet)? else {
+        return Ok(None);
+    };
+    if !handle.is_grid() || handle.row_layout(u32::from(*row))?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some((*sheet, *row, assignments)))
+}
+
+/// Set sizes, visibility and outlines selected by a row or
 /// column path or a homogeneous row/column query.  Returns `None` when the
 /// target is not a row or column.
 pub(crate) fn set_layout(
@@ -412,7 +520,8 @@ pub(crate) fn set_layout(
         return Ok(None);
     };
     let assignments = admit_layout(axis, props)?;
-    if assignments.size.is_none() && assignments.hidden.is_none() || targets.is_empty() {
+    let outline = assignments.level.is_some() || assignments.collapsed.is_some();
+    if props.is_empty() || targets.is_empty() {
         let native = file
             .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
             .edit()
@@ -436,28 +545,40 @@ pub(crate) fn set_layout(
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
-    for target in targets {
-        match target {
-            LayoutTarget::Row { sheet, row } => {
-                if let Some(twips) = assignments.size {
-                    edit.set_row_height(Selector::Position(Position::new(sheet)), row, twips)
-                        .map_err(native_edit_error)?;
-                }
-                if let Some(hidden) = assignments.hidden {
-                    edit.set_row_hidden(Selector::Position(Position::new(sheet)), row, hidden)
-                        .map_err(native_edit_error)?;
-                }
-            },
+    let mut fitted = None;
+    for target in &targets {
+        match *target {
+            LayoutTarget::Row { sheet, row } => assignments.apply_row(&mut edit, sheet, row)?,
             LayoutTarget::Column { sheet, column } => {
-                if let Some(width) = assignments.size {
-                    edit.set_column_width(Selector::Position(Position::new(sheet)), column, width)
+                let selector = Selector::Position(Position::new(sheet));
+                let mut width = assignments.size;
+                if assignments.autofit == Some(true) {
+                    if !matches!(fitted, Some((owner, _)) if owner == sheet) {
+                        fitted = Some((sheet, fitted_widths(file, sheet, &targets)?));
+                    }
+                    width = fitted
+                        .as_ref()
+                        .map(|(_, values)| values[usize::from(column)])
+                        .filter(|w| *w > 0);
+                }
+                if let Some(width) = width {
+                    edit.set_column_width(selector, column, width)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(fit) = assignments.autofit {
+                    edit.set_column_best_fit(selector, column, fit)
                         .map_err(native_edit_error)?;
                 }
                 if let Some(hidden) = assignments.hidden {
-                    edit.set_column_hidden(
-                        Selector::Position(Position::new(sheet)),
+                    edit.set_column_hidden(selector, column, hidden)
+                        .map_err(native_edit_error)?;
+                }
+                if outline {
+                    edit.set_column_outline(
+                        selector,
                         column,
-                        hidden,
+                        assignments.level,
+                        assignments.collapsed,
                     )
                     .map_err(native_edit_error)?;
                 }
@@ -466,4 +587,75 @@ pub(crate) fn set_layout(
     }
     let native = edit.commit().map_err(native_edit_error)?;
     finish_commit(file, native, 1, limits).map(Some)
+}
+
+impl super::Node<'_> {
+    pub(crate) fn dump_layout(
+        &self,
+        index: usize,
+        set: &mut dyn FnMut(&str, crate::Props<'static>),
+    ) -> Result<()> {
+        use crate::value::{Length, LengthStyle};
+        use crate::{Key, Props};
+        let super::node::Item::Sheet(sheet) = self.item() else {
+            return Ok(());
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(());
+        }
+        let flags = |hidden: bool, level: u8, collapsed: bool| {
+            let mut props = Props::new();
+            if hidden {
+                props.push(Key::wire("hidden"), true);
+            }
+            if level > 0 {
+                props.push(Key::wire("outlineLevel"), i64::from(level));
+            }
+            if collapsed {
+                props.push(Key::wire("collapsed"), true);
+            }
+            props
+        };
+        self.file().finish(|| {
+            let worksheet = sheet.handle.eager_worksheet()?;
+            for row in worksheet.row_layouts() {
+                let mut props = flags(row.is_hidden(), row.outline_level(), row.is_collapsed());
+                let height = row.height_twips();
+                // Populated rows carry their heights in the dump. An empty
+                // summary row needs only its outline unless it was resized.
+                let populated = row.first_cell_column() < row.last_cell_column_exclusive();
+                if (populated || row.has_custom_height() || height != 255)
+                    && (1..=8180).contains(&height)
+                {
+                    let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
+                    props.push(Key::wire("height"), length.to_string());
+                }
+                if !props.is_empty() {
+                    set(
+                        &format!("/sheet[{index}]/row[{}]", u32::from(row.row()) + 1),
+                        props,
+                    );
+                }
+            }
+            for column in 0..=u8::MAX {
+                let Some(layout) = worksheet.column_layout(column) else {
+                    continue;
+                };
+                if layout.outline_level() == 0 && !layout.is_collapsed() {
+                    continue;
+                }
+                let mut props = flags(
+                    layout.is_hidden(),
+                    layout.outline_level(),
+                    layout.is_collapsed(),
+                );
+                if layout.is_user_set() && layout.width_256ths() <= 255 * 256 {
+                    props.push(Key::wire("width"), f64::from(layout.width_256ths()) / 256.0);
+                }
+                let step = crate::node::PathStep::column("col", u32::from(column));
+                set(&format!("/sheet[{index}]/{step}"), props);
+            }
+            Ok(())
+        })
+    }
 }
