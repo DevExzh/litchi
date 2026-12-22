@@ -436,6 +436,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Spreadsheet `ENCODEURL`, DOCX, OPC and ODT integer parsing, and Markdown superscript and subscript conversion now build with fewer dependencies.
 - **Breaking:** `litchi_convert::Options::image_limits` now needs the `images` feature (included in `word`, `sheet` and `slide`), and `equation_limits` needs `equations` (included in `word` and `slide`; add it to sheet-only builds). `litchi-imgconv` codecs can be selected one by one, and `extra-formats` no longer enables parallel processing; add `rayon` for it.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
