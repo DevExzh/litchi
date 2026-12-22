@@ -153,6 +153,7 @@ pub(crate) enum Parts<'a> {
 
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
 impl Book<'_> {
+    #[inline(never)]
     pub(crate) fn opc_picture(
         &mut self,
         part: Option<(Parts<'_>, litchi_opc::PackURI)>,
@@ -240,11 +241,15 @@ impl<'a> Book<'a> {
         self.write_picture(images.picture(hint, data, alt))
     }
 
+    #[inline(never)]
     fn write_picture(&mut self, image: Option<super::inline::EmbeddedImage>) -> Result<()> {
         if let Some(image) = image {
-            let mut text = String::new();
-            image.write(&mut text);
-            writeln!(self.out, "{text}\n").map_err(byte_limit)?;
+            // Append directly so even a large inline URI needs no temporary copy.
+            image.write(&mut self.out.text);
+            if self.out.text.len().saturating_add(2) > self.out.max {
+                return Err(byte_limit(fmt::Error));
+            }
+            self.out.text.push_str("\n\n");
         }
         Ok(())
     }

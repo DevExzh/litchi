@@ -16,15 +16,15 @@ use crate::{DocumentView, Result};
 pub(super) fn convert(
     view: &DocumentView<'_>,
     options: &MarkdownOptions,
-    export: Option<&super::MarkdownExport>,
-) -> Result<super::MarkdownOutput> {
-    let images = super::inline::ImageBudget::new(export);
-    let text = convert_in_format(view, options, export.is_some_and(|e| e.omit_empty), &images)
-        .map_err(|error| super::in_format(error, view.format()))?;
-    Ok(super::MarkdownOutput {
-        text,
-        assets: images.into_assets(),
-    })
+    images: &super::inline::ImageBudget,
+) -> Result<String> {
+    convert_in_format(
+        view,
+        options,
+        images.export.is_some_and(|e| e.omit_empty),
+        images,
+    )
+    .map_err(|error| super::in_format(error, view.format()))
 }
 
 #[cfg_attr(

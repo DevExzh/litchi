@@ -17,6 +17,19 @@ use std::{
     rc::Rc,
 };
 
+fn write_alt(output: &mut String, alt: &str) {
+    let mut separator = false;
+    for line in alt.split(['\r', '\n', '\u{000b}', '\u{2028}', '\u{2029}']) {
+        if !line.is_empty() {
+            if separator {
+                output.push(' ');
+            }
+            output.push_str(&escape::text(line));
+            separator = true;
+        }
+    }
+}
+
 /// An image in the exported document.
 #[derive(Clone, Debug)]
 pub(super) struct EmbeddedImage<T = Rc<String>> {
@@ -52,6 +65,7 @@ impl<T> EmbeddedImage<T> {
 ))]
 impl EmbeddedImage {
     /// Append the image's Markdown to `output`.
+    #[inline(never)]
     pub(super) fn write(&self, output: &mut String) {
         self.write_to(output, |output, uri| output.push_str(uri));
     }
@@ -71,19 +85,7 @@ impl<T> EmbeddedImage<T> {
 
     fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
         output.push_str("![");
-        let mut separator = false;
-        for line in self
-            .alt
-            .split(['\r', '\n', '\u{000b}', '\u{2028}', '\u{2029}'])
-        {
-            if !line.is_empty() {
-                if separator {
-                    output.push(' ');
-                }
-                output.push_str(&escape::text(line));
-                separator = true;
-            }
-        }
+        write_alt(output, &self.alt);
         output.push(']');
         let Some(data_uri) = &self.source else {
             return;
@@ -124,6 +126,23 @@ impl EmbeddedImage {
         output.push('>');
     }
 }
+
+static IMAGE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("tiff", "image/tiff"),
+    ("gif", "image/gif"),
+    ("bmp", "image/bmp"),
+    ("svg", "image/svg+xml"),
+    ("webp", "image/webp"),
+    ("wmf", "image/x-wmf"),
+    ("emf", "image/x-emf"),
+    ("pict", "image/x-pict"),
+    ("jpeg", "image/jpeg"),
+    ("tif", "image/tiff"),
+    ("pct", "image/x-pict"),
+    ("dib", "image/bmp"),
+];
 
 /// The bytes one export may spend on its images: the bytes it inflates
 /// and saves, and each URI or path it writes. Once they are
@@ -175,6 +194,7 @@ impl ImageBudget {
         usize::try_from(data_uri_len(mime, len)).is_ok_and(|size| self.spend(size))
     }
 
+    #[cold]
     pub(super) fn exhausted(&self) {
         if !self.warned.replace(true)
             && let Some(warn) = self.export.and_then(|e| e.on_image_limit)
@@ -210,7 +230,7 @@ impl ImageBudget {
         title: Option<String>,
         mime: &str,
         source: &'s [u8],
-        load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
+        load: impl FnMut(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
     ) -> EmbeddedImage {
         match self.source(mime, source, load) {
             Some(uri) => EmbeddedImage {
@@ -243,6 +263,19 @@ impl ImageBudget {
             self.hashers.0.hash_one(id),
             self.hashers.1.hash_one(id),
         );
+        self.lookup(key, load)
+    }
+
+    #[inline(never)]
+    fn lookup(
+        &self,
+        key: (usize, u64, u64),
+        load: &mut dyn FnMut() -> Option<Rc<String>>,
+    ) -> Option<Rc<String>> {
+        if self.remaining.get() == 0 {
+            self.exhausted();
+            return None;
+        }
         if let Some(uri) = self.uris.borrow().get(&key) {
             return (!uri.is_empty() && self.spend(uri.len())).then(|| Rc::clone(uri));
         }
@@ -257,27 +290,17 @@ impl ImageBudget {
         &self,
         mime: &str,
         source: &'s [u8],
-        load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
+        mut load: impl FnMut(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
     ) -> Option<Rc<String>> {
-        if self.remaining.get() == 0 {
-            self.exhausted();
-            return None;
-        }
         let key = (
             source.len(),
             self.hashers.0.hash_one(source),
             self.hashers.1.hash_one(source),
         );
-        let cached = self.uris.borrow().get(&key).cloned();
-        let uri = match cached {
-            Some(uri) => uri,
-            None => {
-                let uri = Rc::new(self.reference(mime, load(self, source)?)?);
-                self.uris.borrow_mut().insert(key, Rc::clone(&uri));
-                uri
-            },
-        };
-        self.spend(uri.len()).then_some(uri)
+        self.lookup(key, &mut || {
+            let uri = Rc::new(self.reference(mime, load(self, source)?)?);
+            self.spend(uri.len()).then_some(uri)
+        })
     }
 
     fn reference(&self, mime: &str, bytes: std::borrow::Cow<'_, [u8]>) -> Option<String> {
@@ -318,19 +341,10 @@ impl ImageBudget {
         {
             return Some(assets[index].0.clone());
         }
-        let ext = match mime {
-            "image/svg+xml" => "svg",
-            "image/x-wmf" => "wmf",
-            "image/x-emf" => "emf",
-            "image/x-pict" => "pict",
-            "image/jpeg" => "jpg",
-            "image/tiff" => "tiff",
-            "image/png" => "png",
-            "image/bmp" => "bmp",
-            "image/gif" => "gif",
-            "image/webp" => "webp",
-            _ => "bin",
-        };
+        let ext = IMAGE_TYPES
+            .iter()
+            .find(|(_, kind)| *kind == mime)
+            .map_or("bin", |(ext, _)| *ext);
         let path = format!("assets/image{}.{ext}", assets.len() + 1);
         if bytes.len().saturating_add(path.len()) as u64 > self.remaining.get() {
             return None;
@@ -379,10 +393,20 @@ fn write_data_uri(uri: &mut String, mime: &str, bytes: &[u8]) {
     workbook_view
 ))]
 impl ImageBudget {
+    #[cfg(any(
+        feature = "rtf",
+        feature = "odt",
+        feature = "pages",
+        feature = "keynote",
+        feature = "odp",
+        feature = "pptx",
+        workbook_view
+    ))]
     pub(super) fn picture(&self, hint: &str, data: &[u8], alt: &str) -> Option<EmbeddedImage> {
         self.labeled(self.picture_uri(hint, data), alt)
     }
 
+    #[inline(never)]
     pub(super) fn labeled(&self, source: Option<Rc<String>>, alt: &str) -> Option<EmbeddedImage> {
         let alt = if source.is_none() && alt.trim().is_empty() {
             if self.export.is_some_and(|e| e.omit_empty) {
@@ -413,19 +437,10 @@ impl ImageBudget {
             _ if data.starts_with(b"\xd7\xcd\xc6\x9a") => "image/x-wmf",
             _ if data.get(40..44) == Some(b" EMF") => "image/x-emf",
             _ if data.starts_with(b"<svg") => "image/svg+xml",
-            _ if ext.len() <= 5 => match ext.to_ascii_lowercase().as_str() {
-                "png" => "image/png",
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "svg" => "image/svg+xml",
-                "tiff" | "tif" => "image/tiff",
-                "wmf" => "image/x-wmf",
-                "emf" => "image/x-emf",
-                "pict" | "pct" => "image/x-pict",
-                "bmp" | "dib" => "image/bmp",
-                _ => "",
-            },
-            _ => "",
+            _ => IMAGE_TYPES
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(ext))
+                .map_or("", |(_, mime)| *mime),
         };
         if mime.is_empty() || data.is_empty() {
             return None;

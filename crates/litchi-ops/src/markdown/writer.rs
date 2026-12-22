@@ -397,7 +397,7 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 
 /// One piece of a table cell's content: text, an equation's LaTeX, a link
 /// boundary, a note reference or an image.
-enum CellPart {
+pub(super) enum CellPart {
     Text(String),
     #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
@@ -515,27 +515,7 @@ fn cell_parts(
 ) -> Result<Vec<CellPart>> {
     #[cfg(feature = "rtf")]
     if let crate::view::document::Cell::Rtf(cell) = cell {
-        let mut parts = Vec::new();
-        for segment in RtfContext::cell_parts(rtf, cell) {
-            match segment {
-                super::rtf::CellSegment::Image(image) => parts.push(CellPart::Image(image)),
-                super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
-                super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
-                super::rtf::CellSegment::Link {
-                    text,
-                    destination,
-                    title,
-                } => {
-                    parts.push(CellPart::LinkStart { destination, title });
-                    parts.push(CellPart::Text(text));
-                    parts.push(CellPart::LinkEnd);
-                },
-            }
-        }
-        if parts.is_empty() {
-            parts.push(CellPart::Text(String::new()));
-        }
-        return Ok(parts);
+        return Ok(RtfContext::cell_parts(rtf, cell));
     }
     #[cfg(feature = "docx")]
     if let crate::view::document::Cell::Docx(cell) = cell {

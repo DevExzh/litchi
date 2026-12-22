@@ -18,6 +18,7 @@ use litchi_markdown::{LineBreakStyle, escape};
 
 use super::inline::{EmbeddedImage, NoteKey, Piece};
 use super::unrepresentable;
+use super::writer::CellPart;
 use crate::Result;
 
 /// The hyperlinks and notes of an RTF document, by body paragraph.
@@ -53,21 +54,6 @@ enum Segment {
     },
 }
 
-/// A part of an RTF table cell's content.
-pub(super) enum CellSegment {
-    Image(EmbeddedImage),
-    /// Text with its manual line breaks.
-    Text(String),
-    /// A source paragraph boundary within the cell.
-    ParagraphBreak,
-    /// A hyperlink with its shown text and escaped destination.
-    Link {
-        text: String,
-        destination: String,
-        title: Option<String>,
-    },
-}
-
 /// Something the projection places between the characters of a paragraph.
 enum Insert {
     /// What a field shows.
@@ -77,7 +63,7 @@ enum Insert {
     Image(EmbeddedImage),
 }
 
-fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut Vec<(usize, usize)>) {
+fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut [usize]) {
     for row in table.rows() {
         for cell in row.cells() {
             // Body offsets do not distinguish neighbouring cells. Identify
@@ -87,7 +73,9 @@ fn collect_cell_pictures(table: &litchi_rtf::Table<'_>, ids: &mut Vec<(usize, us
                 if anchor.is_none_or(|(at, _)| at != picture.position) {
                     anchor = Some((picture.position, picture.index));
                 }
-                ids.push((picture.index, anchor.map_or(picture.index, |(_, id)| id)));
+                if let Some(id) = ids.get_mut(picture.index) {
+                    *id = anchor.map_or(picture.index, |(_, id)| id);
+                }
             }
             for nested in cell.nested_tables() {
                 collect_cell_pictures(&nested.table, ids);
@@ -250,11 +238,11 @@ impl RtfContext {
         if images.export.is_some() {
             use litchi_rtf::{ImageType, PictureCompatibilityKind};
             let mut in_cells = Vec::new();
-            if !document.pictures().is_empty() {
+            if !document.pictures().is_empty() && !document.tables().is_empty() {
+                in_cells.resize(document.pictures().len(), usize::MAX);
                 for table in document.tables() {
                     collect_cell_pictures(table, &mut in_cells);
                 }
-                in_cells.sort_unstable();
             }
             let mut wrappers = document.picture_compatibility_records().iter().peekable();
             let mut preferred = None;
@@ -262,10 +250,7 @@ impl RtfContext {
                 // Word may follow a preferred picture with an older rendering
                 // of the same object at the very same text offset.
                 let wrapper = wrappers.next_if(|record| record.picture_index == index);
-                let cell = in_cells
-                    .binary_search_by_key(&index, |p| p.0)
-                    .ok()
-                    .map(|i| in_cells[i].1);
+                let cell = in_cells.get(index).copied().filter(|v| *v != usize::MAX);
                 let Some(position) = cell
                     .or_else(|| rtf.picture_offset(index))
                     .or_else(|| wrapper.map(|r| r.position))
@@ -388,10 +373,7 @@ impl RtfContext {
 
     /// The parts of the RTF table cell `cell`: its text, with the results of
     /// the fields in it at their places.
-    pub(super) fn cell_parts(
-        context: Option<&Self>,
-        cell: &litchi_rtf::Cell<'_>,
-    ) -> Vec<CellSegment> {
+    pub(super) fn cell_parts(context: Option<&Self>, cell: &litchi_rtf::Cell<'_>) -> Vec<CellPart> {
         enum At<'a> {
             Field(&'a [Segment]),
             Image(&'a EmbeddedImage),
@@ -451,24 +433,24 @@ impl RtfContext {
             current.push_str(&text[at..position]);
             at = position;
             if !matches!(segments, At::Field(_)) {
-                parts.push(CellSegment::Text(std::mem::take(&mut current)));
+                parts.push(CellPart::Text(std::mem::take(&mut current)));
             }
             match segments {
-                At::Image(image) => parts.push(CellSegment::Image(image.clone())),
+                At::Image(image) => parts.push(CellPart::Image(image.clone())),
                 At::Nested(table) => {
                     // A pipe cell has no nested grid. Keep the child cell's
                     // text around its pictures at the nested table's offset.
                     for row in table.rows() {
                         for child in row.cells() {
                             let nested = Self::cell_parts(context, child);
-                            if nested.iter().any(|p| matches!(p, CellSegment::Image(_))) {
+                            if nested.iter().any(|p| matches!(p, CellPart::Image(_))) {
                                 parts.extend(nested);
                             }
                         }
                     }
                 },
                 At::Break => {
-                    parts.push(CellSegment::ParagraphBreak);
+                    parts.push(CellPart::ParagraphBreak);
                     at += 1;
                 },
                 At::Field(segments) => {
@@ -476,20 +458,21 @@ impl RtfContext {
                         match segment {
                             Segment::Text(piece) => current.push_str(piece),
                             Segment::Break => {
-                                parts.push(CellSegment::Text(std::mem::take(&mut current)));
-                                parts.push(CellSegment::ParagraphBreak);
+                                parts.push(CellPart::Text(std::mem::take(&mut current)));
+                                parts.push(CellPart::ParagraphBreak);
                             },
                             Segment::Link {
                                 text,
                                 destination,
                                 title,
                             } => {
-                                parts.push(CellSegment::Text(std::mem::take(&mut current)));
-                                parts.push(CellSegment::Link {
-                                    text: text.clone(),
+                                parts.push(CellPart::Text(std::mem::take(&mut current)));
+                                parts.push(CellPart::LinkStart {
                                     destination: destination.clone(),
                                     title: title.clone(),
                                 });
+                                parts.push(CellPart::Text(text.clone()));
+                                parts.push(CellPart::LinkEnd);
                             },
                         }
                     }
@@ -497,8 +480,10 @@ impl RtfContext {
             }
         }
         current.push_str(&text[at..]);
-        parts.push(CellSegment::Text(current));
-        parts.retain(|part| !matches!(part, CellSegment::Text(text) if text.is_empty()));
+        parts.push(CellPart::Text(current));
+        if parts.len() > 1 {
+            parts.retain(|part| !matches!(part, CellPart::Text(text) if text.is_empty()));
+        }
         parts
     }
 

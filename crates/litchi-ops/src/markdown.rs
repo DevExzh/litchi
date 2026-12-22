@@ -127,47 +127,49 @@ impl File {
         options: &MarkdownOptions,
         export: Option<&MarkdownExport>,
     ) -> Result<MarkdownOutput> {
+        #[cfg(any(document_view, workbook_view, presentation_view))]
+        let budget = inline::ImageBudget::new(export);
         #[cfg(any(workbook_view, feature = "pages", presentation_view))]
-        let images = export.map(|e| inline::ImageBudget::new(Some(e)));
+        let images = export.map(|_| &budget);
         let text = match self {
             #[cfg(feature = "docx")]
-            Self::Docx(_) => return document::convert(&self.document()?, options, export),
+            Self::Docx(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "doc")]
-            Self::Doc(_) => return document::convert(&self.document()?, options, export),
+            Self::Doc(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "rtf")]
-            Self::Rtf(_) => return document::convert(&self.document()?, options, export),
+            Self::Rtf(_) => document::convert(&self.document()?, options, &budget),
             #[cfg(feature = "odt")]
             Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => {
-                return document::convert(&self.document()?, options, export);
+                document::convert(&self.document()?, options, &budget)
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => {
-                presentation::convert(&PresentationView::pptx(handle), options, images.as_ref())
+                presentation::convert(&PresentationView::pptx(handle), options, images)
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => {
-                presentation::convert(&PresentationView::ppt(handle), options, images.as_ref())
+                presentation::convert(&PresentationView::ppt(handle), options, images)
             },
             #[cfg(feature = "odp")]
             Self::Odp(handle) => {
-                presentation::convert(&PresentationView::odp(handle), options, images.as_ref())
+                presentation::convert(&PresentationView::odp(handle), options, images)
             },
             #[cfg(feature = "pages")]
-            Self::Pages(handle) => iwork::convert(handle, options, images.as_ref())
+            Self::Pages(handle) => iwork::convert(handle, options, images)
                 .map_err(|error| in_format(error, FileFormat::Pages)),
             #[cfg(feature = "keynote")]
-            Self::Keynote(handle) => iwork::convert(handle, options, images.as_ref())
+            Self::Keynote(handle) => iwork::convert(handle, options, images)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
             #[cfg(feature = "numbers")]
-            Self::Numbers(_) => self.workbook()?.render_markdown(options, images.as_ref()),
+            Self::Numbers(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xls")]
-            Self::Xls(_) => self.workbook()?.render_markdown(options, images.as_ref()),
+            Self::Xls(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xlsx")]
-            Self::Xlsx(_) => self.workbook()?.render_markdown(options, images.as_ref()),
+            Self::Xlsx(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "xlsb")]
-            Self::Xlsb(_) => self.workbook()?.render_markdown(options, images.as_ref()),
+            Self::Xlsb(_) => self.workbook()?.render_markdown(options, images),
             #[cfg(feature = "ods")]
-            Self::Ods(_) => self.workbook()?.render_markdown(options, images.as_ref()),
+            Self::Ods(_) => self.workbook()?.render_markdown(options, images),
             Self::Locked(locked) => Err(locked.read_error()),
             Self::Signed(signed) => return signed.file().render_markdown(options, export),
             #[allow(
@@ -178,9 +180,9 @@ impl File {
         }?;
         Ok(MarkdownOutput {
             text,
-            #[cfg(any(workbook_view, feature = "pages", presentation_view))]
-            assets: images.map_or_else(Vec::new, inline::ImageBudget::into_assets),
-            #[cfg(not(any(workbook_view, feature = "pages", presentation_view)))]
+            #[cfg(any(workbook_view, document_view, presentation_view))]
+            assets: budget.into_assets(),
+            #[cfg(not(any(workbook_view, document_view, presentation_view)))]
             assets: Vec::new(),
         })
     }
@@ -222,7 +224,7 @@ impl ToMarkdown for DocumentView<'_> {
                 unreachable_patterns,
                 reason = "Pages is the only document format in a pages-only build"
             )]
-            _ => document::convert(self, options, None).map(|output| output.text),
+            _ => document::convert(self, options, &inline::ImageBudget::new(None)),
         }
     }
 }
