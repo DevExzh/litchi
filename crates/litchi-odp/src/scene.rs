@@ -53,7 +53,7 @@ use litchi_core::Result;
 use change::Fragment;
 pub use change::{Attribute, Change, NewPage, NewTextBox, ObjectRef, Scope, ShapeAction, StoryRef};
 pub use styles::{
-    AutomaticStyle, AutomaticStyles, CommonStyles, TextAttribute, TextProperties,
+    AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,
 };
 
@@ -106,6 +106,36 @@ litchi_odf_common::odf_keyword_enum! {
     }
 }
 
+litchi_odf_common::odf_keyword_enum! {
+    /// Local property names of framed tables, their dimensions and cell styles.
+    pub enum TableAttribute("ODP table property") {
+        Fill => "background-color",
+        VerticalAlign => "vertical-align",
+        Wrap => "wrap-option",
+        Padding => "padding",
+        PaddingLeft => "padding-left",
+        PaddingRight => "padding-right",
+        PaddingTop => "padding-top",
+        PaddingBottom => "padding-bottom",
+        Border => "border",
+        BorderLeft => "border-left",
+        BorderRight => "border-right",
+        BorderTop => "border-top",
+        BorderBottom => "border-bottom",
+        DownDiagonal => "diagonal-tl-br",
+        UpDiagonal => "diagonal-bl-tr",
+        Title => "title",
+        ColumnWidth => "column-width",
+        RowHeight => "row-height",
+        FirstRow => "use-first-row-styles",
+        FirstColumn => "use-first-column-styles",
+        LastRow => "use-last-row-styles",
+        LastColumn => "use-last-column-styles",
+        BandedRows => "use-banding-rows-styles",
+        BandedColumns => "use-banding-columns-styles",
+    }
+}
+
 /// The pages of one presentation body and the namespace prefixes its root
 /// element binds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +164,8 @@ pub(crate) struct Prefixes {
     pub(crate) presentation: Option<String>,
     pub(crate) style: Option<String>,
     pub(crate) fo: Option<String>,
+    pub(crate) table: Option<String>,
+    pub(crate) loext: Option<String>,
     pub(crate) office: Option<String>,
 }
 
@@ -851,11 +883,18 @@ impl Table {
 /// A `table:table-row`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
+    pub(crate) repeat: u32,
     pub(crate) range: Range<usize>,
     pub(crate) cells: Vec<Cell>,
 }
 
 impl Row {
+    /// Number of grid rows represented by this declaration.
+    #[must_use]
+    pub fn repeat(&self) -> u32 {
+        self.repeat
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {
@@ -874,6 +913,8 @@ impl Row {
 pub struct Cell {
     pub(crate) range: Range<usize>,
     pub(crate) covered: bool,
+    pub(crate) repeated: bool,
+    pub(crate) column_repeat: u32,
     pub(crate) column_span: u32,
     pub(crate) row_span: u32,
     pub(crate) story: Story,
@@ -890,6 +931,12 @@ impl Cell {
     #[must_use]
     pub fn is_covered(&self) -> bool {
         self.covered
+    }
+
+    /// Whether this element or its row represents more than one cell position.
+    #[must_use]
+    pub fn is_repeated(&self) -> bool {
+        self.repeated
     }
 
     /// `table:number-columns-spanned`, 1 by default.

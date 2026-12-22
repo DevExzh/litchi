@@ -1,5 +1,7 @@
 //! Scene changes and their checked byte-splice plans.
 
+mod table;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -129,6 +131,14 @@ pub struct NewPage {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
+    /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
+    SetTableProperties {
+        /// The table frame, optionally with a cell position.
+        target: StoryRef,
+        /// The explicit values to write.
+        properties: Vec<(super::TableAttribute, String)>,
+    },
+
     /// Replace a story with plain paragraphs (`\n` separates them), keeping
     /// the first paragraph's style and list wrappers.
     SetStoryText {
@@ -527,6 +537,7 @@ struct Planner<'a> {
     /// Character formatting staged per formatted node.
     formats: Vec<Format>,
     drawings: Vec<&'a Change>,
+    tables: Vec<&'a Change>,
 }
 
 /// Only owners requesting identical overrides can share an in-place edit.
@@ -571,11 +582,12 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         names: Vec::new(),
         formats: Vec::new(),
         drawings: Vec::new(),
+        tables: Vec::new(),
     };
     for change in changes {
         planner.change(change)?;
     }
-    planner.finish_formats()?;
+    planner.finish_formats(changes)?;
     let mut edits = planner.edits;
     for (_, (range, attributes)) in planner.tags {
         let raw = &xml[range.clone()];
@@ -654,6 +666,10 @@ impl<'a> Planner<'a> {
 
     fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
+            Change::SetTableProperties { .. } => {
+                self.tables.push(change);
+                Ok(())
+            },
             Change::SetStoryText { story, text } => self.set_story_text(story, text),
             Change::SetParagraphText {
                 story,
@@ -1329,6 +1345,14 @@ impl<'a> Planner<'a> {
         properties: &TextPropertyUpdate,
     ) -> Result<()> {
         properties.validate()?;
+        if run.is_some() && properties.align.is_some() {
+            return Err(unsupported("alignment requires a paragraph"));
+        }
+        if (properties.strike.is_some() || properties.align.is_some())
+            && let Some((row, col)) = story.cell
+        {
+            self.table_cell(&story.object, row, col)?;
+        }
         let paragraph = self.paragraph(story, index)?;
         if run.is_some() && properties.attributes.iter().any(|(key, _)| key.paragraph()) {
             return Err(invalid("a run cannot hold ODP paragraph properties"));
@@ -1396,12 +1420,17 @@ impl<'a> Planner<'a> {
 
     /// Derive one automatic style per formatted node, point the node at
     /// it, and insert the new styles into `office:automatic-styles`.
-    fn finish_formats(&mut self) -> Result<()> {
+    fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
         let formats = std::mem::take(&mut self.formats);
-        if formats.is_empty() && self.drawings.is_empty() {
+        if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }
         let styles = self.scene.automatic_styles(self.xml)?;
+        let mut definitions = String::new();
+        let mut taken: Vec<String> = Vec::new();
+        if !self.tables.is_empty() {
+            self.table_properties(&styles, &mut definitions, &mut taken, changes)?;
+        }
         // Edit a style in place only if every reference receives the same
         // overrides. A reference through a parent or hidden drawing also counts.
         let mut targets = BTreeMap::new();
@@ -1429,7 +1458,10 @@ impl<'a> Planner<'a> {
         }
         // Do not shadow common styles referenced from the content. Count
         // graphic references and reserve generated names in the same pass.
-        let mut used = Vec::new();
+        let mut used: Vec<usize> = taken
+            .iter()
+            .filter_map(|name| name[1..].parse().ok())
+            .collect();
         super::parts::style_references(self.xml, |name| {
             if let Some(edit) = targets.get_mut(name) {
                 edit.references += 1;
@@ -1459,13 +1491,19 @@ impl<'a> Planner<'a> {
                 .base
                 .as_deref()
                 .and_then(|name| styles.get(format.family, name));
-            if base.is_some_and(|style| style.text.satisfies(&format.properties)) {
+            if base.is_some_and(|style| {
+                style.text.satisfies(&format.properties)
+                    && format
+                        .properties
+                        .align
+                        .is_none_or(|align| style.paragraph_align == Some(align))
+            }) {
                 continue;
             }
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let fo = self.prefix(self.scene.prefixes.fo.as_ref(), "XSL-FO")?;
             let text = self.text_prefix()?;
-            let definition = self.derive_style(
+            let definition = self.derive_format(
                 base,
                 format.family,
                 format.base.as_deref(),
@@ -1569,7 +1607,7 @@ impl<'a> Planner<'a> {
                     }
                     continue;
                 }
-                let definition = self.derive_style(
+                let definition = self.derive_format(
                     base,
                     family,
                     parent,
@@ -1609,7 +1647,7 @@ impl<'a> Planner<'a> {
                 if !format.is_empty() {
                     format.validate()?;
                     let fo = self.prefix(self.scene.prefixes.fo.as_ref(), "XSL-FO")?;
-                    let definition = self.derive_style(
+                    let definition = self.derive_format(
                         None,
                         "paragraph",
                         None,
@@ -1627,7 +1665,6 @@ impl<'a> Planner<'a> {
                 )?;
             }
         }
-        let mut definitions = String::new();
         for (mut definition, at, name) in derived.pending {
             definition.insert_str(at, &name);
             definitions.push_str(&definition);
@@ -1682,9 +1719,37 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
+    /// Update a properties child of a freshly derived style. Only insert a
+    /// missing child when its namespace prefix is supplied.
+    fn update_properties(
+        &self,
+        derived: &mut String,
+        kind: &str,
+        changes: &[(String, Option<String>)],
+        insert: Option<&str>,
+    ) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let body = super::parts::start_tag(derived, 0..derived.len())
+            .ok_or_else(|| missing("derived style"))?
+            .end;
+        if let Some(tag) = self
+            .scene
+            .properties_tag(derived, body..derived.len(), kind)
+        {
+            let raw = &derived[tag.clone()];
+            let replacement = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
+            derived.replace_range(tag, &replacement);
+        } else if let Some(style) = insert {
+            derived.insert_str(body, &properties_tag(style, kind, changes));
+        }
+        Ok(())
+    }
+
     /// Copy an automatic style or point a new one at a common parent.
     /// Graphic properties precede paragraph and text properties.
-    fn derive_style(
+    fn derive_format(
         &self,
         base: Option<&super::AutomaticStyle>,
         family: &str,
@@ -1692,12 +1757,45 @@ impl<'a> Planner<'a> {
         changes: &StyleChanges,
         style: &str,
     ) -> Result<String> {
-        let graphic = matches!(family, "graphic" | "presentation");
-        let kind = if graphic {
-            "graphic-properties"
-        } else {
-            "text-properties"
+        self.copy_style(
+            base,
+            family,
+            parent,
+            "",
+            (&changes.properties, &changes.paragraph),
+            style,
+        )
+    }
+
+    fn derive_style(
+        &self,
+        base: Option<&super::AutomaticStyle>,
+        family: &str,
+        parent: Option<&str>,
+        name: &str,
+        changes: &[Property],
+        style: &str,
+    ) -> Result<String> {
+        self.copy_style(base, family, parent, name, (changes, &[]), style)
+    }
+
+    fn copy_style(
+        &self,
+        base: Option<&super::AutomaticStyle>,
+        family: &str,
+        parent: Option<&str>,
+        name: &str,
+        (properties, paragraph): (&[Property], &[Property]),
+        style: &str,
+    ) -> Result<String> {
+        let kind = match family {
+            "graphic" | "presentation" => "graphic-properties",
+            "table-cell" => "table-cell-properties",
+            "table-row" => "table-row-properties",
+            "table-column" => "table-column-properties",
+            _ => "text-properties",
         };
+        let graphic = kind != "text-properties";
         let ordered = |paragraph, other| {
             if graphic {
                 [other, paragraph]
@@ -1705,10 +1803,7 @@ impl<'a> Planner<'a> {
                 [paragraph, other]
             }
         };
-        let groups = ordered(
-            ("paragraph-properties", &changes.paragraph),
-            (kind, &changes.properties),
-        );
+        let groups = ordered(("paragraph-properties", paragraph), (kind, properties));
         let append = |out: &mut String| {
             for (kind, attrs) in groups {
                 if !attrs.is_empty() {
@@ -1717,7 +1812,8 @@ impl<'a> Planner<'a> {
             }
         };
         let Some(base) = base else {
-            let mut out = format!(r#"<{style}:style {style}:name="" {style}:family="{family}""#);
+            let mut out =
+                format!(r#"<{style}:style {style}:name="{name}" {style}:family="{family}""#);
             if let Some(parent) = parent {
                 out.push_str(&format!(
                     r#" {style}:parent-style-name="{}""#,
@@ -1729,7 +1825,7 @@ impl<'a> Planner<'a> {
             out.push_str(&format!("</{style}:style>"));
             return Ok(out);
         };
-        let rename = [(format!("{style}:name"), Some(String::new()))];
+        let rename = [(format!("{style}:name"), Some(name.to_owned()))];
         let raw_start = &self.xml[base.start_tag.clone()];
         let start = StartTag::parse(raw_start)?;
         if base.empty {
@@ -1743,7 +1839,8 @@ impl<'a> Planner<'a> {
         let mut out = start.write(&rename, false, true);
         let mut cursor = base.start_tag.end;
         let tag = if graphic {
-            self.scene.graphic_tag(self.xml, base)
+            self.scene
+                .properties_tag(self.xml, cursor..base.range.end, kind)
         } else {
             base.text_tag.clone()
         };
@@ -2187,6 +2284,24 @@ impl<'a> Planner<'a> {
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())
+    }
+}
+
+type Property = (String, Option<String>);
+
+fn fresh_style_name(styles: &super::AutomaticStyles, family: &str, taken: &[String]) -> String {
+    let letter = match family {
+        "paragraph" => 'P',
+        "text" => 'T',
+        _ => 'G',
+    };
+    let mut number = styles.as_slice().len() + taken.len() + 1;
+    loop {
+        let candidate = format!("{letter}{number}");
+        if !taken.contains(&candidate) && !styles.has_name(&candidate) {
+            return candidate;
+        }
+        number += 1;
     }
 }
 

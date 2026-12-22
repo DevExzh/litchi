@@ -489,7 +489,12 @@ fn automatic_styles_are_indexed() {
     assert_eq!(properties.italic(), None);
     let paragraph = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0];
     let local = styles.paragraph_text_properties(paragraph).unwrap();
-    assert_eq!(local.attribute(TextAttribute::Align), Some("center"));
+    assert_eq!(
+        styles
+            .resolve_paragraph(&CommonStyles::default(), paragraph)
+            .align(),
+        Some(litchi_odf_common::value::TextAlign::Center)
+    );
     assert_eq!(local.bold(), None);
     assert_eq!(local.size(), None);
     assert!(styles.get("text", "P1").is_none());
@@ -801,7 +806,12 @@ fn formatting_resolves_through_common_styles() {
     assert_eq!(resolved.size(), Some(LengthOrPercent::Length(points(18.0))));
     // The local properties alone are unchanged.
     let local = styles.paragraph_text_properties(paragraph).unwrap();
-    assert_eq!(local.attribute(TextAttribute::Align), Some("center"));
+    assert_eq!(
+        styles
+            .resolve_paragraph(&CommonStyles::default(), paragraph)
+            .align(),
+        Some(litchi_odf_common::value::TextAlign::Center)
+    );
     assert_eq!(local.bold(), None);
     assert_eq!(local.size(), None);
     // A cycle ends; a missing style resolves to the defaults.

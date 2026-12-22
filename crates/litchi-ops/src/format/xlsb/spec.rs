@@ -13,13 +13,134 @@ use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, che
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
-pub(crate) use workbook::{
-    COLUMN_PROPS, ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BookSetting {
+    Date1904,
+    Mode,
+    Switch(litchi_xlsb::calc::Opts),
+    Count,
+    Delta,
+}
+
+const fn workbook_setting(
+    index: usize,
+    setter: BookSetting,
+    constraint: Constraint,
+) -> Entry<BookSetting> {
+    Entry {
+        spec: settings::WORKBOOK_PROPS[index],
+        access: Access::Set(setter),
+        constraint,
+        clear: false,
+    }
+}
+const DATE: usize = WorkbookKey::Date1904 as usize;
+const MODE: usize = workbook::WORKBOOK_PROPS.len() + 1;
+pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
+    [
+        workbook_setting(DATE, BookSetting::Date1904, Constraint::None),
+        workbook_setting(MODE, BookSetting::Mode, Constraint::None),
+        workbook_setting(
+            MODE + 1,
+            BookSetting::Switch(litchi_xlsb::calc::Opts::ITERATE),
+            Constraint::None,
+        ),
+        workbook_setting(
+            MODE + 2,
+            BookSetting::Count,
+            Constraint::Int { min: 1, max: 32767 },
+        ),
+        workbook_setting(
+            MODE + 3,
+            BookSetting::Delta,
+            Constraint::Number {
+                min: 0.0,
+                max: f64::MAX,
+            },
+        ),
+        workbook_setting(
+            MODE + 4,
+            BookSetting::Switch(litchi_xlsb::calc::Opts::FULL_PRECISION),
+            Constraint::None,
+        ),
+    ],
+    [
+        Alias {
+            name: "date1904",
+            entry: 0,
+        },
+        Alias {
+            name: "calcmode",
+            entry: 1,
+        },
+        Alias {
+            name: "iterate",
+            entry: 2,
+        },
+    ],
+);
+
+pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
+    let mut props = crate::format::metadata::root_capability::<{ settings::WORKBOOK_PROPS.len() }>(
+        settings::WORKBOOK_PROPS,
+    );
+    let mut i = MODE;
+    let setters = WORKBOOK_TABLE.readable();
+    props[DATE] = setters[0];
+    while i < props.len() {
+        props[i] = setters[i - MODE + 1];
+        i += 1;
+    }
+    props
 };
 
-pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &crate::format::metadata::root_capability::<
-    { settings::WORKBOOK_PROPS.len() },
->(settings::WORKBOOK_PROPS);
+pub(crate) use workbook::{
+    ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
+};
+
+use crate::format::workbook::dimensions::{self, COLUMN_CAPABILITY_PROPS};
+pub(super) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
+    dimensions::rows(Length::from_twips(8192));
+static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
+
+pub(super) static COLUMN_EXTRA: Table<(), 2, 2> = Table::new(
+    [
+        Entry {
+            spec: PropSpec::new("numberformat", ValueType::Text),
+            access: Access::Set(()),
+            constraint: Constraint::NotEmpty,
+            clear: false,
+        },
+        Entry {
+            spec: write_only("autofit", ValueType::Bool),
+            access: Access::Set(()),
+            constraint: Constraint::None,
+            clear: false,
+        },
+    ],
+    [
+        Alias {
+            name: "numfmt",
+            entry: 0,
+        },
+        Alias {
+            name: "format",
+            entry: 0,
+        },
+    ],
+);
+
+pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
+    let p = COLUMN_CAPABILITY_PROPS;
+    let [format, fit] = COLUMN_EXTRA.readable();
+    [p[0], p[1], p[2], p[3], p[4], format, fit, p[5]]
+};
+
+pub(crate) static COLUMN_ALIASES: &[crate::registry::PropAlias] = &{
+    let [group, outline] = dimensions::COLUMN_WRITE_TABLE.prop_aliases();
+    let [numfmt, format] = COLUMN_EXTRA.prop_aliases();
+    [group, outline, numfmt, format]
+};
 
 /// The XLSB sheet setter vocabulary, shared by coercion and capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -950,8 +1071,8 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS, None),
     with_props(&workbook::SPEC.elements[2], CELL_CAPABILITY_PROPS, None),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS, None),
-    with_gap(&workbook::SPEC.elements[4], None),
-    with_gap(&workbook::SPEC.elements[5], None),
+    with_props(&workbook::SPEC.elements[4], ROW_CAPABILITY_PROPS, None),
+    with_props(&workbook::SPEC.elements[5], COLUMN_PROPS, None),
     with_props(
         &workbook::SPEC.elements[6],
         crate::format::workbook::table::PROPS,
@@ -1093,12 +1214,6 @@ static GAPS: &[GapSpec] = &[
         "volatile",
         "not supported yet",
         "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet",
-    ),
-    property_gap(
-        "column",
-        "numberformat",
-        "not supported yet",
-        "XLSB column styles are not projected into column nodes yet",
     ),
 ];
 

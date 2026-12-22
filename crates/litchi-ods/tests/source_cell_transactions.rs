@@ -80,6 +80,46 @@ fn cell_text(spreadsheet: &Workbook, row: usize, column: usize) -> Option<&str> 
 }
 
 #[test]
+fn equal_cell_values_keep_hidden_filtered_and_visible_row_runs_separate() {
+    let rows = concat!(
+        r#"<table:table-row table:visibility="collapse" table:number-rows-repeated="2"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>y</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row table:visibility="filter"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>"#,
+    );
+    let source = package(&content("", rows), false).unwrap();
+    let owner = Package::from_bytes(&source).unwrap();
+    let mut edit = owner.edit().unwrap();
+    edit.worksheets(|sheets| {
+        sheets.set_cells("Data", vec![CellChange::new(2, 0, text("x"))])?;
+        Ok(())
+    })
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let workbook = commit.package().workbook().unwrap();
+    let xml = workbook.content_xml();
+    let flat_xml = content("", rows)
+        .replace("office:document-content", "office:document")
+        .replace(
+            "office:version=",
+            r#"office:mimetype="application/vnd.oasis.opendocument.spreadsheet" office:version="#,
+        );
+    let flat = litchi_ods::flat::Workbook::from_bytes(flat_xml.as_bytes()).unwrap();
+    let mut edit = flat.edit().unwrap();
+    edit.set_cell("Data", 2, 0, text("x")).unwrap();
+    let edited = edit.commit().unwrap().into_package();
+    for xml in [xml, std::str::from_utf8(edited.as_bytes()).unwrap()] {
+        let runs: Vec<_> = xml.split("<table:table-row ").skip(1).collect();
+        assert_eq!(runs.len(), 3);
+        assert!(runs[0].contains(r#"table:visibility="collapse" table:number-rows-repeated="2""#));
+        assert!(!runs[1].contains("visibility"));
+        assert!(runs[2].contains(r#"table:visibility="filter""#));
+        assert_eq!(xml.matches("<text:p>x</text:p>").count(), 3);
+    }
+    let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(restored.package().as_bytes(), source);
+}
+
+#[test]
 fn source_cell_commit_streams_one_and_repeated_run_edits_with_exact_patch() {
     let source = package(&ordinary_content(), false).unwrap();
     let owner =
@@ -227,7 +267,7 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
     for unsafe_cell in [
         r#"<table:table-cell office:value-type="string">outside<text:p>inside</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p><![CDATA[opaque]]></text:p></table:table-cell>"#,
-        r#"<table:table-cell office:value-type="string"><text:p>a&amp;b</text:p></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="string">&amp;<text:p>inside</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><?xml version="1.0"?><text:p>opaque</text:p></table:table-cell>"#,
     ] {
         let row = format!(
@@ -248,7 +288,7 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
 #[test]
 fn source_cell_commit_rewrites_a_row_keeping_each_cell_paragraph() {
     let row = concat!(
-        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p/><text:p>third</text:p></table:table-cell>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>a&amp;b</text:p><text:p/><text:p>third</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p>editable</text:p></table:table-cell></table:table-row>"#,
     );
     let source = package(&content("", row), false).unwrap();
@@ -264,10 +304,10 @@ fn source_cell_commit_rewrites_a_row_keeping_each_cell_paragraph() {
     let reopened =
         SourceBackedSpreadsheet::from_read_at(Arc::new(OwnedSource::new(output.clone()))).unwrap();
     let xml = reopened.content_xml().unwrap();
-    assert!(xml.contains("<text:p>first</text:p><text:p></text:p><text:p>third</text:p>"));
+    assert!(xml.contains("<text:p>a&amp;b</text:p><text:p></text:p><text:p>third</text:p>"));
     assert!(xml.contains("<text:p>one</text:p><text:p>two</text:p>"));
     let workbook = Package::from_bytes(&output).unwrap().workbook().unwrap();
-    assert_eq!(cell_text(&workbook, 0, 0), Some("first\n\nthird"));
+    assert_eq!(cell_text(&workbook, 0, 0), Some("a&b\n\nthird"));
     assert_eq!(cell_text(&workbook, 0, 1), Some("one\ntwo"));
 }
 

@@ -351,9 +351,34 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "hyperlink" && property.name() == "tooltip" {
                 // The screen tip is added and set.
                 assert!(property.get() && property.set() && property.add());
-            } else if element.name() == "cell" && property.name() == "width" {
-                // A new cell's width.
-                assert!(property.get() && !property.set() && property.add());
+            } else if element.name() == "cell" {
+                let name = property.name();
+                assert_eq!(
+                    property.get(),
+                    !matches!(name, "text" | "fitText"),
+                    "{name}"
+                );
+                assert_eq!(
+                    property.set(),
+                    !matches!(name, "width" | "vmerge" | "hmerge"),
+                    "{name}"
+                );
+                assert_eq!(
+                    property.add(),
+                    matches!(
+                        name,
+                        "text"
+                            | "width"
+                            | "nowrap"
+                            | "hideMark"
+                            | "tcFitText"
+                            | "direction"
+                            | "border.all"
+                            | "border.tl2br"
+                            | "border.tr2bl"
+                    ),
+                    "{name}"
+                );
             } else if element.name() == "column" {
                 // The grid column's width is read, set and
                 // added; its text seeds the new cells.
@@ -534,8 +559,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "sdt" && property.name() == "lock" {
                 assert!(property.get() && property.set() && !property.add());
             } else if property.name() == "text" {
-                // `text` of a hyperlink or cell is write-only; a cell's is
-                // also added.
+                // A hyperlink's display text is write-only.
                 assert!(!property.get(), "{} text", element.name());
                 assert!(property.set(), "{} text", element.name());
             } else if matches!(element.name(), "table" | "row")
@@ -544,10 +568,9 @@ fn ordinary_reports_hide_native_selection_fields() {
                 // Seeds of a new table or row.
                 assert!(!property.set(), "{} {}", element.name(), property.name());
                 assert!(property.add(), "{} {}", element.name(), property.name());
-            } else if matches!(
-                (element.name(), property.name()),
-                (
-                    "table",
+            } else if element.name() == "table"
+                && matches!(
+                    property.name(),
                     "align"
                         | "layout"
                         | "width"
@@ -557,12 +580,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                         | "colBandSize"
                         | "caption"
                         | "description"
-                ) | ("cell", "valign" | "textDirection")
-                    | (
-                        "table" | "cell",
-                        "padding.top" | "padding.bottom" | "padding.left" | "padding.right"
-                    )
-            ) {
+                        | "padding.top"
+                        | "padding.bottom"
+                        | "padding.left"
+                        | "padding.right"
+                )
+            {
                 assert!(property.get() && property.set() && !property.add());
             } else if element.name() == "table"
                 && (property.name().starts_with("border.") || property.name() == "style")
@@ -2415,6 +2438,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
             let range_write_only = element.name() == "range" && name != "merge";
+            let dimension = matches!(element.name(), "row" | "column");
+            let payload = payload || dimension && matches!(name, "outline" | "autofit");
             assert_eq!(
                 property.get(),
                 !(payload
@@ -2431,6 +2456,9 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
                     || metadata
                     || sheet_setting
+                    || (element.name() == "workbook"
+                        && (name == "workbook.date1904" || name.starts_with("calc.")))
+                    || (dimension && !matches!(name, "customWidth" | "customHeight"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
                     || (element.name() == "namedrange" && name == "ref")
                     || (element.name() == "cell" && CELL_WRITES.contains(&name))

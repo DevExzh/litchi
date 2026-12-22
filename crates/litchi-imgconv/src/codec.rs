@@ -850,8 +850,9 @@ pub fn decode_data<'data>(blip: &Blip<'data>, limits: &Limits) -> Result<Cow<'da
 /// Decodes or renders a BLIP and encodes it in a requested raster format.
 ///
 /// Bitmap BLIPs can be encoded as BMP, GIF, JPEG, PNG, TIFF or WebP.
-/// Enable `extra-formats` for the other default encoders of the `image`
-/// crate, including AVIF. Metafile BLIPs support PNG, JPEG and WebP only.
+/// Enable a codec feature such as `avif` or `qoi`, or `extra-formats` for
+/// all optional codecs. The encoder must accept the bitmap's color type.
+/// Metafile BLIPs support PNG, JPEG and WebP only.
 ///
 /// # Errors
 ///
@@ -1984,13 +1985,49 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "extra-formats")]
+    #[cfg(feature = "avif")]
     #[test]
     fn bitmap_converts_to_avif() {
         let bytes = png_blip();
         let blip = Blip::parse(&bytes, Default::default()).unwrap();
         let avif = convert(&blip, ImageFormat::Avif, Options::default()).unwrap();
         assert_eq!(&avif[4..12], b"ftypavif");
+    }
+
+    #[cfg(feature = "exr")]
+    #[test]
+    fn floating_point_pixels_round_trip_through_exr() {
+        let image = DynamicImage::new_rgb32f(4, 4);
+        let bytes = encode(
+            &image,
+            ImageFormat::OpenExr,
+            Limits::default().max_output_bytes,
+        )
+        .unwrap();
+        assert_eq!(image::load_from_memory(&bytes).unwrap(), image);
+    }
+
+    #[test]
+    fn bitmap_conversion_reports_unavailable_encoders() {
+        let bytes = png_blip();
+        let blip = Blip::parse(&bytes, Default::default()).unwrap();
+        for format in [
+            ImageFormat::Ico,
+            ImageFormat::Pnm,
+            ImageFormat::Qoi,
+            ImageFormat::Tga,
+        ] {
+            let result = convert(&blip, format, Options::default());
+            if format.writing_enabled() {
+                let decoded =
+                    image::load_from_memory_with_format(&result.unwrap(), format).unwrap();
+                assert_eq!((decoded.width(), decoded.height()), (4, 4));
+            } else {
+                assert!(
+                    matches!(result, Err(Error::ParseError(message)) if message.contains("encode"))
+                );
+            }
+        }
     }
 
     #[test]

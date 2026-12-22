@@ -1,10 +1,11 @@
 //! Paragraph layout and character formatting shared by shapes and text nodes.
+use super::registry::Setter;
 use std::borrow::Cow;
 
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{Color, ColorContext, Length, LengthSpec, Scalar, Tokens, ValueType};
 use crate::{Code, Error, Result};
-use litchi_odf_common::value::{LineHeight, Percent, TextAlign, parse_color};
+use litchi_odf_common::value::{LineHeight, Percent, parse_color};
 use litchi_odp::scene::{TextAttribute as Attr, TextProperties, TextPropertyUpdate};
 
 static STRIKE: Tokens = Tokens::new(
@@ -20,10 +21,10 @@ static ALIGN: Tokens = Tokens::new(
     &[],
 );
 
-type Property = (Attr, PropSpec);
+type Property = (Setter, PropSpec);
 
 const fn prop(attr: Attr, name: &'static str, ty: ValueType) -> Property {
-    (attr, PropSpec::new(name, ty))
+    (Setter::Style(attr), PropSpec::new(name, ty))
 }
 
 // Each target uses a contiguous slice. Language belongs to all three.
@@ -32,13 +33,19 @@ static PROPERTIES: &[Property] = &[
     prop(Attr::Left, "marginLeft", LENGTH),
     prop(Attr::Right, "marginRight", LENGTH),
     prop(Attr::Indent, "indent", LENGTH),
-    prop(Attr::Align, "align", ValueType::Token(&ALIGN)),
+    (
+        Setter::Align,
+        PropSpec::new("align", ValueType::Token(&ALIGN)),
+    ),
     prop(Attr::WritingMode, "direction", ValueType::Token(&DIRECTION)),
     prop(Attr::LineHeight, "lineSpacing", ValueType::Text),
     prop(Attr::Before, "spaceBefore", LENGTH),
     prop(Attr::After, "spaceAfter", LENGTH),
     prop(Attr::Language, "lang", ValueType::Text),
-    prop(Attr::Strike, "strike", ValueType::Token(&STRIKE)),
+    (
+        Setter::Strike,
+        PropSpec::new("strike", ValueType::Token(&STRIKE)),
+    ),
     prop(
         Attr::Highlight,
         "highlight",
@@ -49,7 +56,7 @@ static PROPERTIES: &[Property] = &[
     prop(Attr::Kerning, "kerning", ValueType::Bool),
     prop(Attr::Asian, "font.ea", ValueType::Text),
     prop(Attr::Complex, "font.cs", ValueType::Text),
-    prop(Attr::Latin, "font.latin", ValueType::Text),
+    (Setter::Font, PropSpec::new("font.latin", ValueType::Text)),
     prop(Attr::Position, "baseline", ValueType::Text),
     prop(Attr::Position, "superscript", ValueType::Bool),
     prop(Attr::Position, "subscript", ValueType::Bool),
@@ -61,13 +68,14 @@ pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 3)
 pub(super) static RUN: &[Property] = PROPERTIES.split_at(LANGUAGE).1;
 
 pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
-    let &(attr, _) = PROPERTIES.iter().find(|(_, spec)| spec.name == key)?;
+    let &(Setter::Style(attr), _) = PROPERTIES.iter().find(|(_, spec)| spec.name == key)? else {
+        return None;
+    };
     let get = |k| p.attribute(k);
     let raw = get(attr);
     let token = |s| Some(Value::Token(s));
     let text = |s| Some(Value::Text(Cow::Owned(s)));
     match attr {
-        Attr::Align => token(TextAlign::parse(raw?)?.as_str()),
         Attr::WritingMode => token(match raw? {
             "lr" | "lr-tb" => "ltr",
             "rl" | "rl-tb" => "rtl",
@@ -77,12 +85,6 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
         Attr::Left | Attr::Right | Attr::Indent | Attr::Before | Attr::After => {
             Length::parse(raw?).ok().map(Value::Length)
         },
-        Attr::Strike => token(match (raw, get(Attr::StrikeType)) {
-            (Some("none"), _) | (_, Some("none")) => "none",
-            (Some("solid"), Some("double")) => "double",
-            (Some("solid"), Some("single") | None) => "single",
-            _ => return None,
-        }),
         Attr::Highlight => {
             let c = parse_color(raw?).ok()?;
             Some(Value::Color(Color::rgb(c.red(), c.green(), c.blue())))
@@ -133,7 +135,6 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
             "false" | "0" => false,
             _ => return None,
         })),
-        Attr::Latin => text(p.font()?.to_owned()),
         Attr::Asian | Attr::Complex => {
             let face = if attr == Attr::Asian {
                 Attr::AsianName
@@ -156,10 +157,6 @@ pub(super) fn stage(
     let start = update.attributes.len();
     let mut put = |attr, s: &str| update.attributes.push((attr, s.to_owned()));
     match (attr, value) {
-        (Attr::Strike, Scalar::Token(s)) => {
-            put(attr, if s == "none" { "none" } else { "solid" });
-            put(Attr::StrikeType, s);
-        },
         (Attr::Transform, Scalar::Token(s)) => {
             // Impress maps both attributes to one case setting. Apply
             // the reset first so the selected capitalization wins.
@@ -208,7 +205,6 @@ pub(super) fn stage(
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
         (Attr::Asian | Attr::Complex, Scalar::Text(font)) => put(attr, font),
         (Attr::Highlight, Scalar::Color(c)) => put(attr, &super::write::rgb(c)?.to_hex_string()),
-        (Attr::Align, Scalar::Token(s)) => put(attr, s),
         (Attr::WritingMode, Scalar::Token(s)) => {
             put(attr, if s == "rtl" { "rl-tb" } else { "lr-tb" })
         },
@@ -220,7 +216,7 @@ pub(super) fn stage(
             };
             put(attr, &height.to_string());
         },
-        (_, Scalar::Length(n)) => put(attr, &super::super::odf_odp::odf_length(n)),
+        (_, Scalar::Length(n)) => put(attr, &super::super::odf_units::odf_length(n)),
         _ => return Err(invalid()),
     }
     if update.attributes[start..]

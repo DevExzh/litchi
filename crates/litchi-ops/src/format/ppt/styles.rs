@@ -248,9 +248,88 @@ fn shadow(changes: &mut Vec<Change>, text: &str) -> Result<Change> {
     Ok(color)
 }
 
+pub(super) fn border(
+    edge: litchi_ppt::slide_order::TableEdge,
+    value: Option<Scalar<'_>>,
+) -> Result<Change> {
+    let Some(Scalar::Text(text)) = value else {
+        return Err(invalid());
+    };
+    if text.trim().eq_ignore_ascii_case("none") {
+        return Ok(Change::TableBorder(edge, None));
+    }
+    let dash = |token: &str| {
+        DASH.values()
+            .iter()
+            .position(|v| v.eq_ignore_ascii_case(token))
+    };
+    let (width, style, color) = if text.contains(';') {
+        let mut parts = text.split(';').map(str::trim);
+        let kind = parts.next().ok_or_else(invalid)?;
+        let eighths = parts
+            .next()
+            .and_then(|v| v.parse::<u32>().ok())
+            .ok_or_else(invalid)?;
+        let color = parts.next();
+        let style = match parts.next().unwrap_or(kind) {
+            "single" => 0,
+            "dashed" => 6,
+            "dotted" => 5,
+            token => dash(token).ok_or_else(invalid)?,
+        };
+        if parts.next().is_some() {
+            return Err(invalid());
+        }
+        ((i64::from(eighths) * 12700 + 4) / 8, style, color)
+    } else {
+        let mut parts = text.split_whitespace();
+        let width = Length::parse_in(
+            parts.next().ok_or_else(invalid)?,
+            crate::value::LengthContext::LineWidth,
+        )
+        .map_err(|_| invalid())?
+        .emu();
+        let next = parts.next();
+        let style = next.and_then(dash);
+        let color = if style.is_some() { parts.next() } else { next };
+        if parts.next().is_some() {
+            return Err(invalid());
+        }
+        (width, style.unwrap_or(0), color)
+    };
+    if !(0..=20_116_800).contains(&width) {
+        return Err(invalid());
+    }
+    let rgb = paint(color.unwrap_or("000000"))?.ok_or_else(invalid)?;
+    Ok(Change::TableBorder(
+        edge,
+        Some((rgb, width as i32, style as u8)),
+    ))
+}
+
 pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'_>>) -> Result<()> {
     use Change::*;
+    let dimension = |len: Length| {
+        i32::try_from(super::write::master_from_emu(len.emu(), "table")?)
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(invalid)
+    };
     let next = match (key, value.ok_or_else(invalid)?) {
+        ("rowHeight", crate::value::Scalar::Length(len)) => RowHeight(dimension(len)?),
+        ("colWidths", crate::value::Scalar::Text(s)) => {
+            let mut widths = Vec::new();
+            for width in s.split([',', ';']) {
+                if widths.len() >= litchi_ppt::writer::MAX_TABLE_DIMENSION {
+                    return Err(invalid());
+                }
+                widths.push(dimension(
+                    Length::parse_in(width.trim(), crate::value::LengthContext::Emu)
+                        .map_err(|_| invalid())?,
+                )?);
+            }
+            ColumnWidths(widths)
+        },
         ("name", crate::value::Scalar::Text(s)) => Name(s.to_owned()),
         ("alt", crate::value::Scalar::Text(s)) => Description(s.to_owned()),
         ("hidden", crate::value::Scalar::Bool(b)) => Hidden(b),

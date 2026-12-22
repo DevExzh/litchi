@@ -456,6 +456,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
     let result = (|| {
+        if let Some(commit) = file.try_set_workbook(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = file.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }
@@ -466,6 +469,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_run(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_dimension(&target, &props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_table(&target, &props, limits)? {
@@ -515,7 +521,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
     if node.kind_name().eq_ignore_ascii_case("cell") {
-        return add_cell(&parent, node.props(), limits);
+        return add_cell(&parent, &node, limits);
     }
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
         && let Some((kind, implied)) =
@@ -667,7 +673,7 @@ fn validate_new_sheet_state(file: &Xlsb, state: SheetState) -> Result<()> {
 
 fn add_cell(
     parent: &Node<'_>,
-    props: &Props<'_>,
+    node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     use crate::format::workbook::cell_add;
@@ -675,7 +681,7 @@ fn add_cell(
     use litchi_core::sheet::Cell as _;
     use litchi_sheet::Cell;
 
-    let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, props)?;
+    let (reference, props) = cell_add::split_ref(FileFormat::Xlsb, node)?;
     let (grid, cell, row) = match parent.item() {
         Item::Sheet(sheet) => (sheet.grid()?, None, None),
         Item::Row(row) => (&row.grid, None, Some(row.index)),
@@ -1851,7 +1857,15 @@ fn check_cell_limits(
     Ok(())
 }
 
+pub(super) fn check_layout_limits(extra: usize, limits: &SemanticLimits) -> Result<()> {
+    check_target_limits(1, WRITE_ENTRY_OVERHEAD.saturating_add(extra), limits)
+}
+
 fn check_remove_limits(targets: usize, limits: &SemanticLimits) -> Result<()> {
+    check_target_limits(targets, WRITE_ENTRY_OVERHEAD, limits)
+}
+
+fn check_target_limits(targets: usize, charge: usize, limits: &SemanticLimits) -> Result<()> {
     if limits.max_operations() < 1 {
         return Err(operation_limit(1, limits.max_operations()));
     }
@@ -1859,7 +1873,7 @@ fn check_remove_limits(targets: usize, limits: &SemanticLimits) -> Result<()> {
         return Err(expanded_limit(targets, limits.max_expanded_targets()));
     }
     let staged = targets
-        .checked_mul(WRITE_ENTRY_OVERHEAD)
+        .checked_mul(charge)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     if staged > limits.max_staged_bytes() {
         return Err(staged_limit(staged, limits.max_staged_bytes()));
@@ -2259,6 +2273,14 @@ fn append_sheet(
     node: Node<'_>,
     limits: &SemanticLimits,
 ) -> Result<()> {
+    if matches!(node.element(), Kind::Row | Kind::Column) {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "XLSB layout edits require a single row or column path",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("use a path such as /sheet[1]/row[3] or /sheet[1]/col[B]"));
+    }
     if node.element() != Kind::Sheet {
         return Err(Error::new(
             Code::UnsupportedElement,

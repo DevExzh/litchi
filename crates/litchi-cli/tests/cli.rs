@@ -188,6 +188,27 @@ fn markdown_selects_the_extension_and_refuses_existing_destinations() {
 }
 
 #[test]
+fn markdown_equation_previews_are_optional_on_stdout_and_disk() {
+    let doc = fixture("ole/doc/trigonometric_ratios.doc");
+    let kept = expect(0, ["markdown", arg(&doc), "--keep-equation-previews"]).stdout;
+    let text = expect(0, ["markdown", arg(&doc)]).stdout;
+    assert_eq!(kept.matches("$![").count(), 671);
+    assert_eq!(kept.matches("![").count() - text.matches("![").count(), 671);
+    assert_eq!(text.matches('$').count(), kept.matches('$').count());
+
+    let docx = fixture("libreoffice-core/sw/qa/extras/ooxmlexport/data/mathtype.docx");
+    let text = expect(0, ["markdown", arg(&docx)]).stdout;
+    assert!(text.contains('$') && !text.contains("!["), "{text}");
+    let kept = expect(0, ["markdown", arg(&docx), "--keep-equation-previews"]).stdout;
+    assert!(kept.contains("$![") && kept.contains("data:image/"));
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("notes.md");
+    expect(0, ["markdown", arg(&docx), "-o", arg(&out)]);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+    assert!(!out.with_extension("zip").exists());
+}
+
+#[test]
 fn markdown_doc_wmf_keeps_the_picture_frame() {
     for (file, index, width, height, label) in [
         (
@@ -208,7 +229,17 @@ fn markdown_doc_wmf_keeps_the_picture_frame() {
         let dir = tempfile::tempdir().unwrap();
         let input = fixture(file);
         let out = dir.path().join("drawing.md");
-        expect(0, ["markdown", arg(&input), "-o", arg(&out), "--no-pack"]);
+        expect(
+            0,
+            [
+                "markdown",
+                arg(&input),
+                "-o",
+                arg(&out),
+                "--no-pack",
+                "--keep-equation-previews",
+            ],
+        );
         let svg =
             std::fs::read_to_string(dir.path().join(format!("assets/image{index}.svg"))).unwrap();
         let frame = svg
@@ -249,6 +280,7 @@ fn markdown_doc_wmf_keeps_the_picture_frame() {
                 arg(&input),
                 "-o",
                 arg(&raw.join("drawing.md")),
+                "--keep-equation-previews",
                 "--no-pack",
                 "--no-convert-images",
             ],
@@ -394,7 +426,21 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
 }
 
 #[test]
-fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
+fn markdown_keeps_runless_links_between_cell_runs_on_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>left</w:t></w:r><w:hyperlink w:anchor="one"/><w:hyperlink w:anchor="two"></w:hyperlink><w:r><w:t>right</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let path = markdown_docx(dir.path(), body, "png", b"");
+    assert!(
+        expect(0, ["markdown", arg(&path)])
+            .stdout
+            .contains("leftright")
+    );
+    let kept = expect(0, ["markdown", arg(&path), "--keep-empty"]).stdout;
+    assert!(kept.contains("left[](<#one>)[](<#two>)right"), "{kept}");
+}
+
+#[test]
+fn markdown_keeps_charts_and_resolves_sheet_pictures() {
     let chart = fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx");
     assert!(
         expect(0, ["markdown", arg(&chart)])
@@ -404,8 +450,218 @@ fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
     let book = fixture("iwork/numbers/table-relocation-native-resaved.numbers");
     let text = expect(0, ["markdown", arg(&book), "--json"]).json();
     let kept = expect(0, ["markdown", arg(&book), "--keep-empty"]).stdout;
-    assert!(kept.contains("![Image]"));
-    assert_eq!(text, kept.replace("![Image]\n\n", ""));
+    assert!(kept.contains("data:image/jpeg;base64,"));
+    assert_eq!(text, kept);
+}
+
+#[test]
+fn markdown_exports_pictures_with_their_owning_content() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions, ToMarkdown};
+    let options = MarkdownOptions::new();
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_empty = true;
+    for path in [
+        "ooxml/pptx/shapes.pptx",
+        "ole/ppt/ppt_with_png.ppt",
+        "microsoft-office/excel/excel-conditional-drawings.xlsx",
+        "microsoft-office/excel/excel-conditional-drawings.xlsb",
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+        "odf/corpus/writer-images-frames.odt",
+        "odf/odp/text-in-image.odp",
+        "iwork/pages/image-adjustments-native.pages",
+        "iwork/keynote/image-adjustments-native.key",
+        "iwork/numbers/image-adjustments-native.numbers",
+    ] {
+        let file = fixture(path);
+        let input = litchi_ops::open(&file).unwrap();
+        let default = input.to_markdown().ok();
+        assert!(
+            !default
+                .as_deref()
+                .is_some_and(|md| md.contains("data:image/")),
+            "{path}"
+        );
+        let output = input.export_markdown(&options, &export).unwrap();
+        assert!(!output.assets.is_empty(), "{path}: {}", output.text);
+        for (name, data) in &output.assets {
+            assert!(
+                !data.is_empty() && output.text.contains(&format!("(<{name}>")),
+                "{path}"
+            );
+        }
+        assert_eq!(default, input.to_markdown().ok(), "{path}");
+        let memory = litchi_ops::open_bytes(std::fs::read(file).unwrap()).unwrap();
+        let other = memory.export_markdown(&options, &export).unwrap();
+        assert_eq!(output.text, other.text, "{path}");
+        assert!(output.assets == other.assets, "{path}");
+    }
+}
+
+#[test]
+fn markdown_keeps_live_writer_pictures_at_their_source_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("anchors.fodt");
+    let frame = |bytes: &str, title: &str| {
+        format!(
+            r#"<draw:frame><draw:image><office:binary-data>{bytes}</office:binary-data></draw:image><svg:title>{title}</svg:title></draw:frame>"#
+        )
+    };
+    let deleted = frame("iVBORwA=", "deleted");
+    let red = frame("iVBORwE=", "red");
+    let green = frame("iVBORwI=", "green");
+    let write_document = |previous: &str| {
+        std::fs::write(&file, format!(r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text>
+            {previous}<text:p>para1</text:p><text:p>para2{red}</text:p><text:p>para3</text:p>
+            <text:section text:name="s"><text:p>para4</text:p><text:p>para5{green}</text:p><text:p>para6</text:p></text:section>
+            </office:text></office:body></office:document>"#)).unwrap();
+    };
+    for previous in [
+        r#"<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><text:p>del A</text:p><text:p>del B</text:p><text:p>del C</text:p></text:deletion></text:changed-region></text:tracked-changes>"#,
+        &format!(
+            r#"<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><text:p>{deleted}</text:p></text:deletion></text:changed-region></text:tracked-changes>"#
+        ),
+        "<text:p><draw:frame><draw:text-box><text:p>A</text:p><text:p>B</text:p><text:p>C</text:p></draw:text-box></draw:frame></text:p>",
+        r#"<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"#,
+        "<text:list><text:list-item><text:p>list</text:p></text:list-item></text:list>",
+    ] {
+        write_document(previous);
+        let md = expect(0, ["markdown", arg(&file)]).stdout;
+        assert!(
+            !md.contains("del") && md.matches("data:").count() == 2,
+            "{md}"
+        );
+        assert!(
+            md.contains("para2\n\n![red](<data:image/png;base64,iVBORwE=>)\n\npara3"),
+            "{md}"
+        );
+        assert!(
+            md.contains("para5\n\n![green](<data:image/png;base64,iVBORwI=>)\n\npara6"),
+            "{md}"
+        );
+    }
+    write_document(&red);
+    let refused = expect(5, ["markdown", arg(&file)]);
+    assert!(refused.stdout.is_empty() && refused.stderr.contains("unsupported_element"));
+}
+
+#[test]
+fn markdown_places_rtf_pictures_in_outer_and_nested_cells() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cells.rtf");
+    let picture = r"{\pict\pngblip 89504e4701}";
+    for group in [
+        picture.to_owned(),
+        format!(r"{{\*\shppict{picture}}}{{\nonshppict{{\pict\jpegblip ffd8ffe0}}}}"),
+    ] {
+        std::fs::write(&file, format!(r"{{\rtf1 before\par\trowd\cellx1440\cellx2880{{\intbl A{group}B\cell C{{\intbl\itap2 X{group}Y\nestcell}}{{\*\nesttableprops\itap2\trowd\cellx720\nestrow}}D\cell}}\row\pard after\par}}")).unwrap();
+        let md = expect(0, ["markdown", arg(&file)]).stdout;
+        let image = "![](<data:image/png;base64,iVBORwE=>)";
+        assert_eq!(md.matches(image).count(), 2, "{md}");
+        assert!(md.contains(&format!("| A{image}B | CX{image}YD |")), "{md}");
+    }
+    std::fs::write(&file, format!(r"{{\rtf1 before\par\trowd\clmgf\cellx1440\clmrg\cellx2880\intbl A\cell B{picture}\cell\row\pard after\par}}")).unwrap();
+    let md = expect(0, ["markdown", arg(&file)]).stdout;
+    let (body, trailing) = md.split_once("|----------|----------|").unwrap();
+    assert!(!body.contains("!["), "{md}");
+    assert_eq!(trailing.trim(), "![](<data:image/png;base64,iVBORwE=>)");
+}
+
+#[test]
+fn markdown_exports_flat_slide_pictures_and_keeps_alt_text_on_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("image.fodp");
+    std::fs::write(&file,br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation>
+       <draw:page draw:name="first"><draw:frame><draw:image><office:binary-data>iVBORwE=</office:binary-data></draw:image><svg:title>A&#10;&#10;[B]</svg:title></draw:frame></draw:page>
+       <draw:page draw:name="second"><draw:frame><draw:image><office:binary-data>iVBORwI=</office:binary-data></draw:image></draw:frame></draw:page>
+       </office:presentation></office:body></office:document>"#).unwrap();
+    let md = expect(0, ["markdown", arg(&file)]).stdout;
+    let (first, second) = md.split_once("# Slide 2").unwrap();
+    assert!(
+        first.contains(r"![A \[B\]](<data:image/png;base64,iVBORwE=>)"),
+        "{md}"
+    );
+    assert!(
+        second.contains("![](<data:image/png;base64,iVBORwI=>)"),
+        "{md}"
+    );
+}
+
+#[test]
+fn markdown_keeps_existing_cell_text_for_a_chart_without_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chart.fods");
+    std::fs::write(&file, br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+    <office:body><office:spreadsheet><table:table table:name="A"><table:table-row><table:table-cell office:value-type="string">
+    <text:p>x</text:p><draw:frame><draw:object/><svg:title>ctitle</svg:title><svg:desc>cdesc</svg:desc></draw:frame>
+    </table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#).unwrap();
+    let md = expect(0, ["markdown", arg(&file)]).stdout;
+    assert!(md.contains("xctitlecdesc"), "{md}");
+}
+
+#[test]
+fn markdown_exports_sheet_images_and_skips_unresolved_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("picture.fods");
+    std::fs::write(&file, br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="First"><table:table-row><table:table-cell office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">caption</text:p>
+    <draw:frame><draw:image><office:binary-data>iVBORw0KGgo=</office:binary-data></draw:image><svg:desc xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">Logo</svg:desc></draw:frame>
+    <draw:frame><draw:image xlink:href="https://example.org/logo.png"/></draw:frame>
+    </table:table-cell></table:table-row></table:table><table:table table:name="Second"/></office:spreadsheet></office:body></office:document>"#).unwrap();
+    let shown = expect(0, ["markdown", arg(&file)]).stdout;
+    assert!(
+        shown.contains("data:image/png;base64,iVBORw0KGgo="),
+        "{shown}"
+    );
+    assert!(shown.find("data:").unwrap() < shown.find("Second").unwrap());
+    assert!(
+        shown.contains("| caption")
+            && shown.matches("Logo").count() == 1
+            && shown.contains("![Logo]")
+            && shown.matches("iVBOR").count() == 1,
+        "{shown}"
+    );
+    assert!(!shown.contains("![Image]"));
+    assert!(
+        expect(0, ["markdown", arg(&file), "--keep-empty"])
+            .stdout
+            .contains("![Image]")
+    );
+}
+
+#[test]
+fn markdown_exports_rtf_metafiles_inline_and_packed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("picture.rtf");
+    let wmf = std::fs::read(fixture("images/wmf/santa.wmf")).unwrap();
+    let hex = wmf.iter().fold(String::new(), |mut text, byte| {
+        use std::fmt::Write;
+        write!(text, "{byte:02x}").unwrap();
+        text
+    });
+    std::fs::write(
+        &file,
+        format!(r"{{\rtf1 A{{\pict\wmetafile8 {hex}}}B{{\*\shppict{{\pict\wmetafile8 {hex}}}}}{{\nonshppict{{\pict\pngblip 89504e470d0a1a0a}}}}C}}"),
+    )
+    .unwrap();
+    let raw = expect(0, ["markdown", arg(&file), "--no-convert-images"]).stdout;
+    assert!(raw.starts_with("A![](<data:image/x-wmf;base64,") && raw.ends_with(">)C\n\n"));
+    let out = dir.path().join("report.zip");
+    let result = expect(0, ["markdown", arg(&file), "-o", arg(&out), "--json"]).json();
+    assert_eq!(result["assets"], 1);
+    let zip = soapberry_zip::ZipArchive::from_slice(std::fs::read(out).unwrap()).unwrap();
+    let mut entries = zip.entries();
+    let header = entries.next_entry().unwrap().unwrap();
+    let entry = zip.get_entry(header.wayfinder()).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::DeflateDecoder::new(entry.data()),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(
+        text,
+        "A![](<assets/image1.svg>)B![](<assets/image1.svg>)C\n\n"
+    );
 }
 
 #[test]

@@ -261,6 +261,64 @@ impl Pptx {
         self.slide_count()
     }
 
+    #[cfg(feature = "markdown")]
+    pub(crate) fn markdown_images(
+        &self,
+        position: usize,
+        book: &mut crate::markdown::workbook::Book<'_>,
+    ) -> Result<()> {
+        use crate::markdown::workbook::Parts;
+        use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
+
+        let Some((parts, rels)) = (|| match &self.0.owner {
+            PptxOwner::Eager(package) => {
+                let slide = super::eager_slide_part(self, package, position).ok()??;
+                Some((Parts::Eager(slide.opc), slide.part.rels()))
+            },
+            PptxOwner::Source(presentation) => {
+                let index = match &self.0.revision {
+                    Some(revision) => revision
+                        .source_position(Position::new(position))
+                        .ok()?
+                        .get(),
+                    None => position,
+                };
+                let slide = presentation.slide(index)?;
+                let package = presentation.source_backed_package();
+                let part = package.part(related::raw::slide_part_uri(&slide)).ok()?;
+                Some((Parts::Source(package), part.rels()))
+            },
+        })() else {
+            return Ok(());
+        };
+        if !rels
+            .iter()
+            .any(|r| matches!(r.reltype(), IMAGE | STRICT_IMAGE))
+        {
+            return Ok(());
+        }
+        let Ok(Some(scene)) = self.slide_scene(position) else {
+            return Ok(());
+        };
+        for shape in scene.views() {
+            if !matches!(shape, litchi_pptx::shape::Shape::Picture(_)) {
+                continue;
+            }
+            let part = (|| {
+                let payload = litchi_pptx::shape::raw::payload(shape).ok()??;
+                let id = payload.relationship_id().ok()?;
+                let rel = rels.get(&id)?;
+                if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
+                    return None;
+                }
+                Some((parts, rel.target_partname().ok()?))
+            })();
+            let alt = shape.common().description().ok().flatten();
+            book.opc_picture(part, alt.as_deref().unwrap_or_default())?;
+        }
+        Ok(())
+    }
+
     /// The detached shape scene of the selected slide, or `None` past the
     /// catalog end. Source parser and scene reservations remain governed by
     /// the native source/execution limits; the facade snapshot ceiling is

@@ -14,12 +14,22 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use litchi_core::{Error, Result};
-use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor, parse_color};
+use litchi_odf_common::value::{
+    Length, LengthOrPercent, LengthUnit, RGBColor, TextAlign, parse_color,
+};
+
+litchi_odf_common::odf_keyword_enum! {
+    /// The line-through types of a presentation's text.
+    pub enum Strike("strikethrough") {
+        None => "none",
+        Single => "single",
+        Double => "double",
+    }
+}
 
 litchi_odf_common::odf_keyword_enum! {
     /// ODF paragraph and character attributes of a presentation text style.
     pub enum TextAttribute("text style attribute") {
-        Align => "fo:text-align",
         WritingMode => "style:writing-mode",
         LineHeight => "fo:line-height",
         Before => "fo:margin-top",
@@ -27,8 +37,6 @@ litchi_odf_common::odf_keyword_enum! {
         Left => "fo:margin-left",
         Right => "fo:margin-right",
         Indent => "fo:text-indent",
-        Strike => "style:text-line-through-style",
-        StrikeType => "style:text-line-through-type",
         Highlight => "fo:background-color",
         Transform => "fo:text-transform",
         Variant => "fo:font-variant",
@@ -39,7 +47,6 @@ litchi_odf_common::odf_keyword_enum! {
         Country => "fo:country",
         Script => "fo:script",
         LanguageTag => "style:rfc-language-tag",
-        Latin => "fo:font-family",
         Asian => "style:font-family-asian",
         AsianName => "style:font-name-asian",
         Complex => "style:font-family-complex",
@@ -53,8 +60,7 @@ impl TextAttribute {
     pub fn paragraph(self) -> bool {
         matches!(
             self,
-            Self::Align
-                | Self::WritingMode
+            Self::WritingMode
                 | Self::LineHeight
                 | Self::Before
                 | Self::After
@@ -80,7 +86,6 @@ impl TextAttribute {
             AsianName => Asian,
             ComplexName => Complex,
             LanguageTag | Country | Script => Language,
-            StrikeType => Strike,
             Variant => Transform,
             _ => self,
         }
@@ -101,7 +106,6 @@ impl TextAttribute {
         use TextAttribute::*;
         use litchi_odf_common::value::{self, Percent, TextAlign};
         match self {
-            Align => TextAlign::parse(value).is_some(),
             WritingMode => matches!(value, "lr-tb" | "rl-tb"),
             LineHeight => match value.parse::<value::LineHeight>() {
                 Ok(value::LineHeight::Normal) => true,
@@ -111,8 +115,6 @@ impl TextAttribute {
             },
             Before | After => value::parse_length(value).is_ok_and(|n| n.value() >= 0.),
             Left | Right | Indent | Spacing => value::parse_length(value).is_ok(),
-            Strike => matches!(value, "solid" | "none"),
-            StrikeType => matches!(value, "single" | "double" | "none"),
             Highlight => parse_color(value).is_ok(),
             Transform => matches!(value, "uppercase" | "none"),
             Variant => matches!(value, "small-caps" | "normal"),
@@ -132,7 +134,7 @@ impl TextAttribute {
                     || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
             },
             Asian | Complex => valid_font(value),
-            Latin | AsianName | ComplexName | LanguageTag => false,
+            AsianName | ComplexName | LanguageTag => false,
         }
     }
 }
@@ -156,6 +158,9 @@ pub struct TextProperties {
     pub(crate) font_weight: Option<Arc<str>>,
     pub(crate) font_style: Option<Arc<str>>,
     pub(crate) underline: Option<Arc<str>>,
+    strike: Option<Strike>,
+    // Only resolved paragraphs carry alignment here. It is not a text attribute.
+    align: Option<TextAlign>,
     pub(crate) font_size: Option<Arc<str>>,
     pub(crate) color: Option<Arc<str>>,
     pub(crate) font_name: Option<Arc<str>>,
@@ -166,9 +171,6 @@ impl TextProperties {
     /// A character or paragraph attribute in its original ODF spelling.
     #[must_use]
     pub fn attribute(&self, key: TextAttribute) -> Option<&str> {
-        if key == TextAttribute::Latin {
-            return self.font_family.as_deref();
-        }
         self.attributes
             .iter()
             .find(|(k, _)| *k == key)
@@ -215,6 +217,18 @@ impl TextProperties {
     #[must_use]
     pub fn underline(&self) -> Option<bool> {
         self.underline.as_deref().map(|style| style != "none")
+    }
+
+    /// The strikethrough type.
+    #[must_use]
+    pub fn strike(&self) -> Option<Strike> {
+        self.strike
+    }
+
+    /// The alignment of a resolved paragraph.
+    #[must_use]
+    pub fn align(&self) -> Option<TextAlign> {
+        self.align
     }
 
     /// `fo:font-size`: a length (`18pt`) or a percentage; `None` when
@@ -271,6 +285,8 @@ impl TextProperties {
         fill(&mut self.font_weight, &parent.font_weight);
         fill(&mut self.font_style, &parent.font_style);
         fill(&mut self.underline, &parent.underline);
+        self.strike = self.strike.or(parent.strike);
+        self.align = self.align.or(parent.align);
         fill(&mut self.font_size, &parent.font_size);
         fill(&mut self.color, &parent.color);
         if self.font_name.is_none() && self.font_family.is_none() {
@@ -293,7 +309,8 @@ impl TextProperties {
                     .overridden_reference()
                     .and_then(|k| self.attribute(k))
                     .is_none()
-        }) && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
+        }) && edit.strike.is_none_or(|v| self.strike == Some(v))
+            && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
                 .is_none_or(|italic| self.italic() == Some(italic))
@@ -329,6 +346,11 @@ pub struct AutomaticStyle {
     pub(crate) text: TextProperties,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
+    cell_solid: Option<bool>,
+    cell_color: Option<RGBColor>,
+    cell_background: Option<Option<RGBColor>>,
+    /// Local paragraph formatting is separate from style:text-properties.
+    pub(crate) paragraph_align: Option<TextAlign>,
 }
 
 impl AutomaticStyle {
@@ -430,6 +452,7 @@ impl AutomaticStyles {
         let mut resolved = TextProperties::default();
         for style in self.chain(common, family, name) {
             resolved.inherit(&style.text);
+            resolved.align = resolved.align.or(style.paragraph_align);
         }
         resolved
     }
@@ -456,6 +479,30 @@ impl AutomaticStyles {
         })
         .take(32)
         .chain(common.styles.get(family, ""))
+    }
+
+    // Impress paint takes precedence over a background at the same level.
+    // Paint mode and colour may be supplied by different parents.
+    pub(super) fn cell_fill(&self, common: &CommonStyles, name: &str) -> Option<RGBColor> {
+        let mut solid = None;
+        let mut color = None;
+        for style in self.chain(common, "table-cell", Some(name)) {
+            solid = solid.or(style.cell_solid);
+            color = color.or(style.cell_color);
+            if solid == Some(false) {
+                return None;
+            }
+            if solid.is_some() && color.is_some() {
+                return color;
+            }
+            if solid.is_none()
+                && color.is_none()
+                && let Some(bg) = style.cell_background
+            {
+                return bg;
+            }
+        }
+        None
     }
 
     /// The character properties a paragraph's style resolves to
@@ -517,6 +564,9 @@ impl AutomaticStyles {
         let mut resolved = self.resolve_run(common, run);
         resolved.inherit(paragraph);
         for inner in self.nested(common, run) {
+            if inner.strike.is_some() {
+                resolved.strike = None;
+            }
             if inner.font_weight.is_some() {
                 resolved.font_weight = None;
             }
@@ -550,7 +600,8 @@ impl AutomaticStyles {
         update: &TextPropertyUpdate,
     ) -> bool {
         self.nested(common, run).any(|inner| {
-            update.bold.is_some() && inner.font_weight.is_some()
+            update.strike.is_some() && inner.strike.is_some()
+                || update.bold.is_some() && inner.font_weight.is_some()
                 || update.italic.is_some() && inner.font_style.is_some()
                 || update.underline.is_some() && inner.underline.is_some()
                 || update.size.is_some() && inner.font_size.is_some()
@@ -675,6 +726,8 @@ pub(crate) fn parse(
         qualified(fo, "color"),
         qualified(style, "font-name"),
         qualified(fo, "font-family"),
+        qualified(style, "text-line-through-style"),
+        qualified(style, "text-line-through-type"),
     ];
     let extra = names.len();
     names.extend(
@@ -730,6 +783,10 @@ pub(crate) fn parse(
                         text_insertion: end,
                         text: TextProperties::default(),
                         stroke: None,
+                        cell_solid: None,
+                        cell_color: None,
+                        cell_background: None,
+                        paragraph_align: None,
                     };
                     for (slot, value) in attributes(&element)? {
                         match slot {
@@ -747,6 +804,26 @@ pub(crate) fn parse(
                 } else if depth == 1
                     && let Some(current) = &mut open
                 {
+                    if current.family == "table-cell" {
+                        let tag = &xml[start..end];
+                        if let Some(prefix) = prefixes.loext.as_deref()
+                            && name.strip_prefix(prefix.as_bytes()) == Some(b":graphic-properties")
+                            && let Some(draw) = prefixes.draw.as_deref()
+                        {
+                            current.cell_solid = super::parts::property_value(tag, draw, "fill")
+                                .map(|v| v == "solid");
+                            current.cell_color =
+                                super::parts::property_value(tag, draw, "fill-color")
+                                    .and_then(|v| parse_color(&v).ok());
+                        } else if name.strip_prefix(style_prefix.as_bytes())
+                            == Some(b"table-cell-properties")
+                            && let Some(fo) = prefixes.fo.as_deref()
+                        {
+                            current.cell_background =
+                                super::parts::property_value(tag, fo, "background-color")
+                                    .map(|v| parse_color(&v).ok());
+                        }
+                    }
                     if name == names[1].as_bytes() {
                         if current.text_tag.is_none() {
                             current.text_tag = Some(start..end);
@@ -760,6 +837,20 @@ pub(crate) fn parse(
                                     9 => &mut text.color,
                                     10 => &mut text.font_name,
                                     11 => &mut text.font_family,
+                                    12 => {
+                                        if value == "none" {
+                                            text.strike = Some(Strike::None);
+                                        } else {
+                                            text.strike.get_or_insert(Strike::Single);
+                                        }
+                                        continue;
+                                    },
+                                    13 => {
+                                        if text.strike != Some(Strike::None) {
+                                            text.strike = Strike::parse(&value);
+                                        }
+                                        continue;
+                                    },
                                     _ => {
                                         if slot >= extra
                                             && !TextAttribute::ALL[slot - extra].paragraph()
@@ -796,6 +887,14 @@ pub(crate) fn parse(
                             current.stroke =
                                 super::parts::property_value(&xml[start..end], prefix, "stroke")
                                     .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                        }
+                        if name.strip_prefix(style_prefix.as_bytes())
+                            == Some(b"paragraph-properties")
+                        {
+                            current.paragraph_align = prefixes.fo.as_deref().and_then(|prefix| {
+                                super::parts::property_value(&xml[start..end], prefix, "text-align")
+                                    .and_then(|v| TextAlign::parse(&v))
+                            });
                         }
                         // A start tag's end is set at its end tag.
                         if empty {
@@ -870,6 +969,10 @@ pub struct TextPropertyUpdate {
     pub italic: Option<bool>,
     /// Single underline, or none.
     pub underline: Option<bool>,
+    /// The strikethrough type.
+    pub strike: Option<Strike>,
+    /// Paragraph alignment, for paragraph targets.
+    pub align: Option<TextAlign>,
     /// The font size, a positive point length up to `4000pt`.
     pub size: Option<Length>,
     /// The colour.
@@ -877,7 +980,8 @@ pub struct TextPropertyUpdate {
     /// The font family name.
     pub font: Option<String>,
     /// Additional ODF attributes. Paragraph attributes require a paragraph target.
-    /// Set Latin text through `font`. Font-face references and language tags
+    /// Use the dedicated `align`, `strike` and `font` fields for those properties.
+    /// Font-face references and language tags
     /// are read-only here, use the family or language and country instead.
     pub attributes: Vec<(TextAttribute, String)>,
 }
@@ -901,6 +1005,8 @@ impl TextPropertyUpdate {
             self.attributes.retain(|(k, _)| k != key);
             self.attributes.push((*key, value.clone()));
         }
+        self.strike = later.strike.or(self.strike);
+        self.align = later.align.or(self.align);
         if later.bold.is_some() {
             self.bold = later.bold;
         }
@@ -968,6 +1074,19 @@ impl TextPropertyUpdate {
             set(style, "font-style-asian", Some(value.to_string()));
             set(style, "font-style-complex", Some(value.to_string()));
         }
+        if let Some(strike) = self.strike {
+            let line = if strike == Strike::None {
+                "none"
+            } else {
+                "solid"
+            };
+            set(style, "text-line-through-style", Some(line.to_owned()));
+            set(
+                style,
+                "text-line-through-type",
+                Some(strike.as_str().to_owned()),
+            );
+        }
         if let Some(underline) = self.underline {
             if underline {
                 set(style, "text-underline-style", Some("solid".to_string()));
@@ -1000,6 +1119,9 @@ impl TextPropertyUpdate {
             set(style, "font-name", None);
         }
         let mut paragraph = Vec::new();
+        if let Some(align) = self.align {
+            paragraph.push((format!("{fo}:text-align"), Some(align.as_str().to_owned())));
+        }
         for (key, value) in &self.attributes {
             let changes = if key.paragraph() {
                 &mut paragraph
