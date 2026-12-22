@@ -1832,6 +1832,10 @@
             "none",
             "single"
           ],
+          "valueAliases": {
+            "false": "none",
+            "true": "single"
+          },
           "add": true,
           "set": true,
           "get": true
