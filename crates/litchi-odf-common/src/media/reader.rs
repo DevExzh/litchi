@@ -162,7 +162,7 @@ pub fn scan_package_with_observer(
         &mut images,
         &mut inline_bytes,
         &mut accessibility_bytes,
-        observer,
+        observer.map(Observe::Events),
     )?;
     if let Some(styles_document) = styles_xml {
         scan_xml(
@@ -222,6 +222,40 @@ pub fn scan_content(xml: &str) -> Result<Vec<Image>> {
     Ok(images)
 }
 
+enum Observe<'a, 'b> {
+    Events(&'a mut ContentObserver<'b>),
+    Positions(&'a mut Vec<usize>),
+}
+
+/// The byte immediately after each opening image tag and its resolved image.
+/// The offset belongs to the exact XML slice passed here, including any BOM.
+///
+/// # Errors
+///
+/// Returns the XML, media and allocation errors of the ordinary image scan.
+#[doc(hidden)]
+pub fn positioned_images(
+    xml: &str,
+    package: Option<&dyn PackageLookup>,
+) -> Result<Vec<(usize, Image)>> {
+    let mut images = Vec::new();
+    let mut positions = Vec::new();
+    scan_xml(
+        xml,
+        if package.is_some() {
+            Part::Content
+        } else {
+            Part::FlatDocument
+        },
+        package,
+        &mut images,
+        &mut 0,
+        &mut 0,
+        Some(Observe::Positions(&mut positions)),
+    )?;
+    Ok(positions.into_iter().zip(images).collect())
+}
+
 fn scan_xml(
     xml: &str,
     part: Part,
@@ -229,7 +263,7 @@ fn scan_xml(
     images: &mut Vec<Image>,
     total_inline_bytes: &mut usize,
     total_accessibility_bytes: &mut usize,
-    mut observer: Option<&mut ContentObserver<'_>>,
+    mut observer: Option<Observe<'_, '_>>,
 ) -> Result<()> {
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
@@ -246,7 +280,7 @@ fn scan_xml(
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF image XML: {error}")))?;
         let (namespace, event) = reader.resolver().resolve_event(event);
-        if let Some(observe) = observer.as_deref_mut() {
+        if let Some(Observe::Events(observe)) = &mut observer {
             observe(&reader, &namespace, &event);
         }
         match event {
@@ -375,6 +409,11 @@ fn scan_xml(
                         ));
                     }
                     ensure_image_capacity(images.len())?;
+                    if let Some(Observe::Positions(positions)) = &mut observer {
+                        let at = crate::core::private::XmlOffsets::new(xml)
+                            .position(reader.buffer_position())?;
+                        try_push(positions, at, "ODF image offsets")?;
+                    }
                     active = Some(start_image(
                         &reader,
                         &element,
@@ -451,6 +490,11 @@ fn scan_xml(
                         ));
                     }
                     ensure_image_capacity(images.len())?;
+                    if let Some(Observe::Positions(positions)) = &mut observer {
+                        let at = crate::core::private::XmlOffsets::new(xml)
+                            .position(reader.buffer_position())?;
+                        try_push(positions, at, "ODF image offsets")?;
+                    }
                     let image = start_image(
                         &reader,
                         &element,
