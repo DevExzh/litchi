@@ -18,7 +18,7 @@ pub(in super::super) const PIVOT: &[PropSpec] = props!("name"=>Text, "ref"=>Text
 
 #[derive(Clone)]
 pub(crate) struct Summary {
-    pub(in super::super) chart_location: Option<chart::Location>,
+    pub(in super::super) chart_location: Option<(chart::Location, Option<AxisKind>)>,
     pub(super) text: Option<String>,
     pub(super) values: Vec<Option<Value<'static>>>,
     pub(super) parent: Option<u32>,
@@ -56,10 +56,10 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     if kind == Kind::Chart {
         return Ok(file
             .owner()
-            .sheet_charts(handle.position())?
+            .sheet_charts_with_details(handle.position())?
             .into_iter()
             .enumerate()
-            .map(|(i, entry)| chart(i, entry))
+            .map(|(i, (entry, details))| chart(i, entry, details))
             .collect());
     }
     if !handle.is_grid() {
@@ -216,7 +216,26 @@ fn cached(cells: &[chart::Cache], series: usize, kind: CacheKind) -> Option<Valu
     ))
 }
 
-fn chart(index: usize, entry: chart::Entry) -> Feature {
+fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
+    let Some(s) = axis.and_then(|a| a.scale.as_ref()) else {
+        return [const { None }; 4];
+    };
+    let field = |mask: u16, value| {
+        if s.flags & mask == 0 {
+            Value::number(value)
+        } else {
+            None
+        }
+    };
+    [
+        field(1, s.minimum),
+        field(2, s.maximum),
+        field(4, s.major),
+        field(8, s.minor),
+    ]
+}
+
+fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Feature {
     let c = entry.chart;
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
@@ -254,56 +273,118 @@ fn chart(index: usize, entry: chart::Entry) -> Feature {
             vec![],
         ));
     }
+    use chart::AxisLineKind::{MajorGridlines, MinorGridlines};
+    let mut counts = [0usize; 3];
+    for axis in &c.axes {
+        counts[axis.kind as usize] += 1;
+    }
+    let unique = |kind: AxisKind| counts[kind as usize] == 1;
+    let title = |kind| {
+        unique(kind)
+            .then(|| details.axis_titles[kind as usize].clone())
+            .flatten()
+            .map(owned)
+    };
+    let orientation = |i, axis: &chart::Axis| {
+        axis.scale
+            .as_ref()
+            .map(|s| s.flags & 0x40 != 0)
+            .or_else(|| details.category_ranges.get(&i).map(|r| r.reversed))
+            .map(|reversed| super::text(if reversed { "maxMin" } else { "minMax" }))
+    };
+    let visible = |axis: &chart::Axis, kind| {
+        axis.lines.iter().any(|line| {
+            line.kind == kind && (line.format.flags & 1 != 0 || line.format.pattern != 5)
+        })
+    };
+    let mut value = None;
     for (i, axis) in c.axes.iter().enumerate() {
         let role = match axis.kind {
             AxisKind::CategoryOrHorizontal => "category",
-            AxisKind::ValueOrVertical => "value",
+            AxisKind::ValueOrVertical => {
+                if unique(axis.kind) {
+                    value = Some((i, axis));
+                }
+                "value"
+            },
             AxisKind::Series => "series",
         };
-        let scale = axis.scale.as_ref();
+        let [min, max, major, minor] = scale(Some(axis));
+        let caption = title(axis.kind);
         let mut child = feature(
             Kind::Axis,
             i,
             Some(role.into()),
             vec![
-                Some(owned(role.into())),
-                scale
-                    .filter(|s| s.flags & 1 == 0)
-                    .and_then(|s| Value::number(s.minimum)),
-                scale
-                    .filter(|s| s.flags & 2 == 0)
-                    .and_then(|s| Value::number(s.maximum)),
-                scale
-                    .filter(|s| s.flags & 4 == 0)
-                    .and_then(|s| Value::number(s.major)),
-                scale
-                    .filter(|s| s.flags & 8 == 0)
-                    .and_then(|s| Value::number(s.minor)),
+                Some(super::text(role)),
+                min.clone(),
+                max.clone(),
+                major,
+                minor,
+                caption.clone(),
+                min,
+                max,
+                caption,
+                orientation(i, axis),
+                Some(Value::Bool(visible(axis, MajorGridlines))),
+                Some(Value::Bool(visible(axis, MinorGridlines))),
             ],
             parent,
             vec![],
         );
-        if let Data::Summary(summary) = &mut child.data
-            && axis.kind == AxisKind::ValueOrVertical
-        {
-            summary.chart_location = Some(entry.location.clone());
+        if let Data::Summary(summary) = &mut child.data {
+            summary.chart_location = Some((entry.location.clone(), Some(axis.kind)));
         }
         children.push(child);
     }
+    let [min, max, major, minor] = scale(value.map(|(_, a)| a));
+    let grid =
+        |kind| value.map(|(_, a)| super::text(if visible(a, kind) { "true" } else { "none" }));
+    let group = match c.groups.as_slice() {
+        [group] => Some(group),
+        _ => None,
+    };
+    let (gap, overlap) = match group.map(|g| &g.kind) {
+        Some(GroupKind::Bar { gap, overlap, .. }) => {
+            (Some(int(*gap)), Some(int(-i64::from(*overlap))))
+        },
+        _ => (None, None),
+    };
+    let vary = group
+        .filter(|_| {
+            c.series.len() == 1
+                && !matches!(
+                    c.kind(),
+                    chart::Kind::Area | chart::Kind::Stock | chart::Kind::Surface
+                )
+        })
+        .map(|g| Value::Bool(g.vary_colors));
     let mut result = feature(
         Kind::Chart,
         index,
         c.title.clone(),
         vec![
-            family.map(|name| owned(name.into())),
+            family.map(super::text),
             c.title.map(owned),
             Some(int(c.series.len() as i64)),
+            min,
+            max,
+            major,
+            minor,
+            title(AxisKind::CategoryOrHorizontal),
+            title(AxisKind::ValueOrVertical),
+            gap,
+            overlap,
+            vary,
+            value.and_then(|(i, a)| orientation(i, a)),
+            grid(MajorGridlines),
+            grid(MinorGridlines),
         ],
         None,
         children,
     );
     if let Data::Summary(summary) = &mut result.data {
-        summary.chart_location = Some(entry.location);
+        summary.chart_location = Some((entry.location, None));
     }
     result
 }

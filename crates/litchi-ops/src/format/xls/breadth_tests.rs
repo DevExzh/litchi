@@ -1006,3 +1006,134 @@ fn invalid_link_target_precedes_a_noncanonical_existing_moniker() {
     assert!(change("https://example.org").message().contains("moniker"));
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn chart_and_axis_edits_reopen_and_undo_on_both_hosts() {
+    for (name, path, expected) in [
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[2]/chart[1]",
+            &[
+                ("catTitle", "Jobs"),
+                ("axisTitle", "Total Σ"),
+                ("gapWidth", "70"),
+            ][..],
+        ),
+        (
+            "poi/test-data/spreadsheet/44010-TwoCharts.xls",
+            "/sheet[3]/chart[1]",
+            &[
+                ("title", "Chart Σ"),
+                ("axisMin", "-1"),
+                ("axisMax", "80"),
+                ("majorUnit", "8"),
+                ("minorUnit", "4"),
+            ],
+        ),
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[2]/chart[1]/axis[@role=category]",
+            &[("title", "Measurements"), ("axisOrientation", "maxMin")],
+        ),
+        (
+            "ole/xls/SimpleChart.xls",
+            "/sheet[1]/chart[1]/axis[@role=value]",
+            &[
+                ("majorGridlines", "false"),
+                ("minorGridlines", "true"),
+                ("min", "-5"),
+            ],
+        ),
+        (
+            "ole/xls/SimpleChart.xls",
+            "/sheet[1]/chart[1]",
+            &[
+                ("varyColors", "true"),
+                ("gridlines", "none"),
+                ("minorGridlines", "true"),
+                ("axisOrientation", "maxMin"),
+            ],
+        ),
+    ] {
+        let file = crate::open(fixture(name)).unwrap();
+        let mut props = crate::Props::new();
+        for &(key, value) in expected {
+            props = props.with(Key::wire(key), value);
+        }
+        exercise_set(&file, path, props.clone());
+        let bytes = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
+        let reopened = open_bytes(bytes.clone()).unwrap();
+        if path.ends_with("axis[@role=category]") {
+            assert_eq!(
+                property(&reopened, path, "axisTitle").as_deref(),
+                Some("Measurements")
+            );
+        }
+        if path.ends_with("axis[@role=value]") {
+            assert_eq!(property(&reopened, path, "axisMin").as_deref(), Some("-5"));
+        }
+        if name.ends_with("/SimpleChart.xls") {
+            let dump = reopened.dump().unwrap();
+            crate::create(litchi_core::FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), crate::BatchMode::Atomic)
+                .unwrap();
+        }
+        for &(key, value) in expected {
+            assert_eq!(
+                property(&reopened, path, key).as_deref(),
+                Some(value),
+                "{name} {key}"
+            );
+        }
+        assert_eq!(
+            reopened.set(path, props).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn chart_plot_fields_follow_excel_overlap_sign_and_leave_extensions_intact() {
+    let path = "/sheet[1]/chart[1]";
+    let file = crate::open(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    assert_eq!(property(&file, path, "overlap").as_deref(), Some("-27"));
+    let before = file.to_bytes().unwrap();
+    for props in [
+        props! { Key::wire("gapWidth") => 501 }.to_vec(),
+        props! { Key::wire("overlap") => -101 }.to_vec(),
+        props! { Key::wire("varyColors") => true }.to_vec(),
+        props! { Key::wire("axisOrientation") => "backwards" }.to_vec(),
+        props! { Key::wire("overlap") => 50, Key::wire("gridlines") => "hide" }.to_vec(),
+    ] {
+        assert!(file.set(path, props).is_err());
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let after = file
+        .set(
+            path,
+            props! { Key::wire("overlap") => 50, Key::wire("gapWidth") => 125 },
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let workbook = |bytes: &[u8]| {
+        litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap()
+        .open_stream(&["Workbook"])
+        .unwrap()
+    };
+    let mut expected = workbook(&before);
+    let bar = [0x17, 0x10, 6, 0, 27, 0, 219, 0, 0, 0];
+    let at = expected.windows(bar.len()).position(|r| r == bar).unwrap();
+    expected[at + 4..at + 8].copy_from_slice(&[206, 255, 125, 0]);
+    assert_eq!(workbook(&after), expected);
+    let reopened = open_bytes(after).unwrap();
+    assert_eq!(property(&reopened, path, "overlap").as_deref(), Some("50"));
+}
