@@ -11,6 +11,7 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields, transform_length_delimited_field,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{numbers_names_codec, tsp, tst};
 use litchi_numbers::table::dimension::transaction::Error as TransactionError;
 use litchi_numbers::{
@@ -24,7 +25,6 @@ use litchi_numbers::{
         lock::State as LockState,
     },
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -267,7 +267,7 @@ fn native_table_model(source: &[u8]) -> TestResult<tst::TableModelArchive> {
             .flat_map(|object| object.messages.iter())
             .filter(|message| message.type_ == 6_001)
         {
-            if let Ok(model) = tst::TableModelArchive::decode(message.data.as_slice())
+            if let Ok(model) = tst::TableModelArchive::decode_from_slice(message.data.as_slice())
                 && model.table_name == "Table 1"
             {
                 return Ok(model);
@@ -688,11 +688,12 @@ fn clearing_canonical_and_nonminimal_headers_preserves_native_structure() -> Tes
         let selected = raw
             .iter_mut()
             .find(|record| {
-                tst::header_storage_bucket::Header::decode(record.as_slice())
+                tst::header_storage_bucket::Header::decode_from_slice(record.as_slice())
                     .is_ok_and(|header| header.index == 1)
             })
             .ok_or_else(|| std::io::Error::other("row 1 header is missing"))?;
-        let mut header = tst::header_storage_bucket::Header::decode(selected.as_slice())?;
+        let mut header =
+            tst::header_storage_bucket::Header::decode_from_slice(selected.as_slice())?;
         header.hiding_state = 7;
         header.cell_style = Some(reference(123_456));
         *selected = header.encode_to_vec();
@@ -745,8 +746,9 @@ fn malformed_duplicate_wrong_wire_and_wrong_type_buckets_refuse_atomically() -> 
             .iter()
             .position(|message| message.type_ == 6_006)
             .ok_or_else(|| std::io::Error::other("column bucket message is missing"))?;
-        let mut bucket =
-            tst::HeaderStorageBucket::decode(object.messages[message_index].data.as_slice())?;
+        let mut bucket = tst::HeaderStorageBucket::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         bucket.headers.push(bucket.headers[0]);
         object.replace_message_preserving_header(
             message_index,
@@ -767,8 +769,9 @@ fn malformed_duplicate_wrong_wire_and_wrong_type_buckets_refuse_atomically() -> 
             .iter()
             .position(|message| message.type_ == 6_006)
             .ok_or_else(|| std::io::Error::other("column bucket message is missing"))?;
-        let mut bucket =
-            tst::HeaderStorageBucket::decode(object.messages[message_index].data.as_slice())?;
+        let mut bucket = tst::HeaderStorageBucket::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         let mut header = bucket.headers[0];
         header.index = 7;
         bucket.headers.push(header);
@@ -868,8 +871,9 @@ fn malformed_duplicate_wrong_wire_and_wrong_type_buckets_refuse_atomically() -> 
                 .iter()
                 .position(|message| message.type_ == 6_006)
                 .ok_or_else(|| std::io::Error::other("column bucket message is missing"))?;
-            let mut bucket =
-                tst::HeaderStorageBucket::decode(object.messages[message_index].data.as_slice())?;
+            let mut bucket = tst::HeaderStorageBucket::decode_from_slice(
+                object.messages[message_index].data.as_slice(),
+            )?;
             bucket.headers[0].size = size;
             object.replace_message_preserving_header(
                 message_index,
@@ -960,7 +964,7 @@ fn changed_commit_preserves_unknown_header_bytes_and_existing_source_order() -> 
     assert_eq!(
         before_raw
             .iter()
-            .map(|raw| tst::header_storage_bucket::Header::decode(raw.as_slice()))
+            .map(|raw| tst::header_storage_bucket::Header::decode_from_slice(raw.as_slice()))
             .collect::<Result<Vec<_>, _>>()?
             .iter()
             .map(|header| header.index)
@@ -981,7 +985,7 @@ fn changed_commit_preserves_unknown_header_bytes_and_existing_source_order() -> 
     let retained = after_raw
         .iter()
         .filter(|raw| {
-            tst::header_storage_bucket::Header::decode(raw.as_slice())
+            tst::header_storage_bucket::Header::decode_from_slice(raw.as_slice())
                 .is_ok_and(|header| header.index != 2)
         })
         .cloned()
@@ -1156,8 +1160,9 @@ fn row_bucket_local_index_intervals_are_authoritative() -> TestResult {
             .iter()
             .position(|message| message.type_ == 6_006)
             .ok_or_else(|| std::io::Error::other("first row bucket payload is missing"))?;
-        let mut bucket =
-            tst::HeaderStorageBucket::decode(object.messages[message_index].data.as_slice())?;
+        let mut bucket = tst::HeaderStorageBucket::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         bucket.headers.push(tst::header_storage_bucket::Header {
             index: 70_000,
             size: 32.0,
@@ -1182,8 +1187,9 @@ fn row_bucket_local_index_intervals_are_authoritative() -> TestResult {
             .iter()
             .position(|message| message.type_ == 6_006)
             .ok_or_else(|| std::io::Error::other("second row bucket payload is missing"))?;
-        let mut bucket =
-            tst::HeaderStorageBucket::decode(object.messages[message_index].data.as_slice())?;
+        let mut bucket = tst::HeaderStorageBucket::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         bucket.headers.push(tst::header_storage_bucket::Header {
             index: 1,
             size: 32.0,

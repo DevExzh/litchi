@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsce::ast_node_array_archive::{AstNodeArchive, AstNodeType};
 use litchi_iwa_protos::{tn, tsce, tsp, tst, tswp};
 use litchi_numbers::cell::Value;
@@ -12,7 +13,6 @@ use litchi_numbers::{
     workbook::ReadLimitKind as DocumentReadLimitKind, workbook::Stats as DocumentStats,
 };
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

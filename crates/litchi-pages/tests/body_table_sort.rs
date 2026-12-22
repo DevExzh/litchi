@@ -14,10 +14,10 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsp, tst, tswp};
 use litchi_pages::table::sort::{ColumnIndex, Direction, Order, Rule, Scope};
 use litchi_pages::{BodyTableSelector, Package};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const ROOT_IDENTIFIER: u64 = 1;
@@ -601,7 +601,7 @@ fn locked_source(package: &[u8]) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
             .ok_or("missing table info message")?;
-        let mut native = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut native = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         native.super_.locked = Some(true);
         message.data = native.encode_to_vec();
         Ok(())

@@ -17,13 +17,13 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field},
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_keynote::{
     DrawableSelector, MovieInfo, OpenOptions, Package, ReplySelector, SemanticLimits,
     SlideSelector, SourceLimits, slide::comment::transaction::Error as SlideDrawableCommentError,
     slide::comment::transaction::LimitKind as SlideDrawableCommentLimitKind,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -76,7 +76,7 @@ fn with_unknown_comment_extensions(source: &[u8]) -> TestResult<Vec<u8>> {
                 .archive_info
                 .identifier
                 .ok_or_else(|| io::Error::other("comment object has no archive identifier"))?;
-            let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+            let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
             let replies = comment
                 .replies
                 .into_iter()
@@ -1042,7 +1042,7 @@ fn comment_signatures(source: &[u8]) -> TestResult<Vec<CommentSignature>> {
             else {
                 continue;
             };
-            let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+            let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
             let identifier = object
                 .archive_info
                 .identifier
@@ -1173,7 +1173,7 @@ fn with_hostile_comment(source: &[u8], mutation: HostileMutation) -> TestResult<
             else {
                 continue;
             };
-            let decoded = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+            let decoded = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
             for reply in &decoded.replies {
                 referenced.insert(reply.identifier);
             }

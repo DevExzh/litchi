@@ -417,6 +417,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Raw iWork messages now use Buffa. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
 - Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.

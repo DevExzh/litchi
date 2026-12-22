@@ -809,7 +809,7 @@ fn take_exact<'source>(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::{
         DecodeOptions, WireResourceLimit, decode_show_identifier, decode_show_reference,
@@ -874,7 +874,8 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_document_matches_the_projection() -> Result<(), Box<dyn std::error::Error>> {
+    fn canonical_native_document_matches_the_projection() -> Result<(), Box<dyn std::error::Error>>
+    {
         let source = crate::kn::DocumentArchive {
             super_: crate::tsa::DocumentArchive::default(),
             show: crate::tsp::Reference {

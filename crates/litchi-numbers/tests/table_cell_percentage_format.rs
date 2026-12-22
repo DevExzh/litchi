@@ -12,6 +12,7 @@ use litchi_iwa_common::{
     varint::encode_varint,
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsk;
 use litchi_numbers::cell::data_format::{
     number::{self, transaction as number_transaction},
@@ -20,7 +21,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -714,7 +714,7 @@ fn percentage_does_not_reuse_semantically_equal_number_entry() -> TestResult {
         before_number_payload
     );
     assert_eq!(
-        tsk::FormatStructArchive::decode(
+        tsk::FormatStructArchive::decode_from_slice(
             fixture::format_payload_by_key(&target, new_key)?.as_slice()
         )?
         .format_type,
@@ -1157,7 +1157,7 @@ fn percentage_reopened_synthetic_package_keeps_family_and_selector_equivalence()
     assert_eq!(by_index, Some(replacement));
     assert_eq!(by_name, by_index);
     assert_eq!(
-        tsk::FormatStructArchive::decode(
+        tsk::FormatStructArchive::decode_from_slice(
             fixture::format_payload_by_key(
                 &reopened.exact_bytes(),
                 fixture::format_keys(&reopened.exact_bytes())?[0]

@@ -23,8 +23,8 @@ fn bytes(package: &Package) -> R<Vec<u8>> {
 fn assert_native_locality(before: &[u8], after: &[u8]) -> R {
     use litchi_iwa_archive::package::Catalog;
     use litchi_iwa_core::{Archive, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tsd;
-    use prost::Message as _;
     use std::collections::BTreeMap;
     fn messages(source: &[u8]) -> R<BTreeMap<(u64, usize), (u32, Vec<u8>)>> {
         let mut messages = BTreeMap::new();
@@ -64,8 +64,8 @@ fn assert_native_locality(before: &[u8], after: &[u8]) -> R {
         }
         assert_eq!(*kind, 3_007, "unrelated native object changed: {key:?}");
         changed_movies += 1;
-        let mut old_movie = tsd::MovieArchive::decode(payload.as_slice())?;
-        let mut new_movie = tsd::MovieArchive::decode(new_payload.as_slice())?;
+        let mut old_movie = tsd::MovieArchive::decode_from_slice(payload.as_slice())?;
+        let mut new_movie = tsd::MovieArchive::decode_from_slice(new_payload.as_slice())?;
         old_movie.super_.geometry = None;
         new_movie.super_.geometry = None;
         assert_eq!(old_movie, new_movie);
@@ -88,8 +88,8 @@ fn assert_native_locality(before: &[u8], after: &[u8]) -> R {
 fn native_arrange_oracle_retains_original_size_rotation_and_reflection() -> R {
     use litchi_iwa_archive::package::Catalog;
     use litchi_iwa_core::{Archive, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tsd;
-    use prost::Message as _;
     let source =
         include_bytes!("../../../test-data/iwork/keynote/slide-movie-geometry-source-native.key");
     let mut matches = 0;
@@ -107,7 +107,7 @@ fn native_arrange_oracle_retains_original_size_rotation_and_reflection() -> R {
             .flat_map(|object| &object.messages)
             .filter(|message| message.type_ == 3_007)
         {
-            let movie = tsd::MovieArchive::decode(message.data.as_slice())?;
+            let movie = tsd::MovieArchive::decode_from_slice(message.data.as_slice())?;
             let Some(geometry) = movie.super_.geometry else {
                 continue;
             };

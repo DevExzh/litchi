@@ -295,7 +295,7 @@ pub fn from_bytes(source: &[u8], limits: Limits) -> Result<Storage> {
 /// Convert one decoded native TSWP storage payload without retaining wire
 /// fragments or allocating a second concatenated text buffer.
 ///
-/// This Prost-shaped helper exists only as a differential oracle for the
+/// This generated-message helper exists only as a differential oracle for the
 /// in-crate tests; supported callers use [`from_bytes`] instead.
 ///
 /// # Errors
@@ -469,7 +469,7 @@ fn checked_limit(field: &'static str, value: usize, maximum: usize) -> Result<us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use litchi_iwa_protos::Message as _;
 
     fn field(number: u8, payload: &[u8]) -> Vec<u8> {
         assert!(number < 16, "test helper supports one-byte field keys");
@@ -512,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn buffa_projection_matches_prost_oracle_for_duplicates_and_unknowns() {
+    fn buffa_projection_matches_native_oracle_for_duplicates_and_unknowns() {
         let mut encoded = StorageArchive {
             text: vec!["first".to_owned(), String::new(), "最後".to_owned()],
             ..StorageArchive::default()
@@ -520,10 +520,10 @@ mod tests {
         .encode_to_vec();
         encoded.extend_from_slice(&[0xa0, 0x06, 0x01]);
 
-        let oracle = StorageArchive::decode(encoded.as_slice())
+        let oracle = StorageArchive::decode_from_slice(encoded.as_slice())
             .map_err(|error| error.to_string())
             .and_then(|archive| from_archive(archive).map_err(|error| error.to_string()))
-            .unwrap_or_else(|error| panic!("Prost oracle should decode: {error}"));
+            .unwrap_or_else(|error| panic!("Buffa oracle should decode: {error}"));
         let projected = from_bytes(&encoded, Limits::default())
             .unwrap_or_else(|error| panic!("Buffa projection should decode: {error}"));
 
@@ -546,7 +546,7 @@ mod tests {
                 valid_up_to: 0,
             })
         );
-        assert!(StorageArchive::decode(encoded.as_slice()).is_err());
+        assert!(StorageArchive::decode_from_slice(encoded.as_slice()).is_err());
     }
 
     #[test]
@@ -587,13 +587,13 @@ mod tests {
     }
 
     #[test]
-    fn noncanonical_string_length_matches_prost_semantics() {
+    fn noncanonical_string_length_matches_native_semantics() {
         let encoded = [0x1a, 0x81, 0x00, b'x'];
 
-        let archive = StorageArchive::decode(encoded.as_slice())
-            .unwrap_or_else(|error| panic!("Prost should accept the noncanonical length: {error}"));
+        let archive = StorageArchive::decode_from_slice(encoded.as_slice())
+            .unwrap_or_else(|error| panic!("Buffa should accept the noncanonical length: {error}"));
         let oracle = from_archive(archive)
-            .unwrap_or_else(|error| panic!("Prost oracle should convert: {error}"));
+            .unwrap_or_else(|error| panic!("Buffa oracle should convert: {error}"));
         let projected = from_bytes(&encoded, Limits::default())
             .unwrap_or_else(|error| panic!("projection should accept compatible wire: {error}"));
 
@@ -609,8 +609,8 @@ mod tests {
             .unwrap_or_else(|error| panic!("unrelated payload should stay opaque: {error}"));
         assert_eq!(storage.text(), "safe");
         assert!(
-            StorageArchive::decode(encoded.as_slice()).is_err(),
-            "the full Prost schema eagerly interprets the malformed field-5 child"
+            StorageArchive::decode_from_slice(encoded.as_slice()).is_err(),
+            "the full native schema eagerly interprets the malformed field-5 child"
         );
     }
 
@@ -630,7 +630,7 @@ mod tests {
 
         assert!(storage.is_empty());
         assert_eq!(encoded, before);
-        assert!(StorageArchive::decode(encoded.as_slice()).is_err());
+        assert!(StorageArchive::decode_from_slice(encoded.as_slice()).is_err());
     }
 
     #[test]

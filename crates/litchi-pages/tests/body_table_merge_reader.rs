@@ -10,12 +10,12 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::table::merge::Region;
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tswp;
 use litchi_pages::{
     BodyTableSelector, MergeReader, OpenOptions, Package, SourceLimits,
     table::merge::transaction::Error as BodyTableMergesError,
 };
-use prost::Message as _;
 
 const NATIVE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -54,9 +54,9 @@ fn append_irrelevant_body_run(source: &[u8], length: usize) -> TestResult<Vec<u8
             if !matches!(message_type, 2_001 | 2_022) {
                 continue;
             }
-            let Ok(mut storage) =
-                tswp::StorageArchive::decode(object.messages[message_index].data.as_slice())
-            else {
+            let Ok(mut storage) = tswp::StorageArchive::decode_from_slice(
+                object.messages[message_index].data.as_slice(),
+            ) else {
                 continue;
             };
             if storage
