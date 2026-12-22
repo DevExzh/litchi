@@ -940,3 +940,6 @@ fn independent_replacements_keep_new_text_and_overrides_in_one_batch() {
         file.to_bytes().unwrap()
     );
 }
+
+#[path = "odp_character_format/batches.rs"]
+mod batches;
