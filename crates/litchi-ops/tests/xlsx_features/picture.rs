@@ -86,3 +86,119 @@ fn picture_crop_opacity_and_shared_clicks() {
         assert_eq!(file.to_bytes().unwrap(), before);
     }
 }
+
+const LINKS: &[u8] = include_bytes!("../../../../test-data/poi/test-data/openxml4j/50154.xlsx");
+const SHAPES: &[u8] =
+    include_bytes!("../../../../test-data/ooxml/xlsx/ConditionalFormattingSamples.xlsx");
+
+#[test]
+fn existing_click_targets_are_inert_when_copied_back() {
+    use litchi_ops::Key;
+
+    let file = litchi_ops::open_bytes(LINKS.to_vec()).unwrap();
+    for i in 1..=5 {
+        let path = format!("/sheet[1]/picture[{i}]");
+        let path = path.as_str();
+        let value = prop(&file, path, "hyperlink").unwrap();
+        let same = file
+            .set(path, props! { Key::wire("hyperlink") => value.as_str() })
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), LINKS);
+        let tx = file
+            .edit(|edit| {
+                edit.set(
+                    path,
+                    props! {
+                        Key::wire("hyperlink") => value.as_str(), Key::wire("crop") => "5"
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(prop(tx.file(), path, "crop").as_deref(), Some("5,5,5,5"));
+        assert_eq!(prop(tx.file(), path, "hyperlink"), Some(value));
+        assert_eq!(
+            tx.patch()
+                .inverse()
+                .apply(tx.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            LINKS
+        );
+    }
+}
+
+#[test]
+fn internal_clicks_do_not_own_the_drawing() {
+    use litchi_ops::Key;
+    let url = "https://example.org/new";
+    for (source, path) in [
+        (LINKS, "/sheet[1]/picture[1]"),
+        (SHAPES, "/sheet[2]/picture[1]"),
+    ] {
+        for eager in [false, true] {
+            let file = reopen(&litchi_ops::open_bytes(source.to_vec()).unwrap(), eager);
+            let linked = file
+                .edit(|edit| {
+                    edit.set(
+                        path,
+                        props! {
+                            Key::wire("crop.l") => "10%", Key::wire("decorative") => true,
+                            Key::wire("opacity") => "75%", Key::wire("hyperlink") => url
+                        },
+                    )
+                })
+                .unwrap();
+            let updated = reopen(linked.file(), eager);
+            assert_eq!(prop(&updated, path, "crop").as_deref(), Some("10,0,0,0"));
+            assert_eq!(prop(&updated, path, "opacity").as_deref(), Some("0.75"));
+            assert_eq!(prop(&updated, path, "decorative").as_deref(), Some("true"));
+            assert_eq!(prop(&updated, path, "hyperlink").as_deref(), Some(url));
+            assert_eq!(
+                linked
+                    .patch()
+                    .inverse()
+                    .apply(linked.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source
+            );
+            let original = if source == LINKS { &file } else { &updated };
+            let target = prop(original, path, "hyperlink").unwrap();
+            let same = original
+                .set(path, props! {Key::wire("hyperlink") => target.as_str()})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), original.to_bytes().unwrap());
+            let mixed = original
+                .set(
+                    path,
+                    props! {Key::wire("opacity") => 0.2, Key::wire("hyperlink") => target.as_str()},
+                )
+                .unwrap();
+            assert_eq!(prop(&mixed, path, "hyperlink"), Some(target));
+            assert_eq!(prop(&mixed, path, "opacity").as_deref(), Some("0.2"));
+            let removed = original
+                .edit(|edit| edit.set(path, props! {Key::wire("hyperlink") => "none"}))
+                .unwrap();
+            let cleared = reopen(removed.file(), eager);
+            assert_eq!(prop(&cleared, path, "hyperlink"), None);
+            if source == SHAPES {
+                assert_eq!(
+                    prop(&cleared, "/sheet[2]/shape[1]", "hyperlink").as_deref(),
+                    Some("#Home!A1")
+                );
+            }
+            assert_eq!(
+                removed
+                    .patch()
+                    .inverse()
+                    .apply(removed.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original.to_bytes().unwrap()
+            );
+        }
+    }
+}

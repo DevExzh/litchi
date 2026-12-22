@@ -401,11 +401,11 @@ impl Edit {
         let rels = package.get_part(&worksheet)?.rels();
         let link = rels
             .get(&id)
-            .filter(|r| !r.is_external())
+            .filter(|r| !r.is_external() && matches!(r.reltype(), rt::DRAWING | rt::STRICT_DRAWING))
             .ok_or_else(unsupported_drawing)?;
         let drawing = link.target_partname()?;
         if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
-            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
+            || !crate::part_edit::exclusively_owned_drawing(package, &worksheet, &drawing)?
         {
             return Err(unsupported_drawing());
         }

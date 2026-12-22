@@ -56,7 +56,7 @@ pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) ->
 }
 
 mod ownership;
-pub(crate) use ownership::exclusively_owned;
+pub(crate) use ownership::{exclusively_owned, exclusively_owned_drawing};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Relationship {
