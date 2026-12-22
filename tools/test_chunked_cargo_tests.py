@@ -1,4 +1,9 @@
 import argparse
+import contextlib
+import io
+import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +94,36 @@ class CargoTestBatches(unittest.TestCase):
         for value in ('0/3', '4/3', '1/0', '3', '1/2/3', 'a/b', ''):
             with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
                 runner.parse_partition(value)
+
+    def test_executables_stay_only_when_asked_and_while_there_is_room(self):
+        def run(limit, *, free=1000, used=1):
+            """Whether a reported test executable outlives its command."""
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                executable = root / 'case'
+                executable.touch()
+                message = json.dumps({
+                    'reason': 'compiler-artifact', 'executable': str(executable),
+                    'target': {'kind': ['test']}, 'filenames': [],
+                })
+                environment = {} if limit is None else {'GATE_KEEP_TESTS_GB': limit}
+                with (
+                    patch.dict(os.environ, environment),
+                    patch.object(runner.shutil, 'disk_usage',
+                                 return_value=SimpleNamespace(free=free * runner.GIB)),
+                    patch.object(runner, 'target_bytes', return_value=used * runner.GIB),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    if limit is None:
+                        os.environ.pop('GATE_KEEP_TESTS_GB', None)
+                    runner.execute([sys.executable, '-c', f'print({message!r})'], root)
+                return executable.exists()
+
+        self.assertFalse(run(None))
+        self.assertFalse(run('0'))
+        self.assertTrue(run('20'))
+        self.assertFalse(run('20', used=20))
+        self.assertFalse(run('20', free=runner.MIN_FREE_GB - 1))
 
     def test_disk_usage_without_unix_allocated_block_counts(self):
         with tempfile.TemporaryDirectory() as directory:

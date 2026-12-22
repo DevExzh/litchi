@@ -563,6 +563,14 @@ fn title_without_text_keeps_its_overlay_and_formatting() {
         .replace("<c:chart>", &format!("<c:chart><c:title>{body}</c:title>"));
     let xml = format!("\u{feff}{xml}");
     let chart = Package::from_xml(xml.as_bytes().to_vec()).unwrap();
+    let mut unchanged = chart.edit();
+    unchanged
+        .set_title(Some(TitleText::from_string("")))
+        .unwrap();
+    assert_eq!(
+        unchanged.commit().unwrap().package().xml_bytes(),
+        xml.as_bytes()
+    );
     let mut edit = chart.edit();
     edit.set_title(Some(TitleText::from_string("A & B")))
         .unwrap();

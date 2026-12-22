@@ -794,6 +794,16 @@ pub struct Axis {
     pub lines: Vec<AxisLine>,
 }
 
+impl Axis {
+    /// Whether the specified line has automatic or visible classic formatting.
+    #[must_use]
+    pub fn has_visible_line(&self, kind: AxisLineKind) -> bool {
+        self.lines.iter().any(|line| {
+            line.kind == kind && (line.format.flags & 1 != 0 || line.format.pattern != 5)
+        })
+    }
+}
+
 /// Chart legend geometry and placement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Legend {
@@ -930,8 +940,20 @@ pub struct ChartDetails {
     pub category_ranges: std::collections::BTreeMap<usize, CategoryRange>,
     /// Category, value and series axis titles from chart ObjectLink targets.
     pub axis_titles: [Option<String>; 3],
+    pub(super) axis_title_deleted: [bool; 3],
     /// Office 2007 layout attached to the legend.
     pub legend_layout: Option<crate::CrtLayout12>,
+}
+
+impl ChartDetails {
+    /// The axis caption, excluding any text marked as deleted in the workbook.
+    #[must_use]
+    pub fn axis_title(&self, kind: AxisKind) -> Option<&str> {
+        let i = kind as usize;
+        self.axis_titles[i]
+            .as_deref()
+            .filter(|_| !self.axis_title_deleted[i])
+    }
 }
 
 impl Default for Chart {
@@ -963,6 +985,14 @@ impl Default for Chart {
 }
 
 impl Chart {
+    /// Whether the chart contains a three-dimensional plot.
+    #[must_use]
+    pub fn is_3d(&self) -> bool {
+        self.unknown_records
+            .iter()
+            .any(|r| r.record_type == crate::chart_3d::CHART_3D_RECORD_TYPE)
+    }
+
     /// Returns the fixed-point geometry from the BIFF `Chart` record.
     ///
     /// The snapshot is a lossless view of the four wire values. Semantic

@@ -114,6 +114,19 @@ if one is set. Use `true`, `yes` or `log` for base 10 and `false`, `no`,
 invalid bases. On an axis path, setting `title` to `none` in any letter case
 removes the title.
 
+On existing XLS embedded charts and chart sheets, use `axisMin`, `axisMax`,
+`majorUnit` and `minorUnit` for a single linear value axis. On its
+`/axis[@role=value]` path, use `min` and `max` for the bounds. Set
+`axisOrientation` to `minMax` or `maxMin`. The chart keys `gridlines` and
+`minorGridlines` show or hide value-axis gridlines. On a category or value
+axis, use `majorGridlines` and `minorGridlines`. XLS refuses changes that
+would conflict with extended line formatting.
+
+XLS can replace existing plain text titles with `catTitle` or `axisTitle`
+on the chart, or `title` on the selected axis. Use `title=none` on the axis
+to remove a plain title. On the chart, `title`, `catTitle` and `axisTitle`
+store `none` as literal text.
+
 ## Find and replace
 
 Find and replace is a `set` whose properties include `find`. Without

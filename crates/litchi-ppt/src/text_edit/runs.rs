@@ -717,8 +717,13 @@ pub(crate) fn rewrite(
             return Err(Error::Refused(Refusal::AmbiguousTextbox));
         }
 
-        return rewrite_outline(document, slide_persist_id, body, edit)
-            .map(|document| (None, document));
+        let document = rewrite_outline(document, slide_persist_id, body, edit)?;
+        let changed = if document.is_some() {
+            super::invalidate_outline_shapes(slide, &std::collections::BTreeSet::from([shape_id]))?
+        } else {
+            None
+        };
+        return Ok((changed, document));
     }
     rewrite_textbox(slide, shape_id, edit).map(|slide| (slide, None))
 }

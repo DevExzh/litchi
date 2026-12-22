@@ -2859,6 +2859,21 @@ impl Parser<'_> {
                     row.set_layout(crate::TableRowLayout::default());
                 } else {
                     self.drain_nested_to(1)?;
+                    // Pictures between a completed row and the next row's
+                    // definition have no cell in the new row yet.
+                    if !self.current_cell_drawings.pictures.is_empty()
+                        && self.current_cell_text.is_empty()
+                        && self
+                            .current_row
+                            .as_ref()
+                            .is_some_and(|row| row.cell_count() == 0)
+                        && self
+                            .current_table
+                            .as_ref()
+                            .is_some_and(|table| table.row_count() > 0)
+                    {
+                        self.finish_cell_pictures();
+                    }
                     self.start_table_if_needed();
                     if let Some(row) = &mut self.current_row {
                         row.set_table_style(None);

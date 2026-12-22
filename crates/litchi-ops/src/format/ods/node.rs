@@ -355,10 +355,32 @@ impl<'f> Node<'f> {
     }
 
     pub(super) fn props(&self) -> Result<Format<'f>> {
-        self.file.finish(|| self.props_unfenced())
+        self.file.finish(|| self.project_props(None, true))
     }
 
     pub(super) fn props_unfenced(&self) -> Result<Format<'f>> {
+        self.project_props(None, false)
+    }
+
+    pub(crate) fn dump_props(&self, omitted: &mut bool) -> Result<Format<'f>> {
+        self.file.finish(|| self.project_props(Some(omitted), true))
+    }
+
+    pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>) {
+        if let Item::Cell(item) = &self.item
+            && let Some(cell) = item.cell
+        {
+            return (
+                cell_type(&cell.value).map(str::to_owned),
+                cell.formula.clone(),
+            );
+        }
+        (None, None)
+    }
+
+    /// With `resolve_style`, a cell's style is read here, inside the caller's
+    /// source check. Without it, the first formatting property reads it.
+    fn project_props(&self, dump: Option<&mut bool>, resolve_style: bool) -> Result<Format<'f>> {
         let (table, props) = match &self.item {
             Item::Workbook => (
                 WORKBOOK_PROPS,
@@ -368,15 +390,33 @@ impl<'f> Node<'f> {
                 SHEET_PROPS,
                 Props::Layout(LayoutTarget::Sheet, self.sheet, self.file),
             ),
-            Item::Cell(cell) => (
-                CELL_PROPS,
-                Props::Cell {
+            Item::Cell(cell) => {
+                let style = CellStyle {
                     file: self.file,
                     address: (self.sheet, cell.at.0, cell.at.1),
-                    cell: cell.cell,
-                    merge: self.cell_merge(cell)?,
-                },
-            ),
+                    name: cell.cell.and_then(|cell| cell.style_name.as_deref()),
+                    resolved: OnceLock::new(),
+                };
+                if resolve_style {
+                    style.get();
+                }
+                let table = if let Some(omitted) = dump {
+                    if !*omitted {
+                        *omitted = style.get().is_some_and(|s| s.has_extended_properties());
+                    }
+                    &CELL_PROPS[..16]
+                } else {
+                    CELL_PROPS
+                };
+                (
+                    table,
+                    Props::Cell {
+                        style,
+                        cell: cell.cell,
+                        merge: self.cell_merge(cell)?,
+                    },
+                )
+            },
             Item::Range(range) => (RANGE_PROPS, Props::Range(self.is_merged(range.rect)?)),
             Item::Row(row) => (
                 ROW_PROPS,
@@ -520,13 +560,43 @@ impl fmt::Debug for Node<'_> {
     }
 }
 
+/// Resolves a cell's style when its first formatting property is read, so
+/// reading only values does not parse the styles.
+pub(crate) struct CellStyle<'a> {
+    file: &'a Ods,
+    address: (u32, u32, u32),
+    name: Option<&'a str>,
+    resolved: OnceLock<Option<litchi_ods::advanced::CellFormatRef<'a>>>,
+}
+
+impl<'a> CellStyle<'a> {
+    fn get(&self) -> Option<litchi_ods::advanced::CellFormatRef<'a>> {
+        *self.resolved.get_or_init(|| {
+            let (sheet, row, column) = self.address;
+            let name = match self.name {
+                Some(name) => name,
+                None => self
+                    .file
+                    .default_cell_style(sheet, row, column)
+                    .ok()
+                    .flatten()?,
+            };
+            self.file.cell_formats(name)?.resolve(name)
+        })
+    }
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<CellStyle<'static>>();
+};
+
 /// The property source of one node.
 pub(crate) enum Props<'a> {
     Workbook(&'a litchi_core::Metadata, &'a Ods),
     Layout(LayoutTarget, u32, &'a Ods),
     Cell {
-        file: &'a Ods,
-        address: (u32, u32, u32),
+        style: CellStyle<'a>,
         cell: Option<&'a Cell>,
         merge: Option<(Rect, bool)>,
     },
@@ -575,34 +645,12 @@ impl<'a> Props<'a> {
                 Some(i) => super::settings::value(file.calculation().ok()??, i),
             },
             Self::Layout(target, sheet, file) => file.layout_value(*sheet, *target, index),
-            Self::Cell {
-                file,
-                cell,
-                merge,
-                address: (sheet, r, c),
-            } => match CellKey::at(index) {
+            Self::Cell { style, cell, merge } => match CellKey::at(index) {
                 Some(key) => cell_value(*cell, *merge, key),
-                None => {
-                    let name = match cell.and_then(|cell| cell.style_name.as_deref()) {
-                        Some(name) => name,
-                        None => file.default_cell_style(*sheet, *r, *c).ok()??,
-                    };
-                    file.cell_formats(name)?.lineage(name).find_map(|style| {
-                        let text = &style.text;
-                        Some(match index {
-                            9 => Value::Bool(text.bold?),
-                            10 => Value::Bool(text.italic?),
-                            11 => Value::Text(Cow::Borrowed(text.font_family.as_deref()?)),
-                            12 => Value::Length(crate::value::Length::from_emu(
-                                (text.font_size_pt? * 12700.0).round() as i64,
-                            )),
-                            13 => super::features::color(text.color.as_deref()?)?,
-                            14 => super::features::color(style.cell.background.as_deref()?)?,
-                            15 => Value::Bool(style.cell.wrap?),
-                            _ => return None,
-                        })
-                    })
-                },
+                None => super::write::formatting::value(
+                    style.get(),
+                    *super::spec::FORMAT_KEYS.get(index - 9)?,
+                ),
             },
             Self::Range(merged) => (index == 0 && *merged).then_some(Value::Bool(true)),
             Self::Name(definition) => match NamedRangeKey::at(index)? {

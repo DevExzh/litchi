@@ -12,7 +12,6 @@
 //! # Performance Features
 //!
 //! - Uses `memchr` for fast string searching in XML
-//! - Uses `atoi_simd` for fast integer parsing
 //! - Uses `quick-xml` for efficient zero-copy XML parsing
 //! - Minimizes allocations by borrowing data where possible
 //! - Uses hash maps for O(1) lookups
