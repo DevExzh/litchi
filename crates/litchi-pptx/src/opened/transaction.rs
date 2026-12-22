@@ -2196,6 +2196,22 @@ impl Edit {
         bounds: (i64, i64, i64, i64),
         axes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
     ) -> Result<u32> {
+        self.add_formatted_chart(slide.into(), chart, name, bounds, axes, None)
+    }
+
+    /// Add a chart and optionally format its part before publishing the frame.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::add_chart`] and rejects invalid formatting.
+    pub fn add_formatted_chart(
+        &mut self,
+        slide: crate::slide::Selector<'_>,
+        chart: &litchi_drawingml::chart::authoring::Spec,
+        name: &str,
+        bounds: (i64, i64, i64, i64),
+        axes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
+        formatting: Option<&litchi_drawingml::chart::edit::formatting::Formatting>,
+    ) -> Result<u32> {
         use litchi_drawingml::chart::authoring::Binding;
         use litchi_drawingml::chart::chartex;
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -2207,7 +2223,7 @@ impl Edit {
         if name.contains('\0') || name.len() > 32_767 {
             return Err(invalid("chart frame name is not valid text"));
         }
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.resolve_slide(slide)?;
         let spec = chart.clone().with_binding(Binding::sheet("Sheet1"));
         let extended = spec.variant().kind.is_extended();
         let workbook =
@@ -2264,10 +2280,15 @@ impl Edit {
                 )));
             }
         }
-        let xml = spec
+        let mut xml = spec
             .to_xml(Some(&workbook_rel))
             .and_then(|xml| litchi_drawingml::chart::edit::apply_axis_changes(xml, axes))
             .map_err(|error| invalid(format!("authored chart: {error}")))?;
+        if let Some(change) = formatting {
+            xml = change
+                .apply(&xml)
+                .map_err(|e| drawing_error(e, "chart formatting"))?;
+        }
         chart_part.set_blob(xml);
         candidate.add_part(Box::new(BlobPart::new(
             workbook_name,

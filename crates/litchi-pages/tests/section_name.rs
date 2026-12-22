@@ -4,12 +4,12 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::{WireLimits, decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsp, tswp};
 use litchi_pages::{
     Package, Position, SectionSelector, section::name::Error as SectionNameError,
     section::name::LimitKind as SectionNameLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const UNRELATED_MEMBER: &str = "Index/Unrelated.iwa";

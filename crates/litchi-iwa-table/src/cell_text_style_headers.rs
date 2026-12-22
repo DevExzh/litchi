@@ -398,7 +398,7 @@ mod tests {
         WireLimits,
         wire::{append_length_delimited_field, append_varint_field},
     };
-    use prost::Message as _;
+    use litchi_iwa_protos::Message as _;
 
     fn updates() -> Vec<Update> {
         vec![
@@ -486,8 +486,9 @@ mod tests {
             .expect("rewrite")
             .row
             .expect("row rewrite");
-        let decoded = litchi_iwa_protos::tst::HeaderStorageBucket::decode(output.as_slice())
-            .expect("header bucket");
+        let decoded =
+            litchi_iwa_protos::tst::HeaderStorageBucket::decode_from_slice(output.as_slice())
+                .expect("header bucket");
         assert_eq!(
             decoded
                 .headers

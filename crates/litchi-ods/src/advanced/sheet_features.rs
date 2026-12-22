@@ -733,7 +733,7 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn length_cm(value: &str) -> Option<f64> {
+pub(super) fn length_cm(value: &str) -> Option<f64> {
     let value = value.trim();
     let split = value.find(|char: char| char.is_ascii_alphabetic())?;
     let (number, unit) = value.split_at(split);

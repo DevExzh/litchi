@@ -952,7 +952,7 @@ fn encode_placement(output: &mut Vec<u8>, kind: CaptionGraphKind, profile: Capti
 mod tests {
     use super::*;
     use crate::{tsa, tsd, tsp, tss, tswp};
-    use prost::Message;
+    use buffa::Message;
 
     fn reference(identifier: u64) -> tsp::Reference {
         tsp::Reference {
@@ -1224,15 +1224,18 @@ mod tests {
             oracle_placement_kind(CaptionGraphKind::Title)
         );
 
-        let style = tswp::ShapeStyleArchive::decode(output.payloads().style()).expect("style");
+        let style =
+            tswp::ShapeStyleArchive::decode_from_slice(output.payloads().style()).expect("style");
         assert_eq!(
             style.super_.super_.style_identifier.as_deref(),
             Some(TITLE_STYLE_IDENTIFIER)
         );
-        let info = tsa::CaptionInfoArchive::decode(output.payloads().info()).expect("info");
+        let info =
+            tsa::CaptionInfoArchive::decode_from_slice(output.payloads().info()).expect("info");
         assert_eq!(info.child_info_kind, Some(2));
         let placement =
-            tsa::CaptionPlacementArchive::decode(output.payloads().placement()).expect("placement");
+            tsa::CaptionPlacementArchive::decode_from_slice(output.payloads().placement())
+                .expect("placement");
         assert_eq!(placement.caption_anchor_location, Some(1));
         assert_eq!(placement.drawable_anchor_location, Some(7));
     }
@@ -1264,9 +1267,10 @@ mod tests {
                 componentized.payloads().storage(),
                 inline.payloads().storage()
             );
-            let placement =
-                tsa::CaptionPlacementArchive::decode(componentized.payloads().placement())
-                    .expect("placement");
+            let placement = tsa::CaptionPlacementArchive::decode_from_slice(
+                componentized.payloads().placement(),
+            )
+            .expect("placement");
             assert_eq!(
                 (
                     placement.caption_anchor_location,
@@ -1335,7 +1339,8 @@ mod tests {
         let output = encode_caption_graph_with_report(write, EncodeOptions::for_text(write.text))
             .expect("empty active caption graph");
         assert_eq!(output.payloads().storage(), oracle_storage(write));
-        let decoded = tswp::StorageArchive::decode(output.payloads().storage()).expect("storage");
+        let decoded =
+            tswp::StorageArchive::decode_from_slice(output.payloads().storage()).expect("storage");
         assert_eq!(decoded.text, vec![String::new()]);
         assert!(decoded.table_language.is_none());
         assert_eq!(output.report().fields(), GRAPH_FIELDS_WITHOUT_LANGUAGE);
@@ -1403,7 +1408,8 @@ mod tests {
         }
         assert_eq!(canonical_standin_payload(), &[]);
         assert_eq!(
-            tsd::StandinCaptionArchive::decode(canonical_standin_payload()).expect("stand-in"),
+            tsd::StandinCaptionArchive::decode_from_slice(canonical_standin_payload())
+                .expect("stand-in"),
             tsd::StandinCaptionArchive::default()
         );
     }

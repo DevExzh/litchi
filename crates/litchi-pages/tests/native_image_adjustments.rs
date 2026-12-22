@@ -17,11 +17,11 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{image_adjustments_codec, tsd, tswp};
 use litchi_pages::{
     ImageSelector, Package, PackageError, image::adjustments::Error as BodyImageAdjustmentsError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -83,7 +83,7 @@ fn image_payload(source: &[u8]) -> TestResult<ImagePayload> {
                 if message.type_ != IMAGE_MESSAGE_TYPE {
                     continue;
                 }
-                let image = match tsd::ImageArchive::decode(message.data.as_slice()) {
+                let image = match tsd::ImageArchive::decode_from_slice(message.data.as_slice()) {
                     Ok(image) => image,
                     Err(_) => continue,
                 };
@@ -223,11 +223,12 @@ fn image_attachment_location(source: &[u8], image_identifier: u64) -> TestResult
                 if message.type_ != ATTACHMENT_MESSAGE_TYPE {
                     continue;
                 }
-                let attachment =
-                    match tswp::DrawableAttachmentArchive::decode(message.data.as_slice()) {
-                        Ok(attachment) => attachment,
-                        Err(_) => continue,
-                    };
+                let attachment = match tswp::DrawableAttachmentArchive::decode_from_slice(
+                    message.data.as_slice(),
+                ) {
+                    Ok(attachment) => attachment,
+                    Err(_) => continue,
+                };
                 if attachment
                     .drawable
                     .as_ref()
@@ -276,7 +277,8 @@ fn body_storage_location(source: &[u8], attachment_identifier: u64) -> TestResul
                 if !STORAGE_MESSAGE_TYPES.contains(&message.type_) {
                     continue;
                 }
-                let storage = match tswp::StorageArchive::decode(message.data.as_slice()) {
+                let storage = match tswp::StorageArchive::decode_from_slice(message.data.as_slice())
+                {
                     Ok(storage) => storage,
                     Err(_) => continue,
                 };

@@ -11,9 +11,9 @@ use std::{io, path::PathBuf};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{pages_movie_caption_codec, tsch};
 use litchi_keynote::{ChartSelector, Package, SlideSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -124,7 +124,7 @@ fn chart_payload(source: &[u8]) -> TestResult<ChartPayload> {
                 for field in outer.fields().filter(|field| {
                     field.number() == CHART_EXTENSION_FIELD && field.wire_type() == 2
                 }) {
-                    let chart = tsch::ChartArchive::decode(field.payload())?;
+                    let chart = tsch::ChartArchive::decode_from_slice(field.payload())?;
                     if chart.grid.is_none() {
                         continue;
                     }

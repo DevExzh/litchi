@@ -216,8 +216,9 @@ mod fixture {
                 .iter()
                 .position(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
                 .ok_or("missing second model message")?;
-            let mut decoded =
-                tst::TableModelArchive::decode(model.messages[message_index].data.as_slice())?;
+            let mut decoded = tst::TableModelArchive::decode_from_slice(
+                model.messages[message_index].data.as_slice(),
+            )?;
             decoded.hidden_state_formula_owner_for_columns =
                 Some(reference(table_formula_object(0, true)));
             let mut payload = decoded.encode_to_vec();

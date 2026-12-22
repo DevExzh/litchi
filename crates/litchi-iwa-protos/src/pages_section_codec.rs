@@ -945,7 +945,7 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::*;
 
@@ -954,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_section_matches_projection() -> Result<(), Box<dyn std::error::Error>> {
+    fn canonical_native_section_matches_projection() -> Result<(), Box<dyn std::error::Error>> {
         let source = crate::tp::SectionArchive {
             section_start_kind: Some(2),
             section_page_number_kind: Some(1),

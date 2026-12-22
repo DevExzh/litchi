@@ -12,10 +12,10 @@ use std::path::Path;
 
 use litchi_iwa_archive::iwa::{Archive, SnappyStream};
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::tsce;
 use litchi_numbers_wire::formula_graph::{self, Error, Limits, next_owner_id};
 use litchi_numbers_wire::formula_owner::Uuid;
-use prost::Message;
 
 const ENGINE_MESSAGE: u32 = 4_000;
 const OWNER_MESSAGE: u32 = 4_008;
@@ -73,7 +73,7 @@ fn allocator_stays_above_the_owner_map_on_every_workbook() -> TestResult {
             continue;
         };
         engines += 1;
-        let decoded = tsce::CalculationEngineArchive::decode(engine.as_slice())?;
+        let decoded = tsce::CalculationEngineArchive::decode_from_slice(engine.as_slice())?;
         let mapped = decoded
             .dependency_tracker
             .owner_id_map
@@ -85,11 +85,11 @@ fn allocator_stays_above_the_owner_map_on_every_workbook() -> TestResult {
             .iter()
             .map(|owner| {
                 Ok(
-                    tsce::FormulaOwnerDependenciesArchive::decode(owner.as_slice())?
+                    tsce::FormulaOwnerDependenciesArchive::decode_from_slice(owner.as_slice())?
                         .internal_formula_owner_id,
                 )
             })
-            .collect::<Result<Vec<_>, prost::DecodeError>>()?
+            .collect::<Result<Vec<_>, litchi_iwa_protos::DecodeError>>()?
             .into_iter()
             .max()
             .unwrap_or(0);
@@ -105,7 +105,7 @@ fn allocator_stays_above_the_owner_map_on_every_workbook() -> TestResult {
             0,
             &Limits::DEFAULT,
         )?;
-        tsce::CalculationEngineArchive::decode(appended.as_slice())?;
+        tsce::CalculationEngineArchive::decode_from_slice(appended.as_slice())?;
         // One above the largest owner object: the host's allocation.
         let host_rule = largest_owner + 1;
         if mapped.contains(&host_rule) {

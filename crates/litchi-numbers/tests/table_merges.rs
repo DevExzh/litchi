@@ -13,10 +13,10 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::table::merge::Region;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsce, tst};
 use litchi_numbers::table::merge::transaction::Error as TableMergesError;
 use litchi_numbers::{MergeReader, Package, SheetSelector, TableSelector};
-use prost::Message as _;
 
 const NATIVE_SOURCE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -75,7 +75,9 @@ fn rewrite_table_model(
                 if message.type_ != TABLE_MODEL_MESSAGE_TYPE {
                     continue;
                 }
-                let Ok(mut model) = tst::TableModelArchive::decode(message.data.as_slice()) else {
+                let Ok(mut model) =
+                    tst::TableModelArchive::decode_from_slice(message.data.as_slice())
+                else {
                     continue;
                 };
                 if !select(&model) {
@@ -143,7 +145,8 @@ fn rewrite_native_table_tile_as_malformed(source: &[u8]) -> TestResult<Vec<u8>> 
                 if message.type_ != TABLE_MODEL_MESSAGE_TYPE {
                     continue;
                 }
-                let Ok(model) = tst::TableModelArchive::decode(message.data.as_slice()) else {
+                let Ok(model) = tst::TableModelArchive::decode_from_slice(message.data.as_slice())
+                else {
                     continue;
                 };
                 if !first_table_model(&model) {
@@ -234,7 +237,8 @@ fn duplicate_rooted_oracle_table_name(source: &[u8]) -> TestResult<Vec<u8>> {
             if message.type_ != TABLE_MODEL_MESSAGE_TYPE {
                 continue;
             }
-            let Ok(mut model) = tst::TableModelArchive::decode(message.data.as_slice()) else {
+            let Ok(mut model) = tst::TableModelArchive::decode_from_slice(message.data.as_slice())
+            else {
                 continue;
             };
             if model.table_name != "Second canonical" {
@@ -289,7 +293,7 @@ fn duplicate_native_document_sheet_edge(source: &[u8]) -> TestResult<Vec<u8>> {
         .messages
         .get(message_index)
         .ok_or_else(|| "native Numbers document payload is missing".to_owned())?;
-    let mut decoded = tn::DocumentArchive::decode(message.data.as_slice())?;
+    let mut decoded = tn::DocumentArchive::decode_from_slice(message.data.as_slice())?;
     let sheet = decoded
         .sheets
         .first()
@@ -328,7 +332,7 @@ fn duplicate_native_sheet_table_edge(source: &[u8]) -> TestResult<Vec<u8>> {
         for object in &mut archive.objects {
             let Some(message_index) = object.messages.iter().position(|message| {
                 message.type_ == SHEET_MESSAGE_TYPE
-                    && tn::SheetArchive::decode(message.data.as_slice())
+                    && tn::SheetArchive::decode_from_slice(message.data.as_slice())
                         .map(|sheet| sheet.name == SHEET_NAME)
                         .unwrap_or(false)
             }) else {
@@ -338,7 +342,7 @@ fn duplicate_native_sheet_table_edge(source: &[u8]) -> TestResult<Vec<u8>> {
                 .messages
                 .get(message_index)
                 .ok_or_else(|| "native Numbers sheet payload is missing".to_owned())?;
-            let mut sheet = tn::SheetArchive::decode(message.data.as_slice())?;
+            let mut sheet = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
             let table = sheet
                 .drawable_infos
                 .first()
@@ -394,7 +398,7 @@ fn rewrite_native_sheet_as_form_based(source: &[u8]) -> TestResult<Vec<u8>> {
         for object in &mut archive.objects {
             let Some(message_index) = object.messages.iter().position(|message| {
                 message.type_ == SHEET_MESSAGE_TYPE
-                    && tn::SheetArchive::decode(message.data.as_slice())
+                    && tn::SheetArchive::decode_from_slice(message.data.as_slice())
                         .map(|sheet| sheet.name == SHEET_NAME)
                         .unwrap_or(false)
             }) else {
@@ -405,7 +409,7 @@ fn rewrite_native_sheet_as_form_based(source: &[u8]) -> TestResult<Vec<u8>> {
                 .messages
                 .get(message_index)
                 .ok_or_else(|| "selected Numbers sheet message is missing".to_owned())?;
-            let sheet = tn::SheetArchive::decode(message.data.as_slice())?;
+            let sheet = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
             let drawable_references = sheet
                 .drawable_infos
                 .iter()
@@ -648,9 +652,11 @@ fn form_based_sheet_merge_rejects_a_flattened_ownership_path() -> TestResult {
         &source,
         |object, message_index| {
             object.messages[message_index].type_ == FORM_BASED_SHEET_MESSAGE_TYPE
-                && tn::FormBasedSheetArchive::decode(object.messages[message_index].data.as_slice())
-                    .map(|sheet| sheet.super_.name == SHEET_NAME)
-                    .unwrap_or(false)
+                && tn::FormBasedSheetArchive::decode_from_slice(
+                    object.messages[message_index].data.as_slice(),
+                )
+                .map(|sheet| sheet.super_.name == SHEET_NAME)
+                .unwrap_or(false)
         },
         |object, message_index| {
             let info = object
@@ -679,7 +685,8 @@ fn unmerge_and_remerge_keep_the_native_owner_and_advance_the_index() -> TestResu
             for object in &component.archive().objects {
                 for message in &object.messages {
                     if message.type_ == TABLE_MODEL_MESSAGE_TYPE {
-                        let model = tst::TableModelArchive::decode(message.data.as_slice())?;
+                        let model =
+                            tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
                         if first_table_model(&model) {
                             return model
                                 .merge_owner
@@ -848,7 +855,7 @@ fn wrong_sheet_edge_is_invalid_after_package_construction() -> TestResult {
             if object.messages[message_index].type_ != SHEET_MESSAGE_TYPE {
                 return false;
             }
-            tn::SheetArchive::decode(object.messages[message_index].data.as_slice())
+            tn::SheetArchive::decode_from_slice(object.messages[message_index].data.as_slice())
                 .map(|sheet| sheet.name == SHEET_NAME)
                 .unwrap_or(false)
         },
@@ -1149,9 +1156,11 @@ fn metadata_reader_keeps_form_based_and_selected_topology_strict() -> TestResult
         &form,
         |object, message_index| {
             object.messages[message_index].type_ == FORM_BASED_SHEET_MESSAGE_TYPE
-                && tn::FormBasedSheetArchive::decode(object.messages[message_index].data.as_slice())
-                    .map(|sheet| sheet.super_.name == SHEET_NAME)
-                    .unwrap_or(false)
+                && tn::FormBasedSheetArchive::decode_from_slice(
+                    object.messages[message_index].data.as_slice(),
+                )
+                .map(|sheet| sheet.super_.name == SHEET_NAME)
+                .unwrap_or(false)
         },
         |object, message_index| {
             let info = object
@@ -1228,7 +1237,7 @@ fn missing_name_queries_charge_fields_without_charging_opaque_bytes_as_fields() 
             |object, index| {
                 let message = &object.messages[index];
                 message.type_ == TABLE_MODEL_MESSAGE_TYPE
-                    && tst::TableModelArchive::decode(message.data.as_slice())
+                    && tst::TableModelArchive::decode_from_slice(message.data.as_slice())
                         .is_ok_and(|model| first_table_model(&model))
             },
             |object, index| {

@@ -4366,7 +4366,7 @@ fn retained_overflow(maximum: usize) -> DecodeError {
 mod tests {
     use super::*;
     use crate::{tsp, tss, tswp};
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn reference(identifier: u64) -> tsp::Reference {
         tsp::Reference {
@@ -4426,17 +4426,17 @@ mod tests {
     }
 
     #[test]
-    fn differential_base_and_extension_projection_matches_prost() {
+    fn differential_base_and_extension_projection_matches_native() {
         let source = theme_source();
         let decoded = decode_theme_archive(&source, DecodeOptions::for_source(&source))
             .expect("theme decode");
         let inner = decoded.theme_raw();
-        let prost_base = tss::ThemeArchive::decode(inner).expect("prost base decode");
+        let native_base = tss::ThemeArchive::decode_from_slice(inner).expect("native base decode");
         assert_eq!(
             decoded.theme_identifier(),
-            prost_base.theme_identifier.as_deref()
+            native_base.theme_identifier.as_deref()
         );
-        let reference_payload = prost_base
+        let reference_payload = native_base
             .legacy_stylesheet
             .as_ref()
             .map(|value| value.encode_to_vec());

@@ -3,7 +3,7 @@
 //! The implementation is shared with the popup-menu codec so CellSpec wire
 //! parsing, fixed64 range validation, unknown-field policy, prepared execution
 //! limits, and control-list refcount authority remain one audited route. This module is the stable
-//! hidden seam for package owners; no generated Buffa/Prost values or native
+//! hidden seam for package owners; no generated Buffa values or native
 //! archive identifiers cross it.
 
 pub use crate::numbers_table_cell_pop_up_menu_codec::{

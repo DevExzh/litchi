@@ -20,6 +20,7 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsce, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::slide::table::physical_sort::{
     ColumnIndex, Direction, Error, LimitKind, Order, Path, RowRange, Rule, Scope,
@@ -27,7 +28,6 @@ use litchi_keynote::slide::table::physical_sort::{
 };
 use litchi_keynote::{Package, SlideSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, BncCellView, CachedScalar};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -857,7 +857,7 @@ fn rewrite_metadata(
         .iter()
         .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing metadata payload")?;
-    let mut payload = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let mut payload = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     mutate(&mut payload)?;
     metadata.replace_message_preserving_header(
         0,
@@ -928,7 +928,7 @@ fn rewrite_model_wire(package: &[u8], field: u32, payload: &[u8]) -> TestResult<
 
 /// Apply a bounded wire mutation to one typed archive message without
 /// re-encoding its parent.  The physical-sort admission tests use this for
-/// unknown fields because prost intentionally drops fields it does not know.
+/// unknown fields because the owned schema only re-encodes known fields.
 fn rewrite_object_wire(
     package: &[u8],
     identifier: u64,
@@ -1025,7 +1025,7 @@ fn valid_uuid_owner_payload() -> TestResult<Vec<u8>> {
 
 fn rewrite_model_wide_rows(package: &[u8], wide: bool) -> TestResult<Vec<u8>> {
     rewrite_object_wire(package, TABLE_MODEL, TABLE_MODEL_MESSAGE_TYPE, |bytes| {
-        let mut model = tst::TableModelArchive::decode(bytes.as_slice())?;
+        let mut model = tst::TableModelArchive::decode_from_slice(bytes.as_slice())?;
         model.base_data_store.tiles.should_use_wide_rows = Some(wide);
         *bytes = model.encode_to_vec();
         Ok(())
@@ -1041,7 +1041,7 @@ fn rewrite_tile_cell(
     rewrite_document(package, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing table tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         let row = payload
             .row_infos
             .iter_mut()
@@ -1082,7 +1082,7 @@ fn rewrite_numeric_body_keys(package: &[u8], values: [f64; BODY_COUNT]) -> TestR
     rewrite_document(package, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing table tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         for (offset, value) in values.into_iter().enumerate() {
             let row_index = u32::try_from(offset + 1).map_err(|_| "numeric row overflow")?;
             let row = payload
@@ -1114,7 +1114,7 @@ fn rewrite_padded_offsets(package: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_document(package, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing table tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         for row in &mut payload.row_infos {
             row.cell_offsets
                 .as_mut()
@@ -1137,7 +1137,7 @@ fn rewrite_pre_bnc_sidecars(package: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_document(package, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing table tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         for row in &mut payload.row_infos {
             let modern_storage = row
                 .cell_storage_buffer
@@ -1166,7 +1166,7 @@ fn rewrite_pre_bnc_only(package: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_document(package, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing table tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         for row in &mut payload.row_infos {
             let modern_storage = row
                 .cell_storage_buffer
@@ -1198,7 +1198,7 @@ fn rewrite_string_entry_sidecars(package: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first()
             .ok_or("missing string table message")?;
-        let mut payload = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut payload = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         let entry = payload
             .entries
             .iter_mut()
@@ -1232,7 +1232,7 @@ fn rewrite_uid_map(
     rewrite_document(package, |archive| {
         let map = archive.object_mut(UID_MAP).ok_or("missing UID map")?;
         let message = map.messages.first().ok_or("missing UID map message")?;
-        let mut payload = tst::ColumnRowUidMapArchive::decode(message.data.as_slice())?;
+        let mut payload = tst::ColumnRowUidMapArchive::decode_from_slice(message.data.as_slice())?;
         mutate(&mut payload);
         map.replace_message_preserving_header(
             0,
@@ -1255,7 +1255,7 @@ fn rewrite_formula_registry(package: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first()
             .ok_or("missing formula table message")?;
-        let mut payload = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut payload = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         payload.entries.push(tst::table_data_list::ListEntry {
             key: 1,
             refcount: 1,
@@ -1316,7 +1316,7 @@ fn source_with_aggregate_only_optional_format(
             .object_mut(TABLE_MODEL)
             .ok_or("missing table model")?;
         let message = model.messages.first().ok_or("missing model message")?;
-        let mut payload = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut payload = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         let reference = reference(identifier);
         match field {
             15 => payload.base_data_store.deprecated_custom_format_table = Some(reference),
@@ -1437,14 +1437,14 @@ fn marker_pairs(package: &[u8]) -> TestResult<Vec<(String, String)>> {
         .iter()
         .find(|message| message.type_ == TILE_MESSAGE_TYPE)
         .ok_or("missing tile payload")?;
-    let tile = tst::Tile::decode(message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
     let strings = archive.object(STRINGS).ok_or("missing string table")?;
     let string_message = strings
         .messages
         .iter()
         .find(|message| message.type_ == TABLE_DATA_LIST_MESSAGE_TYPE)
         .ok_or("missing string payload")?;
-    let strings = tst::TableDataList::decode(string_message.data.as_slice())?;
+    let strings = tst::TableDataList::decode_from_slice(string_message.data.as_slice())?;
     let names = strings
         .entries
         .iter()
@@ -1488,11 +1488,13 @@ fn string_value_map(archive: &Archive) -> TestResult<BTreeMap<u32, String>> {
         .iter()
         .find(|message| message.type_ == TABLE_DATA_LIST_MESSAGE_TYPE)
         .ok_or("missing string payload")?;
-    Ok(tst::TableDataList::decode(string_message.data.as_slice())?
-        .entries
-        .into_iter()
-        .filter_map(|entry| entry.string.map(|value| (entry.key, value)))
-        .collect())
+    Ok(
+        tst::TableDataList::decode_from_slice(string_message.data.as_slice())?
+            .entries
+            .into_iter()
+            .filter_map(|entry| entry.string.map(|value| (entry.key, value)))
+            .collect(),
+    )
 }
 
 fn marker_column_rows(package: &[u8]) -> TestResult<Vec<String>> {
@@ -1503,7 +1505,7 @@ fn marker_column_rows(package: &[u8]) -> TestResult<Vec<String>> {
         .iter()
         .find(|message| message.type_ == TILE_MESSAGE_TYPE)
         .ok_or("missing tile payload")?;
-    let tile = tst::Tile::decode(message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
     let names = string_value_map(&archive)?;
     tile.row_infos
         .iter()
@@ -1529,7 +1531,7 @@ fn pre_bnc_payloads(package: &[u8]) -> TestResult<Vec<(Vec<u8>, Vec<u8>)>> {
         .iter()
         .find(|message| message.type_ == TILE_MESSAGE_TYPE)
         .ok_or("missing tile payload")?;
-    let tile = tst::Tile::decode(message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
     tile.row_infos
         .iter()
         .map(|row| {
@@ -1549,7 +1551,7 @@ fn numeric_body_key_markers(package: &[u8]) -> TestResult<Vec<(u64, String)>> {
         .iter()
         .find(|message| message.type_ == TILE_MESSAGE_TYPE)
         .ok_or("missing tile payload")?;
-    let tile = tst::Tile::decode(message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
     let names = string_value_map(&archive)?;
     tile.row_infos
         .iter()
@@ -1586,7 +1588,7 @@ fn tile_offset_payloads(package: &[u8]) -> TestResult<Vec<Vec<u8>>> {
         .iter()
         .find(|message| message.type_ == TILE_MESSAGE_TYPE)
         .ok_or("missing tile payload")?;
-    Ok(tst::Tile::decode(message.data.as_slice())?
+    Ok(tst::Tile::decode_from_slice(message.data.as_slice())?
         .row_infos
         .into_iter()
         .map(|row| row.cell_offsets.ok_or("missing BNC offsets"))
@@ -1601,11 +1603,13 @@ fn row_header_indices(package: &[u8]) -> TestResult<Vec<u32>> {
         .iter()
         .find(|message| message.type_ == HEADER_BUCKET_MESSAGE_TYPE)
         .ok_or("missing header payload")?;
-    Ok(tst::HeaderStorageBucket::decode(message.data.as_slice())?
-        .headers
-        .into_iter()
-        .map(|header| header.index)
-        .collect())
+    Ok(
+        tst::HeaderStorageBucket::decode_from_slice(message.data.as_slice())?
+            .headers
+            .into_iter()
+            .map(|header| header.index)
+            .collect(),
+    )
 }
 
 fn uid_map_indexes(package: &[u8]) -> TestResult<(Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)> {
@@ -1616,7 +1620,7 @@ fn uid_map_indexes(package: &[u8]) -> TestResult<(Vec<u32>, Vec<u32>, Vec<u32>, 
         .iter()
         .find(|message| message.type_ == COLUMN_ROW_UID_MAP_MESSAGE_TYPE)
         .ok_or("missing UID map payload")?;
-    let map = tst::ColumnRowUidMapArchive::decode(message.data.as_slice())?;
+    let map = tst::ColumnRowUidMapArchive::decode_from_slice(message.data.as_slice())?;
     Ok((
         map.column_index_for_uid,
         map.column_uid_for_index,
@@ -1760,7 +1764,7 @@ fn canonical_fixture_has_exact_metadata_and_unrelated_entries() -> TestResult {
         .iter()
         .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing metadata payload")?;
-    let metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
     assert_eq!(metadata.last_object_identifier, METADATA_OBJECT);
     assert_eq!(metadata.components.len(), 1);
     let component = &metadata.components[0];
@@ -2276,7 +2280,7 @@ fn unsupported_row_affine_and_malformed_storage_fail_before_publication() -> Tes
     let malformed = rewrite_document(&source, |archive| {
         let tile = archive.object_mut(TILE).ok_or("missing tile")?;
         let message = tile.messages.first().ok_or("missing tile message")?;
-        let mut payload = tst::Tile::decode(message.data.as_slice())?;
+        let mut payload = tst::Tile::decode_from_slice(message.data.as_slice())?;
         payload.row_infos[1].tile_row_index = payload.row_infos[0].tile_row_index;
         tile.replace_message_preserving_header(
             0,
@@ -2626,7 +2630,7 @@ fn tile_num_cells_mismatch_is_rejected_atomically() -> TestResult {
     let source = source(Scope::EntireTable)?;
     assert_canonical_source_admitted(&source)?;
     let mismatched = rewrite_object_wire(&source, TILE, TILE_MESSAGE_TYPE, |bytes| {
-        let mut tile = tst::Tile::decode(bytes.as_slice())?;
+        let mut tile = tst::Tile::decode_from_slice(bytes.as_slice())?;
         tile.num_cells = tile
             .num_cells
             .checked_sub(1)
@@ -2657,7 +2661,7 @@ fn wide_row_and_pre_bnc_disagreements_are_rejected_atomically() -> TestResult {
         (
             "row wide-row flag disagrees with narrow BNC offsets",
             rewrite_repeated_child_wire(&source, TILE, TILE_MESSAGE_TYPE, 5, 0, |bytes| {
-                let mut row = tst::TileRowInfo::decode(bytes.as_slice())?;
+                let mut row = tst::TileRowInfo::decode_from_slice(bytes.as_slice())?;
                 row.has_wide_offsets = Some(true);
                 *bytes = row.encode_to_vec();
                 Ok(())
@@ -2730,7 +2734,7 @@ fn iwa_message_data_length_mismatch_is_rejected_before_publication() -> TestResu
         let header_end = prefix_length
             .checked_add(header_length)
             .ok_or("fixture object header range overflow")?;
-        let mut header = tsp::ArchiveInfo::decode(
+        let mut header = tsp::ArchiveInfo::decode_from_slice(
             stream
                 .get(prefix_length..header_end)
                 .ok_or("missing fixture object header")?,

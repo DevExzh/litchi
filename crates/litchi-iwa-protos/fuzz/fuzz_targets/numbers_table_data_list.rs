@@ -1,6 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::numbers_table_cell_storage_codec::{
     DecodeError, DecodeOptions, ReferenceRecord, ReferenceSnapshot, StorageVisitor,
     TableDataListEntrySnapshot, TableDataListSegmentSnapshot,
@@ -9,7 +10,6 @@ use litchi_iwa_protos::numbers_table_cell_storage_codec::{
 };
 use litchi_iwa_protos::tsp::Reference;
 use litchi_iwa_protos::tst::{TableDataList, TableDataListSegment};
-use prost::Message as _;
 
 // Keep both libFuzzer's input and the strict decoder's aggregate accounting
 // finite. Inputs are skipped rather than truncated so both entry points always
@@ -128,7 +128,7 @@ impl<'expected> RootCollector<'expected> {
         if let Some(expected_entries) = self.expected_entries {
             let expected = expected_entries
                 .get(self.total_entries)
-                .unwrap_or_else(|| panic!("streamed root entry count exceeded Prost entry count"));
+                .unwrap_or_else(|| panic!("streamed root entry count exceeded Buffa entry count"));
             assert_entry_matches(entry, expected);
         }
         self.total_entries = self
@@ -150,7 +150,7 @@ impl<'expected> RootCollector<'expected> {
             let expected = expected_segments
                 .get(self.total_segments)
                 .unwrap_or_else(|| {
-                    panic!("streamed root segment count exceeded Prost segment count")
+                    panic!("streamed root segment count exceeded Buffa segment count")
                 });
             assert_reference_matches(record.reference(), expected);
         }
@@ -203,7 +203,7 @@ impl<'expected> SegmentCollector<'expected> {
         let summary = summarize_entry(self.source, entry, self.total_entries);
         if let Some(expected_entries) = self.expected_entries {
             let expected = expected_entries.get(self.total_entries).unwrap_or_else(|| {
-                panic!("streamed segment entry count exceeded Prost entry count")
+                panic!("streamed segment entry count exceeded Buffa entry count")
             });
             assert_entry_matches(entry, expected);
         }
@@ -301,20 +301,20 @@ fn exercise_root(source: &[u8]) {
         "root scalar decode modified source"
     );
 
-    // The generated Prost oracle is intentionally consulted only after strict
-    // acceptance. Prost's permissive proto2 required-field behavior is not the
+    // The generated Buffa oracle is intentionally consulted only after strict
+    // acceptance. Buffa's permissive proto2 required-field behavior is not the
     // acceptance policy; it is a parity oracle for strict successes.
-    let prost = strict.as_ref().ok().map(|_| {
-        TableDataList::decode(source)
-            .unwrap_or_else(|error| panic!("strict root acceptance disagreed with Prost: {error}"))
+    let native = strict.as_ref().ok().map(|_| {
+        TableDataList::decode_from_slice(source)
+            .unwrap_or_else(|error| panic!("strict root acceptance disagreed with Buffa: {error}"))
     });
     assert_eq!(
         source,
         before.as_slice(),
-        "Prost root decode modified source"
+        "Buffa root decode modified source"
     );
-    let expected_entries = prost.as_ref().map(|root| root.entries.as_slice());
-    let expected_segments = prost.as_ref().map(|root| root.segments.as_slice());
+    let expected_entries = native.as_ref().map(|root| root.entries.as_slice());
+    let expected_segments = native.as_ref().map(|root| root.segments.as_slice());
     let mut collector = RootCollector::new(source, expected_entries, expected_segments);
     let streamed = decode_table_data_list_with_visitor(source, options(), &mut collector);
     assert_eq!(
@@ -327,12 +327,12 @@ fn exercise_root(source: &[u8]) {
         (Ok((strict_snapshot, strict_report)), Ok((streamed_snapshot, streamed_report))) => {
             assert_eq!(streamed_snapshot, strict_snapshot);
             assert_eq!(streamed_report, strict_report);
-            let prost = prost
+            let native = native
                 .as_ref()
-                .expect("strict root success must have a Prost oracle");
-            assert_root_matches(strict_snapshot, prost);
-            assert_eq!(collector.total_entries, prost.entries.len());
-            assert_eq!(collector.total_segments, prost.segments.len());
+                .expect("strict root success must have a Buffa oracle");
+            assert_root_matches(strict_snapshot, native);
+            assert_eq!(collector.total_entries, native.entries.len());
+            assert_eq!(collector.total_segments, native.segments.len());
             assert_entry_prefix_summaries(&collector.entries);
             assert_segment_prefix_summaries(&collector.segments);
         },
@@ -354,17 +354,17 @@ fn exercise_segment(source: &[u8]) {
         "segment scalar decode modified source"
     );
 
-    let prost = strict.as_ref().ok().map(|_| {
-        TableDataListSegment::decode(source).unwrap_or_else(|error| {
-            panic!("strict segment acceptance disagreed with Prost: {error}")
+    let native = strict.as_ref().ok().map(|_| {
+        TableDataListSegment::decode_from_slice(source).unwrap_or_else(|error| {
+            panic!("strict segment acceptance disagreed with Buffa: {error}")
         })
     });
     assert_eq!(
         source,
         before.as_slice(),
-        "Prost segment decode modified source"
+        "Buffa segment decode modified source"
     );
-    let expected_entries = prost.as_ref().map(|segment| segment.entries.as_slice());
+    let expected_entries = native.as_ref().map(|segment| segment.entries.as_slice());
     let mut collector = SegmentCollector::new(source, expected_entries);
     let streamed = decode_table_data_list_segment_with_visitor(source, options(), &mut collector);
     assert_eq!(
@@ -377,12 +377,12 @@ fn exercise_segment(source: &[u8]) {
         (Ok((strict_snapshot, strict_report)), Ok((streamed_snapshot, streamed_report))) => {
             assert_eq!(streamed_snapshot, strict_snapshot);
             assert_eq!(streamed_report, strict_report);
-            let prost = prost
+            let native = native
                 .as_ref()
-                .expect("strict segment success must have a Prost oracle");
-            assert_segment_matches(strict_snapshot, prost);
+                .expect("strict segment success must have a Buffa oracle");
+            assert_segment_matches(strict_snapshot, native);
             SourceRange::new(source).assert_borrowed(strict_snapshot.key_range());
-            assert_eq!(collector.total_entries, prost.entries.len());
+            assert_eq!(collector.total_entries, native.entries.len());
             assert_entry_prefix_summaries(&collector.entries);
         },
         (Err(_), Err(_)) => {},
@@ -427,67 +427,73 @@ fn summarize_reference(reference: ReferenceSnapshot) -> ReferenceSummary {
 
 fn assert_entry_matches(
     strict: TableDataListEntrySnapshot<'_>,
-    prost: &litchi_iwa_protos::tst::table_data_list::ListEntry,
+    native: &litchi_iwa_protos::tst::table_data_list::ListEntry,
 ) {
-    assert_eq!(strict.key(), prost.key);
-    assert_eq!(strict.ref_count(), prost.refcount);
-    assert_eq!(strict.string_value(), prost.string.as_deref());
-    assert_reference_matches_optional(strict.reference(), prost.reference.as_ref());
-    assert_opaque_message_matches(strict.formula(), &prost.formula);
-    assert_opaque_message_matches(strict.format(), &prost.format);
-    assert_opaque_message_matches(strict.custom_format(), &prost.custom_format);
-    assert_reference_matches_optional(strict.rich_text_payload(), prost.rich_text_payload.as_ref());
-    assert_reference_matches_optional(strict.comment_storage(), prost.comment_storage.as_ref());
-    assert_opaque_message_matches(strict.import_warning_set(), &prost.import_warning_set);
-    assert_opaque_message_matches(strict.cell_spec(), &prost.cell_spec);
+    assert_eq!(strict.key(), native.key);
+    assert_eq!(strict.ref_count(), native.refcount);
+    assert_eq!(strict.string_value(), native.string.as_deref());
+    assert_reference_matches_optional(strict.reference(), native.reference.as_ref());
+    assert_opaque_message_matches(strict.formula(), &native.formula);
+    assert_opaque_message_matches(strict.format(), &native.format);
+    assert_opaque_message_matches(strict.custom_format(), &native.custom_format);
+    assert_reference_matches_optional(
+        strict.rich_text_payload(),
+        native.rich_text_payload.as_ref(),
+    );
+    assert_reference_matches_optional(strict.comment_storage(), native.comment_storage.as_ref());
+    assert_opaque_message_matches(strict.import_warning_set(), &native.import_warning_set);
+    assert_opaque_message_matches(strict.cell_spec(), &native.cell_spec);
 }
 
-fn assert_opaque_message_matches<T>(strict: Option<&[u8]>, prost: &Option<T>)
+fn assert_opaque_message_matches<T>(strict: Option<&[u8]>, native: &Option<T>)
 where
-    T: prost::Message + Default + PartialEq + std::fmt::Debug,
+    T: litchi_iwa_protos::Message + Default + PartialEq + std::fmt::Debug,
 {
-    match (strict, prost.as_ref()) {
+    match (strict, native.as_ref()) {
         (Some(raw), Some(expected)) => {
-            let decoded = T::decode(raw).unwrap_or_else(|error| {
-                panic!("strict opaque message acceptance disagreed with Prost: {error}")
+            let decoded = T::decode_from_slice(raw).unwrap_or_else(|error| {
+                panic!("strict opaque message acceptance disagreed with Buffa: {error}")
             });
             assert_eq!(&decoded, expected);
         },
         (None, None) => {},
-        _ => panic!("opaque message presence differed between strict and Prost paths"),
+        _ => panic!("opaque message presence differed between strict and Buffa paths"),
     }
 }
 
-fn assert_reference_matches_optional(strict: Option<ReferenceSnapshot>, prost: Option<&Reference>) {
-    match (strict, prost) {
-        (Some(strict), Some(prost)) => assert_reference_matches(strict, prost),
+fn assert_reference_matches_optional(
+    strict: Option<ReferenceSnapshot>,
+    native: Option<&Reference>,
+) {
+    match (strict, native) {
+        (Some(strict), Some(native)) => assert_reference_matches(strict, native),
         (None, None) => {},
-        _ => panic!("reference presence differed between strict and Prost paths"),
+        _ => panic!("reference presence differed between strict and Buffa paths"),
     }
 }
 
-fn assert_reference_matches(strict: ReferenceSnapshot, prost: &Reference) {
-    assert_eq!(strict.identifier(), prost.identifier);
-    assert_eq!(strict.deprecated_type(), prost.deprecated_type);
+fn assert_reference_matches(strict: ReferenceSnapshot, native: &Reference) {
+    assert_eq!(strict.identifier(), native.identifier);
+    assert_eq!(strict.deprecated_type(), native.deprecated_type);
     assert_eq!(
         strict.deprecated_is_external(),
-        prost.deprecated_is_external
+        native.deprecated_is_external
     );
 }
 
 fn assert_root_matches(
     strict: litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListSnapshot,
-    prost: &TableDataList,
+    native: &TableDataList,
 ) {
-    assert_eq!(strict.list_type(), prost.list_type);
-    assert_eq!(strict.next_list_id(), prost.next_list_id);
-    assert_eq!(strict.is_new_for_bnc(), prost.is_new_for_bnc);
+    assert_eq!(strict.list_type(), native.list_type);
+    assert_eq!(strict.next_list_id(), native.next_list_id);
+    assert_eq!(strict.is_new_for_bnc(), native.is_new_for_bnc);
 }
 
-fn assert_segment_matches(strict: TableDataListSegmentSnapshot<'_>, prost: &TableDataListSegment) {
-    assert_eq!(strict.list_type(), prost.list_type);
-    assert_eq!(strict.key_range_location(), prost.key_range.location);
-    assert_eq!(strict.key_range_length(), prost.key_range.length);
+fn assert_segment_matches(strict: TableDataListSegmentSnapshot<'_>, native: &TableDataListSegment) {
+    assert_eq!(strict.list_type(), native.list_type);
+    assert_eq!(strict.key_range_location(), native.key_range.location);
+    assert_eq!(strict.key_range_length(), native.key_range.length);
 }
 
 fn assert_entry_prefix_summaries(summaries: &[EntrySummary]) {

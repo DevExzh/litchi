@@ -3,7 +3,7 @@
 //! The fixture deliberately keeps opaque records, an unrelated IWA component,
 //! and the `SlideNodeArchive.has_transition` cache around the edited payload.
 //! That makes the assertions below a regression boundary rather than a
-//! convenient round-trip through prost.
+//! convenient round-trip through the owned schema.
 
 use std::io;
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{
     keynote_slide_transition_codec::{
         DecodeOptions as TransitionDecodeOptions, decode_slide_transition,
@@ -25,7 +26,6 @@ use litchi_keynote::{
         Effect, Error, LimitKind, MosaicType, Patch, Settings, TextDelivery, TimingCurveSlot,
     },
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const FIRST_NODE: u64 = 3;
@@ -211,13 +211,13 @@ fn native_transition(
         let decode_color = || {
             animation
                 .color_payload()
-                .map(tsp::Color::decode)
+                .map(tsp::Color::decode_from_slice)
                 .transpose()
         };
         let decode_curve = |slot| {
             animation
                 .timing_curve_payload(slot)
-                .map(tsd::PathSourceArchive::decode)
+                .map(tsd::PathSourceArchive::decode_from_slice)
                 .transpose()
         };
         kn::TransitionAttributesArchive {
@@ -711,7 +711,7 @@ fn duplicate_rooted_node_package(source: &[u8]) -> TestResult<Vec<u8>> {
             .iter_mut()
             .find(|message| message.type_ == 2)
             .ok_or_else(|| io::Error::other("synthetic show payload is missing"))?;
-        let mut decoded = kn::ShowArchive::decode(message.data.as_slice())?;
+        let mut decoded = kn::ShowArchive::decode_from_slice(message.data.as_slice())?;
         // Keep the selected first node unique: the rooted ownership audit must
         // reject a duplicate elsewhere in the slide-node list as well.
         decoded.slide_tree.slides.push(reference(SECOND_NODE));
@@ -756,7 +756,7 @@ fn aliased_node_slide_package(source: &[u8]) -> TestResult<Vec<u8>> {
                 .find(|message| message.type_ == 4)
                 .ok_or_else(|| io::Error::other("synthetic node payload is missing"))?;
             {
-                let mut decoded = kn::SlideNodeArchive::decode(message.data.as_slice())?;
+                let mut decoded = kn::SlideNodeArchive::decode_from_slice(message.data.as_slice())?;
                 decoded.slide = Some(reference(FIRST_NODE));
                 message.data = decoded.encode_to_vec();
             }
@@ -787,7 +787,7 @@ fn shared_slide_package(source: &[u8]) -> TestResult<Vec<u8>> {
             .find(|message| message.type_ == 4)
             .ok_or_else(|| io::Error::other("synthetic second node payload is missing"))?;
         {
-            let mut decoded = kn::SlideNodeArchive::decode(message.data.as_slice())?;
+            let mut decoded = kn::SlideNodeArchive::decode_from_slice(message.data.as_slice())?;
             decoded.slide = Some(reference(FIRST_SLIDE));
             message.data = decoded.encode_to_vec();
         }
@@ -1001,7 +1001,7 @@ fn raw_node_has_transition(package: &[u8], identifier: u64) -> TestResult<bool> 
         .ok_or_else(|| io::Error::other("missing slide-node message"))?
         .data
         .as_slice();
-    Ok(kn::SlideNodeArchive::decode(payload)?.has_transition)
+    Ok(kn::SlideNodeArchive::decode_from_slice(payload)?.has_transition)
 }
 
 fn normalize_message_length(header: &[u8]) -> TestResult<Vec<u8>> {

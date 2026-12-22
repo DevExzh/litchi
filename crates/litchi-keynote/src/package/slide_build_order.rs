@@ -1780,8 +1780,8 @@ mod tests {
     use litchi_iwa_archive::package::{self, Catalog};
     use litchi_iwa_common::wire::{WireView, append_varint_field};
     use litchi_iwa_core::{ArchiveObject, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{kn, tsa, tsk, tsp};
-    use prost::Message as _;
 
     const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
     const SLIDE_MEMBER: &str = "Index/Slide-4.iwa";

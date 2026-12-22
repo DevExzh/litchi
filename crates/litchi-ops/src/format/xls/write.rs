@@ -465,7 +465,7 @@ fn admit_sheet_property(
                             rtl: None,
                         })
                     else {
-                        return Err(duplicate_sheet_property());
+                        return Err(mixed_view_properties());
                     };
                     match (setter, value) {
                         (SheetSetter::Zoom, Some(Scalar::Int(n))) if zoom.is_none() => {
@@ -485,6 +485,9 @@ fn admit_sheet_property(
                     Ok(())
                 },
                 SheetSetter::Hidden | SheetSetter::Visibility => {
+                    if matches!(assignment, Some(SheetAssignment::View { .. })) {
+                        return Err(mixed_view_properties());
+                    }
                     if assignment.is_some() {
                         return Err(duplicate_sheet_property());
                     }
@@ -519,6 +522,9 @@ fn admit_sheet_property(
                     Ok(())
                 },
                 SheetSetter::Name => {
+                    if matches!(assignment, Some(SheetAssignment::View { .. })) {
+                        return Err(mixed_view_properties());
+                    }
                     if assignment.is_some() {
                         return Err(duplicate_sheet_property());
                     }
@@ -1343,6 +1349,14 @@ fn duplicate_cell_property(property: &'static str) -> Error {
     .with_property_wire(property)
 }
 
+fn mixed_view_properties() -> Error {
+    Error::new(
+        Code::InvalidArgument,
+        "set worksheet view settings separately from the name or tab visibility",
+    )
+    .with_format(FileFormat::Xls)
+}
+
 fn duplicate_sheet_property() -> Error {
     Error::new(
         Code::InvalidArgument,
@@ -1370,15 +1384,19 @@ fn invalid_formula() -> Error {
 fn format_error(error: litchi_xls::package::edit::Error) -> Error {
     use litchi_xls::package::edit::Error as Native;
     match &error {
-        Native::CellValues(litchi_xls::Error::UnsupportedFeature(_)) => Error::new(
-            Code::InvalidValue,
-            "the XLS fill color is not an entry of the workbook palette",
-        )
-        .with_format(FileFormat::Xls)
-        .with_property_wire("fill")
-        .with_suggestion("use one of the workbook's 56 palette colors"),
+        Native::CellValues(litchi_xls::Error::UnsupportedFeature(_)) => fill_palette_error(),
         _ => native_edit_error(error),
     }
+}
+
+pub(super) fn fill_palette_error() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "the XLS fill color is not an entry of the workbook palette",
+    )
+    .with_format(FileFormat::Xls)
+    .with_property_wire("fill")
+    .with_suggestion("use one of the workbook's 56 palette colors")
 }
 
 /// Map a native formula refusal: an expression the BIFF8 tokenizer cannot

@@ -5,8 +5,7 @@
 //! effective 20-byte XF payload, updates the requested fields, and
 //! reuses an identical XF or authors a new one with the same font, number
 //! format and parent style.
-//! A changed XF drops its `fHasXFExt` flag: the authored resource carries no
-//! `XFExt` extension, so its palette fields are authoritative.
+//! A derived cell XF keeps extensions for fields the edit leaves alone.
 
 use super::{Error, Result};
 use crate::{BorderStyle, Color, FillPattern, HorizontalAlignment, Palette, VerticalAlignment};
@@ -236,10 +235,61 @@ pub(crate) fn apply(
     output[10..14].copy_from_slice(&borders.to_le_bytes());
     output[18..20].copy_from_slice(&fill.to_le_bytes());
     output[9] = attributes;
-    if output != payload {
-        // The authored resource has no XFExt extension.
-        lower &= !HAS_XF_EXT;
-    }
     output[14..18].copy_from_slice(&lower.to_le_bytes());
     Ok(output)
+}
+
+/// Read the extension attached to a cell XF, leaving Normal's extension on
+/// the parent style. The flag is in the second border word (MS-XLS 2.4.353).
+pub(super) fn extension(workbook: &[u8], index: u16, xf: &[u8]) -> Result<Option<crate::XfExt>> {
+    if binary::read_u32_le_at(xf, 14)? & HAS_XF_EXT == 0 {
+        return Ok(None);
+    }
+    for item in Records::new(workbook, litchi_biff::Limits::default())? {
+        let record = item?;
+        match record.kind().get() {
+            EOF => break,
+            crate::xf_ext::XF_EXT_RECORD_TYPE
+                if binary::read_u16_le_at(record.payload(), 14)? == index =>
+            {
+                return crate::XfExt::parse(record.payload()).map(Some);
+            },
+            _ => {},
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn retained_properties(
+    extension: Option<&crate::XfExt>,
+    change: &FormatChange,
+    target: &mut [u8],
+) -> Vec<crate::ExtProp> {
+    use crate::ExtProp;
+    let mut properties = Vec::new();
+    if let Some(extension) = extension {
+        for property in extension.properties() {
+            let replaced = match property {
+                ExtProp::FillForegroundColor(_) => change.fill_foreground.is_some(),
+                ExtProp::FillBackgroundColor(_) => change.fill_background.is_some(),
+                ExtProp::FillGradient { .. } => change.fill_pattern.is_some(),
+                ExtProp::Indent(_) => change.indent.is_some(),
+                _ => false,
+            };
+            if replaced {
+                // The palette fallback may already equal the requested color.
+                target[9] |= if matches!(property, ExtProp::Indent(_)) {
+                    ATTRIBUTE_ALIGNMENT
+                } else {
+                    ATTRIBUTE_PATTERN
+                };
+            } else {
+                properties.push(property.clone());
+            }
+        }
+    }
+    if properties.is_empty() {
+        target[17] &= !0x02;
+    }
+    properties
 }

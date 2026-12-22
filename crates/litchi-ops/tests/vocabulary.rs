@@ -713,6 +713,11 @@ fn render_keys(registry: &Registry) -> String {
                 && (name.starts_with("border.") || name.starts_with("merge."))
             {
                 name.split('.').map(screaming).collect::<Vec<_>>().join("_")
+            } else if element == "chart"
+                && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
+            {
+                // COLOR and OVERLAY already mean series1.color and legend.overlay.
+                format!("{}_{}", screaming(group), screaming(last))
             } else if element == "shape" && name.starts_with("effective.") {
                 // Keep EA and LATIN bound to the writable font properties.
                 format!("EFFECTIVE_{}", screaming(last))

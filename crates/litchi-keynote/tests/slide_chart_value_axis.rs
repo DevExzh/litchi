@@ -10,11 +10,11 @@ use std::io;
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsch, tsd, tsp};
 use litchi_keynote::{
     ChartSelector, OpenOptions, Package, Position, SemanticLimits, SlideSelector, SourceLimits,
 };
-use prost::Message as _;
 
 #[path = "support/chart_axis_fixture.rs"]
 mod chart_fixture;
@@ -170,7 +170,7 @@ mod value_axis {
             .fields()
             .find(|field| field.number() == GENERATED_EXTENSION_FIELD)
             .ok_or_else(|| io::Error::other("missing synthetic chart extension"))?;
-        let chart = tsch::ChartArchive::decode(chart_extension.payload())?;
+        let chart = tsch::ChartArchive::decode_from_slice(chart_extension.payload())?;
         let chart = tsch::ChartArchive {
             value_axis_nonstyles: vec![
                 reference(VALUE_NON_STYLES[0]),
@@ -740,7 +740,7 @@ mod value_axis {
             .fields()
             .find(|field| field.number() == DRAWABLE_SUPER_FIELD)
             .ok_or_else(|| io::Error::other("missing chart drawable"))?;
-        let mut drawable_value = tsd::DrawableArchive::decode(drawable.payload())?;
+        let mut drawable_value = tsd::DrawableArchive::decode_from_slice(drawable.payload())?;
         drawable_value.locked = Some(true);
         let drawable_replacement = length_delimited_field_with_key_width(
             DRAWABLE_SUPER_FIELD,

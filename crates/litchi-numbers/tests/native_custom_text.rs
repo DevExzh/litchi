@@ -10,6 +10,7 @@ use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::{
     WireView, append_length_delimited_field, patch_length_delimited_field,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::cell::{
     Value,
@@ -18,7 +19,6 @@ use litchi_numbers::cell::{
 use litchi_numbers::table::cells::Storage;
 use litchi_numbers::{At, Package};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -235,7 +235,7 @@ fn rewrite_native_text_format_identifier(source: &[u8], identifier: u32) -> Test
             .iter_mut()
             .find(|message| message.type_ == 6_002)
             .ok_or_else(|| io::Error::other("native Text tile message is missing"))?;
-        let mut tile = tst::Tile::decode(message.data.as_slice())?;
+        let mut tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
         let row = tile
             .row_infos
             .iter_mut()

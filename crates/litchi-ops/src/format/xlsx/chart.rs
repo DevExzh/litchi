@@ -740,7 +740,7 @@ impl Xlsx {
                 super::XlsxOwner::Eager(p) => p.has_theme()?,
             })
         })?;
-        let (mut spec, axes) = props.into_chart()?;
+        let (mut spec, axes, formatting) = props.into_chart()?;
         for (number, cache, key) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             edits.source(index as u32, key, cache);
@@ -764,6 +764,13 @@ impl Xlsx {
                 .apply(xml, false)?
                 .ok_or_else(|| error(Code::InvalidValue, "worksheet chart references unchanged"))?
                 .xml
+        };
+        let xml = match formatting {
+            Some(change) => change
+                .format
+                .apply(&xml)
+                .map_err(|e| shared::native(e, change.property()))?,
+            None => xml,
         };
         let to_col = origin[0].saturating_add(span[0]);
         let to_row = origin[1].saturating_add(span[1]);

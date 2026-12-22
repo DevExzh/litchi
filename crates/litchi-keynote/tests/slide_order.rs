@@ -5,12 +5,12 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::wire::{WireView, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{
     OpenOptions, Package, Position, ReadError, SemanticLimits, SlideSelector,
     slide::order::Error as SlideOrderError, slide::order::LimitKind as SlideOrderLimitKind,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const NODE_IDS: [u64; 4] = [3, 5, 7, 9];

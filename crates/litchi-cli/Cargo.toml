@@ -26,10 +26,13 @@ doc  = false
 # Default features (colour, suggestions) are left out; the derive macros,
 # help, usage and error context are all the CLI needs.
 clap        = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+flate2      = { workspace = true }
 litchi-core = { workspace = true }
-litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "pages", "keynote", "numbers", "eval", "markdown"] }
+litchi-imgconv = { workspace = true }
+litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "pages", "keynote", "numbers", "eval", "images", "markdown", "markdown-equations"] }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
+soapberry-zip = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

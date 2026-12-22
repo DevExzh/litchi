@@ -3,8 +3,8 @@
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{pages_body_codec, tp, tsp, tswp};
-use prost::Message as _;
 
 // Inputs are skipped rather than truncated.  The two body/footnote entry
 // points therefore always inspect one unchanged caller-owned source under the
@@ -83,7 +83,7 @@ fn exercise_source(source: &[u8]) {
     let document = pages_body_codec::decode_document_body(source, options(source));
     assert_eq!(source, before.as_slice(), "document decode modified source");
     if let Ok(snapshot) = document {
-        if let Ok(archive) = tp::DocumentArchive::decode(source) {
+        if let Ok(archive) = tp::DocumentArchive::decode_from_slice(source) {
             assert_document_matches(snapshot, &archive);
         }
     }
@@ -91,7 +91,9 @@ fn exercise_source(source: &[u8]) {
     let boundary = pages_body_codec::decode_section_boundary(source, options(source));
     assert_eq!(source, before.as_slice(), "boundary decode modified source");
     if let Ok(snapshot) = boundary {
-        if let Ok(archive) = tswp::object_attribute_table::ObjectAttribute::decode(source) {
+        if let Ok(archive) =
+            tswp::object_attribute_table::ObjectAttribute::decode_from_slice(source)
+        {
             assert_boundary_matches(snapshot, &archive);
         }
     }
@@ -135,7 +137,7 @@ fn assert_reference_matches(
                 archive.deprecated_is_external
             );
         },
-        _ => panic!("strict and Prost reference presence differed"),
+        _ => panic!("strict and Buffa reference presence differed"),
     }
 }
 

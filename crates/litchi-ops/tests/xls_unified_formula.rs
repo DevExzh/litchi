@@ -288,7 +288,19 @@ fn formula_writes_are_refused_on_signed_workbooks() {
 #[test]
 fn formula_readback_preserves_grouping_and_quoted_text() {
     let owner = open_owner(&fixture(), true);
-    for expression in ["(A1+B1)*2", "A1/(B1*2)", "A1+B1*2", r#""(A1:B1)"&"x""#] {
+    for expression in [
+        "IF(A1>0,(A1+1)*2,-(B1-1))",
+        "IF(A1>0,(A1+1)%,A1-(B1-C1))",
+        "SUM(A1:B2 B1:C3)",
+        "SUM((A1,B1))",
+        "(A1,B1)",
+        "2^3^2",
+        "2^(3^2)",
+        "(A1+B1)*2",
+        "A1/(B1*2)",
+        "A1+B1*2",
+        r#""(A1:B1)"&"x""#,
+    ] {
         let written = owner
             .set(
                 "/Data/B2",

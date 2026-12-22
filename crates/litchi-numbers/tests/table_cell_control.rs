@@ -12,6 +12,7 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsce, tsd, tsk, tsp, tst};
 use litchi_numbers::At;
 use litchi_numbers::cell::data_format::control::{
@@ -20,7 +21,6 @@ use litchi_numbers::cell::data_format::control::{
 use litchi_numbers::cell::data_format::{Checkbox, Number, PopUpMenu, StarRating};
 use litchi_numbers::{Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -704,7 +704,7 @@ fn split_component_fixture() -> TestResult<Vec<u8>> {
         .cloned()
         .ok_or_else(|| io::Error::other("Pop-Up model is missing"))?;
 
-    let mut model_payload = tst::TableModelArchive::decode(
+    let mut model_payload = tst::TableModelArchive::decode_from_slice(
         model
             .messages
             .first()
@@ -784,7 +784,7 @@ fn split_shared_popup_fixture() -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("split tile payload is missing"))?;
-        let mut tile = tst::Tile::decode(message.data.as_slice())?;
+        let mut tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
         let row = tile
             .row_infos
             .iter_mut()
@@ -1047,12 +1047,13 @@ fn rewrite_sidecar(
             .iter()
             .position(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| list.list_type == list_type as i32)
                         .unwrap_or(false)
             })
             .ok_or_else(|| io::Error::other("requested table-data list is missing"))?;
-        let previous = tst::TableDataList::decode(object.messages[index].data.as_slice())?;
+        let previous =
+            tst::TableDataList::decode_from_slice(object.messages[index].data.as_slice())?;
         let mut current = previous.clone();
         rewrite(&mut current)?;
         object.messages[index].data = current.encode_to_vec();
@@ -1090,7 +1091,7 @@ fn rewrite_tile(
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("tile payload is missing"))?;
-        let mut tile = tst::Tile::decode(message.data.as_slice())?;
+        let mut tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut tile)?;
         message.data = tile.encode_to_vec();
         Ok(())
@@ -1118,7 +1119,7 @@ fn rewrite_metadata_object(
             .iter_mut()
             .find(|message| message.type_ == METADATA_TYPE)
             .ok_or_else(|| io::Error::other("metadata payload is missing"))?;
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata)?;
         message.data = metadata.encode_to_vec();
         Ok(())
@@ -1134,7 +1135,7 @@ fn control_message_index(archive: &Archive) -> TestResult<usize> {
         .iter()
         .position(|message| {
             message.type_ == TABLE_DATA_LIST_TYPE
-                && tst::TableDataList::decode(message.data.as_slice())
+                && tst::TableDataList::decode_from_slice(message.data.as_slice())
                     .map(|list| {
                         list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32
                     })
@@ -1163,7 +1164,7 @@ fn rewrite_control_info(
             .iter()
             .position(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| {
                             list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32
                         })
@@ -1232,7 +1233,7 @@ fn control_entries(source: &[u8]) -> TestResult<Vec<tst::table_data_list::ListEn
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::ControlCellSpec as i32 {
             return Ok(list.entries);
         }
@@ -1249,7 +1250,7 @@ fn format_entries(source: &[u8]) -> TestResult<Vec<tst::table_data_list::ListEnt
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::Format as i32 {
             return Ok(list.entries);
         }
@@ -1332,7 +1333,9 @@ fn metadata_payload(source: &[u8]) -> TestResult<tsp::PackageMetadata> {
         .iter()
         .find(|message| message.type_ == METADATA_TYPE)
         .ok_or_else(|| io::Error::other("metadata payload is missing"))?;
-    Ok(tsp::PackageMetadata::decode(message.data.as_slice())?)
+    Ok(tsp::PackageMetadata::decode_from_slice(
+        message.data.as_slice(),
+    )?)
 }
 
 fn metadata_external_signature(
@@ -1794,7 +1797,7 @@ fn split_list_entries(
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == list_type as i32 {
             return Ok(list.entries);
         }
@@ -1818,12 +1821,13 @@ fn rewrite_split_list(
             .iter()
             .position(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| list.list_type == list_type as i32)
                         .unwrap_or(false)
             })
             .ok_or_else(|| io::Error::other("split table-data list is missing"))?;
-        let mut list = tst::TableDataList::decode(object.messages[index].data.as_slice())?;
+        let mut list =
+            tst::TableDataList::decode_from_slice(object.messages[index].data.as_slice())?;
         rewrite(&mut list)?;
         object.messages[index].data = list.encode_to_vec();
         Ok(())
@@ -2406,7 +2410,7 @@ fn with_locked_table(source: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("table info payload is missing"))?;
-        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         info.super_.locked = Some(true);
         message.data = info.encode_to_vec();
         Ok(())

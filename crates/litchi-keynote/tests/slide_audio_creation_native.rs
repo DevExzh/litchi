@@ -9,12 +9,12 @@ use std::{collections::BTreeSet, io, time::Duration};
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::shape::geometry::Point;
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::{kn, tsd};
 use litchi_keynote::{
     MovieKind, MovieSelector, Package, SlideSelector, slide::audio::Options,
     slide::media::data::MediaPart,
 };
-use prost::Message;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -114,7 +114,7 @@ where
         else {
             continue;
         };
-        return Ok(T::decode(message.data.as_slice())?);
+        return Ok(T::decode_from_slice(message.data.as_slice())?);
     }
     Err(io::Error::other(format!(
         "native object {identifier} message {message_type} is missing"
@@ -131,7 +131,7 @@ fn native_audio_ids(source: &[u8]) -> TestResult<Vec<u64>> {
             archive.object(reference.identifier).and_then(|object| {
                 object.messages.iter().find_map(|message| {
                     (message.type_ == MOVIE_MESSAGE_TYPE)
-                        .then(|| tsd::MovieArchive::decode(message.data.as_slice()).ok())
+                        .then(|| tsd::MovieArchive::decode_from_slice(message.data.as_slice()).ok())
                         .flatten()
                 })
             })
