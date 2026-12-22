@@ -25,3 +25,8 @@ codegen-units = 1
 lto = "thin"
 
 [workspace]
+
+[patch.crates-io]
+allsorts = { path = "../../../vendor/allsorts" }
+flate2 = { path = "../../../vendor/flate2" }
+zlib-rs = { path = "../../../vendor/zlib-rs" }

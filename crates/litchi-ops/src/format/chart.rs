@@ -25,6 +25,7 @@
 
 pub(crate) mod axis;
 pub(super) mod formatting;
+mod plot;
 mod series;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
@@ -562,24 +563,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
     format_start: usize,
 }
 
-/// Resolve an alias to the shared series, axis and formatting index used by [`extra`].
-pub(crate) fn extra_alias(key: &str) -> Option<usize> {
-    use formatting::Field;
-    static ALIASES: [(&str, Field); 8] = [
-        ("legend.font", Field::LegendFont),
-        ("gradientfill", Field::Gradient),
-        ("titleoverlay", Field::TitleOverlay),
-        ("area.fill", Field::AreaFill),
-        ("chartarea.border", Field::ChartBorder),
-        ("plotareafill", Field::PlotFill),
-        ("plotarea.border", Field::PlotBorder),
-        ("styleid", Field::Style),
-    ];
-    ALIASES
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, field)| SERIES_AND_AXIS.len() + *field as usize)
-}
+pub(crate) use formatting::extra_alias;
 
 fn format_index(key: &str) -> Option<usize> {
     const ORDER: [usize; FORMAT_PROPS.len()] = {
@@ -1448,11 +1432,11 @@ impl AddProps {
     pub(crate) fn into_chart(
         mut self,
     ) -> Result<(Spec, axis::Changes, Option<Box<formatting::Changes>>)> {
-        let formatting = self.formatting.take();
+        let mut formatting = self.formatting.take();
         let mut changes = std::mem::take(&mut self.axis_changes);
         let spec = self.into_spec()?;
         axis::validate_spec(&spec, &mut changes)?;
-        if let Some(change) = &formatting {
+        if let Some(change) = &mut formatting {
             change.check_spec(&spec)?;
         }
         Ok((spec, changes, formatting))
@@ -1903,6 +1887,9 @@ impl Summary {
             use crate::node::Value;
             use formatting::Field;
             let chart = self.chart.as_ref()?;
+            if index.is_plot() {
+                return plot::value(chart, index);
+            }
             if let Some(font) = self.header.title_font.as_ref()
                 && let Some(value) = formatting::title(font, index)
             {
@@ -2311,6 +2298,12 @@ impl ChartEdit {
     ) -> Result<()> {
         if let FormatKey::Formatting(index) = key {
             let name = index.name();
+            if summary.extended && index.is_plot() {
+                return Err(plot::unsupported(
+                    index,
+                    &summary.chart_type().unwrap_or_default(),
+                ));
+            }
             if summary.extended {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -2531,6 +2524,15 @@ impl ChartEdit {
         }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
+        if let Some(change) = &mut self.formatting {
+            change.prepare_plot(snapshot.value())?;
+            if change.is_empty() {
+                self.formatting = None;
+                if self.is_empty() {
+                    return Ok(None);
+                }
+            }
+        }
         let mut edit = snapshot.edit();
         if !embedded {
             edit.use_worksheet_spelling();

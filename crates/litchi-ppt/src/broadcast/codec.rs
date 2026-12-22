@@ -1,6 +1,6 @@
 //! Bounded binary codecs for `PowerPoint` presentation-broadcast records.
 
-use chrono::NaiveDate;
+use litchi_core::metadata::WallTime;
 
 use super::model::{Broadcast, BroadcastProperties, UnknownRecord};
 use crate::consts::RecordType;
@@ -540,8 +540,7 @@ pub(super) fn validate_system_time(value: SystemTime) -> Result<()> {
         || value.minute > 59
         || value.second > 59
         || value.millisecond > 999
-        || NaiveDate::from_ymd_opt(value.year.into(), value.month.into(), value.day.into())
-            .is_none()
+        || !WallTime::valid_date(value.year.into(), value.month.into(), value.day.into())
     {
         return Err(Error::Corrupted(
             "PowerPoint broadcast contains an invalid SYSTEMTIME".to_string(),

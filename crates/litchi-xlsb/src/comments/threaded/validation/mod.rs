@@ -297,9 +297,7 @@ fn validate_timestamp(value: Option<&str>) -> Result<()> {
         return Ok(());
     };
     validate_xml_chars(value, "threaded-comment timestamp")?;
-    if chrono::DateTime::parse_from_rfc3339(value).is_ok()
-        || chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-    {
+    if litchi_core::metadata::Timestamp::parse_exact(value).is_some() {
         Ok(())
     } else {
         Err(invalid("invalid threaded-comment timestamp"))

@@ -3,8 +3,8 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::helpers::{
-    WeekendConfig, collect_holiday_dates, date_to_excel_serial, networkdays_core, number_arg,
-    serial_to_excel_date, workday_core,
+    WeekendConfig, collect_holiday_offsets, networkdays_core, number_arg, serial_to_excel_date,
+    workday_core,
 };
 
 pub(crate) fn eval_workday(
@@ -43,13 +43,13 @@ pub(crate) fn eval_workday(
     };
 
     let holidays = if args.len() == 3 {
-        collect_holiday_dates(ctx, current_sheet, &args[2])?
+        collect_holiday_offsets(ctx, current_sheet, &args[2], start.floor() as i64)?
     } else {
         Vec::new()
     };
 
     let weekend = WeekendConfig::default();
-    let result = match workday_core(start_date, days.trunc() as i64, &holidays, &weekend) {
+    let offset = match workday_core(start_date, days.trunc() as i64, holidays, &weekend) {
         Some(d) => d,
         None => {
             return Ok(CellValue::Error(
@@ -58,8 +58,7 @@ pub(crate) fn eval_workday(
         },
     };
 
-    let serial = date_to_excel_serial(result, ctx.is_1904_date_system());
-    Ok(CellValue::DateTime(serial))
+    Ok(CellValue::DateTime((start.floor() as i64 + offset) as f64))
 }
 
 pub(crate) fn eval_workday_intl(
@@ -114,12 +113,12 @@ pub(crate) fn eval_workday_intl(
     };
 
     let holidays = if args.len() == 4 {
-        collect_holiday_dates(ctx, current_sheet, &args[3])?
+        collect_holiday_offsets(ctx, current_sheet, &args[3], start.floor() as i64)?
     } else {
         Vec::new()
     };
 
-    let result = match workday_core(start_date, days.trunc() as i64, &holidays, &weekend) {
+    let offset = match workday_core(start_date, days.trunc() as i64, holidays, &weekend) {
         Some(d) => d,
         None => {
             return Ok(CellValue::Error(
@@ -128,8 +127,7 @@ pub(crate) fn eval_workday_intl(
         },
     };
 
-    let serial = date_to_excel_serial(result, ctx.is_1904_date_system());
-    Ok(CellValue::DateTime(serial))
+    Ok(CellValue::DateTime((start.floor() as i64 + offset) as f64))
 }
 
 pub(crate) fn eval_networkdays(
@@ -178,13 +176,13 @@ pub(crate) fn eval_networkdays(
     };
 
     let holidays = if args.len() == 3 {
-        collect_holiday_dates(ctx, current_sheet, &args[2])?
+        collect_holiday_offsets(ctx, current_sheet, &args[2], start.floor() as i64)?
     } else {
         Vec::new()
     };
 
     let weekend = WeekendConfig::default();
-    let count = networkdays_core(start_date, end_date, &holidays, &weekend);
+    let count = networkdays_core(start_date, end_date, holidays, &weekend);
     Ok(CellValue::Int(count))
 }
 
@@ -248,12 +246,12 @@ pub(crate) fn eval_networkdays_intl(
     };
 
     let holidays = if args.len() == 4 {
-        collect_holiday_dates(ctx, current_sheet, &args[3])?
+        collect_holiday_offsets(ctx, current_sheet, &args[3], start.floor() as i64)?
     } else {
         Vec::new()
     };
 
-    let count = networkdays_core(start_date, end_date, &holidays, &weekend);
+    let count = networkdays_core(start_date, end_date, holidays, &weekend);
     Ok(CellValue::Int(count))
 }
 

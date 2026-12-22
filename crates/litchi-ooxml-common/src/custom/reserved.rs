@@ -148,7 +148,8 @@ fn text_value<'a>(name: &str, value: &'a Value) -> Result<&'a str> {
         | Value::F32(_)
         | Value::F64(_)
         | Value::Bool(_)
-        | Value::Time(_) => Err(invalid(format!(
+        | Value::Time(_)
+        | Value::ExtendedTime(_) => Err(invalid(format!(
             "reserved custom property '{name}' must use a text value"
         ))),
     }

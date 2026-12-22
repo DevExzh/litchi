@@ -1574,9 +1574,13 @@ fn parse_user_value(kind: ValueType, attributes: &Attributes) -> Result<Value> {
                         .map_err(|_error| invalid("invalid user-field date-time"))?,
                 )
             } else {
-                DateValue::Date(
-                    Date::decode(&lexical).map_err(|_error| invalid("invalid user-field date"))?,
-                )
+                match Date::decode(&lexical) {
+                    Ok(date) => DateValue::Date(date),
+                    Err(_) => DateValue::ExtendedDate(
+                        litchi_core::metadata::WallTime::date(&lexical)
+                            .ok_or_else(|| invalid("invalid user-field date"))?,
+                    ),
+                }
             };
             Value::Date { value, lexical }
         },
