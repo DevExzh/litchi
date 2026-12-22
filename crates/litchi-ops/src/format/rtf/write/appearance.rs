@@ -1,0 +1,80 @@
+//! Resolve source-bound paragraph properties before applying direct overrides.
+
+use super::super::spec;
+use super::{ParagraphProperties, Rtf, RunTables};
+use crate::{Code, Error, Props, Result};
+use litchi_rtf::edit::ParagraphAppearance;
+
+pub(super) fn requested(props: &Props<'_>) -> bool {
+    props.iter().any(|(k, _)| k.eq_ignore_ascii_case("style"))
+}
+
+fn invalid() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "invalid or ambiguous RTF paragraph property",
+    )
+}
+
+pub(super) fn parse(
+    file: &Rtf,
+    props: &Props<'_>,
+    fields: &ParagraphProperties<'_>,
+    _tables: &mut RunTables,
+) -> Result<ParagraphAppearance> {
+    let mut patch = ParagraphAppearance {
+        alignment: fields.alignment,
+        layout: fields.layout.unwrap_or_default(),
+        ..Default::default()
+    };
+    if !requested(props) {
+        return Ok(patch);
+    }
+    let mut seen = 0u64;
+    for (key, value) in props.iter() {
+        let Some(index) = spec::PARAGRAPH_PROPS
+            .iter()
+            .position(|p| key.eq_ignore_ascii_case(p.name))
+        else {
+            return Err(invalid());
+        };
+        let bit = 1u64 << index;
+        if seen & bit != 0 {
+            return Err(invalid().with_property_wire(spec::PARAGRAPH_PROPS[index].name));
+        }
+        seen |= bit;
+        if index == 10 {
+            let name = value.as_text();
+            patch.style = Some(if value.is_null() || name == Some("") {
+                None
+            } else {
+                let id = match value {
+                    crate::PropValue::Int(n) => u16::try_from(*n).ok(),
+                    _ => name.and_then(|s| s.parse::<u16>().ok()),
+                };
+                if let Some(id) = id {
+                    Some(id)
+                } else {
+                    let mut styles = file.0.package.styles().iter().filter(|s| {
+                        s.is_paragraph_style()
+                            && name.is_some_and(|n| s.name.eq_ignore_ascii_case(n))
+                    });
+                    Some(
+                        styles
+                            .next()
+                            .filter(|_| styles.next().is_none())
+                            .ok_or_else(|| {
+                                Error::new(
+                                    Code::UnsupportedCapability,
+                                    "expected a unique RTF paragraph style name or id",
+                                )
+                                .with_property_wire("style")
+                            })?
+                            .id,
+                    )
+                }
+            });
+        }
+    }
+    Ok(patch)
+}

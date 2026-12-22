@@ -38,6 +38,7 @@
 //! table row; every section must read back with its properties and headers
 //! unchanged.
 
+pub(super) mod appearance;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -128,6 +129,11 @@ enum Slot<'a> {
     New(&'a str),
     /// A source paragraph that reads back with the given paragraph format.
     Reformatted(usize, &'a crate::types::Paragraph),
+    Styled(
+        usize,
+        &'a crate::types::Paragraph,
+        &'a super::RunFormatPatch,
+    ),
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
@@ -177,13 +183,38 @@ impl super::Edit {
     /// Returns an error for conflicting staged work, invalid input or limits,
     /// or if the source boundary or the resulting formatting cannot be verified.
     pub fn commit_formatted_paragraph(
-        mut self,
+        self,
         position: litchi_core::Position,
         text: &str,
         alignment: Option<crate::Alignment>,
         layout: super::ParagraphLayoutPatch,
         run: super::RunFormatPatch,
     ) -> Result<Commit, Error> {
+        self.commit_styled_paragraph(
+            position,
+            text,
+            &appearance::ParagraphAppearance {
+                alignment,
+                layout,
+                ..Default::default()
+            },
+            run,
+        )
+    }
+
+    /// Insert a paragraph with a style and explicit formatting overrides.
+    ///
+    /// # Errors
+    /// Refuses invalid styles, unverified boundaries or incomplete readback.
+    pub fn commit_styled_paragraph(
+        mut self,
+        position: litchi_core::Position,
+        text: &str,
+        properties: &appearance::ParagraphAppearance,
+        run: super::RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        let alignment = properties.alignment;
+        let layout = properties.layout;
         if !self.marks.is_empty() {
             return Err(Error::unsupported_operation(
                 "formatted paragraph insertion requires a fresh edit",
@@ -224,7 +255,19 @@ impl super::Edit {
         if terminate {
             group.append(br"\par")?;
         }
-        let after = paragraph_start(&mut group, alignment, layout)?;
+        let mut expected = None;
+        let after = if properties.style.is_some() {
+            group.append(br"{\pard\plain\uc1")?;
+            let (p, base) = properties.apply(&source, &crate::types::Paragraph::default())?;
+            appearance::write_controls(&mut group, &p, base, &source)?;
+            let mut character = crate::types::Formatting::default();
+            base.apply_to(&mut character);
+            run.apply_to(&mut character);
+            expected = Some((p, character));
+            super::ParagraphLayout::from_raw(&p)
+        } else {
+            paragraph_start(&mut group, alignment, layout)?
+        };
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.
         group.append(b"{")?;
@@ -243,7 +286,9 @@ impl super::Edit {
             .paragraphs()
             .nth(index)
             .ok_or(Error::unsupported_source("missing inserted paragraph"))?;
-        if inserted.format().layout() != after
+        if expected.is_some_and(|(p, character)| {
+            *inserted.format().raw() != p || inserted.runs().any(|r| *r.format().raw() != character)
+        }) || inserted.format().layout() != after
             || alignment.is_some_and(|a| a != inserted.format().alignment())
             || (!run.is_empty() && inserted.runs().next().is_none())
             || inserted
@@ -3301,7 +3346,7 @@ fn verify_with_copies(
                 }
                 continue;
             },
-            Slot::Source(index) | Slot::Reformatted(index, _) => index,
+            Slot::Source(index) | Slot::Reformatted(index, _) | Slot::Styled(index, _, _) => index,
         };
         let expected = expected.get(*index).ok_or(Error::unsupported_source(
             "paragraph order is outside the source",
@@ -3312,7 +3357,7 @@ fn verify_with_copies(
             ));
         }
         let expected_format = match slot {
-            Slot::Reformatted(_, format) => **format,
+            Slot::Reformatted(_, format) | Slot::Styled(_, format, _) => **format,
             _ => *expected.format().raw(),
         };
         if *observed.format().raw() != expected_format {
@@ -3325,8 +3370,13 @@ fn verify_with_copies(
         loop {
             match (left.next(), right.next()) {
                 (Some(left), Some(right))
-                    if left.text() == right.text()
-                        && left.format().raw() == right.format().raw() => {},
+                    if left.text() == right.text() && {
+                        let mut required = *right.format().raw();
+                        if let Slot::Styled(_, _, patch) = slot {
+                            patch.apply_to(&mut required);
+                        }
+                        *left.format().raw() == required
+                    } => {},
                 (None, None) => break,
                 _ => {
                     return Err(Error::unsupported_source(

@@ -1,0 +1,233 @@
+//! Scope paragraph changes to the text and its mark. Adjacent paragraphs
+//! still inherit the original controls outside the new group.
+
+use super::{Bump, ControlWord, Error, Lexer, Package, Slot, Token, paragraph_ranges, verify};
+use crate::edit::{
+    self, BoundedVec, Commit, Edit, ParagraphLayout, ParagraphLayoutPatch, RunFormatPatch,
+};
+use crate::types::Paragraph;
+use crate::write::Writer;
+use litchi_core::Position;
+use std::ops::Range;
+
+/// Paragraph properties applied after resolving a stylesheet entry.
+#[derive(Default)]
+pub struct ParagraphAppearance {
+    /// Local style id. An inner None detaches the style while retaining direct formatting.
+    pub style: Option<Option<u16>>,
+    /// Explicit alignment override.
+    pub alignment: Option<crate::Alignment>,
+    /// Explicit spacing, indent and pagination overrides.
+    pub layout: ParagraphLayoutPatch,
+}
+
+// RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
+// Declaration provenance distinguishes explicit resets from inherited values.
+fn resolve(source: &Package, id: u16) -> Result<(Paragraph, RunFormatPatch), Error> {
+    use crate::style::Property as P;
+    let (index, style) = source
+        .styles()
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.is_paragraph_style() && s.id == id)
+        .ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
+    let mut paragraph = style.paragraph.unwrap_or_default();
+    let mut run = RunFormatPatch::new();
+    let declaration = |property| source.style_property_source(Position::new(index), property);
+    macro_rules! inherit {
+        ($($property:ident => $($field:ident).+),+) => {
+            $(if let Some(p)=declaration(P::$property).and_then(|s|s.paragraph.as_ref()) {
+                paragraph.$($field).+ = p.$($field).+;
+            })+
+        }
+    }
+    inherit!(Alignment=>alignment, SpaceBefore=>spacing.before, SpaceAfter=>spacing.after,
+        KeepTogether=>keep_together, KeepNext=>keep_next, PageBreakBefore=>page_break_before,
+        WidowControl=>widow_control, OutlineLevel=>outline_level);
+    macro_rules! character {
+        ($($property:ident => $setter:ident($field:ident)),+) => {
+            $(if let Some(s)=declaration(P::$property){
+                run=run.$setter(s.formatting.$field);
+            })+
+        }
+    }
+    character!(Bold=>with_bold(bold),Italic=>with_italic(italic),Underline=>with_underline(underline),
+        Size=>with_size(font_size), Strike=>with_strike(strike),DoubleStrike=>with_double_strike(double_strike),
+        Caps=>with_all_caps(all_caps),SmallCaps=>with_small_caps(smallcaps),Hidden=>with_hidden(hidden));
+    if let Some(s) = declaration(P::Font) {
+        run.font = edit::slot(s.formatting.font_ref);
+    }
+    if let Some(s) = declaration(P::Color) {
+        run.color = edit::slot(s.formatting.color_ref);
+    }
+    if let Some(s) = declaration(P::Baseline) {
+        run = run.with_script(edit::Script::from_baseline(edit::effective_baseline(
+            &s.formatting,
+        )));
+    }
+    if let Some(s) = declaration(P::Expansion) {
+        run = run.with_expansion(s.formatting.character_positioning.expansion);
+    }
+    Ok((paragraph, run))
+}
+
+impl ParagraphAppearance {
+    pub(super) fn apply(
+        &self,
+        source: &Package,
+        original: &Paragraph,
+    ) -> Result<(Paragraph, RunFormatPatch), Error> {
+        let mut p = *original;
+        let mut run = RunFormatPatch::new();
+        if let Some(style) = self.style
+            && style != p.paragraph_style
+        {
+            if let Some(id) = style {
+                (p, run) = resolve(source, id)?;
+                p.paragraph_rsid = original.paragraph_rsid;
+                p.revision = original.revision;
+                p.list_override = original.list_override;
+                p.list_level = original.list_level;
+                p.legacy_numbering = original.legacy_numbering;
+            }
+            p.paragraph_style = style;
+        }
+        let before = ParagraphLayout::from_raw(&p);
+        let mut after = before;
+        self.layout.apply(&mut after);
+        super::check_layout_change(&p, before, after)?;
+        after.apply_to(&mut p);
+        if let Some(a) = self.alignment {
+            p.alignment = a;
+        }
+        Ok((p, run))
+    }
+}
+
+pub(super) fn write_controls(
+    out: &mut BoundedVec,
+    p: &Paragraph,
+    run: RunFormatPatch,
+    source: &Package,
+) -> Result<(), Error> {
+    Writer::new(&mut *out)
+        .write_paragraph_properties(p)
+        .map_err(|e| out.map_io_error(e))?;
+    out.append(b" ")?;
+    out.append(&edit::encoded_run_format_controls(run, source.limits())?)
+}
+
+// Keep character groups inside the paragraph intact.
+fn scope(source: &Package, input: &str, range: Range<usize>) -> Result<Range<usize>, Error> {
+    let arena = Bump::new();
+    let segment = &input[range.clone()];
+    let mut lexer = Lexer::new_with_limits(segment, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let mark = tokens
+        .iter()
+        .rposition(|token| matches!(token, Token::Control(ControlWord::Par)));
+    let end = mark.map_or(segment.len(), |i| spans[i].end);
+    let mut depth = mark.map_or(0, |i| {
+        tokens[i + 1..]
+            .iter()
+            .filter(|t| matches!(t, Token::CloseBrace))
+            .count()
+    });
+    let mut start = 0;
+    for (token, span) in tokens.iter().zip(spans) {
+        match token {
+            Token::OpenBrace if depth > 0 => depth -= 1,
+            Token::Control(_) if super::sets_state(&segment.as_bytes()[span.clone()]) => {},
+            Token::Text(s) if s.trim().is_empty() => {},
+            _ => break,
+        }
+        start = span.end;
+    }
+    if depth != 0 || start > end {
+        return Err(Error::unsupported_source("unbalanced RTF paragraph"));
+    }
+    Ok(range.start + start..range.start + end)
+}
+
+impl Edit {
+    /// Apply one style and its explicit overrides to selected body paragraphs.
+    ///
+    /// # Errors
+    /// Refuses overlapping targets, ambiguous source boundaries, unsupported
+    /// character overrides and any change to surrounding content.
+    pub fn commit_paragraph_appearance(
+        self,
+        positions: &[Position],
+        patch: &ParagraphAppearance,
+    ) -> Result<Commit, Error> {
+        if !self.operations.is_empty()
+            || !self.marks.is_empty()
+            || positions.is_empty()
+            || positions.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(Error::unsupported_operation(
+                "expected distinct ordered RTF paragraph targets on a fresh edit",
+            ));
+        }
+        self.ensure_operation_room_for(positions.len())?;
+        let source = self.source;
+        let mut selected = positions.iter().peekable();
+        let mut changes = Vec::new();
+        for (i, paragraph) in source.body().paragraphs().enumerate() {
+            if selected.next_if(|p| p.get() == i).is_none() {
+                continue;
+            }
+            let original = paragraph.format().raw();
+            let (next, run) = patch.apply(&source, original)?;
+            if next != *original {
+                changes.push((i, next, run));
+            }
+        }
+        if let Some(position) = selected.next() {
+            return Err(Error::ParagraphOutOfRange {
+                position: position.get(),
+                count: source.paragraph_count(),
+            });
+        }
+        if changes.is_empty() {
+            return Ok(Commit::new(
+                source.clone(),
+                source,
+                positions.len(),
+                Vec::new(),
+            ));
+        }
+        edit::ensure_changed_publication_allowed(&source)?;
+        let bytes = source
+            .source_bytes()
+            .ok_or(Error::unsupported_source("missing RTF source"))?;
+        let input = std::str::from_utf8(bytes).map_err(|_| {
+            Error::unsupported_source("RTF paragraph formatting requires ASCII or UTF-8 transport")
+        })?;
+        let ranges = paragraph_ranges(&source, input)?;
+        let mut order: Vec<_> = (0..source.paragraph_count()).map(Slot::Source).collect();
+        let mut inserts = Vec::new();
+        let mut room = source
+            .limits()
+            .max_input_bytes()
+            .saturating_sub(bytes.len());
+        for (i, p, run) in &changes {
+            let range = ranges
+                .get(*i)
+                .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
+            let span = scope(&source, input, range.clone())?;
+            let mut controls = BoundedVec::new(room);
+            controls.append(br"{\pard")?;
+            write_controls(&mut controls, p, *run, &source)?;
+            room = room.saturating_sub(controls.bytes.len() + 1);
+            inserts.push((span.start..span.start, controls.bytes));
+            inserts.push((span.end..span.end, b"}".to_vec()));
+            order[*i] = Slot::Styled(*i, p, run);
+        }
+        let output = edit::splice_body_ranges(bytes, &inserts, source.limits())?;
+        let snapshot = Package::from_bytes_with_options(&output, source.options())?;
+        verify(&source, &snapshot, &order, None)?;
+        Ok(Commit::new(source, snapshot, positions.len(), Vec::new()))
+    }
+}

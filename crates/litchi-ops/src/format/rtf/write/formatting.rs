@@ -543,7 +543,12 @@ pub(super) fn paragraph_fields<'a>(
         has_layout = true;
     }
 
-    if initial.is_none() && text.is_none() && alignment.is_none() && !has_layout {
+    if initial.is_none()
+        && text.is_none()
+        && alignment.is_none()
+        && !has_layout
+        && !super::appearance::requested(props)
+    {
         return Err(Error::new(
             Code::UnsupportedCapability,
             "RTF paragraph writes require a `text`, `align`, or layout property",

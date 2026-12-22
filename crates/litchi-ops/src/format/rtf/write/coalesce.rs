@@ -580,6 +580,9 @@ impl Run {
 
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
     let target = direct_target(path)?;
+    if matches!(target, Target::Paragraph(_)) && super::appearance::requested(props) {
+        return None;
+    }
     if matches!(
         target,
         Target::DestinationPath(super::destination::DirectPath::Cell(..))

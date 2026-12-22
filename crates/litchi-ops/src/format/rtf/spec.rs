@@ -393,7 +393,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
         raw: false,
         admission: crate::registry::Admission::NONE,
     },
-    prop("style", ValueType::Text, Access::READ),
+    prop("style", ValueType::Text, READ_SET_ADD),
     prop("numId", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
     prop("outlineLvl", ValueType::Int, READ_SET_ADD),
@@ -1538,7 +1538,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "paragraph",
         "style-application",
         STYLE_EDITOR,
-        "paragraph `style`, `numId` and `numLevel` are read-only: applying a style or list requires emitting the referenced definition's properties with the handle",
+        "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition",
     ),
     operation_gap(
         "set",

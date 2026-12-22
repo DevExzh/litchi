@@ -22,6 +22,7 @@ use crate::props::{IntoProps, Props};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
+mod appearance;
 pub(crate) mod append;
 pub(crate) mod coalesce;
 mod destination;
@@ -211,6 +212,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let mut run = RunFormatPatch::new();
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
+    let appearance = appearance::parse(file, props, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -246,23 +248,20 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(Error::from)?;
     let options = EditOptions::new().semantic_limits(native_limits);
     let mut edit = file.0.package.edit_with_options(options);
-    let native =
-        if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
-            tables.commit(edit, |edit| {
-                edit.commit_formatted_paragraph(
-                    Position::new(position),
-                    text,
-                    properties.alignment,
-                    properties.layout.unwrap_or_default(),
-                    run,
-                )
-            })
-        } else {
-            edit.insert_paragraph(Position::new(position), text)
-                .map_err(Error::from)?;
-            edit.commit()
-        }
-        .map_err(Error::from)?;
+    let native = if appearance::requested(props)
+        || properties.layout.is_some()
+        || properties.alignment.is_some()
+        || !run.is_empty()
+    {
+        tables.commit(edit, |edit| {
+            edit.commit_styled_paragraph(Position::new(position), text, &appearance, run)
+        })
+    } else {
+        edit.insert_paragraph(Position::new(position), text)
+            .map_err(Error::from)?;
+        edit.commit()
+    }
+    .map_err(Error::from)?;
 
     let changed = native.diagnostics().changed();
     let operation_count = native.diagnostics().operation_count();
@@ -631,6 +630,40 @@ pub(crate) fn set_with_limits<'p, 'v>(
         MutationTargets::Paragraph(positions) => positions,
     };
     let positions = positions.as_slice();
+    if appearance::requested(&props) {
+        let fields = paragraph_properties(&props)?;
+        if fields.text.is_some() {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "RTF paragraph styling requires a separate text edit",
+            ));
+        }
+        let mut tables = RunTables::new(&file.0.package);
+        let patch = appearance::parse(file, &props, &fields, &mut tables)?;
+        bound(
+            LimitKind::Operations,
+            positions.len(),
+            limits.max_operations(),
+        )?;
+        bound(
+            LimitKind::StagedBytes,
+            positions
+                .len()
+                .saturating_mul(size_of::<litchi_rtf::edit::ParagraphAppearance>())
+                .saturating_add(tables.staged_bytes()),
+            limits.max_staged_bytes(),
+        )?;
+        let options = EditOptions::new().semantic_limits(
+            NativeLimits::builder()
+                .max_operations(limits.max_operations())?
+                .max_replacement_bytes(limits.max_staged_bytes())?
+                .build()?,
+        );
+        let native = tables.commit(file.0.package.edit_with_options(options), |edit| {
+            edit.commit_paragraph_appearance(positions, &patch)
+        })?;
+        return publish_format(file, native, limits);
+    }
     let ParagraphProperties {
         text,
         alignment,
