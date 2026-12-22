@@ -966,7 +966,7 @@ class OdsRoundTripTests(WriteAssertions):
         styled = source.set("/sheet1/A1", {"font.bold": True})
         self.assertTrue(self.assertReopens(styled).get("/sheet1/A1", 0)["format"]["font.bold"])
         self.assertError(
-            raised(lambda: source.set("/sheet1/A1", {"font.missing": True})),
+            raised(lambda: source.set("/sheet1/A1", cast(Props, {"font.missing": True}))),
             L.PropertyError,
             E.UnsupportedProperty,
         )
