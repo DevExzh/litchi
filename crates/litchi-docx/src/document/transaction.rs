@@ -10994,19 +10994,21 @@ fn revision_tag_name_replacement_at(
 }
 
 fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, root_name, &[])
+    scan_text_owner_with_policy(xml, root_name, false)
 }
 
-/// In-place paragraph edits can keep bookmark ranges. Cell replacements
-/// may drop other paragraphs, so they retain only proofing markers.
+/// Scan a paragraph for a text edit that retains its paragraph-level range
+/// markers. Cell replacement and other owner-removal operations deliberately
+/// use the strict scanner above because they may discard the surrounding
+/// owner and cannot silently broaden their preservation policy.
 fn scan_paragraph_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, b"p", &[b"bookmarkStart", b"bookmarkEnd", b"proofErr"])
+    scan_text_owner_with_policy(xml, b"p", true)
 }
 
 fn scan_text_owner_with_policy(
     xml: &[u8],
     root_name: &[u8],
-    paragraph_markers: &[&[u8]],
+    preserve_paragraph_markers: bool,
 ) -> std::result::Result<TextOwner, Refusal> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -11172,14 +11174,20 @@ fn scan_text_owner_with_policy(
                         continue;
                     }
                     if is_fragment_word_element(&namespace, &fragment_prefix)
+                        && !(preserve_paragraph_markers
+                            && is_preserved_paragraph_marker(
+                                root_name,
+                                &namespace,
+                                element.name(),
+                                &fragment_prefix,
+                            ))
                         && !(root_name == b"p"
-                            && (paragraph_markers.contains(&element.local_name().as_ref())
-                                || is_transaction_fragment_word_name(
-                                    &namespace,
-                                    element.name(),
-                                    b"pPr",
-                                    &fragment_prefix,
-                                )))
+                            && is_transaction_fragment_word_name(
+                                &namespace,
+                                element.name(),
+                                b"pPr",
+                                &fragment_prefix,
+                            ))
                     {
                         return Err(Refusal::ComplexContent);
                     }
@@ -11254,6 +11262,24 @@ fn scan_text_owner_with_policy(
         return Err(Refusal::ComplexRun);
     }
     Ok(TextOwner { slots, text })
+}
+
+/// Paragraph-level range markers carry identity but no visible text. They can
+/// remain byte-for-byte in place while run text slots are rewritten, so
+/// accepting them here preserves bookmarks without admitting arbitrary
+/// structural children into the text writer.
+fn is_preserved_paragraph_marker(
+    root_name: &[u8],
+    namespace: &ResolveResult<'_>,
+    name: quick_xml::name::QName<'_>,
+    fragment_prefix: &FragmentPrefix,
+) -> bool {
+    root_name == b"p"
+        && is_fragment_word_element(namespace, fragment_prefix)
+        && matches!(
+            name.local_name().as_ref(),
+            b"bookmarkStart" | b"bookmarkEnd" | b"proofErr"
+        )
 }
 
 /// Whether an element is an `mc:AlternateContent` wrapper. A transaction

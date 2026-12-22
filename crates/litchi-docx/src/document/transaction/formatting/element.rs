@@ -1504,7 +1504,7 @@ impl Edit {
             Some(index) => {
                 let (start, end, _) = &layout.children[index];
                 let paragraph = &before[*start..*end];
-                match super::super::scan_text_owner_with_policy(paragraph, b"p", &[b"proofErr"]) {
+                match scan_text_owner(paragraph, b"p") {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
                     Err(Refusal::ComplexRun)
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
@@ -1553,7 +1553,11 @@ impl Edit {
                         }
                     },
                     Err(_) if is_plain_text_block(paragraph) => {
-                        self.plain_paragraph(&layout, &text)?
+                        if let Some(owner) = cell_text::proofed_break(paragraph, &inherited) {
+                            rewrite_text_owner(paragraph, &owner, &text)?
+                        } else {
+                            self.plain_paragraph(&layout, &text)?
+                        }
                     },
                     Err(reason) => return Err(refusal(reason)),
                 }

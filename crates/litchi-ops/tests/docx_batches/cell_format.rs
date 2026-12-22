@@ -107,3 +107,17 @@ fn cell_text_replaces_a_carriage_return_between_proofing_marks_in_place() {
         main_document_xml(&file).replace("<w:cr/>", "<w:t>later</w:t>")
     );
 }
+
+#[test]
+fn proofing_marks_do_not_split_replacement_text_across_multiple_runs() {
+    use litchi_ops::Key;
+    let body = r#"<w:p><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r><w:proofErr w:type="spellEnd"/></w:p>"#;
+    let file = cell_with_content(body);
+    let edited = file
+        .set(CELL_PATH, props! {Key::wire("text") => "later"})
+        .unwrap();
+    assert_eq!(
+        main_document_xml(&edited),
+        main_document_xml(&file).replace(body, "<w:p><w:r><w:t>later</w:t></w:r></w:p>")
+    );
+}

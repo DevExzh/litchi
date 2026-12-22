@@ -2,6 +2,26 @@
 
 use quick_xml::events::Event;
 
+use super::super::super::TextOwner;
+use super::{element_children, scan_paragraph_text_owner};
+
+/// Only a single carriage return has an unambiguous run to keep here.
+/// Other plain paragraphs retain the cell writer's replacement behavior.
+pub(super) fn proofed_break(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Option<TextOwner> {
+    let owner = scan_paragraph_text_owner(xml).ok()?;
+    let [slot] = owner.slots.as_slice() else {
+        return None;
+    };
+    if slot.local_name != b"cr" {
+        return None;
+    }
+    let p = element_children(xml, b"p", inherited).ok()?;
+    (p.count(b"r") == 1 && p.count(b"proofErr") != 0).then_some(owner)
+}
+
 /// Whether `xml` is a paragraph whose removal loses only text: its
 /// properties and runs of text, tabs and breaks.
 pub(super) fn is_plain_text_block(xml: &[u8]) -> bool {
