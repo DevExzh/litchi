@@ -65,7 +65,7 @@ What to expect:
 | Profile | Use it for |
 |---|---|
 | `dev`, `test` | Everyday work. Backtraces name files and lines in the workspace's crates. |
-| `release-fast` | An optimized build while you iterate: it links several times faster than `release`. |
+| `release-fast` | An optimized build while you iterate: it builds about four times faster than `release`, and the CLI is about 16% larger. |
 | `release` | Final size and performance. |
 | `profiling` | Like `release`, with symbols and line tables for a profiler. |
 
