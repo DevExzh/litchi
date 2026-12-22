@@ -465,10 +465,11 @@ pub(super) fn resize_drawing(
     drawing_id: u32,
     ids: &std::collections::BTreeSet<u32>,
     delta: i32,
+    element: &'static str,
 ) -> Result<(Vec<u8>, u32)> {
     let refusal = || {
         Error::Refused(Refusal::UnsupportedElement {
-            element: "table",
+            element,
             reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
         })
     };

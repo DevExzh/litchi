@@ -769,6 +769,24 @@ impl Edit {
         })
     }
 
+    /// Append a text box or preset shape to an existing slide. The returned
+    /// target counts all direct slide shapes. Text uses carriage returns
+    /// between paragraphs and is stored in the shape's own text box.
+    ///
+    /// # Errors
+    ///
+    /// Refuses lines, picture frames, NUL, empty or non-compact bounds,
+    /// signed changes and drawings without one consistent, available cluster.
+    pub fn append_shape(
+        &mut self,
+        slide: Position,
+        kind: crate::writer::ShapeKind,
+        anchor: crate::Anchor,
+        text: String,
+    ) -> Result<Target> {
+        self.stage(1, |inner| inner.append_shape(slide, kind, anchor, text))
+    }
+
     /// Change direct OfficeArt properties of one shape, or of a table cell
     /// at the given zero-based row and column of the selected table.
     /// LibreOffice may discard placeholder and table names or replace media names on import.
