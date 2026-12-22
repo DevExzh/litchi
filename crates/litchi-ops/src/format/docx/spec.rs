@@ -1044,28 +1044,45 @@ crate::registry::registry! {
     }
 }
 
-// `ReadCellProps`, in its order. `width` is a string (`"2880dxa"`,
-// `"50%"`, `"auto"`, `"nil"`) there.
-crate::registry::registry! {
-    pub(crate) CELL_PROPS, CELL_REGISTRY: Setter {
-    // `width` and `text` seed a new cell (OfficeCLI's
-    // `AddCell` honours only these two at add time).
+const fn cell_set(
+    name: &'static str,
+    ty: ValueType,
+    setter: Setter,
+    constraint: Constraint,
+) -> crate::registry::Entry<Setter> {
+    crate::registry::Entry {
+        clear: true,
+        ..read_set(name, ty, setter, constraint)
+    }
+}
+
+#[rustfmt::skip]
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 22, 0> = crate::registry::Table::new([
     read_add("width", ValueType::Text, Setter::CellWidth, Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("vmerge", ValueType::Token(&MERGE))),
     crate::registry::Entry::read(PropSpec::new("hmerge", ValueType::Token(&MERGE))),
-    crate::registry::Entry::read(PropSpec::new("colspan", ValueType::Int)),
+    cell_set("colspan", ValueType::Int, Setter::CellSpan, Constraint::Int { min: 1, max: 4096 }),
     read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
     read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
     read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
     read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
     read_set("textDirection", ValueType::Token(&TEXT_DIRECTION), Setter::TableLayout(LayoutKey::TextDirection), Constraint::None),
-    crate::registry::Entry::read(PropSpec::new("nowrap", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("hideMark", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("tcFitText", ValueType::Bool)),
+    writable("nowrap", ValueType::Bool, Setter::CellNoWrap, Constraint::None, true),
+    writable("hideMark", ValueType::Bool, Setter::CellHideMark, Constraint::None, true),
+    writable("tcFitText", ValueType::Bool, Setter::CellFit, Constraint::None, true),
+    cell_set("fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None),
+    writable("border.all", ValueType::Text, Setter::TableBorderAll, Constraint::NotEmpty, true),
+    cell_set("border.top", ValueType::Text, Setter::TableBorderTop, Constraint::NotEmpty),
+    cell_set("border.left", ValueType::Text, Setter::TableBorderLeft, Constraint::NotEmpty),
+    cell_set("border.bottom", ValueType::Text, Setter::TableBorderBottom, Constraint::NotEmpty),
+    cell_set("border.right", ValueType::Text, Setter::TableBorderRight, Constraint::NotEmpty),
+    writable("border.tl2br", ValueType::Text, Setter::CellTlBr, Constraint::NotEmpty, true),
+    writable("border.tr2bl", ValueType::Text, Setter::CellTrBl, Constraint::NotEmpty, true),
     write_only("text", ValueType::Text, Setter::CellText),
-    }
-}
+], []);
+
+pub(crate) static CELL_PROPS: &[PropSpec] = &CELL_REGISTRY.readable();
 
 /// A picture of a paragraph: its extent, name,
 /// alternative text and image relationship; `src` (a `data:` URI or a file

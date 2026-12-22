@@ -3734,3 +3734,125 @@ fn document_defaults_create_a_reversible_styles_part() {
         assert_eq!(original.to_bytes().unwrap(), bytes());
     }
 }
+
+#[test]
+fn cell_edges_fill_and_flags_round_trip_without_changing_other_cells() {
+    use litchi_ops::{Key, PropValue};
+    let history =
+        r#"<w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:noWrap/></w:tcPr></w:tcPrChange>"#;
+    let extra = r#"<w:insideV w:val="dotted"/><q:ext xmlns:q="urn:extra"/>"#;
+    let tc_pr = format!(
+        r#"<w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:tcBorders>{extra}</w:tcBorders><w:shd w:val="pct10" w:color="332211"/><w:vAlign w:val="center"/>{history}</w:tcPr>"#
+    );
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, &tc_pr);
+        let bytes = file.to_bytes().unwrap();
+        let commands = items(
+            r##"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{
+            "border.all":"single;8;FF0000","border.tl2br":"double;6;00FF00",
+            "border.tr2bl":"dotted;4;0000FF","fill":"#112233","nowrap":true,"tcFitText":true,"hideMark":true
+        }}]"##,
+        );
+        let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let file = litchi_ops::open_bytes(saved.clone()).unwrap();
+        let xml = main_document_xml(&file);
+        assert!(xml.contains("<w:tc><w:p/></w:tc>"));
+        assert!(
+            xml.contains(r#"<w:insideV w:val="dotted"/>"#)
+                && xml.contains(r#"<q:ext xmlns:q="urn:extra"/>"#),
+            "{xml}"
+        );
+        assert!(xml.contains(history));
+        let mut rest = xml.as_str();
+        for name in [
+            "tcW",
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "insideV",
+            "tl2br",
+            "tr2bl",
+            "shd",
+            "noWrap",
+            "tcFitText",
+            "vAlign",
+            "hideMark",
+            "tcPrChange",
+        ] {
+            rest = rest
+                .split_once(&format!("<w:{name}"))
+                .unwrap_or_else(|| panic!("{name} in {xml}"))
+                .1;
+        }
+        for side in ["top", "bottom", "left", "right", "all"] {
+            assert_eq!(
+                layout_value(&file, CELL_PATH, &format!("border.{side}")).unwrap(),
+                "single;8;FF0000;0"
+            );
+        }
+        assert_eq!(layout_value(&file, CELL_PATH, "fill").unwrap(), "#112233");
+        assert_eq!(
+            file.batch(&commands, BatchMode::Atomic)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        let cleared = file.set(CELL_PATH,props!{
+            Key::wire("border.left") => PropValue::Null, Key::wire("fill") => PropValue::Null,
+            Key::wire("nowrap") => PropValue::Null, Key::wire("tcFitText") => false
+        }).unwrap();
+        for key in ["border.left", "border.all", "fill", "nowrap"] {
+            assert!(layout_value(&cleared, CELL_PATH, key).is_none());
+        }
+        let xml = main_document_xml(&cleared);
+        assert!(xml.contains(r#"<w:shd w:val="pct10" w:color="332211"/>"#));
+        assert!(
+            xml.contains(r#"<q:ext xmlns:q="urn:extra"/>"#)
+                && xml.contains(history)
+                && xml.contains("<w:tr2bl")
+        );
+        assert_eq!(
+            layout_value(&cleared, CELL_PATH, "tcFitText").unwrap(),
+            "false"
+        );
+    }
+}
+
+#[test]
+fn cell_span_changes_only_in_free_trailing_grid_columns() {
+    use litchi_ops::{Key, PropValue};
+    let src = layout_file(SourceMode::Auto, "");
+    let span = props! { Key::wire("colspan") => 2 };
+    assert!(src.set(CELL_PATH, span.clone()).is_err());
+    let xml =
+        main_document_xml(&src).replace("</w:tblGrid>", r#"<w:gridCol w:w="1000"/></w:tblGrid>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    assert!(file.set("/body/tbl[1]/tr[1]/tc[1]", span.clone()).is_err());
+    let wide = file.set(CELL_PATH, span).unwrap();
+    assert_eq!(layout_value(&wide, CELL_PATH, "colspan").unwrap(), "2");
+    assert_eq!(
+        main_document_xml(&wide).replace(r#"<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>"#, ""),
+        xml
+    );
+    let cleared = wide
+        .set(
+            CELL_PATH,
+            props! { Key::wire("colspan") => PropValue::Null },
+        )
+        .unwrap();
+    assert!(layout_value(&cleared, CELL_PATH, "colspan").is_none());
+}

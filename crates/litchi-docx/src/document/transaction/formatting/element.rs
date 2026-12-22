@@ -1228,6 +1228,80 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
+    pub(crate) fn format_cell_at(
+        &mut self,
+        path: &ElementPath,
+        change: impl FnOnce(&mut properties::Cell),
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("format_cell")?;
+        let scope = properties::cell_scope(&self.projected, path)?;
+        let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
+        let current = properties::parse_cell(&before, &scope)?;
+        let mut target = current.clone();
+        change(&mut target);
+        if target.grid_span != current.grid_span {
+            self.check_cell_span(path, target.grid_span.unwrap_or(1))?;
+        }
+        if matches!(self.projected.conformance, Conformance::Strict)
+            && current.borders != target.borders
+            && let Some(borders) = &mut target.borders
+        {
+            if borders.left.is_some() && borders.left != current.borders.and_then(|b| b.left) {
+                borders.start = borders.left.take();
+            }
+            if borders.right.is_some() && borders.right != current.borders.and_then(|b| b.right) {
+                borders.end = borders.right.take();
+            }
+        }
+        let Some(after) = properties::splice_cell(&before, &current, &target, &scope)
+            .map_err(spliced(Position::new(0)))?
+        else {
+            return Ok(self);
+        };
+        self.replace_element(path, &before, &Arc::new(after))
+    }
+
+    // Only the last cell can change span without shifting another cell.
+    // Count skipped columns as well as those already occupied by cells.
+    fn check_cell_span(&self, path: &ElementPath, span: u32) -> Result<()> {
+        use ElementStep::{Cell, Row, Table};
+        let [Table(t), Row(r), Cell(c)] = path.steps() else {
+            return Err(not_found());
+        };
+        let (located, scope) = self.element_with_scope(&ElementPath::new([Table(*t)]), b"tbl")?;
+        let xml = self.element_bytes(located)?;
+        let len = u32::try_from(xml.len()).map_err(|_| invalid("table length overflow"))?;
+        let table = crate::Table::from_arc_range_with_context(xml, 0, len, scope.into());
+        let unsupported = || refusal(Refusal::ComplexContent);
+        let columns = table.properties()?.grid.ok_or_else(unsupported)?.len();
+        let row = table.row(r.get())?.ok_or_else(not_found)?;
+        let cells = row.cells()?;
+        let props = row.properties()?;
+        if c.get() + 1 != cells.len() || props.invalid_properties().next().is_some() {
+            return Err(unsupported());
+        }
+        let mut used =
+            u64::from(props.grid_before.unwrap_or(0)) + u64::from(props.grid_after.unwrap_or(0));
+        for (i, cell) in cells.iter().enumerate() {
+            let p = cell.properties()?;
+            if p.vertical_merge.is_some()
+                || p.horizontal_merge.is_some()
+                || p.invalid_properties().next().is_some()
+            {
+                return Err(unsupported());
+            }
+            used += u64::from(if i == c.get() {
+                span
+            } else {
+                p.grid_span.unwrap_or(1)
+            });
+        }
+        if span == 0 || used > columns as u64 {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+
     /// Set layout properties on a direct main-body table or one of its
     /// direct cells. Only changed attributes and missing elements are
     /// written. Repeating an assignment preserves the exact source bytes.

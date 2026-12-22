@@ -931,17 +931,7 @@ pub(super) fn paragraph_value<'a>(
             "border.right" | "pbdr.right" => props.borders?.right.map(border_value),
             "border.between" | "pbdr.between" => props.borders?.between.map(border_value),
             "border.bar" | "pbdr.bar" => props.borders?.bar.map(border_value),
-            "shading" | "fill" | "shading.fill" => {
-                let s = props.shading?;
-                (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
-                    word_color(&direct::Color {
-                        value: s.fill.unwrap_or(HexColor::Auto),
-                        theme: s.theme_fill,
-                        theme_tint: s.theme_fill_tint,
-                        theme_shade: s.theme_fill_shade,
-                    })
-                })
-            },
+            "shading" | "fill" | "shading.fill" => shading_fill(props.shading?),
             "shading.foreground" | "shading.color" => {
                 let s = props.shading?;
                 (s.color.is_some() || s.theme_color.is_some()).then(|| {
@@ -1575,6 +1565,25 @@ fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
+    (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
+        word_color(&direct::Color {
+            value: s.fill.unwrap_or(HexColor::Auto),
+            theme: s.theme_fill,
+            theme_tint: s.theme_fill_tint,
+            theme_shade: s.theme_fill_shade,
+        })
+    })
+}
+
+const C_FILL: usize = index_of(CELL_PROPS, "fill");
+const C_TOP: usize = index_of(CELL_PROPS, "border.top");
+const C_LEFT: usize = index_of(CELL_PROPS, "border.left");
+const C_BOTTOM: usize = index_of(CELL_PROPS, "border.bottom");
+const C_RIGHT: usize = index_of(CELL_PROPS, "border.right");
+const C_TL2BR: usize = index_of(CELL_PROPS, "border.tl2br");
+const C_TR2BL: usize = index_of(CELL_PROPS, "border.tr2bl");
+const C_ALL: usize = index_of(CELL_PROPS, "border.all");
 const C_WIDTH: usize = index_of(CELL_PROPS, "width");
 const C_VALIGN: usize = index_of(CELL_PROPS, "valign");
 const C_VMERGE: usize = index_of(CELL_PROPS, "vmerge");
@@ -1590,7 +1599,7 @@ const C_HIDE_MARK: usize = index_of(CELL_PROPS, "hideMark");
 const C_FIT_TEXT: usize = index_of(CELL_PROPS, "tcFitText");
 
 fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
-    let on = |value: Option<bool>| (value == Some(true)).then_some(NodeValue::Bool(true));
+    let on = |value: Option<bool>| value.map(NodeValue::Bool);
     let merge = |value: Option<Merge>| {
         value.map(|merge| {
             NodeValue::Token(match merge {
@@ -1621,6 +1630,29 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
         C_NO_WRAP => on(props.no_wrap),
         C_HIDE_MARK => on(props.hide_mark),
         C_FIT_TEXT => on(props.fit_text),
+        C_FILL => shading_fill(props.shading?),
+        C_TOP => props.borders?.top.map(border_value),
+        C_BOTTOM => props.borders?.bottom.map(border_value),
+        C_LEFT => props
+            .borders?
+            .start
+            .or(props.borders?.left)
+            .map(border_value),
+        C_RIGHT => props
+            .borders?
+            .end
+            .or(props.borders?.right)
+            .map(border_value),
+        C_TL2BR => props.borders?.top_left_to_bottom_right.map(border_value),
+        C_TR2BL => props.borders?.top_right_to_bottom_left.map(border_value),
+        C_ALL => {
+            let b = props.borders?;
+            let top = b.top?;
+            [b.bottom, b.start.or(b.left), b.end.or(b.right)]
+                .iter()
+                .all(|e| *e == Some(top))
+                .then(|| border_value(top))
+        },
         _ => None,
     }
 }

@@ -173,6 +173,14 @@ struct Assignment<'a> {
 }
 
 impl Assignment<'_> {
+    fn setter(&self) -> Setter {
+        use crate::registry::Access;
+        match self.entry.access {
+            Access::Set(s) | Access::SetAndAdd(s) => s,
+            _ => unreachable!("assignment admitted for set"),
+        }
+    }
+
     fn into_owned(self) -> Assignment<'static> {
         Assignment {
             key: self.key.into_owned(),
@@ -485,6 +493,17 @@ impl Docx {
                 both!(&mut work, |edit| edit
                     .set_table_properties_at(path, &layout)
                     .map(|_| ()))?;
+            }
+            return O::publish(work, self);
+        }
+        if targets[0].kind == TargetKind::Cell {
+            self.owner().check_source()?;
+            let mut work = WorkEdit::from(editor)?;
+            for target in &targets {
+                let Selection::Element(path) = &target.selection else {
+                    return Err(element::refusal("expected a main-body cell"));
+                };
+                work.format_cell(path, &assignments)?;
             }
             return O::publish(work, self);
         }
@@ -908,6 +927,56 @@ impl WorkEdit {
             },
         };
         result.map_err(|error| property_error(error, &assignment.key))
+    }
+
+    pub(super) fn seed_cell(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if !props.is_empty() {
+            self.format_cell(path, &admit_assignments(TargetKind::Cell, props)?)?;
+        }
+        Ok(())
+    }
+
+    fn format_cell(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        assignments: &[Assignment<'_>],
+    ) -> Result<()> {
+        let mut count = 0;
+        for assignment in assignments {
+            if assignment.setter() == Setter::CellText {
+                self.apply_element(path, TargetKind::Cell, assignment)
+                    .map_err(|error| property_error(error, &assignment.key))?;
+                count += 1;
+            }
+        }
+        if count == assignments.len() {
+            return Ok(());
+        }
+        let mut result = Ok(());
+        let apply = |cell: &mut litchi_docx::properties::Cell| {
+            for a in assignments {
+                if a.setter() != Setter::CellText {
+                    result = a
+                        .entry
+                        .prepare(Operation::Set, &a.value, |setter, value| {
+                            setter.apply_cell(cell, value)
+                        })
+                        .map_err(|error| property_error(error, &a.key));
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            }
+        };
+        let staged = both!(self, |edit| edit
+            .format_cell_at(path, apply)
+            .map(|_| ())
+            .map_err(Error::from));
+        result.and(staged)
     }
 
     /// Apply every admitted assignment of a table or row target in one

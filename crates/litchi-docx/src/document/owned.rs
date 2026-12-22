@@ -562,6 +562,20 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Edit the direct shading, borders, wrapping, fitting, end mark or grid
+    /// span of a main-body table cell. A span may use free trailing columns.
+    ///
+    /// # Errors
+    /// Refuses ambiguous positions, unsafe spans and unsupported properties.
+    pub fn format_cell_at(
+        &mut self,
+        path: &super::ElementPath,
+        change: impl FnOnce(&mut crate::properties::Cell),
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.format_cell_at(path, change)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].

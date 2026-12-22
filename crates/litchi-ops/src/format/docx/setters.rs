@@ -243,6 +243,12 @@ pub(crate) enum Setter {
     CellText,
     /// A new cell's preferred width, `w:tcW`.
     CellWidth,
+    CellNoWrap,
+    CellHideMark,
+    CellFit,
+    CellSpan,
+    CellTlBr,
+    CellTrBl,
     /// A grid column's width in twips.
     ColumnWidth,
     /// A new column's cell text.
@@ -819,6 +825,62 @@ impl Setter {
             _ => Err(unsupported(
                 "the setter does not target paragraph properties",
             )),
+        }
+    }
+
+    pub(super) fn apply_cell(
+        self,
+        cell: &mut direct::Cell,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        match self {
+            Self::CellNoWrap => set_bool(&mut cell.no_wrap, value),
+            Self::CellHideMark => set_bool(&mut cell.hide_mark, value),
+            Self::CellFit => set_bool(&mut cell.fit_text, value),
+            Self::CellSpan => {
+                cell.grid_span = value.map(int).transpose()?.map(|n| n as u32);
+                Ok(())
+            },
+            Self::ParagraphShadingFill => {
+                let mut p = direct::Paragraph::default();
+                p.shading = cell.shading;
+                self.apply_paragraph(&mut p, value)?;
+                cell.shading = p.shading;
+                Ok(())
+            },
+            _ => {
+                let edge = text(value)?.map(parse_border).transpose()?;
+                if edge.is_none() && cell.borders.is_none() {
+                    return Ok(());
+                }
+                let b = cell.borders.get_or_insert_default();
+                let left = if b.start.is_some() {
+                    &mut b.start
+                } else {
+                    &mut b.left
+                };
+                let right = if b.end.is_some() {
+                    &mut b.end
+                } else {
+                    &mut b.right
+                };
+                match self {
+                    Self::TableBorderAll => {
+                        b.top = edge;
+                        b.bottom = edge;
+                        *left = edge;
+                        *right = edge;
+                    },
+                    Self::TableBorderTop => b.top = edge,
+                    Self::TableBorderBottom => b.bottom = edge,
+                    Self::TableBorderLeft => *left = edge,
+                    Self::TableBorderRight => *right = edge,
+                    Self::CellTlBr => b.top_left_to_bottom_right = edge,
+                    Self::CellTrBl => b.top_right_to_bottom_left = edge,
+                    _ => return Err(unsupported("expected a cell formatting property")),
+                }
+                Ok(())
+            },
         }
     }
 

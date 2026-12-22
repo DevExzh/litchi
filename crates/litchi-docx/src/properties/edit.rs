@@ -31,7 +31,11 @@
 //! the elements edited here are the elements the readers read, and every
 //! splice is checked by reading the result back with those readers.
 
+mod cell;
 mod layout;
+
+pub(crate) use cell::splice_cell;
+pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
 
