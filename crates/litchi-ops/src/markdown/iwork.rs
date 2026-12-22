@@ -14,8 +14,13 @@ use super::workbook::Book;
 use crate::Result;
 use crate::format::iwork::{Iwork, LeafError, Owner};
 
-pub(super) fn convert(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
+pub(super) fn convert(
+    handle: &Iwork,
+    options: &MarkdownOptions,
+    omit_empty: bool,
+) -> Result<String> {
     let mut book = Book::new(options);
+    book.omit_empty = omit_empty;
     if options.include_metadata {
         #[cfg(not(feature = "yaml"))]
         return Err(super::yaml_required());

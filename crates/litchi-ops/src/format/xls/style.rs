@@ -197,7 +197,10 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             }
             let code = match formatting.number_format(id) {
                 Some(format) => Cow::Owned(format.code().to_owned()),
-                None => Cow::Borrowed(litchi_sheet::number_format::builtin(u32::from(id))?),
+                None if matches!(id, 1..=22 | 37..=49) => {
+                    Cow::Borrowed(litchi_sheet::number_format::builtin(u32::from(id))?)
+                },
+                None => return None,
             };
             Some(Value::Text(code))
         },

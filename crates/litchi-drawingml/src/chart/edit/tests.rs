@@ -446,3 +446,101 @@ fn worksheet_axis_fields_preserve_source_offsets_and_schema_order() {
         apply_worksheet_axis_changes(output.clone(), &changes).unwrap()
     );
 }
+
+#[test]
+fn formatting_preserves_source_and_updates_both_style_choices() {
+    use super::formatting::{Area, Color, Fill, Font, Formatting};
+    use crate::color::Rgb;
+    let original = std::str::from_utf8(CHART).unwrap();
+    let source = original.replace(
+        r#"<c:style val="2"/>"#,
+        r#"<compat:AlternateContent xmlns:compat="http://schemas.openxmlformats.org/markup-compatibility/2006"><compat:Choice xmlns:old="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="old"><old:style val="102"/></compat:Choice><compat:Fallback><c:style val="2"/></compat:Fallback></compat:AlternateContent>"#
+    );
+    let snapshot = Package::from_xml(source.into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    let fill = Fill::Solid(Color::Rgb(Rgb::new(1, 2, 3)));
+    let changes = Formatting {
+        rounded: Some(true),
+        style: Some(Some(12)),
+        series: vec![fill.clone()],
+        labels: Font {
+            bold: Some(true),
+            ..Font::default()
+        },
+        chart: Area {
+            fill: Some(fill),
+            ..Area::default()
+        },
+        ..Formatting::default()
+    };
+    edit.format(&changes).unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:roundedCorners val="1"/><compat:AlternateContent"#));
+    assert!(xml.contains(r#"<old:style val="112"/>"#));
+    assert!(xml.contains(r#"<c:style val="12"/>"#));
+    assert!(xml.contains(r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#));
+    assert!(xml.contains(r#"<c:ext uri="future"><x:payload keep="1"/></c:ext>"#));
+    assert!(xml.contains("</c:spPr><c:cat>"));
+    assert!(xml.contains("</c:txPr><c:showVal"));
+    let mut cleared = commit.package().edit();
+    cleared.set_style(None).unwrap();
+    let cleared = cleared.commit().unwrap();
+    assert!(
+        !std::str::from_utf8(cleared.package().xml_bytes())
+            .unwrap()
+            .contains("AlternateContent")
+    );
+    let mut again = commit.package().edit();
+    again.format(&changes).unwrap();
+    assert!(!again.commit().unwrap().diagnostics().changed());
+}
+
+#[test]
+fn rich_title_uses_the_bound_drawing_prefix_and_keeps_one_text_body() {
+    use super::formatting::{Font, Formatting};
+    let xml=std::str::from_utf8(CHART).unwrap()
+        .replace("xmlns:a=",r#"xmlns:a="urn:other" xmlns:dd="#)
+        .replace("<c:chart>",r#"<c:chart><c:title><c:tx><c:rich><dd:bodyPr/><dd:p><dd:r><dd:t>Sales</dd:t></dd:r></dd:p></c:rich></c:tx></c:title>"#);
+    let snapshot = Package::from_xml(xml.into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    edit.format(&Formatting {
+        title: Font {
+            name: Some("Arial".into()),
+            ..Default::default()
+        },
+        rounded: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<dd:latin typeface="Arial"/><dd:ea typeface="Arial"/>"#));
+    assert!(!xml.contains("<c:txPr"));
+    assert!(xml.contains(r#"xmlns:a="urn:other""#));
+    let (font, rounding) = Font::chart_header(xml.as_bytes());
+    assert!(rounding);
+    assert_eq!(font.unwrap().name.as_deref(), Some("Arial"));
+}
+
+#[test]
+fn title_run_inherits_the_paragraph_font_without_reading_extensions() {
+    use super::formatting::{Color, Font};
+    use crate::color::Rgb;
+    let xml = br#"<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart"
+        xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:x="urn:other">
+        <chart><title><tx><rich><d:bodyPr/><d:p>
+        <d:pPr><d:defRPr b="1" sz="1100"><d:latin typeface="A&amp;B"/></d:defRPr></d:pPr>
+        <d:r><d:rPr b="0"><d:solidFill><d:srgbClr val="112233"/></d:solidFill>
+        <x:latin typeface="ignored"/><d:extLst><d:latin typeface="unrelated"/></d:extLst>
+        </d:rPr><d:t>First</d:t></d:r>
+        <d:r><d:rPr sz="2400"/><d:t>Second</d:t></d:r>
+        </d:p></rich></tx></title></chart></chartSpace>"#;
+    let (font, rounding) = Font::chart_header(xml);
+    let font = font.unwrap();
+    assert!(!rounding);
+    assert_eq!(font.name.as_deref(), Some("A&B"));
+    assert_eq!(font.bold, Some(false));
+    assert_eq!(font.size.unwrap().get(), 1100);
+    assert_eq!(font.color, Some(Color::Rgb(Rgb::new(17, 34, 51))));
+}

@@ -39,7 +39,7 @@ pub(super) struct DocContext<'d> {
     footnote_story: Option<litchi_doc::CpRange>,
     endnote_story: Option<litchi_doc::CpRange>,
     /// What the export may spend on its pictures.
-    images: ImageBudget,
+    images: &'d ImageBudget,
 }
 
 /// A hyperlink field's Markdown destination.
@@ -73,7 +73,7 @@ impl<'d> DocContext<'d> {
     /// The field table and the endnotes are read leniently: a document whose
     /// field table cannot be read still hides field instructions, and one
     /// whose endnotes cannot be read keeps their text in the body.
-    pub(super) fn new(document: &'d litchi_doc::Document) -> Result<Self> {
+    pub(super) fn new(document: &'d litchi_doc::Document, images: &'d ImageBudget) -> Result<Self> {
         let mut links = HashMap::new();
         if let Ok(fields) = document.fields() {
             for field in fields {
@@ -116,7 +116,7 @@ impl<'d> DocContext<'d> {
             endnote_starts,
             footnote_story: document.story_range(Story::Footnote).ok().flatten(),
             endnote_story: document.story_range(Story::Endnote).ok().flatten(),
-            images: ImageBudget::new(),
+            images,
         })
     }
 
@@ -176,27 +176,49 @@ impl<'d> DocContext<'d> {
             },
         };
         let compressed = kind.is_meta() && is_zlib(data);
-        let size = compressed
-            .then(|| {
-                file.blip()
-                    .ok()
-                    .and_then(|blip| blip.meta().map(|meta| meta.header().size))
-            })
-            .flatten();
-        self.images
-            .image(alt, title, mime, data, |budget, data| match kind {
-                Kind::Dib => bmp(data).map(Cow::Owned),
-                // A deflated metafile that cannot be inflated has no bytes
-                // a reader can show.
+        // The same WMF payload can be shown in different OfficeArt frames.
+        // Include the frame in the cache key only when restoring it.
+        #[cfg(feature = "images")]
+        let blip = (kind == Kind::Wmf
+            && self
+                .images
+                .export
+                .is_some_and(|e| e.external_images || e.convert_image.is_some()))
+        .then(|| file.blip().ok())
+        .flatten();
+        #[cfg(feature = "images")]
+        let frame = blip.as_ref().and_then(|blip| blip.meta());
+        let source = data;
+        #[cfg(feature = "images")]
+        let source = frame.map_or(source, |meta| meta.record().data());
+        self.images.image(alt, title, mime, source, |budget, _| {
+            let bytes = match kind {
+                Kind::Dib => Cow::Owned(bmp(data)?),
                 _ if compressed => {
-                    let size = usize::try_from(size?).ok()?;
+                    let size = usize::try_from(file.blip().ok()?.meta()?.header().size).ok()?;
                     if !budget.spend(size) {
                         return None;
                     }
-                    inflate(data, size).map(Cow::Owned)
+                    Cow::Owned(inflate(data, size)?)
                 },
-                _ => Some(Cow::Borrowed(data)),
-            })
+                _ => Cow::Borrowed(data),
+            };
+            #[cfg(feature = "images")]
+            if let Some(meta) = frame
+                && let Ok(Cow::Owned(framed)) = litchi_imgconv::wmf_with_header(
+                    meta,
+                    Cow::Borrowed(&bytes),
+                    &Default::default(),
+                )
+            {
+                return Some(Cow::Owned(framed));
+            }
+            Some(bytes)
+        })
+    }
+
+    fn omit_empty(&self) -> bool {
+        self.images.export.is_some_and(|e| e.omit_empty)
     }
 
     /// Project `paragraph` into pieces, each with the index of its run in
@@ -209,7 +231,7 @@ impl<'d> DocContext<'d> {
     pub(super) fn project<'p>(
         &self,
         paragraph: &'p litchi_doc::Paragraph,
-    ) -> Result<(&'p [litchi_doc::Run], Vec<(usize, Piece)>)> {
+    ) -> Result<(&'p [litchi_doc::Run], Vec<(usize, Piece)>, bool)> {
         let runs = paragraph.iter_runs().as_slice();
         let paragraph_end = paragraph.cp_range().map(litchi_doc::CpRange::end);
         let mut output: Vec<(usize, Held)> = Vec::new();
@@ -404,17 +426,36 @@ impl<'d> DocContext<'d> {
                 .into_iter()
                 .map(|key| (last, Held::Piece(Piece::Note(key)))),
         );
-        let pieces = output
-            .into_iter()
-            .map(|(index, held)| {
-                let piece = match held {
-                    Held::Piece(piece) => piece,
-                    Held::Picture(image) => Piece::Image(self.image(&image)),
-                };
-                (index, piece)
-            })
-            .collect();
-        Ok((runs, pieces))
+        let mut pieces = Vec::with_capacity(output.len());
+        let mut link_start = 0;
+        let had_content = !output.is_empty();
+        for (index, held) in output {
+            let piece = match held {
+                Held::Picture(image) => Piece::Image(self.image(&image)),
+                Held::Piece(piece) => piece,
+            };
+            // Drop empty links before the cell writer adds Markdown or HTML delimiters.
+            if self.omit_empty() {
+                match &piece {
+                    Piece::Image(image) if image.is_empty() => continue,
+                    Piece::LinkStart => link_start = pieces.len(),
+                    Piece::LinkEnd { .. }
+                        if pieces[link_start..].iter().all(|(_, p)| match p {
+                            Piece::LinkStart => true,
+                            Piece::Text(text) | Piece::Plain(text) => text.trim().is_empty(),
+                            _ => false,
+                        }) =>
+                    {
+                        pieces.truncate(link_start);
+                        continue;
+                    },
+                    _ => {},
+                }
+            }
+            pieces.push((index, piece));
+        }
+        let omitted = had_content && pieces.is_empty();
+        Ok((runs, pieces, omitted))
     }
 }
 

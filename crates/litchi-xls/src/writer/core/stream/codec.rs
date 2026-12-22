@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::writer::biff;
 use crate::writer::formatting::{FormattingManager, MAX_XF_RECORDS_WITH_XFCRC};
-use crate::writer::formula::{FormulaTokenizer, encode_ptg_tokens};
+use crate::writer::formula::FormulaTokenizer;
 use crate::{Error, Result};
 
 use super::super::named_range::DefinedName as InternalDefinedName;
@@ -774,8 +774,7 @@ pub(crate) fn generate_workbook_stream(
                 },
                 CellValue::Formula(formula) => {
                     let expression = formula.strip_prefix('=').unwrap_or(formula);
-                    let tokens = FormulaTokenizer::new().tokenize(expression)?;
-                    let encoded = encode_ptg_tokens(&tokens)?;
+                    let encoded = FormulaTokenizer::new().compile_cell(expression)?;
                     let metadata = cell.formula_metadata.clone().unwrap_or_else(|| {
                         crate::FormulaMetadata::new().with_always_calculate(true)
                     });
