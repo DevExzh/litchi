@@ -1795,3 +1795,88 @@ fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() 
         );
     }
 }
+
+#[test]
+fn single_column_edits_split_spans_and_undo_exactly() {
+    use litchi_ops::Key;
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_column_span(0, 4, Some(12.5), true);
+    sheet.set_cell(4, 2, "wide text in column C");
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+
+    for eager in [false, true] {
+        let original = reopen(&litchi_ops::open_bytes(bytes.clone()).unwrap(), eager);
+        let column = "/Data/col[C]";
+        let assignments = props! { Key::wire("width") => 18.25, Key::wire("hidden") => false, Key::wire("group") => 2,
+        Key::wire("collapsed") => true, Key::wire("numfmt") => "0.0000%" };
+        let commit = original
+            .edit(|edit| edit.set(column, &assignments))
+            .unwrap();
+        let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), original.to_bytes().unwrap());
+        let file = reopen(commit.file(), eager);
+        for neighbour in ["/Data/col[B]", "/Data/col[D]"] {
+            assert_eq!(prop(&file, neighbour, "width").as_deref(), Some("12.5"));
+            assert_eq!(prop(&file, neighbour, "hidden").as_deref(), Some("true"));
+            assert_eq!(prop(&file, neighbour, "numberformat"), None);
+        }
+        assert_eq!(prop(&file, column, "width").as_deref(), Some("18.25"));
+        assert_eq!(prop(&file, column, "hidden"), None);
+        assert_eq!(prop(&file, column, "outlineLevel").as_deref(), Some("2"));
+        assert_eq!(prop(&file, column, "collapsed").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&file, column, "numberformat").as_deref(),
+            Some("0.0000%")
+        );
+        let again = file.set(column, &assignments).unwrap();
+        assert_eq!(again.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let fit = file
+            .set(column, props! {Key::wire("autofit")=>true})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&fit, eager), column, "width").as_deref(),
+            Some("23")
+        );
+    }
+}
+
+#[test]
+fn sparse_row_and_column_layout_reopens_and_rows_replay() {
+    use litchi_ops::{BatchMode, Key, PropValue};
+    let row = "/Sheet1/row[3]";
+    let col = "/Sheet1/col[XFD]";
+    let file = workbook()
+        .set("/Sheet1/A5",props!{Key::wire("value")=>"untouched"}).unwrap()
+        .set(col,props!{Key::wire("hidden")=>true,Key::wire("width")=>14}).unwrap()
+        .set(row,props!{Key::wire("height")=>"23.5pt",Key::wire("outline")=>7,Key::wire("hidden")=>true,Key::wire("collapsed")=>true}).unwrap();
+    let file = reopen(&file, false);
+    assert_eq!(prop(&file, col, "width").as_deref(), Some("14"));
+    assert_eq!(prop(&file, row, "outlineLevel").as_deref(), Some("7"));
+    assert_eq!(prop(&file, row, "height").as_deref(), Some("23.5pt"));
+    assert_eq!(prop(&file, row, "collapsed").as_deref(), Some("true"));
+    assert!(file.text().unwrap().contains("untouched"));
+    let dump = file.dump().unwrap();
+    let replayed = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        prop(replayed.file(), row, "outlineLevel"),
+        prop(&file, row, "outlineLevel")
+    );
+    let cleared = file
+        .set(
+            row,
+            props! {Key::wire("height")=>PropValue::Null, Key::wire("outlineLevel")=>0},
+        )
+        .unwrap();
+    assert_eq!(prop(&cleared, row, "height"), None);
+    assert_eq!(prop(&cleared, row, "outlineLevel"), None);
+    assert_eq!(prop(&cleared, row, "hidden").as_deref(), Some("true"));
+    assert!(
+        file.set(row, props! {Key::wire("group")=>3, Key::wire("outline")=>2})
+            .is_err()
+    );
+    assert!(file.set(col, props! {Key::wire("outline")=>8}).is_err());
+    assert!(file.set(col, props! {Key::wire("width")=>256}).is_err());
+}

@@ -208,6 +208,8 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Xlsb {
         return match canonical {
             "cell" | "range" => XLSB_CELL_ALIASES,
+            "row" => crate::format::xlsb::ROW_ALIASES,
+            "col" => crate::format::xlsb::COLUMN_ALIASES,
             _ => &[],
         };
     }

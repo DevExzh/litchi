@@ -3354,6 +3354,8 @@ impl Element {
                 && (matches!(
                     self.data().canonical,
                     "cell"
+                        | "col"
+                        | "row"
                         | "range"
                         | "sheet"
                         | "namedrange"

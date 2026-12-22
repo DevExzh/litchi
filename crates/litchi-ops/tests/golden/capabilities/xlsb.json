@@ -1358,7 +1358,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1375,25 +1375,25 @@
         "height": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "outlineLevel": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "customHeight": {
@@ -1401,6 +1401,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "outline": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1421,7 +1427,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1439,13 +1445,13 @@
         "width": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "customWidth": {
@@ -1457,14 +1463,32 @@
         "outlineLevel": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autofit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "outline": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3898,14 +3922,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "column",
-      "key": "numberformat",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB column styles are not projected into column nodes yet"
     },
     {
       "subject": "operation",

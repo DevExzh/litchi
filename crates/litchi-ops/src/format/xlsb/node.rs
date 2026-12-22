@@ -806,7 +806,26 @@ impl<'f> Node<'f> {
                     return Ok(Format::empty());
                 }
                 let info = column.grid.column_info(column.index);
-                (COLUMN_PROPS, Props::Column(info))
+                let format = if let Some(col) = info.as_ref().filter(|col| {
+                    col.style_id != 0
+                        && crate::format::workbook::settings::wants(requested, "numberformat")
+                }) {
+                    let source;
+                    let styles = match &self.file.0.owner {
+                        XlsbOwner::Source(book) => {
+                            source = book.workbook().styles()?;
+                            &*source
+                        },
+                        XlsbOwner::Eager(package) => super::projection(package)?.styles(),
+                    };
+                    styles
+                        .get_cell_format(col.style_id as usize)
+                        .and_then(|xf| styles.get_num_fmt(xf.num_fmt_id))
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
+                (COLUMN_PROPS, Props::Column(info, format))
             },
             Item::Table(table) => (TABLE_PROPS, Props::Table(&table.part)),
             Item::Feature(feature) => {
@@ -1137,7 +1156,7 @@ pub(crate) enum Props<'a> {
     Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
     CellInfo(crate::format::workbook::links::CellInfo),
     Row(Option<xlsb::sheet::RowInfo>),
-    Column(Option<xlsb::sheet::ColumnInfo>),
+    Column(Option<xlsb::sheet::ColumnInfo>, Option<String>),
     Table(&'a xlsb::package::table::Table),
     NamedRange {
         entry: xlsb::named_ranges::Entry,
@@ -1167,7 +1186,7 @@ impl fmt::Debug for Props<'_> {
             Self::Sheet { .. } => "Sheet",
             Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Row(_) => "Row",
-            Self::Column(_) => "Column",
+            Self::Column(..) => "Column",
             Self::Table(_) => "Table",
             Self::NamedRange { .. } => "NamedRange",
             Self::Range { .. } => "Range",
@@ -1218,7 +1237,12 @@ impl<'a> Props<'a> {
             Self::Row(row) => row
                 .as_ref()
                 .and_then(|row| row_value(row, RowKey::at(index)?)),
-            Self::Column(column) => column
+            Self::Column(_, format)
+                if index == crate::format::workbook::spec::COLUMN_PROPS.len() =>
+            {
+                format.clone().map(|v| Value::Text(Cow::Owned(v)))
+            },
+            Self::Column(column, _) => column
                 .as_ref()
                 .and_then(|column| column_value(column, ColumnKey::at(index)?)),
             Self::Table(table) => table_value(table, TableKey::at(index)?),

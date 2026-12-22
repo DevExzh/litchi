@@ -1501,7 +1501,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1518,26 +1518,38 @@
         "height": {
           "type": "length",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 5201920
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "outlineLevel": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "customHeight": {
@@ -1545,6 +1557,21 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "outline": {
+          "type": "int",
+          "aliases": [
+            "group",
+            "outlinelevel"
+          ],
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1565,7 +1592,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1582,14 +1609,20 @@
       "properties": {
         "width": {
           "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 255.0
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "customWidth": {
@@ -1600,22 +1633,55 @@
         },
         "outlineLevel": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
-        }
-      },
-      "propertyGaps": {
+        },
         "numberformat": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB column styles are not projected into column nodes yet"
+          "type": "string",
+          "aliases": [
+            "numfmt",
+            "format"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autofit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "outline": {
+          "type": "int",
+          "aliases": [
+            "group",
+            "outlinelevel"
+          ],
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
