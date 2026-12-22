@@ -1,6 +1,8 @@
 //! Excel cell insertion addresses shared by XLSX and XLSB.
 
 use crate::error::{Code, Error, Result};
+use crate::new_node::NewNode;
+use crate::placement::Placement;
 use crate::props::{PropValue, Props};
 use litchi_core::selector::{CellRef, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -39,11 +41,18 @@ fn disagree(format: FileFormat, message: &'static str) -> Error {
 /// `ref` (or `address`) and the other properties.
 pub(crate) fn split_ref<'a>(
     format: FileFormat,
-    props: &'a Props<'_>,
+    node: &'a NewNode<'_>,
 ) -> Result<(Option<Address>, Props<'a>)> {
+    if matches!(node.placement(), Some(Placement::Position(_))) {
+        return Err(
+            Error::new(Code::InvalidArgument, "a cell cannot be placed by index")
+                .with_format(format)
+                .with_suggestion("use `ref` or a cell path to specify the address"),
+        );
+    }
     let mut reference = None;
     let mut rest = Props::new();
-    for (key, value) in props.iter() {
+    for (key, value) in node.props().iter() {
         if key.as_str().eq_ignore_ascii_case("ref") || key.as_str().eq_ignore_ascii_case("address")
         {
             if reference.is_some() {

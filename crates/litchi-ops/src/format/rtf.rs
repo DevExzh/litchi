@@ -348,6 +348,11 @@ impl Rtf {
         Ok(self.0.package.tolerance_report().clone())
     }
 
+    #[cfg(feature = "markdown")]
+    pub(crate) fn picture_offset(&self, index: usize) -> Option<usize> {
+        self.0.package.picture_body_offset(index)
+    }
+
     /// The retained leaf owner, for the crate's family views.
     pub(crate) fn document(&self) -> &Tree<'static> {
         self.0.package.raw()
