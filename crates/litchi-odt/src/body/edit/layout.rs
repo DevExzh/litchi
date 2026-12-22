@@ -31,3 +31,31 @@ pub(super) fn candidate(source: &str, splices: &[Splice]) -> Option<String> {
     xml.push_str(&source[offset..]);
     Some(xml)
 }
+
+impl crate::body::Body<'_> {
+    /// Whether the document provides a container for derived automatic styles.
+    #[must_use]
+    pub fn has_automatic_styles(self) -> bool {
+        !matches!(
+            self.tree().automatic_insert,
+            super::AutomaticInsert::Create(_)
+        )
+    }
+}
+
+// Minimal documents can omit style and formatting prefixes on the root.
+// Bind missing names only on the declaration that uses them.
+pub(super) fn declare(style: &mut String, p: &super::Prefixes) {
+    use super::{Ns, xml};
+    for ns in [Ns::Style, Ns::Fo] {
+        if !p.is_bound(ns)
+            && let Some(end) = xml::tag_end(style.as_bytes(), 0)
+        {
+            let tag = &style[..end];
+            if !xml::attributes(tag).any(|(k, _)| k.strip_prefix("xmlns:") == Some(p.prefix(ns))) {
+                let pos = end - if tag.ends_with("/>") { 2 } else { 1 };
+                style.insert_str(pos, &format!(" xmlns:{}=\"{}\"", p.prefix(ns), ns.uri()));
+            }
+        }
+    }
+}

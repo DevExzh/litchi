@@ -200,19 +200,6 @@ impl BodyEdits {
                 text.push((Ns::Style, key, font.clone()));
             }
         }
-        // A minimal styles part may omit these namespace declarations.
-        // Declare missing prefixes on this style so the flat root stays intact.
-        let declare = |tag: &mut String| {
-            for ns in [Ns::Style, Ns::Fo] {
-                if !p.is_bound(ns)
-                    && !xml::attributes(tag)
-                        .any(|(k, _)| k.strip_prefix("xmlns:") == Some(p.prefix(ns)))
-                {
-                    let pos = tag.len() - if tag.ends_with("/>") { 2 } else { 1 };
-                    tag.insert_str(pos, &format!(" xmlns:{}=\"{}\"", p.prefix(ns), ns.uri()));
-                }
-            }
-        };
         let mut insert = String::new();
         let mut edits = Vec::new();
         let tabs = update.paragraph.tab_stops_xml(p);
@@ -282,7 +269,7 @@ impl BodyEdits {
                 return Ok(());
             }
             let mut bytes = rewrite_tag(tag, p, &root);
-            declare(&mut bytes);
+            super::layout::declare(&mut bytes, p);
             let empty = tag.ends_with("/>");
             if empty && !insert.is_empty() {
                 bytes = format!("{}{insert}{}", open_form(&bytes), end_tag(tag));
@@ -316,7 +303,7 @@ impl BodyEdits {
             let mut tag = String::from("<");
             p.push_name(&mut tag, Ns::Style, "style");
             tag.push('>');
-            declare(&mut tag);
+            super::layout::declare(&mut tag, p);
             let mut bytes = format!("{}{insert}{}", rewrite_tag(&tag, p, &root), end_tag(&tag));
             let range = match body
                 .tree

@@ -584,8 +584,17 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
     }
-    let body = file.body()?;
-    let mut edit = file.body_edit()?;
+    let prepared = if nodes
+        .iter()
+        .any(|n| matches!(n.element_kind(), Kind::Heading | Kind::Paragraph))
+    {
+        paragraph::prepare(file, &props)?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let body = source.body()?;
+    let mut edit = source.body_edit()?;
     let mut operations = 0usize;
     let mut staged_bytes = 0usize;
     for node in &nodes {
@@ -617,7 +626,14 @@ pub(crate) fn set_with_limits<'p, 'v>(
             )?;
         }
     }
-    finish(file, edit, operations, limits)
+    let mut commit = finish(source, edit, operations, limits)?;
+    if prepared.is_some() {
+        commit.before = file.clone();
+        if commit.patch.is_noop() {
+            commit.after = file.clone();
+        }
+    }
+    Ok(commit)
 }
 
 fn ruby_update(props: &Props<'_>) -> Result<litchi_odt::body::RubyUpdate> {
@@ -1723,6 +1739,13 @@ pub(crate) fn plan(
         return Ok(None);
     };
     let staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
+    if file.is_flat()
+        && staged.reads_paragraph
+        && !staged.paragraph_properties.is_empty()
+        && !leaf.body().has_automatic_styles()
+    {
+        return Ok(None);
+    }
     // Table styles and widths can depend on the preceding edit.
     if leaf.kind() == LeafKind::Table
         && (staged.table.is_some() || find_prop(props, "style").is_some())

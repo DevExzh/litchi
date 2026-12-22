@@ -10,6 +10,20 @@ impl Document {
     /// Returns an error for invalid XML or a document over its input limit.
     #[cold]
     pub fn with_style_container(&self) -> Result<Option<Self>> {
+        self.with_container(b"styles")
+    }
+
+    /// Provide a slot for the first derived paragraph style in the flat projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed XML or a document over its input limit.
+    #[cold]
+    pub fn with_automatic_style_container(&self) -> Result<Option<Self>> {
+        self.with_container(b"automatic-styles")
+    }
+
+    fn with_container(&self, section: &[u8]) -> Result<Option<Self>> {
         use crate::body::xml::{Ns, Prefixes};
         let xml = self.xml();
         let prefixes = Prefixes::of_root(xml);
@@ -27,9 +41,14 @@ impl Document {
                         && let Some((Ns::Office, local)) = prefixes.resolve(tag.name().as_ref())
                     {
                         match local {
-                            b"styles" => return Ok(None),
+                            name if name == section => return Ok(None),
                             b"automatic-styles" | b"master-styles" | b"body" => {
-                                let tag = format!("<{}:styles/>", prefixes.prefix(Ns::Office));
+                                let name = if section == b"styles" {
+                                    "styles"
+                                } else {
+                                    "automatic-styles"
+                                };
+                                let tag = format!("<{}:{name}/>", prefixes.prefix(Ns::Office));
                                 let length = xml.len() + tag.len();
                                 if length > self.limits.max_document_bytes {
                                     return Err(self.limits.input_exceeded(length));

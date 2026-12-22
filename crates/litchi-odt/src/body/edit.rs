@@ -1777,6 +1777,10 @@ impl StyleAllocator {
                 out
             },
         };
+        let mut definition = definition;
+        if paragraph.is_some() {
+            layout::declare(&mut definition, prefixes);
+        }
         self.register(body, key, prefix, definition)
     }
 }

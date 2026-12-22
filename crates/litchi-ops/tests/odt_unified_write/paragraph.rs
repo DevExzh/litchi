@@ -141,3 +141,30 @@ fn packaged_layout_preserves_manifest_and_auxiliary_parts() {
         assert_eq!(a, b, "{name}");
     }
 }
+
+#[test]
+fn first_flat_automatic_style_keeps_undo_and_missing_namespaces() {
+    let source = super::unicode_document(false, "", "");
+    let file = open_bytes(source.clone()).unwrap();
+    let edit = file
+        .edit(|tx| {
+            tx.set(P, props! {Key::wire("border.bottom")=>"single;12;AABBCC;4"})?;
+            tx.set("/body/p[2]", props! {Key::wire("contextualSpacing")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    let saved = reopen(edit.file());
+    let xml = String::from_utf8(saved.to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("<office:automatic-styles>").count(), 1);
+    assert!(xml.contains("xmlns:fo=") && xml.contains("xmlns:style="));
+    assert_eq!(
+        prop(&saved, P, "border.bottom").as_deref(),
+        Some("single;12;AABBCC;4")
+    );
+    assert_eq!(
+        prop(&saved, "/body/p[2]", "contextualSpacing").as_deref(),
+        Some("true")
+    );
+    let undo = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(undo.to_bytes().unwrap(), source);
+}

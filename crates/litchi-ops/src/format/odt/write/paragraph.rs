@@ -137,3 +137,26 @@ impl<'a> Assignments<'a> {
         Ok(true)
     }
 }
+
+/// A flat edit can only replace existing top-level sections. Give the
+/// automatic styles a slot once, retaining the original handle for undo.
+pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<super::Odt>> {
+    let Some(flat) = file.flat() else {
+        return Ok(None);
+    };
+    if file.body()?.has_automatic_styles()
+        || !props.iter().any(|(k, _)| {
+            let key = spelling(k.as_str());
+            spec::PARAGRAPH_PROPS[26..]
+                .iter()
+                .chain(&spec::PARAGRAPH_PROPS[11..12])
+                .any(|p| p.name.eq_ignore_ascii_case(key))
+        })
+    {
+        return Ok(None);
+    }
+    flat.with_automatic_style_container()
+        .map_err(super::core_error)?
+        .map(|doc| super::Odt::from_flat_document(doc, file.origin().cloned()))
+        .transpose()
+}
