@@ -202,3 +202,51 @@ fn internal_clicks_do_not_own_the_drawing() {
         }
     }
 }
+
+#[test]
+fn dump_reports_one_picture_warning_per_sheet_from_relationships() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_ops::Key;
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = workbook()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file;
+    assert!(file.dump().unwrap().warnings().is_empty());
+    let file = file
+        .add("/sheet[1]", picture())
+        .unwrap()
+        .file
+        .add("/sheet[1]", picture())
+        .unwrap()
+        .file
+        .add("/sheet[2]", picture())
+        .unwrap()
+        .file;
+    let mut opc = OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = PackURI::new("/xl/drawings/drawing1.xml").unwrap();
+    opc.get_part_mut(&uri)
+        .unwrap()
+        .set_blob(b"<damaged/>".to_vec());
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    let damaged = litchi_ops::open_bytes(bytes).unwrap();
+    for book in [&file, &damaged] {
+        for eager in [false, true] {
+            let dump = reopen(book, eager).dump().unwrap();
+            let pictures: Vec<_> = dump
+                .warnings()
+                .iter()
+                .map(|w| w.message())
+                .filter(|m| m.contains("pictures"))
+                .collect();
+            assert_eq!(
+                pictures,
+                [
+                    "dump skipped pictures on /sheet[1]",
+                    "dump skipped pictures on /sheet[2]"
+                ]
+            );
+        }
+    }
+}

@@ -147,3 +147,17 @@ pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>
         | PictureKey::Pending => None,
     }
 }
+
+impl super::Node<'_> {
+    pub(crate) fn dump_drawing_links(&self) -> litchi_xlsx::drawing::DrawingLinks {
+        use super::{Item, SheetHandle};
+        match self.item() {
+            Item::Sheet(sheet) if sheet.handle.is_grid() => match &sheet.handle {
+                SheetHandle::Source { sheet } => sheet.drawing_links(),
+                SheetHandle::Eager { sheet, .. } => sheet.drawing_links(),
+            }
+            .unwrap_or_default(),
+            _ => Default::default(),
+        }
+    }
+}
