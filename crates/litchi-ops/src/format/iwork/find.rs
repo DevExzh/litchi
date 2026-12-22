@@ -125,11 +125,12 @@ impl Search<'_> {
         finish_with_patch(file, owner, patch, 1, self.limits)
     }
 
+    #[cfg(any(feature = "pages", feature = "keynote"))]
     pub(super) fn contains(&self, text: &str) -> bool {
         self.matcher.find_iter(text).next().is_some()
     }
 
-    #[cfg(any(feature = "pages", feature = "keynote"))]
+    #[cfg(feature = "pages")]
     pub(super) fn fixed(&self, text: &str) -> Result<()> {
         if self.contains(text) {
             return Err(Error::new(

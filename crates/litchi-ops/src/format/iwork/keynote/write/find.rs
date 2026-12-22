@@ -24,6 +24,7 @@ pub(crate) fn find(
     let mut chain = Chain::new(package.clone());
     let mut pending = Pending::default();
     let mut shapes = Vec::new();
+    let mut cells = Vec::new();
     while let Some(node) = nodes.pop() {
         let [slide, role, line, drawable] = node.item().leaf();
         let slide = slide as usize;
@@ -33,8 +34,9 @@ pub(crate) fn find(
                 if let Some(text) = search.cell(&node)? {
                     pending.cells.insert(
                         (slide, drawable as usize, line, node.item().ordinal()),
-                        (TableCellValue::Text(text), 0),
+                        (TableCellValue::Text(text), cells.len()),
                     );
+                    cells.push(node);
                 }
             },
             "placeholder" | "notes" | "paragraph" if role as usize != DRAWABLE => {
@@ -128,7 +130,13 @@ pub(crate) fn find(
         }
     }
     if !pending.is_empty() {
-        pending.flush(&mut chain).map_err(|(error, _)| error)?;
+        pending.flush(&mut chain).map_err(|(error, index)| {
+            let cell = cells[index.unwrap_or(0)];
+            at(
+                error,
+                format_args!("table matches including {}", cell.path()),
+            )
+        })?;
         record(&mut chain.patches)?;
     }
     search.finish(file, Owner::Keynote(chain.package), chain.changed)
