@@ -434,8 +434,7 @@ fn admit(
                             litchi_odf_common::drawing::GraphicAttribute::WritingMode
                         )
                 );
-                if same_style
-                    && let Some(node) = target
+                if let Some(node) = target
                     && matches!(
                         setter,
                         Setter::Style(_)
@@ -450,10 +449,21 @@ fn admit(
                     if current.is_none() {
                         current = Some(super::node::Props::new(node)?);
                     }
-                    same_style &= current
+                    let equal = current
                         .as_ref()
                         .and_then(|p| p.get(index))
                         .is_some_and(|v| Some(v.as_scalar()) == value);
+                    same_style &= equal;
+                    // Preserve an existing RFC language tag verbatim, including
+                    // variants outside the language/script/country writer.
+                    if equal
+                        && matches!(setter, Setter::Style(TextAttribute::Language))
+                        && !props
+                            .iter()
+                            .any(|(key, _)| key.as_str().eq_ignore_ascii_case("text"))
+                    {
+                        return Ok(());
+                    }
                 }
                 match setter {
                     Setter::Font | Setter::Style(TextAttribute::Latin) => {

@@ -736,6 +736,8 @@ fn references_take_priority_in_either_attribute_order() {
             ("font.cs", "CS"),
         ] {
             assert_eq!(prop(&file, BOX, key).as_deref(), Some(want));
+            let same = file.set(BOX, props! {Key::wire(key)=>want}).unwrap();
+            assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
         }
         let edited = file.set(BOX, props! {Key::wire("lang")=>"ca-ES"}).unwrap();
         assert_ne!(file.to_bytes().unwrap(), edited.to_bytes().unwrap());
@@ -792,6 +794,13 @@ fn direct_and_inherited_scripts_do_not_leak_across_language_changes() {
     );
     for file in [styled_run(lang), inherited] {
         assert_eq!(prop(&file, FIRST, "lang").as_deref(), Some("zh-Hant-TW"));
+        let simplified = file
+            .set(FIRST, props! {Key::wire("lang")=>"zh-TW"})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&simplified), FIRST, "lang").as_deref(),
+            Some("zh-TW")
+        );
         let edited = file
             .set(FIRST, props! {Key::wire("lang")=>"en-US"})
             .unwrap();
