@@ -1,7 +1,7 @@
 //! Estimate a line's width in column character units without measuring fonts.
 
 /// Stop once the text and two characters of padding reach Excel's width limit.
-pub(super) fn line_width(line: &str) -> usize {
+pub(in crate::format) fn line_width(line: &str) -> usize {
     let mut width = 0;
     for ch in line.chars() {
         let code = u32::from(ch);
