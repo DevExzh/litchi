@@ -190,6 +190,7 @@ pub(super) enum DimensionSetter {
     Metadata,
     Preference,
     PhotoAlbum,
+    Scheme(usize),
     SlideSize,
     NotesWidth,
     NotesHeight,
@@ -308,7 +309,14 @@ pub(super) static SLIDE_SIZE: Tokens = Tokens::new(
     ],
     &[("16:9", 7), ("4:3", 0)],
 );
-pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 37, 0> =
+const fn scheme_color(name: &'static str, index: usize) -> crate::registry::Entry<DimensionSetter> {
+    root_property(
+        name,
+        ValueType::Color(ColorContext::Drawing),
+        DimensionSetter::Scheme(index),
+    )
+}
+pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 53, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
@@ -424,10 +432,34 @@ pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 37
                 ValueType::Bool,
                 DimensionSetter::Preference,
             ),
+            scheme_color("theme.color.dk1", 0),
+            scheme_color("theme.color.lt1", 1),
+            scheme_color("theme.color.dk2", 2),
+            scheme_color("theme.color.lt2", 3),
+            scheme_color("theme.color.accent1", 4),
+            scheme_color("theme.color.accent2", 5),
+            scheme_color("theme.color.accent3", 6),
+            scheme_color("theme.color.accent4", 7),
+            scheme_color("theme.color.accent5", 8),
+            scheme_color("theme.color.accent6", 9),
+            scheme_color("theme.color.hlink", 10),
+            scheme_color("theme.color.folHlink", 11),
+            crate::registry::Entry::read(PropSpec::new("theme.font.major.latin", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("theme.font.minor.latin", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new(
+                "theme.font.major.eastAsia",
+                ValueType::Text,
+            )),
+            crate::registry::Entry::read(PropSpec::new(
+                "theme.font.minor.eastAsia",
+                ValueType::Text,
+            )),
         ],
         [],
     );
-const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
+static PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
+/// Colors in DrawingML order followed by the four script-specific typefaces.
+pub(super) static ROOT_THEME: &[PropSpec] = PRESENTATION_PROPS.split_at(37).1;
 
 static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
@@ -769,21 +801,20 @@ pub(crate) const EQUATION_PROPS: &[PropSpec] = &[
     PropSpec::new("error", ValueType::Text),
 ];
 
-/// The presentation theme: the `PowerPoint` 2007 theme part a
-/// `RoundTripThemeAtom` carries, read with the PPTX theme vocabulary.
-pub(crate) const THEME_PROPS: &[PropSpec] = &[
-    PropSpec::new("dk1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("lt1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("dk2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("lt2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent1", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent2", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent3", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent4", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent5", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("accent6", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("hyperlink", ValueType::Color(ColorContext::Drawing)),
-    PropSpec::new("followedhyperlink", ValueType::Color(ColorContext::Drawing)),
+/// These aliases use the same slot order as the presentation theme properties.
+pub(super) static THEME_PROPS: &[PropSpec] = &[
+    scheme_color("dk1", 0).readable(),
+    scheme_color("lt1", 1).readable(),
+    scheme_color("dk2", 2).readable(),
+    scheme_color("lt2", 3).readable(),
+    scheme_color("accent1", 4).readable(),
+    scheme_color("accent2", 5).readable(),
+    scheme_color("accent3", 6).readable(),
+    scheme_color("accent4", 7).readable(),
+    scheme_color("accent5", 8).readable(),
+    scheme_color("accent6", 9).readable(),
+    scheme_color("hyperlink", 10).readable(),
+    scheme_color("followedhyperlink", 11).readable(),
     PropSpec::new("headingFont", ValueType::Text),
     PropSpec::new("bodyFont", ValueType::Text),
     PropSpec::new("headingFont.ea", ValueType::Text),

@@ -210,6 +210,24 @@ pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static
         return Ok(out);
     }
     let reader = file.reader()?;
+    // A missing or malformed optional theme must not hide document metadata.
+    if let Ok(Some(theme)) = reader.uniform_theme() {
+        for (spec, rgb) in super::spec::ROOT_THEME.iter().zip(theme.colors) {
+            if let Some([r, g, b]) = rgb {
+                out.push((spec.name, Value::Color(crate::value::Color::rgb(r, g, b))));
+            }
+        }
+        for (spec, face) in super::spec::ROOT_THEME[12..].iter().zip([
+            theme.major.latin,
+            theme.minor.latin,
+            theme.major.east_asian,
+            theme.minor.east_asian,
+        ]) {
+            if let Some(face) = face {
+                out.push((spec.name, Value::Text(Cow::Owned(face))));
+            }
+        }
+    }
     if let Ok(Some(atom)) = reader.document_atom() {
         let kind = atom.slide_size_type;
         let size = atom.slide_size;

@@ -122,7 +122,11 @@ impl<'f> Nav<'f> {
                 })
             },
             (Item::Presentation, Kind::Theme) => {
-                let theme = self.file.reader()?.theme()?;
+                let theme = self
+                    .file
+                    .reader()?
+                    .uniform_theme()
+                    .map_err(litchi_ppt::package::edit::Error::from)?;
                 Ok(match ordinal(step.select, usize::from(theme.is_some())) {
                     Some(Some(_)) => match theme {
                         Some(theme) => Lookup::Found(Node::element_node(

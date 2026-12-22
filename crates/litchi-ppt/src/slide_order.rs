@@ -686,6 +686,7 @@ mod elements;
 mod layout;
 mod notes;
 mod order;
+mod scheme;
 mod photo_album;
 mod stacking;
 mod table;

@@ -915,6 +915,18 @@ impl Edit {
         self.stage(1, |inner| inner.set_page_dimensions(slide, preset, notes))
     }
 
+    /// Set the specified RGB entries in each active eight-color scheme.
+    /// The index order is that of [`crate::ColorIndexKind`] from background
+    /// to the followed hyperlink. Inherited slide schemes stay dormant.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous schemes, round-trip themes or mappings, pending
+    /// slide insertions and changes to signed presentations.
+    pub fn set_scheme_colors(&mut self, colors: [Option<[u8; 3]>; 8]) -> Result<()> {
+        self.stage(1, |inner| inner.set_scheme_colors(colors))
+    }
+
     /// Change a slide's layout hint or bind it to an existing master.
     /// Omitted values retain the current assignment. Shapes keep their
     /// positions and text. Inherited shapes follow matching placeholders

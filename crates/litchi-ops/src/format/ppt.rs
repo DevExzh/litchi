@@ -61,6 +61,7 @@ pub(crate) use spec::{SPEC, legacy_props};
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
     "presentation",
+    "theme",
     "table",
     "group",
     "connector",
@@ -310,7 +311,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT theme writes",
-        reason: "the theme is an OPC package inside each master's RoundTripThemeAtom; re-encoding it (and the masters' legacy color schemes that PowerPoint 97-2003 reads) is not modeled",
+        reason: "editing legacy colors requires a deck without embedded round-trip themes or color mappings",
     },
     GapSpec {
         subject: Subject::OperationWire {

@@ -172,6 +172,7 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
+    Scheme([Option<[u8; 3]>; 8]),
     Dimensions(
         litchi_ppt::DocumentDimensions,
         Option<litchi_ppt::SlideSizeType>,
@@ -185,6 +186,7 @@ enum Plan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TargetIdentity {
+    Theme,
     Presentation,
     Slide(usize),
     Shape {
@@ -1325,6 +1327,7 @@ fn append_node<'f>(
 ) -> Result<()> {
     let identity = match node.element() {
         Kind::Presentation => TargetIdentity::Presentation,
+        Kind::Theme => TargetIdentity::Theme,
         Kind::Slide => TargetIdentity::Slide(
             node.slide_position()
                 .ok_or_else(|| unsupported_target("slide target has no position"))?,
@@ -1544,10 +1547,21 @@ fn dimension_plan(
     let mut notes = None;
     let mut prefs = litchi_ppt::slide_order::Preferences::default();
     let mut album = litchi_ppt::PhotoAlbumChange::default();
+    let mut colors = [None; 8];
     let mut enabled = None;
     let mut assigned = 0u64;
     for (key, value) in props.iter() {
-        let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
+        let name = if root.element() == Kind::Theme {
+            let slot = super::spec::THEME_PROPS
+                .iter()
+                .position(|p| key.eq_ignore_ascii_case(p.name))
+                .filter(|i| *i < 12)
+                .ok_or_else(|| unsupported_target("only legacy scheme colors are editable"))?;
+            super::spec::ROOT_THEME[slot].name
+        } else {
+            key.as_str()
+        };
+        let (index, entry) = PRESENTATION_TABLE.resolve(name).map_err(|e| {
             e.with_format(FileFormat::Ppt)
                 .with_property_wire(key.as_str().to_owned())
         })?;
@@ -1562,6 +1576,25 @@ fn dimension_plan(
         assigned |= 1 << index;
         entry
             .prepare(Operation::Set, value, |setter, value| {
+                if let DimensionSetter::Scheme(index) = setter {
+                    let Some(Scalar::Color(color)) = value else {
+                        return Err(invalid_geometry("expected a color"));
+                    };
+                    let crate::value::Base::Rgb(rgb) = color.base() else {
+                        return Err(invalid_geometry("expected an RGB color"));
+                    };
+                    if rgb.alpha() != 255 || !color.transforms().is_empty() {
+                        return Err(invalid_geometry("expected an opaque RGB color"));
+                    }
+                    let slot = litchi_ppt::theme::SLIDE_SCHEME_SLOTS[index] as usize;
+                    let value = [rgb.red(), rgb.green(), rgb.blue()];
+                    if colors[slot].replace(value).is_some_and(|old| old != value) {
+                        return Err(invalid_geometry(
+                            "these theme roles share a PPT scheme color",
+                        ));
+                    }
+                    return Ok(());
+                }
                 if matches!(setter, DimensionSetter::PhotoAlbum) {
                     use super::spec::{ALBUM_FRAME, ALBUM_LAYOUT};
                     let invalid = || Error::new(Code::InvalidValue, "invalid photo album setting");
@@ -1670,6 +1703,9 @@ fn dimension_plan(
         ));
     }
     let mut plans = Vec::new();
+    if colors.iter().any(Option::is_some) {
+        plans.push(Plan::Scheme(colors));
+    }
     if enabled == Some(false) {
         if album != Default::default() {
             return Err(Error::new(
@@ -1709,7 +1745,7 @@ fn build_plans(
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
     if let [root] = nodes.as_slice()
-        && root.element() == Kind::Presentation
+        && matches!(root.element(), Kind::Presentation | Kind::Theme)
     {
         return dimension_plan(root, props, limits);
     }
@@ -2568,6 +2604,7 @@ fn stage_plans(
             Plan::Paragraphs { .. } => 1,
             Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::Scheme(_)
             | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
@@ -2682,6 +2719,7 @@ fn stage_plans(
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
+            Plan::Scheme(colors) => edit.set_scheme_colors(colors).map_err(native_edit_error)?,
             Plan::PhotoAlbum(Some(change)) => {
                 edit.set_photo_album(change).map_err(native_edit_error)?
             },

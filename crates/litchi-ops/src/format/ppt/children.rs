@@ -329,11 +329,11 @@ impl<'f> Children<'f> {
         if let Item::Presentation = parent.item()
             && kinds.contains(Kind::Theme)
         {
-            match parent
-                .file()
-                .reader()
-                .and_then(|reader| Ok(reader.theme()?))
-            {
+            match parent.file().reader().and_then(|reader| {
+                Ok(reader
+                    .uniform_theme()
+                    .map_err(litchi_ppt::package::edit::Error::from)?)
+            }) {
                 Ok(Some(theme)) => extra.push(Node::element_node(
                     parent.file(),
                     parent.steps(),
