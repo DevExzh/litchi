@@ -478,20 +478,39 @@ fn markdown_keeps_live_writer_pictures_at_their_source_blocks() {
     let deleted = frame("iVBORwA=", "deleted");
     let red = frame("iVBORwE=", "red");
     let green = frame("iVBORwI=", "green");
-    for previous in [
-        "<text:tracked-changes><text:changed-region text:id=\"c1\"><text:deletion><text:p>del A</text:p><text:p>del B</text:p><text:p>del C</text:p></text:deletion></text:changed-region></text:tracked-changes>".to_owned(),
-        format!(r#"<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><text:p>{deleted}</text:p></text:deletion></text:changed-region></text:tracked-changes>"#),
-        "<text:p><draw:frame><draw:text-box><text:p>A</text:p><text:p>B</text:p><text:p>C</text:p></draw:text-box></draw:frame></text:p>".to_owned(),
-    ] {
+    let write_document = |previous: &str| {
         std::fs::write(&file, format!(r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text>
             {previous}<text:p>para1</text:p><text:p>para2{red}</text:p><text:p>para3</text:p>
             <text:section text:name="s"><text:p>para4</text:p><text:p>para5{green}</text:p><text:p>para6</text:p></text:section>
             </office:text></office:body></office:document>"#)).unwrap();
-        let md = expect(0, ["markdown",arg(&file)]).stdout;
-        assert!(!md.contains("del") && md.matches("data:").count()==2, "{md}");
-        assert!(md.contains("para2\n\n![red](<data:image/png;base64,iVBORwE=>)\n\npara3"), "{md}");
-        assert!(md.contains("para5\n\n![green](<data:image/png;base64,iVBORwI=>)\n\npara6"), "{md}");
+    };
+    for previous in [
+        r#"<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><text:p>del A</text:p><text:p>del B</text:p><text:p>del C</text:p></text:deletion></text:changed-region></text:tracked-changes>"#,
+        &format!(
+            r#"<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><text:p>{deleted}</text:p></text:deletion></text:changed-region></text:tracked-changes>"#
+        ),
+        "<text:p><draw:frame><draw:text-box><text:p>A</text:p><text:p>B</text:p><text:p>C</text:p></draw:text-box></draw:frame></text:p>",
+        r#"<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"#,
+        "<text:list><text:list-item><text:p>list</text:p></text:list-item></text:list>",
+    ] {
+        write_document(previous);
+        let md = expect(0, ["markdown", arg(&file)]).stdout;
+        assert!(
+            !md.contains("del") && md.matches("data:").count() == 2,
+            "{md}"
+        );
+        assert!(
+            md.contains("para2\n\n![red](<data:image/png;base64,iVBORwE=>)\n\npara3"),
+            "{md}"
+        );
+        assert!(
+            md.contains("para5\n\n![green](<data:image/png;base64,iVBORwI=>)\n\npara6"),
+            "{md}"
+        );
     }
+    write_document(&red);
+    let refused = expect(5, ["markdown", arg(&file)]);
+    assert!(refused.stdout.is_empty() && refused.stderr.contains("unsupported_element"));
 }
 
 #[test]
@@ -509,6 +528,11 @@ fn markdown_places_rtf_pictures_in_outer_and_nested_cells() {
         assert_eq!(md.matches(image).count(), 2, "{md}");
         assert!(md.contains(&format!("| A{image}B | CX{image}YD |")), "{md}");
     }
+    std::fs::write(&file, format!(r"{{\rtf1 before\par\trowd\clmgf\cellx1440\clmrg\cellx2880\intbl A\cell B{picture}\cell\row\pard after\par}}")).unwrap();
+    let md = expect(0, ["markdown", arg(&file)]).stdout;
+    let (body, trailing) = md.split_once("|----------|----------|").unwrap();
+    assert!(!body.contains("!["), "{md}");
+    assert_eq!(trailing.trim(), "![](<data:image/png;base64,iVBORwE=>)");
 }
 
 #[test]
