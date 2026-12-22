@@ -322,7 +322,6 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
             .map(|validation| Data::Validation(Box::new(validation.clone())))
             .collect(),
         Kind::Autofilter => auto_filter(file, sheet)?
-            .cloned()
             .map(Data::Autofilter)
             .into_iter()
             .collect(),
@@ -374,15 +373,18 @@ pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
     })
 }
 
-fn auto_filter(file: &Ods, sheet: u32) -> Result<Option<&AutoFilter>> {
-    let name = &file
-        .worksheets()?
-        .get(sheet as usize)
-        .ok_or_else(super::node::missing_sheet)?
-        .name;
-    Ok(file
-        .layout_index()
-        .and_then(|layout| layout.auto_filter(name)))
+fn auto_filter(file: &Ods, sheet: u32) -> Result<Option<AutoFilter>> {
+    if file.flat_bytes().is_some() {
+        let name = &file
+            .worksheets()?
+            .get(sheet as usize)
+            .ok_or_else(super::node::missing_sheet)?
+            .name;
+        return Ok(sf::read(file.format_xml()?, name)
+            .map_err(super::core_error)?
+            .auto_filter);
+    }
+    Ok(sheet_features(file, sheet)?.auto_filter.clone())
 }
 
 /// The cached `content.xml` features of the worksheet at `sheet`.

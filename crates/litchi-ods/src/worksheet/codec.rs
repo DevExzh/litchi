@@ -1,7 +1,5 @@
 //! Streaming ODF worksheet parser and canonical table writer.
 
-mod filters;
-
 use super::{Cell, CellValue, Row, Sheet};
 use super::{model::Merge, validation};
 use crate::model::hyperlink::{Actuate, Link, Show};
@@ -1386,7 +1384,6 @@ pub struct LayoutIndex {
     sheets: Vec<SheetLayout>,
     hidden: Vec<(usize, usize)>,
     columns: Vec<ColumnLayout>,
-    filters: Option<Box<filters::Filters>>,
 }
 
 #[derive(Clone, Debug)]
@@ -1526,17 +1523,6 @@ impl WorksheetHandler {
         decoder: Decoder,
         open: bool,
     ) {
-        if self.current_sheet.is_none()
-            && tag.local_name().as_ref() == b"database-range"
-            && self.stack.ends_with(&[Kind::Workbook, Kind::Other])
-        {
-            self.columns
-                .layout
-                .filters
-                .get_or_insert_with(Box::default)
-                .observe(tag, resolver, decoder);
-            return;
-        }
         if self.stack.len() != self.column_depth
             || self.current_sheet.is_none()
             || self.column == usize::MAX
