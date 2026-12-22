@@ -438,6 +438,16 @@ fn directional_styles(rtl: bool, physical: bool) -> File {
             .unwrap();
     }
     builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "RtlPhysical")
+                .with_base_style(0)
+                .with_property_sets(vec![
+                    vec![0x41, 0x24, 1, 0x0f, 0x84, 120, 0, 0x0e, 0x84, 80, 0],
+                    vec![],
+                ]),
+        )
+        .unwrap();
+    builder
         .add_paragraph_with_format(
             "Sample",
             CharacterFormatting::default(),
@@ -516,6 +526,20 @@ fn paragraph_style_changes_preserve_direct_physical_layout_in_both_orders() {
             }
         }
     }
+}
+
+#[test]
+fn paragraph_style_supplies_the_other_indent_on_the_first_edit() {
+    let file = directional_styles(false, false);
+    let path = "/body/p[1]";
+    let request = props! {Key::wire("style")=>"RtlPhysical", Key::wire("rtl")=>true, Key::wire("indent")=>"72pt"};
+    let saved = reopen(&file.set(path, request.clone()).unwrap());
+    assert_eq!(prop(&saved, path, "indent").as_deref(), Some("72pt"));
+    assert_eq!(prop(&saved, path, "rightIndent").as_deref(), Some("6pt"));
+    assert_eq!(
+        saved.to_bytes().unwrap(),
+        saved.set(path, request).unwrap().to_bytes().unwrap()
+    );
 }
 
 #[test]

@@ -347,7 +347,6 @@ impl Edit {
                     ));
                 }
             }
-            let [start, end] = current.indents_in_text_direction();
             let mut preserve =
                 |opcode, value: Option<i32>, setting: fn(i16) -> ParagraphValue| -> Result<()> {
                     if !remove.contains(&opcode)
@@ -359,26 +358,38 @@ impl Edit {
                     }
                     Ok(())
                 };
-            let left = !current.logical_left_indent
-                && current.indent_left.is_some()
-                && (style == original_style || direct_has(SPRM_P_DXA_LEFT));
-            let right = !current.logical_right_indent
-                && current.indent_right.is_some()
-                && (style == original_style || direct_has(SPRM_P_DXA_RIGHT));
-            if left || right {
-                let (leading, trailing) = if current.bi_directional {
-                    (right, left)
-                } else {
-                    (left, right)
-                };
+            if !properties.logical_left_indent && properties.indent_left.is_some()
+                || !properties.logical_right_indent && properties.indent_right.is_some()
+            {
+                let [mut start, mut end] = current.indents_in_text_direction();
+                if style != original_style {
+                    // A new style supplies only the sides without a direct
+                    // indent. Resolve those before writing either side, since
+                    // a logical indent can mask its physical counterpart.
+                    let left = direct_has(SPRM_P_DXA_LEFT) && !current.logical_left_indent;
+                    let right = direct_has(SPRM_P_DXA_RIGHT) && !current.logical_right_indent;
+                    let leading = direct_has(SPRM_P_DXA_LEFT_2000)
+                        || if current.bi_directional { right } else { left };
+                    let trailing = direct_has(SPRM_P_DXA_RIGHT_2000)
+                        || if current.bi_directional { left } else { right };
+                    if !leading || !trailing {
+                        let inherited = resolve(style, &[])?.indents_in_text_direction();
+                        if !leading {
+                            start = inherited[0];
+                        }
+                        if !trailing {
+                            end = inherited[1];
+                        }
+                    }
+                }
                 preserve(
                     SPRM_P_DXA_LEFT,
-                    if leading { start } else { None }.or(left.then_some(0)),
+                    start.or(properties.indent_left.map(|_| 0)),
                     ParagraphValue::LeftIndent,
                 )?;
                 preserve(
                     SPRM_P_DXA_RIGHT,
-                    if trailing { end } else { None }.or(right.then_some(0)),
+                    end.or(properties.indent_right.map(|_| 0)),
                     ParagraphValue::RightIndent,
                 )?;
             }
