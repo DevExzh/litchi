@@ -302,30 +302,24 @@ impl Core {
 }
 
 fn w3c_timestamp(value: &time::W3c) -> Option<Timestamp> {
-    value
-        .utc()
-        .map(Timestamp::Utc)
-        .or_else(|| value.local().map(Timestamp::Unzoned))
+    value.timestamp()
 }
 
 fn date_time_timestamp(value: &time::DateTime) -> Option<Timestamp> {
-    value
-        .utc()
-        .map(Timestamp::Utc)
-        .or_else(|| value.local().map(Timestamp::Unzoned))
+    value.timestamp()
 }
 
 fn timestamp_w3c(value: Timestamp) -> Result<time::W3c> {
     match value {
         Timestamp::Utc(value) => Ok(time::W3c::from(value)),
-        Timestamp::Unzoned(value) => time::W3c::new(Timestamp::Unzoned(value).to_string()),
+        _ => time::W3c::new(value.to_string()),
     }
 }
 
 fn timestamp_date_time(value: Timestamp) -> Result<time::DateTime> {
     match value {
         Timestamp::Utc(value) => Ok(time::DateTime::from(value)),
-        Timestamp::Unzoned(value) => time::DateTime::new(Timestamp::Unzoned(value).to_string()),
+        _ => time::DateTime::new(value.to_string()),
     }
 }
 

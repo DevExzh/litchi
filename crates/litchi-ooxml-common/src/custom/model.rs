@@ -2,7 +2,7 @@
 
 use crate::leniency::ToleranceReport;
 use caseless::Caseless;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
 
@@ -37,7 +37,9 @@ pub enum Value {
     /// A Boolean (`vt:bool`).
     Bool(bool),
     /// A UTC instant (`vt:filetime`) serialized as RFC3339/XML date-time text.
-    Time(DateTime<Utc>),
+    Time(Timestamp),
+    /// UTC clock for a leap second or instant outside Jiff’s range.
+    ExtendedTime(litchi_core::metadata::WallTime),
 }
 
 impl From<()> for Value {
@@ -88,8 +90,8 @@ impl From<bool> for Value {
     }
 }
 
-impl From<DateTime<Utc>> for Value {
-    fn from(value: DateTime<Utc>) -> Self {
+impl From<Timestamp> for Value {
+    fn from(value: Timestamp) -> Self {
         Self::Time(value)
     }
 }
@@ -146,7 +148,7 @@ impl WireKind {
             Value::F32(_) => Self::R4,
             Value::F64(_) => Self::R8,
             Value::Bool(_) => Self::Bool,
-            Value::Time(_) => Self::Filetime,
+            Value::Time(_) | Value::ExtendedTime(_) => Self::Filetime,
         }
     }
 
@@ -474,7 +476,8 @@ pub(crate) fn validate_value(value: &Value) -> Result<()> {
         | Value::F32(_)
         | Value::F64(_)
         | Value::Bool(_)
-        | Value::Time(_) => Ok(()),
+        | Value::Time(_)
+        | Value::ExtendedTime(_) => Ok(()),
     }
 }
 
@@ -528,6 +531,7 @@ pub(crate) fn value_text_bytes(value: &Value) -> usize {
         | Value::F32(_)
         | Value::F64(_)
         | Value::Bool(_)
-        | Value::Time(_) => 0,
+        | Value::Time(_)
+        | Value::ExtendedTime(_) => 0,
     }
 }

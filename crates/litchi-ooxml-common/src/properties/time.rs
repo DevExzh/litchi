@@ -2,7 +2,7 @@
 
 use super::{MAX_PROPERTY_TEXT, collapse_xml_whitespace};
 use crate::{Error, Result};
-use chrono::{DateTime as ChronoDateTime, NaiveDateTime, SecondsFormat, Utc};
+use litchi_core::metadata::Timestamp;
 use std::fmt;
 use std::str::FromStr;
 
@@ -41,12 +41,8 @@ impl W3c {
         self.0
     }
 
-    pub(crate) fn utc(&self) -> Option<ChronoDateTime<Utc>> {
-        parse_utc(self.as_str())
-    }
-
-    pub(crate) fn local(&self) -> Option<NaiveDateTime> {
-        parse_local(self.as_str())
+    pub(crate) fn timestamp(&self) -> Option<Timestamp> {
+        Timestamp::parse_exact(&collapse_xml_whitespace(self.as_str()))
     }
 }
 
@@ -78,9 +74,9 @@ impl TryFrom<String> for W3c {
     }
 }
 
-impl From<ChronoDateTime<Utc>> for W3c {
-    fn from(value: ChronoDateTime<Utc>) -> Self {
-        Self(value.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+impl From<jiff::Timestamp> for W3c {
+    fn from(value: jiff::Timestamp) -> Self {
+        Self(Timestamp::Utc(value).to_string())
     }
 }
 
@@ -116,12 +112,8 @@ impl DateTime {
         self.0
     }
 
-    pub(crate) fn utc(&self) -> Option<ChronoDateTime<Utc>> {
-        parse_utc(self.as_str())
-    }
-
-    pub(crate) fn local(&self) -> Option<NaiveDateTime> {
-        parse_local(self.as_str())
+    pub(crate) fn timestamp(&self) -> Option<Timestamp> {
+        Timestamp::parse_exact(&collapse_xml_whitespace(self.as_str()))
     }
 }
 
@@ -153,9 +145,9 @@ impl TryFrom<String> for DateTime {
     }
 }
 
-impl From<ChronoDateTime<Utc>> for DateTime {
-    fn from(value: ChronoDateTime<Utc>) -> Self {
-        Self(value.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+impl From<jiff::Timestamp> for DateTime {
+    fn from(value: jiff::Timestamp) -> Self {
+        Self(Timestamp::Utc(value).to_string())
     }
 }
 
@@ -345,25 +337,6 @@ fn is_leap_year(year: Year<'_>) -> bool {
     astronomical.is_multiple_of(4) && (!astronomical.is_multiple_of(100) || astronomical == 0)
 }
 
-fn parse_utc(value: &str) -> Option<ChronoDateTime<Utc>> {
-    let value = collapse_xml_whitespace(value);
-    if !value.contains('T') {
-        return None;
-    }
-    ChronoDateTime::parse_from_rfc3339(&value)
-        .ok()
-        .map(|value| value.with_timezone(&Utc))
-}
-
-fn parse_local(value: &str) -> Option<NaiveDateTime> {
-    let value = collapse_xml_whitespace(value);
-    let (_, zone) = split_timezone(&value).ok()?;
-    if zone.is_some() || !value.contains('T') {
-        return None;
-    }
-    NaiveDateTime::parse_from_str(&value, "%Y-%m-%dT%H:%M:%S%.f").ok()
-}
-
 fn invalid(kind: &str, value: &str) -> Error {
     Error::Invalid(format!("invalid {kind} value '{value}'"))
 }
@@ -423,14 +396,12 @@ mod tests {
     }
 
     #[test]
-    fn chrono_conversion_is_ergonomic_without_inventing_unzoned_utc() {
-        let chrono = ChronoDateTime::parse_from_rfc3339("2026-08-03T04:05:06Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        assert_eq!(W3c::from(chrono).as_str(), "2026-08-03T04:05:06Z");
+    fn timestamp_conversion_is_ergonomic_without_inventing_unzoned_utc() {
+        let instant: jiff::Timestamp = "2026-08-03T04:05:06Z".parse().unwrap();
+        assert_eq!(W3c::from(instant).as_str(), "2026-08-03T04:05:06Z");
         let unzoned = W3c::new("2026-08-03T04:05:06").unwrap();
-        assert!(unzoned.utc().is_none());
-        assert!(unzoned.local().is_some());
+        assert!(unzoned.timestamp().unwrap().utc().is_none());
+        assert!(unzoned.timestamp().unwrap().unzoned().is_some());
     }
 
     #[test]
