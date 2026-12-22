@@ -1,6 +1,7 @@
 //! Source-preserving picture edits. Only the selected anchor's direct picture
 //! owns these properties. Other anchors can share its click relationship.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use litchi_core::xml::ReaderOrigin;
@@ -13,7 +14,7 @@ use quick_xml::{
     name::ResolveResult,
 };
 
-use super::{ElementKind, Error, Limits, Result, invalid, scan};
+use super::{ElementKind, Error, Limits, Result, invalid, object_kind};
 
 const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
@@ -123,20 +124,14 @@ pub fn format_picture(
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
     let limits = limits.validate()?;
-    let object = scan::<u32>(xml, limits)?
-        .0
-        .into_iter()
-        .filter(|e| e.kind == ElementKind::Picture)
-        .nth(index)
-        .ok_or_else(ambiguous)?;
-    let old = object.link.as_deref();
+    limits.drawing_bytes(xml.len())?;
     let Picture {
         slots,
-        uses,
+        shared,
         dml,
         rel,
         link_type,
-    } = locate(xml, object.span.clone(), old)?;
+    } = locate(xml, index, change.hyperlink.as_ref().map(|_| rels), limits)?;
     let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
 
     let blip = get(BLIP)?;
@@ -150,18 +145,24 @@ pub fn format_picture(
         }
     };
     if change.crop.iter().any(Option::is_some) {
-        let mut edges = object.crop.unwrap_or_default();
-        if change.crop.iter().any(Option::is_none)
-            && object.crop.is_none()
-            && let Some(rect) = &slots[CROP]
+        let current = match slots[CROP]
+            .as_ref()
+            .map(|rect| read_crop(&rect.tag))
+            .transpose()
         {
-            read_crop(&rect.tag)
-                .map_err(|_| invalid("the current crop is unreadable, set all four edges"))?;
-        }
+            Ok(crop) => crop.flatten(),
+            Err(_) if change.crop.iter().all(Option::is_some) => None,
+            Err(_) => {
+                return Err(invalid(
+                    "the current crop is unreadable, set all four edges",
+                ));
+            },
+        };
+        let mut edges = current.unwrap_or_default();
         let mut attrs = String::new();
         for ((edge, new), key) in edges.iter_mut().zip(change.crop).zip(["l", "t", "r", "b"]) {
             if let Some(v) = new
-                && (v != *edge || object.crop.is_none())
+                && (v != *edge || current.is_none())
             {
                 *edge = v;
                 if let Some(tag) = &slots[CROP] {
@@ -185,7 +186,7 @@ pub fn format_picture(
         }
     }
     if let Some(v) = change.opacity
-        && object.opacity != Some(v)
+        && slots[ALPHA].as_ref().and_then(|tag| read_opacity(&tag.tag)) != Some(v)
     {
         if !(0..=100_000).contains(&v) {
             return Err(invalid("invalid picture opacity"));
@@ -203,7 +204,8 @@ pub fn format_picture(
     let mut relationships = None;
     let mut click = String::new();
     if let Some(target) = &change.hyperlink {
-        let current = old.and_then(|id| rels.get(id));
+        let old = slots[CLICK].as_ref().and_then(|tag| click_id(&tag.tag));
+        let current = old.as_deref().and_then(|id| rels.get(id));
         if target.as_deref() != current.map(|r| r.target_ref())
             || (target.is_none() && slots[CLICK].is_some())
         {
@@ -256,7 +258,7 @@ pub fn format_picture(
                 edits.push((tag.start..tag.end, String::new()));
             }
             if let Some(link) = current
-                && uses == 1
+                && !shared
             {
                 updated.remove(link.r_id());
             }
@@ -265,7 +267,10 @@ pub fn format_picture(
     }
     let mut tail = String::new();
     if let Some(flag) = change.decorative
-        && flag != object.decorative
+        && flag
+            != slots[FLAG]
+                .as_ref()
+                .is_some_and(|tag| super::decorative(&tag.tag))
     {
         if let Some(tag) = &slots[FLAG] {
             tag.set(&mut edits, "val", u8::from(flag).to_string())?;
@@ -328,7 +333,7 @@ const OTHER: usize = 11;
 
 struct Picture<'a> {
     slots: [Option<Tag<'a>>; OTHER],
-    uses: usize,
+    shared: bool,
     dml: &'static str,
     rel: &'static str,
     link_type: &'static str,
@@ -336,10 +341,22 @@ struct Picture<'a> {
 
 // Match expanded names within the selected anchor. Count references throughout
 // the part, including extensions and objects that have no public projection.
-fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Picture<'a>> {
-    let mut uses = 0usize;
+fn locate<'a>(
+    xml: &'a [u8],
+    index: usize,
+    links: Option<&Relationships>,
+    limits: Limits,
+) -> Result<Picture<'a>> {
+    // Borrow IDs from the relationship table, keeping at most one per
+    // hyperlink even when an extension repeats a reference many times.
+    let mut other_links = HashSet::new();
+    let mut anchors = 0;
+    let mut pictures = 0;
+    let mut valid_anchor = false;
+    let mut seen_object = false;
+    let mut selected = false;
     let mut slots: [Option<Tag<'_>>; OTHER] = Default::default();
-    let mut click_id = false;
+    let mut has_id = false;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut stack: Vec<usize> = Vec::new();
@@ -381,16 +398,29 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
             return Err(ambiguous());
         }
         let mut slot = OTHER;
-        if span.contains(&usize::try_from(pos).map_err(|_| ambiguous())?) {
-            if stack.len() == 1
-                && (uri != xdr.as_bytes()
-                    || !matches!(
-                        tag.local_name().as_ref(),
-                        b"oneCellAnchor" | b"twoCellAnchor" | b"absoluteAnchor"
-                    ))
-            {
-                return Err(ambiguous());
+        if stack.len() == 1 {
+            anchors += 1;
+            limits.elements(anchors)?;
+            selected = false;
+            seen_object = false;
+            valid_anchor = uri == xdr.as_bytes()
+                && matches!(
+                    tag.local_name().as_ref(),
+                    b"oneCellAnchor" | b"twoCellAnchor" | b"absoluteAnchor"
+                );
+        } else if stack.len() == 2
+            && let Some(kind) = object_kind(tag.local_name().as_ref())
+        {
+            if !seen_object && kind == ElementKind::Picture {
+                selected = pictures == index;
+                pictures += 1;
+                if selected && (!valid_anchor || uri != xdr.as_bytes()) {
+                    return Err(ambiguous());
+                }
             }
+            seen_object = true;
+        }
+        if selected {
             let parent = stack.last().copied().unwrap_or(OTHER);
             let local = tag.local_name();
             slot = match (parent, local.as_ref()) {
@@ -419,7 +449,7 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
         }
         for attr in tag.checked_attributes() {
             let attr = attr.map_err(|_| ambiguous())?;
-            if attr.key.prefix().is_none() && slot != CLICK {
+            if slot != CLICK && (links.is_none() || attr.key.prefix().is_none()) {
                 continue;
             }
             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
@@ -436,17 +466,16 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
             } else {
                 false
             };
-            if slot == CLICK
-                && key.as_ref() == b"id"
-                && (!relationship || old.is_none() || std::mem::replace(&mut click_id, true))
+            if slot == CLICK && key.as_ref() == b"id" {
+                if !relationship || std::mem::replace(&mut has_id, true) {
+                    return Err(ambiguous());
+                }
+            } else if relationship
+                && let Some(links) = links
+                && let Some(link) = links.get(&lexical::string(&attr, tag.decoder())?)
+                && matches!(link.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK)
             {
-                return Err(ambiguous());
-            }
-            if relationship
-                && let Some(id) = old
-                && lexical::string(&attr, tag.decoder())? == id
-            {
-                uses += 1;
+                other_links.insert(link.r_id());
             }
         }
         if let Some(entry) = slots.get_mut(slot) {
@@ -474,9 +503,16 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
         }
     }
 
+    if !stack.is_empty() {
+        return Err(ambiguous());
+    }
+    let shared = slots[CLICK]
+        .as_ref()
+        .and_then(|tag| click_id(&tag.tag))
+        .is_some_and(|id| other_links.contains(id.as_str()));
     Ok(Picture {
         slots,
-        uses,
+        shared,
         dml,
         rel,
         link_type,

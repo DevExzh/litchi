@@ -79,9 +79,12 @@ fn strict_picture_keeps_other_attributes_and_shared_references() {
 fn repairing_broken_links_and_crop_preserves_unrelated_markup() {
     let rels = Relationships::new("/xl/drawings".into());
     let drawing = |link: &str| {
-        EMPTY_DRAWING.replace("</xdr:wsDr>", &format!(
-        "<xdr:twoCellAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id='7'>{link}</xdr:cNvPr></xdr:nvPicPr><xdr:blipFill><a:blip/><a:srcRect l='abc' t='12' other='keep'/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>"
-    ))
+        let picture = format!(
+            "<xdr:twoCellAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id='7'>{link}</xdr:cNvPr>\
+             </xdr:nvPicPr><xdr:blipFill><a:blip/><a:srcRect l='abc' t='12' other='keep'/>\
+             </xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>"
+        );
+        EMPTY_DRAWING.replace("</xdr:wsDr>", &picture)
     };
     let mut change = PictureFormat {
         hyperlink: Some(None),
@@ -114,4 +117,46 @@ fn repairing_broken_links_and_crop_preserves_unrelated_markup() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn selection_skips_groups_and_counts_references_before_the_selected_picture() {
+    let picture = "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id='4'/></xdr:nvPicPr><xdr:blipFill><a:blip/></xdr:blipFill></xdr:pic>";
+    let click = format!(
+        "<a:hlinkClick xmlns:r='{}' r:id='link'/>",
+        super::super::RELATIONSHIP_NS
+    );
+    let linked = picture.replace("id='4'/>", &format!("id='5'>{click}</xdr:cNvPr>"));
+    let source = EMPTY_DRAWING.replace(
+        "</xdr:wsDr>",
+        &format!(
+            "<xdr:oneCellAnchor><xdr:grpSp>{linked}</xdr:grpSp></xdr:oneCellAnchor>\
+         <xdr:oneCellAnchor><xdr:from/>{picture}</xdr:oneCellAnchor>\
+         <xdr:absoluteAnchor><xdr:pos/><xdr:ext/>{linked}</xdr:absoluteAnchor></xdr:wsDr>"
+        ),
+    );
+    let mut rels = Relationships::new("/xl/drawings".into());
+    rels.add_relationship(
+        rt::HYPERLINK.into(),
+        "#Home!A1".into(),
+        "link".into(),
+        false,
+    );
+    let change = PictureFormat {
+        hyperlink: Some(None),
+        ..Default::default()
+    };
+    let (xml, links) = format_picture(source.as_bytes(), &rels, 1, &change, &Limits::DEFAULT)
+        .unwrap()
+        .unwrap();
+    let at = source.rfind(&click).unwrap();
+    let mut expected = source.clone();
+    expected.replace_range(at..at + click.len(), "");
+    assert_eq!(xml, expected.as_bytes());
+    assert!(links.unwrap().get("link").is_some());
+    let limit = Limits {
+        max_elements: 2,
+        ..Limits::DEFAULT
+    };
+    assert!(format_picture(source.as_bytes(), &rels, 0, &change, &limit).is_err());
 }
