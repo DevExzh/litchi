@@ -10,7 +10,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS users can set tab colours, sheet visibility, protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
@@ -30,6 +29,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited formatting and edit shadows on shapes, lines and pictures. Shadow colors follow the same theme slots as PPTX exports.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
