@@ -914,7 +914,7 @@ static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
 
 macro_rules! keyed {
-    (PictureKey, $($fields:tt)*) => { keyed!(@table static PictureKey, $($fields)*); };
+    (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
     ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
     (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
         pub(crate) $storage $table: Table<
@@ -923,8 +923,8 @@ macro_rules! keyed {
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
         > =
             Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
-        const $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
+        $storage $keys: &[$key] = &[$($key::$variant),+];
     };
 }
 
@@ -1122,7 +1122,7 @@ pub(crate) enum PictureKey {
     Pending,
 }
 
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
+keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
@@ -1296,20 +1296,14 @@ impl PictureKey {
 }
 
 fn picture_value(element: &Element, key: PictureKey) -> Option<Value<'_>> {
+    let percent = |v| (f64::from(v) / 1000.0).to_string();
     match key {
-        PictureKey::Crop => {
-            let edges = element.crop?.map(|v| (f64::from(v) / 1000.0).to_string());
-            Some(Value::Text(Cow::Owned(edges.join(","))))
-        },
+        PictureKey::Crop => Some(owned(element.crop?.map(percent).join(","))),
         PictureKey::CropLeft
         | PictureKey::CropTop
         | PictureKey::CropRight
-        | PictureKey::CropBottom => Some(Value::Text(Cow::Owned(
-            (f64::from(element.crop?[key.side()?]) / 1000.0).to_string(),
-        ))),
-        PictureKey::Opacity => Some(Value::Text(Cow::Owned(
-            (f64::from(element.opacity?) / 100_000.0).to_string(),
-        ))),
+        | PictureKey::CropBottom => Some(owned(percent(element.crop?[key.side()?]))),
+        PictureKey::Opacity => Some(owned((f64::from(element.opacity?) / 100_000.0).to_string())),
         PictureKey::Name => element.name.as_deref().map(text),
         PictureKey::Alt => element.description.as_deref().map(text),
         PictureKey::Title => element.title.as_deref().map(text),

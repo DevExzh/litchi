@@ -244,7 +244,9 @@ pub fn format_picture(
             }
         }
     }
-    if identity.close == identity.end {
+    // A self-closing or explicitly empty cNvPr has one insertion point.
+    // The click always precedes the extension list.
+    if identity.open == identity.close {
         click.push_str(&tail);
     } else if !tail.is_empty() {
         edits.push((identity.close..identity.close, tail));
@@ -380,7 +382,8 @@ fn locate<'a>(xml: &'a [u8], span: Range<usize>, old: Option<&str>) -> Result<Pi
         for attr in tag.checked_attributes() {
             let attr = attr.map_err(|_| ambiguous())?;
             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
-            let relationship = matches!(ns, ResolveResult::Bound(n) if n.as_ref() == STRICT_REL.as_bytes() || n.as_ref() == super::RELATIONSHIP_NS.as_bytes());
+            let relationship = matches!(ns, ResolveResult::Bound(n)
+                if n.as_ref() == STRICT_REL.as_bytes() || n.as_ref() == super::RELATIONSHIP_NS.as_bytes());
             if slot == CLICK
                 && key.as_ref() == b"id"
                 && (!relationship || old.is_none() || std::mem::replace(&mut click_id, true))

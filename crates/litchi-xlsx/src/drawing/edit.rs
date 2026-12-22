@@ -710,9 +710,6 @@ impl Edit {
     ) -> Result<bool> {
         if let Some(Some(url)) = &format.hyperlink {
             crate::hyperlinks::model::validate_text(url, "picture hyperlink")?;
-            if url.trim().is_empty() || url.trim().starts_with('#') {
-                return Err(invalid("a picture hyperlink needs an external target"));
-            }
         }
         let drawing = self.checked_drawing(sheet)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());

@@ -1565,8 +1565,7 @@ fn picture_property(
             format.hyperlink = Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
                 None
             } else {
-                check_url(name, &raw)?;
-                if value.starts_with('#') || (!value.contains(':') && value.contains('!')) {
+                if link_target(name, value)?.0.is_some() {
                     return Err(invalid(
                         name,
                         "a picture hyperlink needs an external target",

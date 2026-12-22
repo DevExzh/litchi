@@ -2156,6 +2156,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn click_precedes_extensions_in_an_explicitly_empty_identity() {
+        let xml = EMPTY_DRAWING.replace(
+            "</xdr:wsDr>",
+            concat!(
+                "<xdr:oneCellAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id='1' name='a'></xdr:cNvPr>",
+                "</xdr:nvPicPr><xdr:blipFill><a:blip/><a:srcRect/></xdr:blipFill>",
+                "</xdr:pic></xdr:oneCellAnchor></xdr:wsDr>"
+            ),
+        );
+        let change = PictureFormat {
+            crop: [Some(500), None, None, None],
+            decorative: Some(true),
+            hyperlink: Some(Some("https://example.org".into())),
+            ..Default::default()
+        };
+        let (bytes, _) = format_picture(
+            xml.as_bytes(),
+            &Relationships::new("/xl/drawings".into()),
+            0,
+            &change,
+            &Limits::DEFAULT,
+        )
+        .unwrap()
+        .unwrap();
+        let result = String::from_utf8(bytes).unwrap();
+        assert!(result.contains("<a:srcRect l=\"500\"/>"));
+        assert!(result.find("<a:hlinkClick").unwrap() < result.find("<a:extLst").unwrap());
+    }
+
+    #[test]
     fn strict_picture_keeps_other_attributes_and_shared_references() {
         let xml = concat!(
             "\u{feff}<wsDr xmlns='http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing' ",
