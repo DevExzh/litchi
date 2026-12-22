@@ -20,6 +20,7 @@ impl<'x> Document<'x> {
         &self.xml[e.start..e.end]
     }
 
+    #[inline(never)]
     fn title_run(&self, axis: Option<usize>) -> Option<(&super::Element, &super::Element)> {
         let mut parent = 0;
         for name in ["office:body", "office:chart", "chart:chart"] {
@@ -75,6 +76,7 @@ impl<'x> Document<'x> {
         Some(out)
     }
 
+    #[inline(never)]
     pub(crate) fn shared_style(&self, attr: &str, name: &str, mut targets: usize) -> bool {
         for index in 0..self.elements.len() {
             if self.attribute(index, "style:parent-style-name").as_deref() == Some(name) {

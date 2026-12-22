@@ -40,7 +40,7 @@ enum Key {
     MinorGrid,
     Gap,
     Overlap,
-    Role,
+    Role, // Last key, used to size the settings array.
 }
 use Key::*;
 
@@ -94,13 +94,14 @@ fn axis_path(index: usize) -> String {
     format!("{PLOT}/chart:axis[{}]", index + 1)
 }
 
-static LEGENDS: [(&str, &str); 6] = [
-    ("none", ""),
-    ("bottom", "bottom"),
-    ("top", "top"),
-    ("left", "start"),
-    ("right", "end"),
-    ("topRight", "top-end"),
+// Public spelling, ODF position, accepted aliases.
+static LEGENDS: [(&str, &str, &str); 6] = [
+    ("none", "", "false|none|hidden|hide|off"),
+    ("bottom", "bottom", "true|bottom|b|show"),
+    ("top", "top", "top|t"),
+    ("left", "start", "left|l"),
+    ("right", "end", "right|r"),
+    ("topRight", "top-end", "topRight|tr"),
 ];
 
 #[cold]
@@ -114,6 +115,7 @@ fn invalid() -> Error {
 }
 
 impl Key {
+    #[inline(never)]
     fn attribute(self) -> &'static str {
         match self {
             Color => "fo:color",
@@ -131,6 +133,14 @@ impl Key {
     }
 }
 
+// All aliases use the same case-insensitive comparison, without
+// allocating normalized strings for the individual options.
+#[inline(never)]
+fn accepts(text: &str, aliases: &str) -> bool {
+    aliases.split('|').any(|a| a.eq_ignore_ascii_case(text))
+}
+
+#[inline(never)]
 fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
     let Some(s) = scalar else {
         return Ok(String::new());
@@ -140,11 +150,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
         return Err(invalid());
     }
     let t = v.trim();
-    let lower = if matches!(key, Legend | Orientation | Log | Grid | MinorGrid) {
-        t.to_ascii_lowercase()
-    } else {
-        String::new()
-    };
+    let is = |aliases| accepts(t, aliases);
     Ok(match key {
         Title | CatTitle | AxisTitle if !v.chars().any(char::is_control) => v,
         Font if !t.is_empty() && t.len() <= 255 && !t.chars().any(char::is_control) => t.to_owned(),
@@ -167,39 +173,24 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
             },
             _ => return Err(unsupported("ODF chart text requires an opaque RGB color")),
         },
-        Legend => LEGENDS[match lower.as_str() {
-            "false" | "none" | "hidden" | "hide" | "off" => 0,
-            "true" | "bottom" | "b" | "show" => 1,
-            "top" | "t" => 2,
-            "left" | "l" => 3,
-            "right" | "r" => 4,
-            "topright" | "tr" => 5,
+        Legend => LEGENDS
+            .iter()
+            .find(|entry| is(entry.2))
+            .ok_or_else(invalid)?
+            .1
+            .into(),
+        Orientation if is("minMax|false") => "false".into(),
+        Orientation if is("maxMin|true") => "true".into(),
+        Log if is("false|no|none|linear") => "false".into(),
+        Log if is("true|yes|log") => "true".into(),
+        Log => match t.parse::<f64>() {
+            Ok(10.) => "true".into(),
+            Ok(2.0..=1000.0) => return Err(unsupported("ODF logarithmic axes use base 10")),
             _ => return Err(invalid()),
-        }]
-        .1
-        .into(),
-        Orientation => match lower.as_str() {
-            "minmax" | "false" => "false",
-            "maxmin" | "true" => "true",
-            _ => return Err(invalid()),
-        }
-        .into(),
-        Log => match lower.as_str() {
-            "false" | "no" | "none" | "linear" => "false",
-            "true" | "yes" | "log" => "true",
-            _ => match t.parse::<f64>() {
-                Ok(10.) => "true",
-                Ok(2.0..=1000.0) => return Err(unsupported("ODF logarithmic axes use base 10")),
-                _ => return Err(invalid()),
-            },
-        }
-        .into(),
-        Grid | MinorGrid => match lower.as_str() {
-            "true" | "show" => "true",
-            "false" | "hide" | "none" => "false",
-            _ => return Err(unsupported("use true or false for ODF gridlines")),
-        }
-        .into(),
+        },
+        Grid | MinorGrid if is("true|show") => "true".into(),
+        Grid | MinorGrid if is("false|hide|none") => "false".into(),
+        Grid | MinorGrid => return Err(unsupported("use true or false for ODF gridlines")),
         Min | Max | Visible => v,
         Gap if matches!(s, Scalar::Int(0..=500)) => v,
         Overlap if matches!(s, Scalar::Int(-100..=100)) => v,
@@ -289,6 +280,7 @@ impl Model {
             ),
         }
     }
+    #[inline(never)]
     pub(crate) fn values(
         &self,
         xml: &str,
@@ -365,6 +357,7 @@ fn change(xml: &mut Vec<u8>, path: &str, action: Action, fragment: &str) -> Resu
     change_count(xml, path, action, fragment, 1)
 }
 
+#[inline(never)]
 fn change_count(
     xml: &mut Vec<u8>,
     path: &str,
@@ -430,14 +423,46 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
     Ok(())
 }
 
-fn admit(
+// Chart and axis projections use different wire names and table orders.
+// Resolve these once, then compare and validate by the shared property key.
+#[derive(Default)]
+struct Setting<'a> {
+    name: &'static str,
+    original: Option<&'a Value<'a>>,
+    change: Option<String>,
+}
+
+impl Setting<'_> {
+    fn changed(&self) -> bool {
+        self.change.is_some()
+    }
+
+    #[inline(never)]
+    fn number(&self) -> Option<f64> {
+        match (&self.change, self.original) {
+            (Some(v), _) => v.parse().ok(),
+            (_, Some(Value::Number(n))) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+type Settings<'a> = [Setting<'a>; Role as usize + 1];
+
+#[inline(never)]
+fn admit<'a>(
+    settings: &mut Settings<'a>,
     title: Option<&Element>,
     axis: Option<usize>,
     props: &Props<'_>,
-    values: &[Option<Value<'_>>],
-) -> Result<Vec<Option<String>>> {
+    values: &'a [Option<Value<'a>>],
+) -> Result<()> {
     let (table, fields) = keys(axis);
-    let mut changes = vec![None; table.len()];
+    for ((&key, spec), old) in fields.iter().zip(table).zip(values) {
+        let slot = &mut settings[key as usize];
+        slot.name = spec.name;
+        slot.original = old.as_ref();
+    }
     for (name, value) in props.iter() {
         let name = name.as_str();
         let name = if name.eq_ignore_ascii_case("htitle") {
@@ -447,28 +472,30 @@ fn admit(
         } else {
             name
         };
-        let i = table
+        let (&key, &spec) = fields
             .iter()
-            .position(|p| p.name.eq_ignore_ascii_case(name))
+            .zip(table)
+            .find(|(_, p)| p.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| {
                 Error::new(Code::UnsupportedProperty, "unknown ODF chart property")
                     .with_property_wire(name.to_owned())
             })?;
-        let mut entry = Entry::read(table[i]);
+        let mut entry = Entry::read(spec);
         if entry.spec.access.set {
-            entry.access = Access::Set(fields[i]);
+            entry.access = Access::Set(key);
         }
-        if fields[i] == Log {
+        if key == Log {
             entry.spec.ty = ValueType::Scalar;
         }
         entry.clear = entry.spec.admission.clear;
-        if changes[i]
+        if settings[key as usize]
+            .change
             .replace(entry.prepare(Operation::Set, value, encode)?)
             .is_some()
         {
             return Err(
                 Error::new(Code::InvalidArgument, "duplicate chart property")
-                    .with_property_wire(table[i].name),
+                    .with_property_wire(spec.name),
             );
         }
     }
@@ -476,85 +503,68 @@ fn admit(
     // Duplicate detection has already run, including for aliases.
     let mut replacing = false;
     let mut new_script = false;
-    for (i, slot) in changes.iter_mut().enumerate() {
-        if slot.is_none() {
+    for &key in fields {
+        let slot = &mut settings[key as usize];
+        let Some(next) = slot.change.as_ref() else {
             continue;
-        }
-        if matches!(fields[i], Font | Size | Bold | Color) {
+        };
+        if matches!(key, Font | Size | Bold | Color) {
             // A new title can change scripts. An explicitly requested font
             // must then apply to the new text even if the old font matched.
             if !replacing {
-                style::check_runs(title).map_err(|e| e.with_property_wire(table[i].name))?;
-            } else if new_script && fields[i] != Color {
+                style::check_runs(title).map_err(|e| e.with_property_wire(slot.name))?;
+            } else if new_script && key != Color {
                 continue;
             }
         }
-        if let (Some(next), Some(old)) = (slot.as_ref(), values[i].as_ref())
-            && encode(fields[i], Some(old.as_scalar())).as_ref().ok() == Some(next)
+        if let Some(old) = slot.original
+            && encode(key, Some(old.as_scalar())).as_ref().ok() == Some(next)
         {
-            *slot = None;
-        } else if fields[i] == Title {
+            slot.change = None;
+        } else if key == Title {
             replacing = true;
-            new_script = slot.as_deref().map(style::script)
-                != values[i]
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .map(style::script);
+            new_script = Some(style::script(next))
+                != slot.original.and_then(Value::as_str).map(style::script);
         }
     }
-    let [min, max, major, minor, log] = [Min, Max, Major, Minor, Log].map(|key| {
-        fields
-            .iter()
-            .position(|&k| k == key)
-            .expect("both tables include axis scale properties")
-    });
-    let number = |i: usize| {
-        changes[i]
-            .as_ref()
-            .and_then(|v| v.parse::<f64>().ok())
-            .or_else(|| match &values[i] {
-                Some(Value::Number(n)) => Some(*n),
-                _ => None,
-            })
-    };
-    if [min, max, log].iter().any(|&i| changes[i].is_some()) {
-        let logarithmic = changes[log]
+    let min = &settings[Min as usize];
+    let max = &settings[Max as usize];
+    let log = &settings[Log as usize];
+    if let Some(field) = [min, max, log].into_iter().find(|s| s.changed()) {
+        let logarithmic = log
+            .change
             .as_deref()
-            .map_or(values[log].is_some(), |v| v == "true");
-        let field = if changes[min].is_some() {
-            min
-        } else if changes[max].is_some() {
-            max
-        } else {
-            log
-        };
-        if number(min).zip(number(max)).is_some_and(|(a, b)| a >= b) {
+            .map_or(log.original.is_some(), |v| v == "true");
+        let (a, b) = (min.number(), max.number());
+        if a.zip(b).is_some_and(|(a, b)| a >= b) {
             return Err(Error::new(
                 Code::InvalidValue,
                 "the axis minimum must be below its maximum",
             )
-            .with_property_wire(table[field].name));
+            .with_property_wire(field.name));
         }
-        if logarithmic && number(min).or(number(max)).is_some_and(|n| n <= 0.) {
+        if logarithmic && a.or(b).is_some_and(|n| n <= 0.) {
             return Err(
                 Error::new(Code::InvalidValue, "logarithmic bounds must be positive")
-                    .with_property_wire(table[field].name),
+                    .with_property_wire(field.name),
             );
         }
     }
+    let major = &settings[Major as usize];
+    let minor = &settings[Minor as usize];
     // ODF stores a count of subdivisions. Preserve the reported interval
     // when just the major step changes, even if minorUnit was supplied too.
-    if (changes[major].is_some() || changes[minor].is_some())
-        && let Some(step) = number(minor)
+    if (major.changed() || minor.changed())
+        && let Some(step) = minor.number()
     {
-        let unit = number(major).ok_or_else(|| {
+        let unit = major.number().ok_or_else(|| {
             unsupported("minorUnit needs an explicit majorUnit").with_property_wire("minorUnit")
         })?;
         let n = unit / step;
         if !(1.0..=f64::from(i32::MAX)).contains(&n)
             || (n.round() - n).abs() > f64::EPSILON * n * 2.0
         {
-            let property = if changes[minor].is_some() {
+            let property = if minor.changed() {
                 "minorUnit"
             } else {
                 "majorUnit"
@@ -564,9 +574,9 @@ fn admit(
             )
             .with_property_wire(property));
         }
-        changes[minor] = Some(n.round().to_string());
+        settings[Minor as usize].change = Some(n.round().to_string());
     }
-    Ok(changes)
+    Ok(())
 }
 
 impl Model {
@@ -577,9 +587,20 @@ impl Model {
         props: &Props<'_>,
         values: &[Option<Value<'_>>],
     ) -> Result<Option<String>> {
-        let (table, fields) = keys(axis);
-        let changes = admit(self.element(None, Title), axis, props, values)?;
-        let Some(first) = changes.iter().position(Option::is_some) else {
+        let (_, fields) = keys(axis);
+        let mut settings = Settings::default();
+        admit(
+            &mut settings,
+            self.element(None, Title),
+            axis,
+            props,
+            values,
+        )?;
+        let Some(first) = fields
+            .iter()
+            .map(|&k| &settings[k as usize])
+            .find(|s| s.changed())
+        else {
             return Ok(None);
         };
         if !Document::parse(source.as_bytes())?.canonical_prefixes(&[
@@ -591,23 +612,20 @@ impl Model {
         ]) {
             return Err(
                 unsupported("the chart rebinds a required ODF namespace prefix")
-                    .with_property_wire(table[first].name),
+                    .with_property_wire(first.name),
             );
         }
-        let new_title = fields
-            .iter()
-            .position(|k| *k == Title)
-            .and_then(|i| changes[i].as_deref());
         let mut draft = Draft {
             xml: source.as_bytes().to_vec(),
-            title: new_title,
+            title: settings[Title as usize].change.as_deref(),
             title_style: None,
             value_style: None,
         };
-        for (i, (&k, v)) in fields.iter().zip(&changes).enumerate() {
-            if let Some(value) = v {
+        for &k in fields {
+            let slot = &settings[k as usize];
+            if let Some(value) = &slot.change {
                 self.apply(&mut draft, axis, k, value)
-                    .map_err(|error| error.with_property_wire(table[i].name))?;
+                    .map_err(|error| error.with_property_wire(slot.name))?;
             }
         }
         String::from_utf8(draft.xml)

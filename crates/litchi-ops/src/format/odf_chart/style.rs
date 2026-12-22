@@ -59,12 +59,14 @@ pub(super) fn script(text: &str) -> usize {
     }
 }
 
+#[inline(never)]
 fn span(title: &Element) -> Option<&Element> {
     let paragraph = title.children().first()?;
     let run = paragraph.children().first()?;
     (run.namespace_uri() == Some(ns::TEXTNS) && run.local_name() == "span").then_some(run)
 }
 
+#[inline(never)]
 fn style_ref(el: &Element) -> Option<&str> {
     let namespace = if el.namespace_uri() == Some(ns::TEXTNS) {
         ns::TEXTNS
@@ -208,6 +210,7 @@ fn remove_unused(xml: &mut Vec<u8>, owner: &Element, attr: &str) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn style_path(ordinal: usize) -> String {
     format!("{STYLES}/style:style[{ordinal}]")
 }
