@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
-- PPTX users can style and size tables on insertion, merge cells, set text wrapping and diagonal borders, and attach connectors to drawing sites.
+- PPTX users can set column widths, row heights, banding and fills when adding tables, merge cells, edit wrapping and diagonal borders, and attach connectors by shape and site index.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
