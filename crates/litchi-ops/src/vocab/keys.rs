@@ -8618,11 +8618,11 @@ pub mod run {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subscript` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf, xls, xlsx.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf, xls, xlsx.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `text` (string), scoped to the `run` element.
