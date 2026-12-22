@@ -43,6 +43,27 @@ fn length(file: &File, path: &str, key: &str) -> i64 {
     value.emu()
 }
 #[test]
+fn added_table_columns_fill_the_frame() {
+    use litchi_ops::Key;
+
+    let file = slide()
+        .add(
+            "/slide[1]",
+            NewNode::wire("table")
+                .prop(Key::wire("width"), "1000001")
+                .prop(Key::wire("cols"), 7)
+                .prop(Key::wire("rows"), 1),
+        )
+        .unwrap()
+        .file;
+    let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let width = (1..=7)
+        .map(|col| length(&file, &format!("/slide[1]/table[1]/col[{col}]"), "width"))
+        .sum::<i64>();
+    assert_eq!(width, 1_000_001);
+}
+
+#[test]
 fn create_populate_edit_save_and_reopen_without_native_escape_hatches() {
     let source = litchi_ops::create(FileFormat::Pptx).unwrap();
     let before = source.to_bytes().unwrap();
