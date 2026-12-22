@@ -992,7 +992,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
     #[cfg(feature = "odt")]
-    odt::group(out, first_item, doc.existing);
+    odt::group(out, first_item);
     Ok(())
 }
 

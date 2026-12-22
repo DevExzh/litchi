@@ -82,6 +82,13 @@ pub enum NewNode {
         /// An existing paragraph style.
         style: Option<String>,
     },
+    /// A paragraph with direct formatting from a derived automatic style.
+    FormattedParagraph {
+        /// The paragraph text.
+        text: String,
+        /// Character and paragraph formatting.
+        properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
+    },
     /// A heading (`text:h`) of outline level 1–10.
     Heading {
         /// The text.
@@ -172,7 +179,7 @@ impl NewNode {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         match self {
-            Self::Paragraph { .. } => Kind::Paragraph,
+            Self::Paragraph { .. } | Self::FormattedParagraph { .. } => Kind::Paragraph,
             Self::Heading { .. } => Kind::Heading,
             Self::Span { .. } | Self::StyledSpan { .. } => Kind::Span,
             Self::Hyperlink { .. } => Kind::Hyperlink,
@@ -917,7 +924,9 @@ impl BodyEdits {
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
         match new {
-            NewNode::Paragraph { text, style } | NewNode::Heading { text, style, .. } => {
+            NewNode::Paragraph { text, .. }
+            | NewNode::Heading { text, .. }
+            | NewNode::FormattedParagraph { text, .. } => {
                 xml::check_text(text, "paragraph text")?;
                 let (local, level) = match new {
                     NewNode::Heading { level, .. } => {
@@ -941,9 +950,29 @@ impl BodyEdits {
                         &level.to_string(),
                     );
                 }
-                if let Some(style) = style {
-                    check_style(body, style)?;
-                    push_attribute(&mut out, prefixes, Ns::Text, "style-name", style);
+                match new {
+                    NewNode::FormattedParagraph { properties, .. } => {
+                        properties.0.validate()?;
+                        properties.1.validate()?;
+                        let name = self.styles.derive(
+                            body,
+                            StyleFamily::Paragraph,
+                            None,
+                            Some(&properties.0),
+                            Some(&properties.1),
+                        )?;
+                        push_attribute(&mut out, prefixes, Ns::Text, "style-name", &name);
+                    },
+                    NewNode::Paragraph {
+                        style: Some(style), ..
+                    }
+                    | NewNode::Heading {
+                        style: Some(style), ..
+                    } => {
+                        check_style(body, style)?;
+                        push_attribute(&mut out, prefixes, Ns::Text, "style-name", style);
+                    },
+                    _ => {},
                 }
                 close_element(&mut out, prefixes, Ns::Text, local, |out| {
                     xml::encode_text(out, prefixes, text);

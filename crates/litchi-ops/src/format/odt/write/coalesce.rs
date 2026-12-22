@@ -118,7 +118,30 @@ impl Run {
         let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
             return Ok(None);
         };
+        let new = match new {
+            LeafNew::Paragraph { text, style: None } => {
+                let props = super::paragraph_formatting(kind, node.props());
+                if props.is_empty() {
+                    LeafNew::Paragraph { text, style: None }
+                } else {
+                    // A replay adds paragraphs before their runs. Share the
+                    // paragraph styles without publishing after each add.
+                    if self.base.is_flat() {
+                        return Ok(None);
+                    }
+                    let format = super::translate(kind, &props, self.base.body()?, None)?;
+                    LeafNew::FormattedParagraph {
+                        text,
+                        properties: Box::new((format.text_properties, format.paragraph_properties)),
+                    }
+                }
+            },
+            other => other,
+        };
         let authored = match &new {
+            LeafNew::FormattedParagraph { text, properties } => {
+                authored_size(self.base.body()?, text, &properties.0, &properties.1)
+            },
             LeafNew::Span { text, properties } => {
                 authored_size(self.base.body()?, text, properties, &Default::default())
             },
@@ -143,10 +166,8 @@ impl Run {
                     .append_body_run(id, &new)
                     .map_err(super::staging_error)?;
             },
-            LeafNew::Paragraph { style: None, .. }
-                if id == NodeId::BODY
-                    && self.appended.keys().all(|id| *id == NodeId::BODY)
-                    && super::paragraph_formatting(kind, node.props()).is_empty() =>
+            LeafNew::Paragraph { style: None, .. } | LeafNew::FormattedParagraph { .. }
+                if id == NodeId::BODY && self.appended.keys().all(|id| *id == NodeId::BODY) =>
             {
                 self.edit
                     .insert(Location::new(id, LeafPlacement::End), &new)
