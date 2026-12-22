@@ -16,7 +16,14 @@ pub(super) fn document_meta(doc: &Document, rec: &mut Recorder<'_>) -> Result<St
             let (ty, v) = match value {
                 Value::Text(v) => ("string", v.clone()),
                 Value::Bool(v) => ("boolean", v.to_string()),
-                Value::Time(v) => ("date", v.to_rfc3339()),
+                Value::Time(v) => (
+                    "date",
+                    format!(
+                        "{}+00:00",
+                        litchi_core::metadata::Timestamp::Utc(*v).clock()
+                    ),
+                ),
+                Value::ExtendedTime(clock) => ("date", format!("{clock}+00:00")),
                 Value::F32(v) => ("float", v.to_string()),
                 Value::F64(v) => ("float", v.to_string()),
                 Value::I32(v) => ("float", v.to_string()),

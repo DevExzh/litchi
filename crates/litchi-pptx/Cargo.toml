@@ -19,7 +19,7 @@ font-subset = ["fonts", "litchi-fonts/subset"]
 font-discovery = ["fonts", "litchi-fonts/discovery"]
 automatic-fonts = ["font-subset", "font-discovery", "litchi-fonts/automatic"]
 vba-inspection = ["litchi-ooxml-common/vba-inspection"]
-encryption = ["dep:litchi-crypto", "litchi-ooxml-common/encryption"]
+encryption = ["dep:litchi-crypto", "litchi-crypto/ooxml", "litchi-ooxml-common/encryption"]
 # Converts slide equations (OMML) to LaTeX through `litchi-equation`, and
 # writes them (`opened::Edit::add_equation`, `set_equation`,
 # `remove_equation`). Writing needs the PNG picture PowerPoint keeps beside
@@ -40,9 +40,9 @@ equation = [
 base64 = { workspace = true }
 bitflags = { workspace = true }
 caseless = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 litchi-core = { workspace = true }
-litchi-crypto = { workspace = true, optional = true, features = ["ooxml"] }
+litchi-crypto = { workspace = true, optional = true }
 litchi-drawingml = { workspace = true }
 litchi-equation = { workspace = true, optional = true }
 litchi-fonts = { workspace = true, optional = true }

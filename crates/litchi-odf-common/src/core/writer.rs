@@ -6,7 +6,7 @@
 //! Uses soapberry-zip for high-performance ZIP writing.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use chrono::NaiveDate;
+use litchi_core::metadata::WallTime;
 use litchi_core::{Error, Result, xml::escape_xml};
 use quick_xml::{
     XmlVersion,
@@ -540,7 +540,7 @@ fn validate_canonical_odf_datetime(value: &str, field: &str) -> Result<()> {
     };
 
     if year == 0
-        || NaiveDate::from_ymd_opt(year as i32, month, day).is_none()
+        || !WallTime::valid_date(year as i32, month, day)
         || hour > 23
         || minute > 59
         || second > 59
