@@ -385,6 +385,14 @@ fn base(ty: &str) -> &str {
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
 fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    // Keep the shared padding and exact-height keys source compatible.
+    // RTF uses integer table padding and a length for exact row height.
+    if name == "padding" && property.types.contains("length") {
+        return KeyType::Plain("Length");
+    }
+    if name == "height.exact" && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // Binary PowerPoint published integer image adjustments. Fractional
     // PPTX inputs are available through the format-qualified picture keys.
     if matches!(name, "brightness" | "contrast") && property.types.contains("int") {
@@ -426,6 +434,10 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // The shared table indent accepts DOCX text. RTF has a twip count.
+    if (element, name) == ("table", "indent") && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // Keep the shared picture anchor key textual for spreadsheet drawings.
     // DOCX has its own boolean anchor flag.
     if (element, name) == ("picture", "anchor") && property.types.contains("string") {
