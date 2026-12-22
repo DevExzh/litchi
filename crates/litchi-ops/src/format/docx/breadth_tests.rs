@@ -2110,7 +2110,7 @@ fn drawing_shape_strict_story_and_percentages() {
         r#"val="50%""#,
         r#"val="35%""#,
         r#"val="dot""#,
-        "<wp:txbxContent>",
+        "<w:txbxContent>",
     ] {
         assert!(xml.contains(expected), "{expected} in {xml}");
     }

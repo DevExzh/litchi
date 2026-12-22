@@ -2114,7 +2114,7 @@ impl Edit {
         &mut self,
         paragraph: &ElementPath,
         at: Option<Position>,
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<Position> {
         self.insert_inline(paragraph, at, b"r", markup)
     }
@@ -2199,7 +2199,7 @@ impl Edit {
         owner: &ElementPath,
         at: Option<Position>,
         counted: &[u8],
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<Position> {
         self.insert_inline_counted(owner, at, counted, false, markup)
             .map(|(position, _)| position)
@@ -2213,7 +2213,20 @@ impl Edit {
         at: Option<Position>,
         counted: &[u8],
         images: bool,
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<(Position, usize)> {
+        self.splice_inline(owner, at, counted, images, &markup)
+    }
+
+    // Keep the paragraph splice shared across drawing and run writers.
+    #[inline(never)]
+    fn splice_inline(
+        &mut self,
+        owner: &ElementPath,
+        at: Option<Position>,
+        counted: &[u8],
+        images: bool,
+        markup: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<(Position, usize)> {
         let local = owner
             .steps()

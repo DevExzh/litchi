@@ -131,10 +131,7 @@ impl Edit {
         let conformance = self.projected.conformance;
         let (wp, a, _) = picture::namespaces(conformance);
         let w = self.projected.word_namespace();
-        let (wps, story_prefix) = match conformance {
-            Conformance::Strict => (wp, "wp"),
-            Conformance::Transitional => (WPS, "w"),
-        };
+        // Word's shape extension carries a Word story in either host dialect.
         let mut pos = change.placement.clone().unwrap_or_default();
         let (name, cx, cy, story) = if let Some(text) = text {
             validate_authored_text(text).map_err(refusal)?;
@@ -144,7 +141,7 @@ impl Edit {
                 2160000,
                 864000,
                 format!(
-                    r#"<wps:txbx><{story_prefix}:txbxContent><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></{story_prefix}:txbxContent></wps:txbx>"#,
+                    r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#,
                     escape(text)
                 ),
             )
@@ -161,13 +158,13 @@ impl Edit {
         };
         let name = escape(change.alt.as_deref().unwrap_or(name));
         let xml = format!(
-            r#"<wp:anchor xmlns:wp="{wp}" xmlns:a="{a}" xmlns:wps="{wps}" xmlns:w="{w}"{start}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="{wps}"><wps:wsp><wps:cNvSpPr txBox="{tx}"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{effects}</wps:spPr>{story}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor>"#
+            r#"<wp:anchor xmlns:wp="{wp}" xmlns:a="{a}" xmlns:wps="{WPS}" xmlns:w="{w}"{start}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="{WPS}"><wps:wsp><wps:cNvSpPr txBox="{tx}"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{effects}</wps:spPr>{story}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor>"#
         );
         let tree = scan(xml.as_bytes(), 10).map_err(Error::Document)?;
         let frame = change.rewrite(xml.as_bytes(), &tree, 0, conformance)?;
         self.insert_run_markup_at(paragraph, None, |_| {
             let mut run = format!(r#"<w:r xmlns:w="{w}"><w:drawing>"#).into_bytes();
-            run.extend(frame);
+            run.extend_from_slice(&frame);
             run.extend_from_slice(b"</w:drawing></w:r>");
             Ok(run)
         })?;
@@ -387,15 +384,8 @@ impl ShapeChange {
         }
         check(frame, wp)?;
         let data = child(child(frame, b"graphic", a)?, b"graphicData", a)?;
-        let wps = if matches!(conformance, Conformance::Strict)
-            && el[data].attribute(b"uri") == Some(wp)
-        {
-            wp
-        } else {
-            WPS
-        };
-        let shape = child(data, b"wsp", wps)?;
-        let sp = child(shape, b"spPr", wps)?;
+        let shape = child(data, b"wsp", WPS)?;
+        let sp = child(shape, b"spPr", WPS)?;
         if let Some(drawing) = el[frame].parent {
             check(drawing, conformance.namespace())?;
             check(
@@ -458,8 +448,8 @@ impl ShapeChange {
             || self.anchor.is_some()
             || self.direction.is_some()
         {
-            child(shape, b"txbx", wps)?;
-            let body = child(shape, b"bodyPr", wps)?;
+            child(shape, b"txbx", WPS)?;
+            let body = child(shape, b"bodyPr", WPS)?;
             for i in tree
                 .children(body)
                 .filter(|&i| FIT.iter().any(|n| el[i].is(n.as_bytes())))

@@ -30,7 +30,7 @@ enum Field {
     Read,
     Alt,
     Geometry,
-    Size(usize),
+    Size(u8),
     Wrap,
     Offset(bool),
     Relative(bool),
@@ -43,7 +43,7 @@ enum Field {
     Width,
     Dash,
     Rotation,
-    Inset(usize),
+    Inset(u8),
     Direction,
     Anchor,
     Fit,
@@ -113,31 +113,30 @@ static FIELDS: [Entry<Field>; 35] = {
     ]
 };
 
-pub(super) static SHAPE_PROPS: &[PropSpec] = &{
-    let mut rows = [FIELDS[0].readable(); 26];
+// Only the public specs and compact setter indices need runtime storage.
+const fn project<const N: usize>(kind: Kind) -> ([PropSpec; N], [Access<Field>; N]) {
+    let mut specs = [FIELDS[0].readable(); N];
+    let mut access = [Access::ReadOnly; N];
     let mut i = 0;
-    while i < rows.len() {
-        rows[i] = FIELDS[i].readable();
-        rows[i].access.get = i < 18;
-        i += 1;
-    }
-    rows
-};
-
-pub(super) static TEXT_BOX_PROPS: &[PropSpec] = &{
-    let mut rows = [FIELDS[0].readable(); 29];
-    let mut n = 1;
-    let mut i = 1;
-    while i < FIELDS.len() {
-        if !matches!(FIELDS[i].access, Access::ReadOnly) {
-            rows[n] = FIELDS[i].readable();
-            rows[n].access.get = i == 2;
+    let mut n = 0;
+    let textbox = matches!(kind, Kind::TextBox);
+    while n < N {
+        let row = FIELDS[i];
+        if !textbox || i == 0 || !matches!(row.access, Access::ReadOnly) {
+            specs[n] = row.readable();
+            specs[n].access.get = if textbox { matches!(i, 0 | 2) } else { i < 18 };
+            access[n] = row.access;
             n += 1;
         }
         i += 1;
     }
-    rows
-};
+    (specs, access)
+}
+
+static SHAPE: ([PropSpec; 26], [Access<Field>; 26]) = project(Kind::Shape);
+static BOX: ([PropSpec; 29], [Access<Field>; 29]) = project(Kind::TextBox);
+pub(super) static SHAPE_PROPS: &[PropSpec] = &SHAPE.0;
+pub(super) static TEXT_BOX_PROPS: &[PropSpec] = &BOX.0;
 
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid DOCX shape property")
@@ -148,19 +147,25 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
     let mut text = String::new();
     let mut compound = false;
     let mut gradient = None;
-    let fields = if kind == Kind::TextBox {
-        &FIELDS[..]
+    let (specs, setters) = if kind == Kind::TextBox {
+        (TEXT_BOX_PROPS, BOX.1.as_slice())
     } else {
-        &FIELDS[..SHAPE_PROPS.len()]
+        (SHAPE_PROPS, SHAPE.1.as_slice())
     };
     for (key, value) in props.iter() {
-        let mut row = *fields
+        let index = specs
             .iter()
-            .find(|r| r.spec.name.eq_ignore_ascii_case(key.as_str()))
+            .position(|s| key.eq_ignore_ascii_case(s.name))
             .ok_or_else(|| {
                 Error::new(Code::UnsupportedProperty, "unknown drawing property")
                     .with_property_wire(key.as_str().to_owned())
             })?;
+        let mut row = Entry {
+            spec: specs[index],
+            access: setters[index],
+            constraint: Constraint::None,
+            clear: false,
+        };
         if matches!(row.spec.ty, ValueType::Color(_))
             && value
                 .as_text()
@@ -183,7 +188,7 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                 (F::Geometry, Scalar::Text(s)) => {
                     p.geometry = Some(s.parse().map_err(|_| invalid())?)
                 },
-                (F::Size(i), Scalar::Length(n)) => p.extent[i] = Some(n.emu()),
+                (F::Size(i), Scalar::Length(n)) => p.extent[usize::from(i)] = Some(n.emu()),
                 (F::Rotation, Scalar::Number(n)) => {
                     let rot = (n * 60_000.).round();
                     if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&rot) {
@@ -229,7 +234,7 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                     });
                 },
                 (F::Inset(i), Scalar::Length(n)) => {
-                    p.insets[i] = Some(n.emu().try_into().map_err(|_| invalid())?)
+                    p.insets[usize::from(i)] = Some(n.emu().try_into().map_err(|_| invalid())?)
                 },
                 (F::Anchor, Scalar::Text(s)) => {
                     p.anchor = Some(
