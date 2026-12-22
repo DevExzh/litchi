@@ -195,7 +195,7 @@ pub(super) fn set(
     )?;
     bound(
         LimitKind::StagedBytes,
-        std::mem::size_of_val(selection),
+        size_of_val(selection),
         limits.max_staged_bytes(),
     )?;
     let targets = selection

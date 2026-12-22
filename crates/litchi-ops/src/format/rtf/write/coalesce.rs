@@ -377,12 +377,7 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
     if path_arg.raw {
         return Ok(false);
     }
-    let path = path_arg.path();
-    let Some(target) = text_or_body_target(path, props) else {
-        return Ok(false);
-    };
-    let _ = target;
-    Ok(true)
+    Ok(text_or_body_target(path_arg.path(), props).is_some())
 }
 
 impl Run {
