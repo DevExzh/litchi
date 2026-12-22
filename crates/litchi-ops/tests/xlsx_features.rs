@@ -2050,13 +2050,17 @@ fn sparkline_sheet(inside: &str) -> File {
 
 #[test]
 fn cell_edits_keep_sparkline_date_ranges() {
-    let group = r#"<x14:sparklineGroup dateAxis="1"><xm:f>Sheet1!A1:C1</xm:f>
-        <x14:sparklines><x14:sparkline><xm:f>Sheet1!A2:C2</xm:f><xm:sqref>D2</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>"#;
+    let group = concat!(
+        r#"<x14:sparklineGroup dateAxis="1"><xm:f>Sheet1!A1:C1</xm:f>"#,
+        "<x14:sparklines><x14:sparkline><xm:f>Sheet1!A2:C2</xm:f>",
+        "<xm:sqref>D2</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>",
+    );
     let file = sparkline_sheet(group);
     let edited = file
         .set("/Sheet1/A2", props! {litchi_ops::Key::wire("value") => 9})
         .unwrap();
-    assert!(sparkline_xml(&edited).contains(group));
+    let saved = sparkline_xml(&edited);
+    assert!(saved.contains(group), "{saved}");
     assert_eq!(
         edited
             .get("/Sheet1/A2")
