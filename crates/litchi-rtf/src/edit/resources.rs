@@ -134,8 +134,12 @@ impl RunTables {
             self.layout()?.next_color = next;
             // An omitted definition denotes the consumer's automatic color.
             // Terminate a lenient trailing RGB entry before adding empty ones.
-            let end = usize::from(self.source.model().color_table().has_unterminated_entry());
-            self.palette.resize(next - n + end, b';');
+            if self.source.model().color_table().has_unterminated_entry() {
+                self.palette.push(b';');
+            }
+            for slot in n..next {
+                self.automatic(slot);
+            }
             if next > n {
                 self.colors.entry(Value::Automatic).or_insert(index(n)?);
             }
@@ -148,11 +152,21 @@ impl RunTables {
         layout.next_color += 1;
         if let Value::Rgb(color) = paint {
             let [r, g, b] = color.rgb();
-            let _ = write!(self.palette, "\\red{r}\\green{g}\\blue{b}");
+            let _ = write!(self.palette, "\\red{r}\\green{g}\\blue{b};");
+        } else {
+            self.automatic(usize::from(id.get() - 1));
         }
-        self.palette.push(b';');
         self.colors.insert(paint, id);
         Ok(id)
+    }
+
+    // Writer reads a span of adjacent semicolons as one definition. Separate
+    // empty entries with a color-neutral control scoped to the table group.
+    fn automatic(&mut self, slot: usize) {
+        if slot != 0 {
+            self.palette.extend_from_slice(br"\uc1");
+        }
+        self.palette.push(b';');
     }
 
     /// Select a foreground, adding the color if necessary.

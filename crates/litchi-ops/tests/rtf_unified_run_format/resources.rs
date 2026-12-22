@@ -32,7 +32,7 @@ fn palette_growth_reserves_undefined_references_in_every_destination() {
             .unwrap();
         let raw = String::from_utf8(result.to_bytes().unwrap()).unwrap();
         assert!(
-            raw.contains(r"{\colortbl;\red12;;;;;\red18\green52\blue86;}"),
+            raw.contains(r"{\colortbl;\red12;\uc1;\uc1;\uc1;\uc1;\red18\green52\blue86;}"),
             "{word}: {raw}"
         );
         assert_eq!(property(&result, "/body/p[1]/r[2]", "color"), "auto");
@@ -52,7 +52,7 @@ fn styles_and_list_bullets_keep_their_original_references() {
     let bytes = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
     assert!(bytes.contains(r"{\f2\fnil\uc1 Foo;}"), "{bytes}");
     assert!(
-        bytes.contains(r"{\colortbl;;;;;\red18\green52\blue86;}"),
+        bytes.contains(r"{\colortbl;\uc1;\uc1;\uc1;\uc1;\red18\green52\blue86;}"),
         "{bytes}"
     );
     assert_eq!(property(&edited, "/body/p[1]/r[2]", "font"), "Arial");
