@@ -650,10 +650,13 @@ fn views_reflect_writes() {
     assert!(file.view(Mode::Text).must().contains("A1=Head"));
 }
 
-/// The published `content.xml` of `file`.
+/// The published flat XML or packaged `content.xml` of `file`.
 fn content_xml(file: &File) -> String {
     use std::io::Read as _;
     let bytes = file.to_bytes().must();
+    if !bytes.starts_with(b"PK") {
+        return String::from_utf8(bytes).expect("flat XML");
+    }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
     let mut xml = String::new();
     archive
@@ -1635,4 +1638,151 @@ fn replay_keeps_url_text_when_a_later_item_formats_the_same_row() {
         .must()
         .into_file();
     assert_eq!(text(&copy, "/sheet[2]/I3"), text(&file, "/sheet[2]/I3"));
+}
+
+#[test]
+fn enabling_a_diagonal_applies_shared_line_and_color_to_the_new_direction() {
+    use litchi_ods::advanced::{CellAttribute, CellFormats};
+    use litchi_ops::{Key, props::Props};
+
+    let down = (
+        "border.diagonalDown",
+        "style:diagonal-tl-br",
+        CellAttribute::DiagonalDown,
+    );
+    let up = (
+        "border.diagonalUp",
+        "style:diagonal-bl-tr",
+        CellAttribute::DiagonalUp,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/></table:table-row>"#;
+    for ((active, attr, old), (enable, _, new)) in [(down, up), (up, down)] {
+        let styles = format!(
+            r##"<style:style style:name="cell" style:family="table-cell"><style:table-cell-properties {attr}="1.5pt solid #ff0000"/></style:style>"##
+        );
+        for bytes in styled_inputs(&styles, row) {
+            let file = litchi_ops::open_bytes(bytes).must();
+            let line = Key::wire("border.diagonal");
+            let color = Key::wire("border.diagonal.color");
+            let enable = Key::wire(enable);
+            let red = "1.5pt solid #ff0000";
+            for (props, expected, retained) in [
+                (
+                    Props::new()
+                        .with(line.clone(), "medium")
+                        .with(enable.clone(), true),
+                    "1.5pt solid #000000",
+                    red,
+                ),
+                (
+                    Props::new()
+                        .with(enable.clone(), true)
+                        .with(color.clone(), "#FF0000"),
+                    "0.75pt solid #ff0000",
+                    red,
+                ),
+                (
+                    Props::new()
+                        .with(line, "medium")
+                        .with(color, "#FF0000")
+                        .with(enable, true)
+                        .with(Key::wire(active), false),
+                    red,
+                    "none",
+                ),
+            ] {
+                let output = file.set("/S/A1", &props).must().to_bytes().must();
+                let reopened = litchi_ops::open_bytes(output.clone()).must();
+                let name = reopened
+                    .get("/S/A1")
+                    .must()
+                    .view()
+                    .style()
+                    .must()
+                    .unwrap()
+                    .into_owned();
+                let xml = content_xml(&reopened);
+                let formats = CellFormats::parse(
+                    &xml,
+                    litchi_odf_common::XmlStreamLimits::owner_default_value(),
+                )
+                .unwrap();
+                assert_eq!(formats.attribute(&name, new), Some(expected));
+                assert_eq!(formats.attribute(&name, old), Some(retained));
+                assert_eq!(
+                    reopened.set("/S/A1", props).must().to_bytes().must(),
+                    output
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_direction_preserves_native_width_and_explicit_edge_overrides() {
+    use litchi_ops::Key;
+    let styles = concat!(
+        r#"<style:style style:name="cell" style:family="table-cell">"#,
+        r##"<style:table-cell-properties fo:border-top="1.5pt solid #ff0000" style:diagonal-tl-br="1.49pt solid #ff0000" style:diagonal-bl-tr="none"/></style:style>"##,
+    );
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/><table:table-cell/></table:table-row>"#;
+    for bytes in styled_inputs(styles, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let same = file
+            .set(
+                "/S/A1",
+                props! {
+                    Key::wire("border.diagonalDown")=>true,
+                    Key::wire("border.diagonal")=>"medium",
+                    Key::wire("border.diagonal.color")=>"#FF0000",
+                },
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        let edited = file
+            .set(
+                "/S/B1",
+                props! {
+                    Key::wire("style")=>"cell",
+                    Key::wire("border.top")=>"medium",
+                    Key::wire("border.all")=>"thin",
+                    Key::wire("border.color")=>"#112233",
+                    Key::wire("border.diagonal")=>"medium",
+                    Key::wire("border.diagonalUp")=>true,
+                },
+            )
+            .must();
+        let cell = &json(&edited, "/S/B1")["format"];
+        assert_eq!(cell["border.top"], "medium");
+        assert_eq!(cell["border.left"], "thin");
+        assert_eq!(cell["border.diagonal"], "medium");
+        assert_eq!(cell["border.diagonalUp"], true);
+    }
+}
+
+#[test]
+fn explicitly_disabled_diagonal_does_not_take_the_default_direction() {
+    use litchi_ops::Key;
+    let styles = r#"<style:style style:name="cell" style:family="table-cell"><style:table-cell-properties style:diagonal-tl-br="none"/></style:style>"#;
+    let row = r#"<table:table-row><table:table-cell table:style-name="cell"/></table:table-row>"#;
+    for bytes in styled_inputs(styles, row) {
+        let file = litchi_ops::open_bytes(bytes.clone()).must();
+        let same = file
+            .set(
+                "/S/A1",
+                props! {
+                    Key::wire("border.diagonalDown")=>false,
+                    Key::wire("border.diagonal")=>"medium",
+                },
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        let enabled = file
+            .set("/S/A1", props! {Key::wire("border.diagonal")=>"medium"})
+            .must();
+        assert_eq!(
+            json(&enabled, "/S/A1")["format"]["border.diagonalDown"],
+            true
+        );
+    }
 }

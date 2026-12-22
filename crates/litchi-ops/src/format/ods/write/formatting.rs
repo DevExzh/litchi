@@ -126,7 +126,20 @@ impl Format {
         entries: &[(FormatKey, &'static str, Value<'_>)],
         base: Option<CellFormatRef<'_>>,
     ) -> Result<Option<Self>> {
-        let all = entries.iter().any(|e| e.0 == Border(5));
+        let mut all_edges = false;
+        let mut explicit_direction = false;
+        let mut enabling_diagonal = false;
+        for &(key, _, ref assignment) in entries {
+            match key {
+                Border(5) => all_edges = true,
+                Direction(_) => {
+                    explicit_direction = true;
+                    enabling_diagonal |= matches!(assignment, Value::Bool(true))
+                        && value(base, key).as_ref() != Some(assignment);
+                },
+                _ => {},
+            }
+        }
         if [Sub, Super].iter().all(|key| {
             entries
                 .iter()
@@ -139,11 +152,14 @@ impl Format {
         }
         let mut format = None;
         for &(key, name, ref assignment) in entries {
-            // Keep explicit side overrides of border.all. All other identical
-            // assignments preserve the producer's spelling and inheritance.
-            if !(all && matches!(key, Border(0..=3)))
-                && value(base, key).as_ref() == Some(assignment)
-            {
+            // A side overrides border.all. The current diagonal values describe
+            // only visible lines, so a newly enabled line still needs them.
+            let required = match key {
+                Border(0..=3) => all_edges,
+                Border(4) | DiagonalColor => enabling_diagonal,
+                _ => false,
+            };
+            if !required && value(base, key).as_ref() == Some(assignment) {
                 continue;
             }
             let changes = format.get_or_insert_with(Self::default);
@@ -154,7 +170,7 @@ impl Format {
         if let Some(changes) = format.as_mut()
             && changes.extended
         {
-            changes.resolve(base)?;
+            changes.resolve(base, explicit_direction)?;
         }
         Ok(format)
     }
@@ -245,7 +261,7 @@ impl Format {
         Ok(())
     }
 
-    fn resolve(&mut self, base: Option<CellFormatRef<'_>>) -> Result<()> {
+    fn resolve(&mut self, base: Option<CellFormatRef<'_>>, explicit_direction: bool) -> Result<()> {
         let old = |key| base.and_then(|style| style.attribute(key));
         if let Some(locked) = self.locked {
             let protection = match (locked, old(A::Protection)) {
@@ -277,8 +293,7 @@ impl Format {
         if let Some(value) = position {
             self.attrs.push((A::Position, value.into()));
         }
-        // A direction enables a line. A diagonal style alone defaults to top left
-        // to bottom right only when neither diagonal was previously present.
+        // Even an unchanged explicit false suppresses the default direction.
         let visible = |edge| {
             old(edge)
                 .and_then(Line::parse)
@@ -286,7 +301,7 @@ impl Format {
         };
         let mut directions = self.directions;
         if self.lines[4].is_some()
-            && directions == [None, None]
+            && !explicit_direction
             && !EDGES[4..].iter().any(|&k| visible(k).is_some())
         {
             directions[0] = Some(true);
