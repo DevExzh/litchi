@@ -607,7 +607,7 @@ mod markdown_cells {
         let out = file.export_markdown(&options, &export).unwrap();
         let source = open(super::MATHTYPE, false);
         let text = source.export_markdown(&options, &export).unwrap().text;
-        let latex = text.trim().trim_matches('$');
+        let latex = text.split('$').nth(1).expect("inline equation");
         assert!(!latex.is_empty());
         let expected = rendered.replace("OBJECT", &format!("${latex}$").replace('|', "\\vert "));
         assert!(

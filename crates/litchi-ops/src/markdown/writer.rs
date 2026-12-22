@@ -3429,7 +3429,9 @@ fn docx_code_text(
                     match piece {
                         RunPiece::Text(shown) => text.push_str(shown),
                         RunPiece::Omml(_) => return Err(equation()),
-                        RunPiece::Object(_) => {
+                        #[cfg(feature = "markdown-equations")]
+                        RunPiece::Math(..) | RunPiece::Pending(_) => return Err(equation()),
+                        RunPiece::Image(_) => {
                             return Err(unrepresentable(
                                 "Markdown export cannot place a DOCX object in code",
                             ));

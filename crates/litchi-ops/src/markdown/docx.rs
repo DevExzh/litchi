@@ -23,16 +23,6 @@ pub(super) struct Link {
     pub(super) title: Option<String>,
 }
 
-/// One drawing or equation, in the order it appears among the run's objects.
-#[derive(Clone, Debug)]
-pub(super) enum RunObject<'p> {
-    Image(PackageImage<'p>),
-    #[cfg(feature = "markdown-equations")]
-    Pending(Box<litchi_docx::object::EmbeddedObject>),
-    #[cfg(feature = "markdown-equations")]
-    Math(Rc<str>, Option<PackageImage<'p>>),
-}
-
 #[derive(Clone, Debug)]
 pub(super) enum RunProjection<'p> {
     Ordinary,
@@ -47,7 +37,12 @@ pub(super) enum RunProjection<'p> {
 /// One piece of a [`RunProjection::Pieces`] run.
 #[derive(Clone, Debug)]
 pub(super) enum RunPiece<'p> {
-    Object(Box<RunObject<'p>>),
+    Image(Box<PackageImage<'p>>),
+    /// Resolved only after fields have hidden their instruction runs.
+    #[cfg(feature = "markdown-equations")]
+    Pending(Box<litchi_docx::object::EmbeddedObject>),
+    #[cfg(feature = "markdown-equations")]
+    Math(Rc<str>, Option<Box<PackageImage<'p>>>),
     /// Shown text, with the run's formatting.
     Text(String),
     /// Office Math inside a run, between any surrounding text pieces.
@@ -134,19 +129,17 @@ impl ParagraphProjection<'_> {
                             RunPiece::Omml(omml) => emit(Item::Omml(omml))?,
                             RunPiece::ParagraphBreak => emit(Item::Break)?,
                             RunPiece::FieldEnd => {},
-                            RunPiece::Object(object) => match object.as_ref() {
-                                RunObject::Image(image) => emit(Item::Image(image))?,
-                                #[cfg(feature = "markdown-equations")]
-                                RunObject::Math(latex, image) => {
-                                    emit(Item::Math(latex))?;
-                                    if let Some(image) = image {
-                                        emit(Item::Image(image))?;
-                                    }
-                                },
-                                #[cfg(feature = "markdown-equations")]
-                                RunObject::Pending(_) => {
-                                    return Err(invariant("unresolved DOCX equation"));
-                                },
+                            RunPiece::Image(image) => emit(Item::Image(image))?,
+                            #[cfg(feature = "markdown-equations")]
+                            RunPiece::Math(latex, image) => {
+                                emit(Item::Math(latex))?;
+                                if let Some(image) = image {
+                                    emit(Item::Image(image))?;
+                                }
+                            },
+                            #[cfg(feature = "markdown-equations")]
+                            RunPiece::Pending(_) => {
+                                return Err(invariant("unresolved DOCX equation"));
                             },
                         }
                     }
@@ -429,20 +422,13 @@ fn project_paragraph<'p>(
         for projected in &mut projection.runs {
             if let RunProjection::Pieces(pieces) = projected {
                 for piece in pieces {
-                    let RunPiece::Object(object) = piece else {
-                        continue;
-                    };
-                    match object.as_mut() {
-                        RunObject::Image(image) => {
-                            image.prepare(package.images);
-                            projection.omitted |= image.is_placeholder();
-                        },
-                        #[cfg(feature = "markdown-equations")]
-                        RunObject::Pending(source) => {
-                            **object = equation_rendering(source, package);
-                        },
-                        #[cfg(feature = "markdown-equations")]
-                        RunObject::Math(..) => {},
+                    if let RunPiece::Image(image) = piece {
+                        image.prepare(package.images);
+                        projection.omitted |= image.is_placeholder();
+                    }
+                    #[cfg(feature = "markdown-equations")]
+                    if let RunPiece::Pending(source) = piece {
+                        *piece = equation_rendering(source, package);
                     }
                 }
             }
@@ -930,7 +916,7 @@ fn place_field_text<'p>(
     shown.retain(|piece| match piece {
         RunPiece::FieldEnd => false,
         RunPiece::Text(text) => !text.is_empty(),
-        RunPiece::ParagraphBreak | RunPiece::Omml(_) | RunPiece::Object(_) => true,
+        _ => true,
     });
     projection.runs[run] = RunProjection::Pieces(shown);
     Ok(())
@@ -1096,47 +1082,54 @@ fn object_latex(
     // Relationships in different stories can name the same part, even with
     // different capitalization. Cache the package's stored name.
     let name = package.opc.part_metadata(&target)?.partname();
+    let key = if name == &target {
+        target
+    } else {
+        name.clone()
+    };
     let mut cache = package.images.equations.borrow_mut();
-    let decode = || {
+    let latex = cache.entry(key).or_insert_with(|| {
         let part = package.opc.get_part(name).ok()?;
         let native = litchi_equation::equation_object_native(part.blob()).ok()?;
         litchi_equation::mtef_to_latex(&native, &litchi_equation::Limits::DEFAULT)
             .ok()
             .filter(|latex| !latex.trim().is_empty())
             .map(Rc::from)
-    };
-    let latex = match cache.get(name) {
-        Some(value) => value,
-        None => cache.entry(name.clone()).or_insert_with(decode),
+    });
+    // The remaining budget only decreases. Once a rendering no longer
+    // fits, remember the failure without retaining the oversized string.
+    if !package.images.spend(latex.as_ref()?.len()) {
+        *latex = None;
     }
-    .as_ref()?;
-    package.images.spend(latex.len()).then(|| Rc::clone(latex))
+    latex.clone()
 }
 
 #[cfg(feature = "markdown-equations")]
 fn equation_rendering<'p>(
     object: &litchi_docx::object::EmbeddedObject,
     package: &PackageContext<'p, '_>,
-) -> RunObject<'p> {
-    let math = object_latex(object, package);
-    if let Some(latex) = &math
-        && (object.preview_image().is_none()
-            || (object.preview_matches_object()
-                && package.images.export.is_some_and(|e| e.omit_preview(latex))))
-    {
-        return RunObject::Math(latex.clone(), None);
+) -> RunPiece<'p> {
+    if let Some(latex) = object_latex(object, package) {
+        let omit = object.preview_matches_object()
+            && package
+                .images
+                .export
+                .is_some_and(|export| export.omit_preview(&latex));
+        let preview = (!omit && object.preview_image().is_some()).then(|| {
+            let mut image = object_preview(object, package);
+            image.prepare(package.images);
+            Box::new(image)
+        });
+        return RunPiece::Math(latex, preview);
     }
     let mut image = object_preview(object, package);
     image.prepare(package.images);
-    if let Some(latex) = math {
-        return RunObject::Math(latex, Some(image));
-    }
     // Even an unlabeled preview must leave a placeholder when the budget
     // cannot cover either representation.
     if image.is_empty() {
         image.alt = object.prog_id().unwrap_or("Equation").to_owned();
     }
-    RunObject::Image(image)
+    RunPiece::Image(Box::new(image))
 }
 
 fn project_run<'p>(
@@ -1221,13 +1214,13 @@ fn project_run<'p>(
             },
             litchi_docx::RunContent::Image(image) => {
                 has_object = true;
-                pieces.push(RunPiece::Object(Box::new(RunObject::Image(
+                pieces.push(RunPiece::Image(Box::new(
                     if package.images.export.is_some() {
                         resolved_image(&image, package)
                     } else {
                         package_image(&image, package)?
                     },
-                ))));
+                )));
             },
             litchi_docx::RunContent::EmbeddedObject(object) => {
                 has_object = true;
@@ -1238,12 +1231,10 @@ fn project_run<'p>(
                         .is_some_and(litchi_docx::object::is_equation_prog_id)
                 {
                     has_equation = true;
-                    pieces.push(RunPiece::Object(Box::new(RunObject::Pending(object))));
+                    pieces.push(RunPiece::Pending(object));
                     continue;
                 }
-                pieces.push(RunPiece::Object(Box::new(RunObject::Image(
-                    object_preview(&object, package),
-                ))));
+                pieces.push(RunPiece::Image(Box::new(object_preview(&object, package))));
             },
             // A note's own mark: the definition's label stands for it.
             litchi_docx::RunContent::FootnoteMark | litchi_docx::RunContent::EndnoteMark => {},
@@ -1266,9 +1257,7 @@ fn project_run<'p>(
                 // rectangle) shows no content Markdown can hold.
                 for image in picture.images() {
                     has_object = true;
-                    pieces.push(RunPiece::Object(Box::new(RunObject::Image(
-                        resolved_image(image, package),
-                    ))));
+                    pieces.push(RunPiece::Image(Box::new(resolved_image(image, package))));
                 }
             },
             litchi_docx::RunContent::Unknown(child) => match run_child(child.xml_bytes()) {
@@ -1306,8 +1295,8 @@ fn project_run<'p>(
         && (has_visible_text || note.is_some())
         && package.images.export.is_some_and(|e| e.omit_empty)
     {
-        pieces.retain(|p| !matches!(p, RunPiece::Object(o) if matches!(o.as_ref(), RunObject::Image(image) if image.is_placeholder())));
-        has_object = pieces.iter().any(|p| matches!(p, RunPiece::Object(_)));
+        pieces.retain(|p| !matches!(p, RunPiece::Image(image) if image.is_placeholder()));
+        has_object = has_equation || pieces.iter().any(|p| matches!(p, RunPiece::Image(_)));
     }
     if ((has_object && !has_equation) || note.is_some()) && has_visible_text {
         return Err(unrepresentable(
@@ -1634,15 +1623,12 @@ fn repeated_equation_parts_share_decodes_but_spend_per_rendering() -> Result<()>
         let RunProjection::Pieces(pieces) = run else {
             return Err(invariant("missing equation run"));
         };
-        let [RunPiece::Object(object)] = pieces.as_slice() else {
-            return Err(invariant("missing equation object"));
-        };
-        match object.as_ref() {
-            RunObject::Math(latex, None) => {
+        match pieces.as_slice() {
+            [RunPiece::Math(latex, None)] => {
                 written += latex.len();
                 assert!(Rc::strong_count(latex) > 1);
             },
-            RunObject::Image(image) => assert!(image.is_placeholder() && !image.is_empty()),
+            [RunPiece::Image(image)] => assert!(image.is_placeholder() && !image.is_empty()),
             _ => return Err(invariant("unexpected equation rendering")),
         }
     }
@@ -1661,6 +1647,6 @@ fn repeated_equation_parts_share_decodes_but_spend_per_rendering() -> Result<()>
     project_paragraph(&paragraph("rId4"), &package, &mut None)?;
     let cache = images.equations.borrow();
     assert_eq!(cache.len(), 2);
-    assert_eq!(cache.values().filter(|value| value.is_none()).count(), 1);
+    assert!(cache.values().all(Option::is_none));
     Ok(())
 }
