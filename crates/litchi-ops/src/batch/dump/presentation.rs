@@ -71,7 +71,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             &child,
             ElementKind::Slide,
             Command::Set,
-            &["layout", "notes", "transition"],
+            &[
+                "layout",
+                "notes",
+                "transition",
+                "background",
+                "advanceTime",
+                "advanceClick",
+            ],
         )?;
         if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the

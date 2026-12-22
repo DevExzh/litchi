@@ -1,0 +1,157 @@
+//! Shared background edits of slide, master and layout parts.
+
+use litchi_core::Position;
+use litchi_opc::{BlobPart, PackURI, constants::content_type as ct};
+
+use super::{
+    Edit, available_transfer_name, conformance_image_relationship, conformance_namespaces, invalid,
+    transfer_reservations,
+};
+use crate::backgrounds::{BackgroundColor, GradientType, PictureStyle, SlideBackground};
+use crate::{Error, Result, media_parts::Conformance};
+
+impl Edit {
+    /// Set the direct background of the selected slides. A picture shares
+    /// one embedded part across all targets. Use [`SlideBackground::None`]
+    /// to inherit from the layout again.
+    ///
+    /// # Errors
+    /// Refuses missing slides, ambiguous background markup, unsupported
+    /// fills or images, and output beyond the configured limits.
+    pub fn set_slide_backgrounds(
+        &mut self,
+        slides: &[Position],
+        value: &SlideBackground,
+    ) -> Result<bool> {
+        let mut parts = Vec::new();
+        parts
+            .try_reserve_exact(slides.len())
+            .map_err(|source| Error::Allocation {
+                resource: "slide backgrounds",
+                source,
+            })?;
+        for &slide in slides {
+            parts.push(self.resolve_slide(slide.into())?.part_name);
+        }
+        self.background(&parts, ct::PML_SLIDE, value)
+    }
+
+    /// Set the direct background of a master, or one of its layouts.
+    ///
+    /// # Errors
+    /// As for [`Self::set_slide_backgrounds`], including a missing master or layout.
+    pub fn set_master_background(
+        &mut self,
+        master: Position,
+        layout: Option<Position>,
+        value: &SlideBackground,
+    ) -> Result<bool> {
+        self.ensure_ready()?;
+        let (part, ty) = match layout {
+            None => (self.master_part(master)?, ct::PML_SLIDE_MASTER),
+            Some(layout) => (self.layout_part(master, layout)?, ct::PML_SLIDE_LAYOUT),
+        };
+        self.background(&[part], ty, value)
+    }
+
+    fn background(&mut self, parts: &[PackURI], ty: &str, value: &SlideBackground) -> Result<bool> {
+        let supported = |color: &BackgroundColor| {
+            matches!(color, BackgroundColor::Scheme(_))
+                || matches!(color,BackgroundColor::Rgb(rgb) if rgb.alpha().is_none())
+        };
+        match value {
+            SlideBackground::None
+            | SlideBackground::Picture {
+                style: PictureStyle::Stretch | PictureStyle::Tile,
+                ..
+            } => {},
+            SlideBackground::Solid { color } if supported(color) => {},
+            SlideBackground::Gradient {
+                gradient_type: GradientType::Linear,
+                angle: Some(angle),
+                stops,
+            } if angle.fract() == 0.0
+                && (0.0..360.0).contains(angle)
+                && (2..=256).contains(&stops.len())
+                && stops.iter().all(|stop| supported(stop.color())) => {},
+            _ => {
+                return Err(invalid(
+                    "expected a solid color, linear gradient, picture or inherited background",
+                ));
+            },
+        }
+        let limit = self.semantic_limits().shape().output_bytes();
+        let mut candidate = self.working.clone();
+        let image = if let Some((data, format)) = value.image_data() {
+            let maximum = self.source_ref()?.limits.max_patch_bytes();
+            if data.len() > maximum {
+                return Err(Error::Limit {
+                    kind: crate::opened::LimitKind::PatchBytes,
+                    observed: data.len(),
+                    maximum,
+                });
+            }
+            if crate::ImageFormat::detect_from_bytes(data).as_ref() != Some(format) {
+                return Err(invalid("invalid background image format"));
+            }
+            let mut existing = None;
+            for part in self.working.iter_parts() {
+                if part.content_type() == format.mime_type()
+                    && part.partname().as_str().starts_with("/ppt/media/")
+                    && part.payload_len()? == data.len()
+                    && self.working.get_part(part.partname())?.blob() == data
+                {
+                    existing = Some(part.partname().clone());
+                    break;
+                }
+            }
+            let name = if let Some(name) = existing {
+                name
+            } else {
+                let preferred = PackURI::new(format!("/ppt/media/image1.{}", format.extension()))?;
+                let name = available_transfer_name(&preferred, &transfer_reservations(&candidate))?;
+                candidate.try_add_part(Box::new(BlobPart::new(
+                    name.clone(),
+                    format.mime_type().to_owned(),
+                    data.to_vec(),
+                )))?;
+                name
+            };
+            Some(name)
+        } else {
+            None
+        };
+        let mut changed = false;
+        for part in parts {
+            let owner = candidate.get_part_mut(part)?;
+            crate::parts::validate_content_type(owner, ty)?;
+            let conformance = if super::super::insert::strict(owner.blob())? {
+                Conformance::Strict
+            } else {
+                Conformance::Transitional
+            };
+            let rid = image.as_ref().map(|name| {
+                owner.relate_to(
+                    &name.relative_ref(part.base_uri()),
+                    conformance_image_relationship(conformance),
+                )
+            });
+            let (p, a, r) = conformance_namespaces(conformance);
+            let fill = value.background_fill(rid.as_deref(), conformance == Conformance::Strict)?;
+            let next = super::super::text_format::background::replace(
+                owner.blob(),
+                &fill,
+                (p, a, r),
+                limit,
+            )?;
+            if next != owner.blob() {
+                owner.set_blob(next);
+                changed = true;
+            }
+        }
+        if changed {
+            self.working = candidate;
+        }
+        Ok(changed)
+    }
+}

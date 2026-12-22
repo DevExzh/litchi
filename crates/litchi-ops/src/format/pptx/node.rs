@@ -1467,14 +1467,26 @@ impl<'f> Node<'f> {
             },
             Item::Master(master) => (
                 Kind::SlideMaster.spec().props,
-                PropKind::Master(master.facts(self.file)?),
+                PropKind::Master(
+                    master.facts(self.file)?,
+                    master
+                        .scene(self.file)
+                        .ok()
+                        .and_then(|scene| visual::background(scene).ok().flatten()),
+                ),
             ),
             Item::Layout(layout) if layout.listed => {
                 (Kind::SlideLayout.spec().props, PropKind::Empty)
             },
             Item::Layout(layout) => (
                 Kind::SlideLayout.spec().props,
-                PropKind::Layout(layout.facts(self.file)?),
+                PropKind::Layout(
+                    layout.facts(self.file)?,
+                    layout
+                        .scene(self.file)
+                        .ok()
+                        .and_then(|scene| visual::background(scene).ok().flatten()),
+                ),
             ),
             Item::Tree(tree) => match tree.kind {
                 Kind::Shape => {
@@ -1791,8 +1803,8 @@ enum PropKind<'a> {
         theme: Option<&'a litchi_drawingml::theme::Theme>,
     },
     Slide(&'a SlideFacts, Option<String>),
-    Master(&'a MasterFacts),
-    Layout(&'a LayoutFacts),
+    Master(&'a MasterFacts, Option<String>),
+    Layout(&'a LayoutFacts, Option<String>),
     Shape(Box<TreeProps<'a>>),
     Frame(Box<TreeProps<'a>>),
     /// A picture or a group.
@@ -2598,8 +2610,8 @@ impl<'a> Props<'a> {
                 CommentKey::X => Some(length(comment.location().0)),
                 CommentKey::Y => Some(length(comment.location().1)),
             },
-            PropKind::Master(facts) => master_value(facts, index),
-            PropKind::Layout(facts) => layout_value(facts, index),
+            PropKind::Master(facts, bg) => master_value(facts, index, bg),
+            PropKind::Layout(facts, bg) => layout_value(facts, index, bg),
             PropKind::ModernComment(comment) => modern_comment_value(comment, index),
             PropKind::Reply(reply, slide, comment) => reply_value(reply, *slide, *comment, index),
             PropKind::Section(section) => match super::spec::SECTION_PROPS.get(index)?.name {
@@ -2750,7 +2762,11 @@ impl<'a> ChartProps<'a> {
     }
 }
 
-fn master_value(facts: &MasterFacts, index: usize) -> Option<Value<'_>> {
+fn master_value<'a>(
+    facts: &'a MasterFacts,
+    index: usize,
+    bg: &Option<String>,
+) -> Option<Value<'a>> {
     let key = Kind::SlideMaster.spec().props.get(index)?.name;
     match key {
         "name" => facts
@@ -2763,11 +2779,16 @@ fn master_value(facts: &MasterFacts, index: usize) -> Option<Value<'_>> {
         "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
         "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
         "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
+        "background" => bg.clone().map(|s| Value::Text(Cow::Owned(s))),
         _ => None,
     }
 }
 
-fn layout_value(facts: &LayoutFacts, index: usize) -> Option<Value<'_>> {
+fn layout_value<'a>(
+    facts: &'a LayoutFacts,
+    index: usize,
+    bg: &Option<String>,
+) -> Option<Value<'a>> {
     let key = Kind::SlideLayout.spec().props.get(index)?.name;
     match key {
         "name" => facts
@@ -2780,6 +2801,7 @@ fn layout_value(facts: &LayoutFacts, index: usize) -> Option<Value<'_>> {
         "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
         "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
         "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
+        "background" => bg.clone().map(|s| Value::Text(Cow::Owned(s))),
         _ => None,
     }
 }

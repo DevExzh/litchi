@@ -50,7 +50,7 @@ fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-fn gradient(text: &str) -> Option<LinearGradient> {
+pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)

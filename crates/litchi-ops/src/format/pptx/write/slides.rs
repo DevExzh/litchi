@@ -22,9 +22,15 @@ pub(super) fn accepts(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
             .last()
             .is_some_and(|step| step.name().eq_ignore_ascii_case("slide"))
     }) || props.iter().any(|(key, _)| {
-        ["name", "hidden", "advanceTime", "advanceClick"]
-            .iter()
-            .any(|k| key.as_str().eq_ignore_ascii_case(k))
+        [
+            "name",
+            "hidden",
+            "advanceTime",
+            "advanceClick",
+            "background",
+        ]
+        .iter()
+        .any(|k| key.as_str().eq_ignore_ascii_case(k))
     })
 }
 
@@ -35,6 +41,7 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        let mut background = None;
         let mut advance = super::super::advance::Advance::default();
         let mut name = None;
         let mut hidden = None;
@@ -86,6 +93,9 @@ impl Pptx {
                             unreachable!("slide visibility coercion")
                         };
                         hidden = Some(value);
+                    },
+                    SlideProperty::Background => {
+                        background = Some(super::super::background::parse(value, limits)?)
                     },
                     SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
                         advance.assign(setter, value)
@@ -200,8 +210,10 @@ impl Pptx {
         let source = self.editable_owner_for_write()?;
         // A layout change edits the slide's relationships, which the
         // source-backed slide edit does not stage: a source owner is promoted.
-        let promoted = match (&source, &layout) {
-            (Editable::Source(_), Some(_)) => Some(Editable::Eager(self.eager_base(&source)?)),
+        let promoted = match &source {
+            Editable::Source(_) if layout.is_some() || background.is_some() => {
+                Some(Editable::Eager(self.eager_base(&source)?))
+            },
             _ => None,
         };
         let owner = promoted.as_ref().unwrap_or(&source);
@@ -237,6 +249,10 @@ impl Pptx {
                     if let Some(layout) = &layout {
                         edit.set_slide_layout(*position, layout)?;
                     }
+                }
+                if let Some(bg) = &background {
+                    let positions = targets.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
+                    edit.set_slide_backgrounds(&positions, bg)?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();

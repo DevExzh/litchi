@@ -489,6 +489,15 @@ impl Out {
             if !allowed {
                 continue;
             }
+            #[cfg(feature = "pptx")]
+            if self.format == FileFormat::Pptx
+                && element == ElementKind::Slide
+                && key == "background"
+                && !crate::format::pptx::replayable_background(&prop.to_string())
+            {
+                dropped.push(key);
+                continue;
+            }
             #[cfg(feature = "xls")]
             if self.format == FileFormat::Xls
                 && element == ElementKind::Cell

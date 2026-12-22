@@ -161,6 +161,19 @@ impl Visual {
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
                 (Some(Part::SlideData), b"bg") if pml => Part::Background,
                 (Some(Part::Background), b"bgPr") if pml => Part::BackgroundProps,
+                (Some(Part::BackgroundProps), b"blipFill") if dml => {
+                    result.fill = Some("image".into());
+                    Part::Other
+                },
+                (Some(Part::BackgroundProps), b"gradFill") if dml => {
+                    let mut style = litchi_pptx::opened::ShapeStyle::default();
+                    result.fill = read_style(&mut style, false, &tag, &reader, open)
+                        .filter(|()| style.opacity.is_none())
+                        .and_then(|()| super::super::style::value(&style, ShapeKey::Gradient))
+                        .map(|v| v.to_string())
+                        .or_else(|| Some("gradient".into()));
+                    Part::Other
+                },
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,
                 (Some(Part::Line), b"solidFill") if dml => Part::LineFill,
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"noFill") if dml => {

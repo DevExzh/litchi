@@ -589,8 +589,9 @@
         },
         "background": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "transition": {
@@ -7013,6 +7014,13 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "background": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -7169,6 +7177,13 @@
           "type": "bool",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "background": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
           "get": true
         }
       },

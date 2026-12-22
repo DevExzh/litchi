@@ -283,6 +283,7 @@ impl Pptx {
         let mut layout = None;
         let mut name = None;
         let mut hidden = None;
+        let mut background = None;
         let mut advance = super::advance::Advance::default();
         // OfficeCLI's title and body shorthand.
         let mut title = None;
@@ -333,12 +334,16 @@ impl Pptx {
                             SlideProperty::Text => body = Some(owned),
                             SlideProperty::Hidden
                             | SlideProperty::Notes
+                            | SlideProperty::Background
                             | SlideProperty::AdvanceClick
                             | SlideProperty::AdvanceTime
                             | SlideProperty::Transition => {
                                 unreachable!("text property")
                             },
                         }
+                    },
+                    SlideProperty::Background => {
+                        background = Some(super::background::parse(value, limits)?)
                     },
                     SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
                         advance.assign(property, value)
@@ -405,7 +410,8 @@ impl Pptx {
         // Placeholder text is staged by the eager editor: a source owner is
         // promoted for a slide added with `title` or `text`, as comment and
         // notes writes promote it.
-        let shorthand = title.is_some() || body.is_some() || advance.assigned();
+        let shorthand =
+            title.is_some() || body.is_some() || advance.assigned() || background.is_some();
         let native_limit = native_snapshot_budget(limits);
         let (target, proof, after, inserted) = match &source {
             Editable::Source(_) | Editable::Eager(_) if shorthand => {
@@ -415,6 +421,9 @@ impl Pptx {
                     .map_err(super::write::native_error)?;
                 let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
                 edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
+                if let Some(bg) = &background {
+                    edit.set_slide_backgrounds(&[inserted], bg)?;
+                }
                 if let Some(transition) = advance.apply(None) {
                     edit.set_slide_transition(inserted, Some(&transition))?;
                 }

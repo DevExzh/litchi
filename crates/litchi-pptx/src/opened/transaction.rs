@@ -1,6 +1,7 @@
 //! Detached composition of ordinary presentation-domain edits.
 
 mod action_extras;
+mod background;
 mod comments;
 #[cfg(feature = "equation")]
 mod equation;

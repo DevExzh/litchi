@@ -968,6 +968,7 @@ props_values! {
         ShowHeader = "showHeader": ValueType::Bool,
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
+        Background = "background": ValueType::Text,
     }
 }
 
@@ -980,6 +981,7 @@ props_values! {
         ShowHeader = "showHeader": ValueType::Bool,
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
+        Background = "background": ValueType::Text,
     }
 }
 
@@ -2662,6 +2664,7 @@ pub(super) enum SlideProperty {
     Hidden,
     /// Speaker-notes text; set only, routed before slide metadata.
     Notes,
+    Background,
     AdvanceTime,
     AdvanceClick,
     /// The slide's direct transition, OfficeCLI's shorthand.
@@ -2705,6 +2708,12 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         constraint: Constraint::None,
         clear: true,
     };
+    entries[SlideKey::Background as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::Background as usize],
+        access: Access::SetAndAdd(SlideProperty::Background),
+        constraint: Constraint::None,
+        clear: true,
+    };
     entries[SlideKey::AdvanceTime as usize] = Entry {
         spec: SLIDE_PROPS[SlideKey::AdvanceTime as usize],
         access: Access::SetAndAdd(SlideProperty::AdvanceTime),
@@ -2744,7 +2753,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
     };
     entries
 }
-pub(super) const SLIDE_WRITE_TABLE: crate::registry::Table<SlideProperty, SLIDE_WRITE_COUNT, 0> =
+pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideProperty, SLIDE_WRITE_COUNT, 0> =
     crate::registry::Table::new(slide_write_entries(), []);
 
 /// Speaker-notes `text` (set and add; null clears the
@@ -3531,12 +3540,18 @@ const fn named_write_entries<const N: usize>(
         constraint: Constraint::NotEmpty,
         clear: false,
     };
+    entries[N - 1] = Entry {
+        spec: props[N - 1],
+        access: Access::Set(()),
+        constraint: Constraint::None,
+        clear: true,
+    };
     entries
 }
-pub(super) const MASTER_WRITE_TABLE: crate::registry::Table<(), { MASTER_PROPS.len() }, 0> =
+pub(super) static MASTER_WRITE_TABLE: crate::registry::Table<(), { MASTER_PROPS.len() }, 0> =
     crate::registry::Table::new(named_write_entries(MASTER_PROPS), []);
 pub(crate) const MASTER_CAPABILITY_PROPS: &[PropSpec] = &MASTER_WRITE_TABLE.readable();
-pub(super) const LAYOUT_WRITE_TABLE: crate::registry::Table<(), { LAYOUT_PROPS.len() }, 0> =
+pub(super) static LAYOUT_WRITE_TABLE: crate::registry::Table<(), { LAYOUT_PROPS.len() }, 0> =
     crate::registry::Table::new(named_write_entries(LAYOUT_PROPS), []);
 pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.readable();
 

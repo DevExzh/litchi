@@ -1325,7 +1325,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "notes" => property == "text",
         "slide" => matches!(
             property,
-            "notes" | "transition" | "advanceTime" | "advanceClick"
+            "notes" | "transition" | "advanceTime" | "advanceClick" | "background"
         ),
         // Modern comment threads and replies.
         "modernComment" => matches!(
@@ -1529,6 +1529,7 @@ fn pptx_reports_selection_and_structural_writes() {
                         | "text"
                         | "advanceTime"
                         | "advanceClick"
+                        | "background"
                 );
             // Notes and placeholders on add.
             let notes_add = element.name() == "notes" && property.name() == "text";
@@ -1603,7 +1604,14 @@ fn pptx_reports_selection_and_structural_writes() {
             property.add(),
             matches!(
                 property.name(),
-                "layout" | "name" | "hidden" | "title" | "text" | "advanceTime" | "advanceClick"
+                "layout"
+                    | "name"
+                    | "hidden"
+                    | "title"
+                    | "text"
+                    | "advanceTime"
+                    | "advanceClick"
+                    | "background"
             ),
             "{}",
             property.name()

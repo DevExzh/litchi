@@ -352,3 +352,83 @@ fn slide_advance_preserves_the_effect_and_obeys_explicit_times_in_either_order()
         );
     }
 }
+
+#[test]
+fn backgrounds_inherit_and_share_embedded_images() {
+    use litchi_ops::Key;
+    let bg = Key::wire("background");
+    for eager in [false, true] {
+        let original = fixture();
+        let file = open(&original, eager);
+        let mut deck = file.clone();
+        for path in ["/slide[1]", "/slidemaster[1]", "/slidelayout[1]"] {
+            for (input, expected) in [
+                ("AABBCC", "#AABBCC"),
+                ("gradient:FF0000-0000FF-45", "linear;FF0000;0000FF;45"),
+            ] {
+                let commit = deck
+                    .edit(|e| e.set(path, props! {bg.clone()=>input}))
+                    .unwrap();
+                let bytes = commit.file().to_bytes().unwrap();
+                let changed = open(&bytes, eager);
+                assert_eq!(
+                    commit
+                        .patch()
+                        .inverse()
+                        .apply(&changed)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    deck.to_bytes().unwrap()
+                );
+                assert_eq!(
+                    prop(&changed, path, "background").as_deref(),
+                    Some(expected)
+                );
+                assert_eq!(
+                    changed
+                        .set(path, props! {bg.clone()=>expected})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    bytes
+                );
+                deck = changed;
+            }
+            deck = deck.set(path, props! {bg.clone()=>"none"}).unwrap();
+            assert_eq!(prop(&deck, path, "background"), None);
+            let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+            deck = deck.set(path, props! {bg.clone()=>src}).unwrap();
+            assert_eq!(prop(&deck, path, "background").as_deref(), Some("image"));
+        }
+        let zip = zip::ZipArchive::new(std::io::Cursor::new(deck.to_bytes().unwrap())).unwrap();
+        assert_eq!(
+            zip.file_names()
+                .filter(|name| name.starts_with("ppt/media/"))
+                .count(),
+            1
+        );
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn slide_background_and_timing_replay_on_add() {
+    use litchi_ops::{BatchMode, Key};
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let slide = NewNode::wire("slide")
+        .prop(Key::wire("layout"), "Blank")
+        .prop(Key::wire("background"), "linear;FF0000;0000FF;45")
+        .prop(Key::wire("advanceClick"), false)
+        .prop(Key::wire("advanceTime"), 1200);
+    let file = blank.add("/", slide).unwrap().file;
+    let dump = file.dump().unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (k, v) in [
+        ("background", "linear;FF0000;0000FF;45"),
+        ("advanceTime", "1200"),
+        ("advanceClick", "false"),
+    ] {
+        assert_eq!(prop(replay.file(), "/slide[1]", k).as_deref(), Some(v));
+    }
+}
