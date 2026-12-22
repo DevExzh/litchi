@@ -1016,6 +1016,62 @@ impl Address {
     }
 }
 
+/// Walk the sparse cell stores once, even for a selector naming many cells.
+pub(super) fn find(
+    file: &Iwork,
+    package: &Package,
+    target: &TargetArg<'_>,
+    search: &mut super::find::Search<'_>,
+) -> Result<Commit> {
+    let mut scope = std::collections::HashSet::new();
+    if let Targets::Nodes(nodes) = targets(file, target, search.limits)? {
+        for node in nodes {
+            scope.insert((node.kind(), node.item().leaf()));
+        }
+    }
+    let mut cells = BTreeMap::<_, Vec<_>>::new();
+    for (sheet, page) in package.sheets().iter().enumerate() {
+        for (table, grid) in page.tables().enumerate() {
+            let (s, t) = (sheet as u32, table as u32);
+            let all = scope.contains(&("workbook", [0; 4]))
+                || scope.contains(&("sheet", [s, 0, 0, 0]))
+                || scope.contains(&("table", [s, t, 0, 0]));
+            for cell in grid.iter_cells() {
+                let at = cell.position();
+                let (r, c) = (at.row(), at.column());
+                if !all
+                    && !scope.contains(&("cell", [s, t, r, c]))
+                    && !scope.contains(&("row", [s, t, r, 0]))
+                    && !scope.contains(&("col", [s, t, 0, c]))
+                {
+                    continue;
+                }
+                if let CellValue::Text(value) = cell.value() {
+                    if let Some(change) = search.rewrite(value)? {
+                        let input = Input::text(&change.text).map_err(cells_error)?;
+                        cells
+                            .entry((sheet, table))
+                            .or_default()
+                            .push(Change::set(at, input));
+                    }
+                } else if let Some(FormulaCachedValue::Text(text)) = cell.formula_cache() {
+                    search.fixed(text)?;
+                }
+            }
+        }
+    }
+    let mut chain = Chain::new(package.clone());
+    commit_cells(&mut chain, cells)?;
+    finish(
+        file,
+        chain.changed,
+        Owner::Numbers(chain.package),
+        chain.patches,
+        1,
+        search.limits,
+    )
+}
+
 /// The nodes `target` resolves to, or the empty in-grid cell its path names
 /// (`Err` keeps the resolution error when the path names no such cell).
 enum Targets<'f> {

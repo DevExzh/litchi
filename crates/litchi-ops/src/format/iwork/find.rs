@@ -1,0 +1,213 @@
+//! One literal search over native iWork text storages and stored text cells.
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
+use std::collections::HashSet;
+use std::ops::Range;
+
+use super::write::{Commit, bound};
+use super::{Iwork, Owner};
+use crate::find::{Matcher, Spec};
+use crate::transaction::{LimitKind, SemanticLimits};
+use crate::{Code, Error, Result, TargetArg};
+
+#[cfg(all(feature = "keynote", not(feature = "pages")))]
+use litchi_keynote::slide::text::is_break;
+#[cfg(feature = "pages")]
+use litchi_pages::section::paragraphs::is_break;
+
+impl Iwork {
+    pub(crate) fn find_replace(
+        &self,
+        target: &TargetArg<'_>,
+        spec: &Spec<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, usize)> {
+        if let Some((key, _)) = spec.format().iter().next() {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "iWork find replaces text and preserves existing styles",
+            )
+            .with_property_wire(key.as_str().to_owned())
+            .with_format(self.format()));
+        }
+        let mut search = Search {
+            matcher: spec.matcher(),
+            replacement: spec
+                .replacement()
+                .ok_or_else(|| Error::new(Code::MissingProperty, "a find needs a replacement"))?,
+            count: 0,
+            staged: 0,
+            limits,
+        };
+        let commit = match self.owner() {
+            #[cfg(feature = "pages")]
+            Owner::Pages(package) => super::pages::find(self, package, target, &mut search),
+            #[cfg(feature = "keynote")]
+            Owner::Keynote(package) => super::keynote::find(self, package, target, &mut search),
+            #[cfg(feature = "numbers")]
+            Owner::Numbers(package) => super::numbers::find(self, package, target, &mut search),
+        }
+        .map_err(|error| error.with_format(self.format()))?;
+        Ok((commit, search.count))
+    }
+}
+
+pub(crate) struct Search<'a> {
+    matcher: Matcher<'a>,
+    replacement: &'a str,
+    count: usize,
+    staged: usize,
+    pub(super) limits: &'a SemanticLimits,
+}
+
+pub(super) struct Change {
+    pub(super) text: String,
+    #[cfg(any(feature = "pages", feature = "keynote"))]
+    pub(super) spans: Vec<Range<usize>>,
+}
+
+impl Search<'_> {
+    pub(super) fn fixed(&self, text: &str) -> Result<()> {
+        if self.matcher.find_iter(text).next().is_some() {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "a match touches text that cannot be edited in place",
+            )
+            .with_property_wire(crate::find::FIND));
+        }
+        Ok(())
+    }
+
+    /// Copy each gap once, translating the UTF-8 offsets to native UTF-16
+    /// units as we go. Bound expansion before allocating the output.
+    pub(super) fn rewrite(&mut self, source: &str) -> Result<Option<Change>> {
+        self.rewrite_if(source, &mut |_| true)
+    }
+
+    fn rewrite_if(
+        &mut self,
+        source: &str,
+        selected: &mut dyn FnMut(usize) -> bool,
+    ) -> Result<Option<Change>> {
+        let mut charge = |bytes: usize| {
+            self.staged = self.staged.saturating_add(bytes);
+            bound(
+                LimitKind::StagedBytes,
+                self.staged,
+                self.limits.max_staged_bytes(),
+            )
+        };
+        let mut text = String::new();
+        let mut spans = Vec::<Range<usize>>::new();
+        let mut cursor = 0;
+        let mut units = 0;
+        for found in self.matcher.find_iter(source) {
+            if !selected(found.start) {
+                continue;
+            }
+            let gap = &source[cursor..found.start];
+            charge(
+                gap.len()
+                    .saturating_add(self.replacement.len())
+                    .saturating_add(size_of::<Range<usize>>()),
+            )?;
+            text.push_str(gap);
+            text.push_str(self.replacement);
+            units += gap.encode_utf16().count();
+            let end = units + source[found.clone()].encode_utf16().count();
+            spans.push(units..end);
+            units = end;
+            cursor = found.end;
+        }
+        if spans.is_empty() {
+            return Ok(None);
+        }
+        charge(source.len() - cursor)?;
+        text.push_str(&source[cursor..]);
+        self.count += spans.len();
+        Ok((source != text).then_some(Change {
+            text,
+            #[cfg(any(feature = "pages", feature = "keynote"))]
+            spans,
+        }))
+    }
+
+    #[cfg(any(feature = "pages", feature = "keynote"))]
+    pub(super) fn cell(&mut self, node: &super::Node<'_>) -> Result<Option<String>> {
+        let value = node.item().text().unwrap_or_default();
+        match node
+            .item()
+            .value("type")
+            .and_then(crate::node::Value::as_str)
+        {
+            Some("text") => return Ok(self.rewrite(value)?.map(|change| change.text)),
+            Some("formula") => self.fixed(value)?,
+            _ => {},
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(all(feature = "keynote", not(feature = "pages")))]
+use litchi_keynote::TextSpan;
+#[cfg(feature = "pages")]
+use litchi_pages::TextSpan;
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
+impl Search<'_> {
+    /// Coalesce paragraph selectors by storage before opening an editor.
+    /// Pages records (section, line), Keynote (slide, placeholder, line).
+    pub(super) fn paragraphs(
+        nodes: &mut Vec<super::Node<'_>>,
+        position: usize,
+    ) -> std::collections::HashMap<(u32, u32), HashSet<usize>> {
+        let mut groups = std::collections::HashMap::new();
+        nodes.retain(|node| {
+            if node.kind() != "paragraph" {
+                return true;
+            }
+            let leaf = node.item().leaf();
+            let key = (leaf[0], if position == 1 { 0 } else { leaf[1] });
+            let group = groups.entry(key).or_insert_with(HashSet::new);
+            group.insert(leaf[position] as usize) && group.len() == 1
+        });
+        groups
+    }
+
+    /// Keep native attachment and note markers outside each splice. Publish
+    /// in reverse order so every span uses the original storage coordinates.
+    pub(super) fn storage(
+        &mut self,
+        text: &str,
+        lines: Option<&HashSet<usize>>,
+    ) -> Result<Vec<(TextSpan, Change)>> {
+        let mut start = 0;
+        let mut line = 0;
+        let mut edits = Vec::new();
+        for part in text.split(['\u{fffc}', '\u{e}']) {
+            let end = start + part.encode_utf16().count();
+            let mut scanned = 0;
+            let change = self.rewrite_if(part, &mut |at| {
+                let Some(lines) = lines else { return true };
+                line += part[scanned..at].matches(is_break).count();
+                scanned = at;
+                lines.contains(&line)
+            })?;
+            if let Some(change) = change {
+                let span = TextSpan::from_utf16_indexes(start, end).map_err(|_| {
+                    Error::new(
+                        Code::LimitExceeded,
+                        "text position exceeds the native limit",
+                    )
+                })?;
+                edits.push((span, change));
+            }
+            if lines.is_some() {
+                line += part[scanned..].matches(is_break).count();
+            }
+            start = end + 1;
+        }
+        edits.reverse();
+        Ok(edits)
+    }
+}
