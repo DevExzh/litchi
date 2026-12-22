@@ -206,10 +206,8 @@ impl Xlsx {
                 {
                     error(Code::PathNotFound, "the worksheet sparkline does not exist")
                 },
-                litchi_xlsx::Error::Refused(r)
-                    if r.kind() == litchi_core::edit::RefusalKind::InvalidValue =>
-                {
-                    invalid(r.operation(), r.reason())
+                litchi_xlsx::Error::InvalidSparklineProperty { property, reason } => {
+                    invalid(property, reason)
                 },
                 e => authored(e),
             })?;

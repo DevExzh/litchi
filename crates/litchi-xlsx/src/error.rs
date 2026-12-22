@@ -97,6 +97,12 @@ pub enum Error {
     /// A staging or apply operation refused a well-formed request.
     #[error("XLSX {} refused ({}): {}", .0.operation(), .0.kind(), .0.reason())]
     Refused(litchi_core::edit::Refusal),
+    /// An invalid assignment to a worksheet sparkline or its group.
+    #[error("invalid sparkline property {property}: {reason}")]
+    InvalidSparklineProperty {
+        property: &'static str,
+        reason: &'static str,
+    },
     /// The bounded form-control properties codec refused a payload or edit.
     #[error(transparent)]
     FormControl(#[from] crate::form_control::FormControlError),

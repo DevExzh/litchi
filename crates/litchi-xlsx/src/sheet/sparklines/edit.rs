@@ -101,7 +101,7 @@ type Attributes = Vec<(&'static str, Option<String>)>;
 type ColorUpdate<'a> = (ColorSlot, &'static str, &'a Option<Option<Color>>);
 
 fn invalid_value(property: &'static str, reason: &'static str) -> crate::Error {
-    crate::Error::refused(RefusalKind::InvalidValue, property, reason)
+    crate::Error::InvalidSparklineProperty { property, reason }
 }
 
 // Excel colours are reported with a signed percentage rounded to two
