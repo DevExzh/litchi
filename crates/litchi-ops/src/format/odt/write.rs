@@ -165,6 +165,7 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 #[derive(Default)]
 pub(crate) struct Staged {
     table: Option<Box<table::Update>>,
+    cell_text: bool,
     text: Option<String>,
     text_properties: TextPropertyUpdate,
     paragraph_properties: ParagraphPropertyUpdate,
@@ -457,6 +458,8 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             },
         }
     }
+    staged.cell_text = kind == Kind::Cell
+        && (!staged.text_properties.is_empty() || !staged.paragraph_properties.is_empty());
     Ok(staged)
 }
 
@@ -471,6 +474,11 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     }
     if let Some(update) = &staged.table {
         update.stage(edit, id)?;
+    }
+    if staged.cell_text {
+        edit.set_cell_text_format(id, &staged.text_properties, &staged.paragraph_properties)
+            .map_err(staging_error)?;
+        return Ok(());
     }
     if !staged.text_properties.is_empty() {
         edit.set_text_properties(id, &staged.text_properties)
@@ -1661,7 +1669,7 @@ pub(crate) fn plan(
         return Ok(None);
     };
     let staged = translate(node.element_kind(), props, file.body()?)?;
-    if staged.table.as_ref().is_some_and(|t| t.has_grid()) {
+    if staged.cell_text || staged.table.as_ref().is_some_and(|t| t.has_grid()) {
         return Ok(None);
     }
     if leaf.kind() == LeafKind::Text && staged.text.as_deref() == Some("") {

@@ -101,7 +101,7 @@ impl TableProperty {
         match self {
             Header => matches!(value, "true" | "false"),
             ColumnWidths => {
-                value.len() <= super::MAX_TEXT_BYTES
+                value.len() <= crate::body::MAX_TEXT_BYTES
                     && value
                         .split(',')
                         .all(|v| parse_length(v).is_ok_and(|l| l.value() > 0.0))
@@ -218,6 +218,83 @@ impl<'a> Node<'a> {
 }
 
 impl BodyEdits {
+    pub(crate) fn set_cell_text_format(
+        &mut self,
+        body: Body<'_>,
+        id: NodeId,
+        text: &super::TextPropertyUpdate,
+        paragraph: &super::ParagraphPropertyUpdate,
+    ) -> Result<()> {
+        let cell = node(body, id)?;
+        if cell.kind() != Kind::Cell {
+            return Err(invalid("expected an ODT cell"));
+        }
+        text.validate()?;
+        paragraph.validate()?;
+        let replacing = self.nodes.get(&id.0).is_some_and(|e| e.text.is_some());
+        let mut found = false;
+        if !replacing {
+            let mut stack = vec![cell.children()];
+            let mut count = 0;
+            while let Some(children) = stack.last_mut() {
+                let Some(child) = children.next() else {
+                    stack.pop();
+                    continue;
+                };
+                match child.kind() {
+                    Kind::Paragraph | Kind::Heading => {
+                        found = true;
+                        if !paragraph.is_empty() {
+                            self.set_paragraph_properties(body, child.id(), paragraph)?;
+                        }
+                    },
+                    Kind::Text | Kind::Span => {},
+                    Kind::List | Kind::ListItem | Kind::Section | Kind::Hyperlink => {
+                        stack.push(child.children());
+                        continue;
+                    },
+                    _ => continue,
+                }
+                count += 1;
+                if count > super::MAX_GENERATED_CELLS {
+                    return Err(invalid("too many formatted nodes in an ODT cell"));
+                }
+                if !text.is_empty() {
+                    self.set_text_properties(body, child.id(), text)?;
+                }
+                if !child.kind().is_run() {
+                    stack.push(child.children());
+                }
+            }
+        }
+        if !found {
+            let base = cell
+                .children()
+                .find(|n| matches!(n.kind(), Kind::Paragraph | Kind::Heading))
+                .and_then(Node::style_name);
+            let name = self.styles.derive(
+                body,
+                super::StyleFamily::Paragraph,
+                base.as_deref(),
+                Some(text),
+                Some(paragraph),
+            )?;
+            if replacing {
+                self.edit_mut(id).cell_paragraph = Some(name);
+            } else {
+                let mut out = String::new();
+                super::render_paragraph(&mut out, body.prefixes(), Some(&name), "");
+                self.place(
+                    body,
+                    cell,
+                    super::Placement::End,
+                    super::Fragment::Markup(out),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_table_properties(
         &mut self,
         body: Body<'_>,

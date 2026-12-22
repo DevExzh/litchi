@@ -226,6 +226,7 @@ struct NodeEdit {
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
     table: Vec<(table::TableProperty, String)>,
+    cell_paragraph: Option<String>,
     /// Raw replacement of the whole element (move source, swap).
     replacement: Option<Replacement>,
 }
@@ -2223,7 +2224,11 @@ fn node_splices(
     // A whole replacement: start tag, new content, end tag.
     let mut bytes = open_form(&tag);
     if let Some(text) = &edit.text {
-        whole_content(target, text, &edit.kept, &mut bytes)?;
+        if let Some(style) = &edit.cell_paragraph {
+            render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
+        } else {
+            whole_content(target, text, &edit.kept, &mut bytes)?;
+        }
     } else if let Some(fragments) = expansion {
         for fragment in fragments {
             push_fragment(&mut bytes, content, fragment);

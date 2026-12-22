@@ -428,7 +428,21 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     write("border.right", ValueType::Text),
     write("border.tl2br", ValueType::Text),
     write("border.tr2bl", ValueType::Text),
+    cell_text(PARAGRAPH_PROPS[2]),
+    cell_text(RUN_PROPS[2]),
+    cell_text(RUN_PROPS[3]),
+    cell_text(RUN_PROPS[4]),
+    cell_text(RUN_PROPS[5]),
+    cell_text(RUN_PROPS[6]),
+    cell_text(RUN_PROPS[7]),
+    cell_text(RUN_PROPS[8]),
+    cell_text(RUN_PROPS[9]),
 ];
+
+const fn cell_text(mut spec: PropSpec) -> PropSpec {
+    spec.access.add = false;
+    spec
+}
 
 /// The leaf property at a table, row or cell formatting index.
 pub(super) fn table_key(kind: Kind, index: usize) -> Option<litchi_odt::body::TableProperty> {

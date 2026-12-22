@@ -1174,55 +1174,54 @@ fn table_cell_styles_preserve_parents_and_other_cells() {
 
 #[test]
 fn table_formats_round_trip_through_shared_adapters() {
+    check_table_format(FileFormat::Odt);
+    #[cfg(feature = "odm")]
+    check_table_format(FileFormat::Odm);
+    #[cfg(feature = "oth")]
+    check_table_format(FileFormat::Oth);
+}
+fn check_table_format(format: FileFormat) {
     use litchi_ops::Key;
-    for format in [
-        FileFormat::Odt,
-        #[cfg(feature = "odm")]
-        FileFormat::Odm,
-        #[cfg(feature = "oth")]
-        FileFormat::Oth,
-    ] {
-        let added = litchi_ops::create(format)
-            .unwrap()
-            .add(
-                "/body",
-                NewNode::wire("tbl")
-                    .prop(Key::wire("cols"), 2)
-                    .prop(Key::wire("rows"), 2)
-                    .prop(Key::wire("colWidths"), "1000,2000")
-                    .prop(Key::wire("align"), "left")
-                    .prop(Key::wire("width"), "150pt")
-                    .prop(Key::wire("padding"), 40)
-                    .prop(Key::wire("border.all"), "1pt solid #112233")
-                    .prop(Key::wire("border.vertical"), "none"),
+    let added = litchi_ops::create(format)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("tbl")
+                .prop(Key::wire("cols"), 2)
+                .prop(Key::wire("rows"), 2)
+                .prop(Key::wire("colWidths"), "1000,2000")
+                .prop(Key::wire("align"), "left")
+                .prop(Key::wire("width"), "150pt")
+                .prop(Key::wire("padding"), 40)
+                .prop(Key::wire("border.all"), "1pt solid #112233")
+                .prop(Key::wire("border.vertical"), "none"),
+        )
+        .unwrap();
+    let file = reopen(&added.file);
+    assert_eq!(file.format(), Some(format));
+    assert_eq!(prop(&file, TABLE, "align").as_deref(), Some("left"));
+    assert_eq!(
+        prop(&file, TABLE, "colWidths").as_deref(),
+        Some("1000,2000")
+    );
+    assert_eq!(prop(&file, CELL, "border.right").as_deref(), Some("none"));
+    assert_eq!(prop(&file, CELL, "padding.bottom").as_deref(), Some("2pt"));
+    let file = file.set(ROW,props!{Key::wire("height.exact")=>500, Key::wire("header")=>true, Key::wire("cantSplit")=>true}).unwrap();
+    let file = reopen(&file);
+    assert_eq!(prop(&file, ROW, "height.exact").as_deref(), Some("25pt"));
+    assert_eq!(prop(&file, ROW, "header").as_deref(), Some("true"));
+    assert_eq!(prop(&file, ROW, "cantSplit").as_deref(), Some("true"));
+    let file = reopen(
+        &file
+            .set(
+                ROW,
+                props! {Key::wire("height")=>"12pt", Key::wire("header")=>false},
             )
-            .unwrap();
-        let file = reopen(&added.file);
-        assert_eq!(file.format(), Some(format));
-        assert_eq!(prop(&file, TABLE, "align").as_deref(), Some("left"));
-        assert_eq!(
-            prop(&file, TABLE, "colWidths").as_deref(),
-            Some("1000,2000")
-        );
-        assert_eq!(prop(&file, CELL, "border.right").as_deref(), Some("none"));
-        assert_eq!(prop(&file, CELL, "padding.bottom").as_deref(), Some("2pt"));
-        let file = file.set(ROW,props!{Key::wire("height.exact")=>500, Key::wire("header")=>true, Key::wire("cantSplit")=>true}).unwrap();
-        let file = reopen(&file);
-        assert_eq!(prop(&file, ROW, "height.exact").as_deref(), Some("25pt"));
-        assert_eq!(prop(&file, ROW, "header").as_deref(), Some("true"));
-        assert_eq!(prop(&file, ROW, "cantSplit").as_deref(), Some("true"));
-        let file = reopen(
-            &file
-                .set(
-                    ROW,
-                    props! {Key::wire("height")=>"12pt", Key::wire("header")=>false},
-                )
-                .unwrap(),
-        );
-        assert_eq!(prop(&file, ROW, "height").as_deref(), Some("12pt"));
-        assert_eq!(prop(&file, ROW, "height.exact"), None);
-        assert_eq!(prop(&file, ROW, "header").as_deref(), Some("false"));
-    }
+            .unwrap(),
+    );
+    assert_eq!(prop(&file, ROW, "height").as_deref(), Some("12pt"));
+    assert_eq!(prop(&file, ROW, "height.exact"), None);
+    assert_eq!(prop(&file, ROW, "header").as_deref(), Some("false"));
 }
 
 #[test]
@@ -1292,4 +1291,46 @@ fn table_batch_preserves_text_and_overlapping_side_settings() {
     );
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn table_cell_text_shortcuts_reach_runs_and_replacement_paragraphs() {
+    use litchi_ops::Key;
+    let file = open("corpus/writer-table.odt");
+    let other = "/body/tbl[1]/tr[1]/tc[2]";
+    let prior = prop(&file, other, "bold");
+    let file = file
+        .add(CELL, NewNode::wire("p").prop(Key::wire("text"), "second"))
+        .unwrap()
+        .file;
+    let file = file
+        .add(
+            format!("{CELL}/p[2]").as_str(),
+            NewNode::wire("r")
+                .prop(Key::wire("text"), " span")
+                .prop(Key::wire("bold"), false),
+        )
+        .unwrap()
+        .file;
+    let file=reopen(&file.set(CELL,props!{
+        Key::wire("align")=>"right", Key::wire("bold")=>true, Key::wire("italic")=>true,
+        Key::wire("size")=>"13pt", Key::wire("font")=>"Liberation Serif",
+        Key::wire("underline")=>true,Key::wire("strike")=>true,Key::wire("color")=>"#FF0000",Key::wire("highlight")=>"#00FF00"
+    }).unwrap());
+    assert_eq!(prop(&file, other, "bold"), prior);
+    assert_eq!(prop(&file, CELL, "align").as_deref(), Some("right"));
+    for path in ["/p[2]/r[1]", "/p[2]/r[2]"] {
+        assert_eq!(
+            prop(&file, &format!("{CELL}{path}"), "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(&file, &format!("{CELL}{path}"), "highlight").as_deref(),
+            Some("#00FF00")
+        );
+    }
+    let file=reopen(&file.set(CELL,props!{Key::wire("text")=>"new",Key::wire("italic")=>false,Key::wire("align")=>"center"}).unwrap());
+    assert_eq!(text(&file, CELL), "new");
+    assert_eq!(prop(&file, CELL, "italic").as_deref(), Some("false"));
+    assert_eq!(prop(&file, CELL, "align").as_deref(), Some("center"));
 }

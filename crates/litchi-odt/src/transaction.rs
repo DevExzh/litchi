@@ -1563,6 +1563,21 @@ impl Edit {
         }
     }
 
+    /// Applies paragraph and character formatting to a cell, including a staged text replacement.
+    /// Nested tables and text in notes or drawings retain their own formatting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid properties, an invalid cell or overlapping edits.
+    pub fn set_cell_text_format(
+        &mut self,
+        node: crate::body::NodeId,
+        text: &crate::body::TextPropertyUpdate,
+        paragraph: &crate::body::ParagraphPropertyUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_cell_text_format(body, node, text, paragraph))
+    }
+
     /// Sets table, row or cell properties, keeping the source style shared by other nodes.
     /// Lengths and colours use OpenDocument spellings.
     ///

@@ -331,6 +331,33 @@ impl<'a> StyledProperties<'a> {
     }
 }
 
+fn table_value(leaf: LeafNode<'_>, kind: Kind, index: usize) -> Option<Value<'_>> {
+    use litchi_odt::body::TableProperty as P;
+    let key = super::spec::table_key(kind, index)?;
+    let value = match key {
+        P::Width => leaf
+            .table_property(P::RelativeWidth)
+            .or_else(|| leaf.table_property(key)),
+        P::Height => leaf
+            .table_property(P::ExactHeight)
+            .or_else(|| leaf.table_property(key)),
+        _ => leaf.table_property(key),
+    }?;
+    match key {
+        P::Fill => rgb(value.parse::<ColorOrTransparent>().ok()),
+        P::Header => Some(Value::Bool(value == "true")),
+        P::KeepTogether => Some(Value::Bool(value == "always")),
+        _ if matches!(
+            super::spec::SPEC.elements[kind as usize].props[index].ty,
+            crate::value::ValueType::Length(_)
+        ) =>
+        {
+            length(Some(&value))
+        },
+        _ => Some(Value::Text(value)),
+    }
+}
+
 fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
     match kind {
         Kind::Hyperlink => match index {
@@ -369,6 +396,18 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             2 => int(leaf.attribute(Attribute::RowsSpanned)),
             3 => Some(Value::Bool(leaf.kind() == LeafKind::CoveredCell)),
             4 => text(leaf.attribute(Attribute::ValueType)),
+            20..=28 => {
+                let p = leaf
+                    .children()
+                    .find(|c| matches!(c.kind(), LeafKind::Paragraph | LeafKind::Heading))?;
+                if index == 20 {
+                    return paragraph_value(&p.paragraph_properties(), 2);
+                }
+                p.children()
+                    .find(|c| c.kind().is_run())
+                    .and_then(|r| character(&r.text_properties(), index - 21))
+                    .or_else(|| character(&p.text_properties(), index - 21))
+            },
             _ => table_value(leaf, kind, index),
         },
         Kind::Section => match index {
@@ -607,32 +646,5 @@ mod tests {
                 );
             }
         }
-    }
-}
-
-fn table_value(leaf: LeafNode<'_>, kind: Kind, index: usize) -> Option<Value<'_>> {
-    use litchi_odt::body::TableProperty as P;
-    let key = super::spec::table_key(kind, index)?;
-    let value = match key {
-        P::Width => leaf
-            .table_property(P::RelativeWidth)
-            .or_else(|| leaf.table_property(key)),
-        P::Height => leaf
-            .table_property(P::ExactHeight)
-            .or_else(|| leaf.table_property(key)),
-        _ => leaf.table_property(key),
-    }?;
-    match key {
-        P::Fill => rgb(value.parse::<ColorOrTransparent>().ok()),
-        P::Header => Some(Value::Bool(value == "true")),
-        P::KeepTogether => Some(Value::Bool(value == "always")),
-        _ if matches!(
-            super::spec::SPEC.elements[kind as usize].props[index].ty,
-            crate::value::ValueType::Length(_)
-        ) =>
-        {
-            length(Some(&value))
-        },
-        _ => Some(Value::Text(value)),
     }
 }
