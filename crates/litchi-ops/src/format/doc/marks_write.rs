@@ -86,7 +86,9 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
         .with_coerced(ValueType::Length(spec), |value| match value {
             Some(Scalar::Length(length)) => {
                 let emu = length.emu();
-                Ok((emu + emu.signum() * 317) / 635)
+                emu.checked_add(emu.signum() * 317)
+                    .map(|rounded| rounded / 635)
+                    .ok_or_else(|| invalid("the DOC length is outside ±22 inches", key))
             },
             _ => Err(invalid("the DOC property requires a length", key)),
         })
@@ -102,6 +104,17 @@ fn unsigned_twips(value: &PropValue<'_>, key: &str) -> Result<u16> {
         .ok()
         .filter(|twips| *twips <= 31_680)
         .ok_or_else(|| invalid("the DOC length is outside 0 through 22 inches", key))
+}
+
+fn page_dimension(value: &PropValue<'_>, key: &str) -> Result<u16> {
+    let twips = unsigned_twips(value, key)?;
+    if twips < 144 {
+        return Err(invalid(
+            "a DOC page dimension must be at least 144 twips",
+            key,
+        ));
+    }
+    Ok(twips)
 }
 
 fn signed_twips(value: &PropValue<'_>, key: &str) -> Result<i16> {
@@ -232,8 +245,8 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
                     _ => BreakKind::NewPage,
                 },
             ),
-            "pageWidth" => SectionValue::PageWidth(unsigned_twips(value, key)?),
-            "pageHeight" => SectionValue::PageHeight(unsigned_twips(value, key)?),
+            "pageWidth" => SectionValue::PageWidth(page_dimension(value, key)?),
+            "pageHeight" => SectionValue::PageHeight(page_dimension(value, key)?),
             "orientation" => SectionValue::Landscape(
                 token(value, ValueType::Token(&super::spec::ORIENTATION), key)? == "landscape",
             ),

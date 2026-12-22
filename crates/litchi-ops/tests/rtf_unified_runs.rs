@@ -167,6 +167,9 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
     assert!(ops.set && ops.add && ops.remove);
     let writable = [
         "text",
+        "font",
+        "color",
+        "highlight",
         "size",
         "bold",
         "italic",
