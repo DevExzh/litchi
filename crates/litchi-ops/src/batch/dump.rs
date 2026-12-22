@@ -13,6 +13,8 @@
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
+#[cfg(feature = "odt")]
+mod odt;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -536,7 +538,15 @@ impl Out {
                 Value::Number(value) => PropValue::Number(*value),
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
-                    let text = prop.to_string();
+                    let mut text = prop.to_string();
+                    // ODT replays padding separately, including fractional points.
+                    if self.format == FileFormat::Odt
+                        && element == ElementKind::Paragraph
+                        && key.starts_with("border.")
+                        && let Some((at, _)) = text.match_indices(';').nth(2)
+                    {
+                        text.truncate(at);
+                    }
                     // Producers can leave names empty. Omit the assignment so
                     // replay can keep the generated name.
                     if property.not_empty && text.is_empty() {
@@ -855,6 +865,17 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
 fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
+    if out.format == FileFormat::Odt {
+        return &[
+            "text",
+            "pbdr.top",
+            "pbdr.bottom",
+            "pbdr.left",
+            "pbdr.right",
+            "fill",
+            "shading.fill",
+        ];
+    }
     let has_id = out
         .capabilities
         .element(ElementKind::Paragraph)
@@ -970,6 +991,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // any layout, so absent indents and spacing stay absent on replay.
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
+    #[cfg(feature = "odt")]
+    odt::group(out, first_item, doc.existing);
     Ok(())
 }
 
