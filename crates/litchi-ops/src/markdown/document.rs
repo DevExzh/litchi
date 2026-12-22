@@ -392,65 +392,40 @@ fn odt_markdown(
         ))
     };
     use litchi_odt::PlacementFeature;
-    let mut pictures = match content.placement_feature().map_err(super::odt_error)? {
+    let illustrated = match content.placement_feature().map_err(super::odt_error)? {
         Some(PlacementFeature::Hyperlinks) => return Err(unsupported("hyperlinks")),
         Some(PlacementFeature::Footnotes) => return Err(unsupported("footnotes")),
         Some(PlacementFeature::Images) if budget.export.is_none() => {
             return Err(unsupported("images"));
         },
-        Some(PlacementFeature::Images) => {
-            // The image inventory includes styles and alternate encodings.
-            // Place the first representation of each body frame after its
-            // containing paragraph or table.
-            use litchi_odt::body::Kind;
-            let images = match odt.owner() {
-                OdtOwner::Eager(doc) => doc.images(),
-                #[cfg(any(unix, windows))]
-                OdtOwner::Source(doc) => doc.images(),
-            }
-            .map_err(super::odt_error)?;
-            let mut images = images
-                .into_iter()
-                .filter(|image| image.part != litchi_odf_common::drawing::Part::Styles);
-            let mut block = 0;
-            let mut end = 0;
-            let mut pictures = Vec::new();
-            for node in odt.body()?.nodes() {
-                match node.kind() {
-                    Kind::Paragraph | Kind::Heading | Kind::Table if node.range().start >= end => {
-                        block += 1;
-                        end = node.range().end;
-                    },
-                    Kind::Image => {
-                        if let Some(image) = images.next()
-                            && image.alternative_index == 0
-                        {
-                            pictures.push((block, image));
-                        }
-                    },
-                    _ => {},
-                }
-            }
-            pictures
-        },
-        None => Vec::new(),
-    }
-    .into_iter()
-    .peekable();
-    let mut block = 0;
-    let mut write_pictures = |writer: &mut MarkdownWriter, block: usize| {
-        while let Some((_, picture)) = pictures.next_if(|(at, _)| *at <= block) {
+        Some(PlacementFeature::Images) => true,
+        None => false,
+    };
+    let blocks = content.display_blocks(illustrated).map_err(|err| {
+        if illustrated {
+            unsupported("images")
+        } else {
+            super::odt_error(err)
+        }
+    })?;
+    let write_pictures = |writer: &mut MarkdownWriter, pictures: &[litchi_odt::Image]| {
+        for picture in pictures {
             let bytes = match odt.owner() {
-                OdtOwner::Eager(doc) => doc.image_bytes(&picture),
+                OdtOwner::Eager(doc) => doc.image_bytes(picture),
                 #[cfg(any(unix, windows))]
-                OdtOwner::Source(doc) => doc.image_bytes(&picture),
+                OdtOwner::Source(doc) => doc.image_bytes(picture),
             }
             .ok()
             .flatten();
             let alt = picture
                 .frame
                 .as_ref()
-                .and_then(|frame| frame.description.as_deref())
+                .and_then(|f| {
+                    f.description
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or(f.title.as_deref())
+                })
                 .unwrap_or_default();
             if let Some(image) = budget.picture(
                 picture.package_path().unwrap_or_default(),
@@ -468,9 +443,7 @@ fn odt_markdown(
         writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
     }
     let mut levels = Vec::new();
-    for (element, label) in content.labeled_elements().map_err(super::odt_error)? {
-        write_pictures(&mut writer, block);
-        block += 1;
+    for (element, label, pictures) in blocks {
         let (paragraph, level) = match element {
             OrderElement::Paragraph(p) => (p, None),
             OrderElement::NumberedParagraph(p) => (p.into_paragraph(), None),
@@ -491,12 +464,10 @@ fn odt_markdown(
             OrderElement::Table(t) => {
                 levels.clear();
                 writer.write_table(&Table::Odt(Box::new(t)))?;
+                write_pictures(&mut writer, &pictures);
                 continue;
             },
-            OrderElement::List(_) => {
-                block -= 1;
-                continue;
-            },
+            OrderElement::List(_) => continue,
         };
         let list = if let Some(label) = label {
             Some(ListItemInfo::odt(
@@ -520,8 +491,8 @@ fn odt_markdown(
             #[cfg(feature = "rtf")]
             None,
         )?;
+        write_pictures(&mut writer, &pictures);
     }
-    write_pictures(&mut writer, usize::MAX);
     Ok(writer.finish())
 }
 
