@@ -252,6 +252,59 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
+fn reported_table_bands_round_trip_without_moving_child_anchors() {
+    use litchi_ops::{Key, props::wire_entries};
+    for (source, slide, expected) in [
+        (table_deck(), 1, "100pt,100pt,100pt"),
+        (fixture(TABLES), 11, "126pt"),
+        (
+            fixture("ole/ppt/table-gradient.ppt"),
+            1,
+            "86pt,96pt,106pt,116pt",
+        ),
+        (
+            fixture("ole/ppt/table-options.ppt"),
+            1,
+            "86pt,96pt,106pt,116pt",
+        ),
+        (
+            fixture("unified-ops/acceptance-fixtures/elements.ppt"),
+            1,
+            "100pt,100pt",
+        ),
+    ] {
+        let table = format!("/slide[{slide}]/table[1]");
+        each_owner(&source, |file| {
+            let widths = (1..=expected.split(',').count())
+                .map(|i| prop(&file, &format!("{table}/col[{i}]"), "width").unwrap())
+                .collect::<Vec<_>>()
+                .join(",");
+            let set = |widths: &str| {
+                file.edit(|e| e.set(table.as_str(), props! {Key::wire("colWidths")=>widths}))
+                    .unwrap()
+            };
+            for edit in [set(&widths), set(expected)] {
+                assert!(edit.patch().is_noop(), "{table} {widths}");
+                assert_eq!(edit.file().to_bytes().unwrap(), source);
+            }
+        });
+    }
+    // The writer's group starts at (0,0) inside a nonzero slide anchor.
+    let file = eager(&table_deck());
+    let table = "/slide[1]/table[1]";
+    let resize = |props: &[&str]| file.edit(|e| e.set(table, wire_entries(props))).unwrap();
+    assert!(resize(&["rowHeight=40pt"]).patch().is_noop());
+    let widths = "colWidths=1in,2in,1in";
+    assert_eq!(
+        resize(&[widths]).file().to_bytes().unwrap(),
+        resize(&[widths, "rowHeight=40pt"])
+            .file()
+            .to_bytes()
+            .unwrap()
+    );
+}
+
+#[test]
 fn scaled_powerpoint_table_keeps_its_grid_and_fill() {
     use litchi_ops::Key;
     let table = "/slide[11]/table[1]";

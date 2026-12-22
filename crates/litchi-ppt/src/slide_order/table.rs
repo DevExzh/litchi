@@ -134,8 +134,8 @@ impl Part<'_> {
 
 struct Grid<'a> {
     header: &'a [u8],
-    xs: Vec<i32>,
-    ys: Vec<i32>,
+    xs: &'a [i32],
+    ys: &'a [i32],
     widths: Vec<i32>,
     heights: Vec<i32>,
     left: i16,
@@ -143,7 +143,7 @@ struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    fn read(group: &'a [u8], table: &TableShape) -> Result<Self> {
+    fn read(group: &'a [u8], table: &'a TableShape) -> Result<Self> {
         table
             .rows()
             .checked_mul(table.columns())
@@ -195,42 +195,20 @@ impl<'a> Grid<'a> {
         {
             return Err(unsupported());
         }
-        // The slide anchor and the group can have different origins. The
-        // last cell ends at the group bound in child coordinates.
-        let sizes = |mut sizes: Vec<i32>, total: i32| -> Result<Vec<i32>> {
-            sizes.pop().ok_or_else(unsupported)?;
-            let last = sizes
-                .iter()
-                .try_fold(total, |a, &n| a.checked_sub(n))
-                .ok_or_else(unsupported)?;
-            sizes.push(last);
-            Ok(sizes)
-        };
-        let mut widths = sizes(table.column_widths(), width)?;
-        let mut heights = sizes(table.row_heights(), height)?;
-        let xs = edges(x, &widths)?;
-        let ys = edges(y, &heights)?;
-        // Normalize all child anchors and FSPGR to the slide coordinate
-        // system. Round cumulative edges so the final edge stays exact.
-        for (sizes, extent, frame) in [
-            (&mut widths, width, i32::from(short(12)) - i32::from(left)),
-            (&mut heights, height, i32::from(short(14)) - i32::from(top)),
-        ] {
-            let (mut edge, mut previous) = (0i64, 0);
-            for size in sizes {
-                edge += i64::from(*size);
-                let scaled =
-                    ((edge * i64::from(frame) + i64::from(extent / 2)) / i64::from(extent)) as i32;
-                *size = scaled - previous;
-                previous = scaled;
-            }
+        let (xs, ys) = table.grid_edges();
+        if xs.first() != Some(&x)
+            || xs.last() != Some(&right)
+            || ys.first() != Some(&y)
+            || ys.last() != Some(&bottom)
+        {
+            return Err(unsupported());
         }
         Ok(Self {
             header,
             xs,
             ys,
-            widths,
-            heights,
+            widths: table.column_widths(),
+            heights: table.row_heights(),
             left,
             top,
         })
@@ -617,11 +595,15 @@ pub(super) fn format_grid(
                 if widths.len() != cols {
                     return Err(invalid());
                 }
-                resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                if widths != &grid.widths {
+                    resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                }
                 continue;
             },
             DrawingChange::RowHeight(height) => {
-                resized[1] = Some(resize_axis(&mut header, 1, &vec![*height; rows])?);
+                if grid.heights.iter().any(|n| n != height) {
+                    resized[1] = Some(resize_axis(&mut header, 1, &vec![*height; rows])?);
+                }
                 continue;
             },
             _ => {
@@ -659,7 +641,7 @@ pub(super) fn format_grid(
     let mut painted = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
         let child = child?;
-        let part = Grid::part(&grid.xs, &grid.ys, child, table, &mut occupied, true)?;
+        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied, true)?;
         let [x, y, end, base] = part.rect;
         let mut resized_child;
         let child = if resized.iter().any(Option::is_some) {
@@ -862,7 +844,7 @@ fn rewrite(
     };
     let mut borders = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(&grid.xs, &grid.ys, child?, table, &mut occupied, false)?;
+        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, false)?;
         match change {
             Merge {
                 row,
