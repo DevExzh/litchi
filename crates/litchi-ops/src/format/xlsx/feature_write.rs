@@ -84,6 +84,8 @@ native_feature_commit!(xlsx::data_validation::edit::Commit);
 native_feature_commit!(xlsx::auto_filter::edit::Commit);
 native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
+mod chart_anchor;
+pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod equations;
 pub(super) mod pivot;
 
@@ -1352,18 +1354,6 @@ struct Geometry {
     height: Option<Measure>,
     anchor: Option<String>,
     mode: Option<String>,
-}
-
-/// Resolve a chart range with the same inclusive cell bounds as pictures and shapes.
-pub(super) fn chart_anchor(anchor: String) -> Result<[u32; 4]> {
-    let geometry = Geometry {
-        anchor: Some(anchor),
-        ..Geometry::default()
-    };
-    let Placement::TwoCell { from, to } = geometry.placement(None, [0; 4])? else {
-        return Err(invalid("anchor", "the chart requires a two-cell anchor"));
-    };
-    Ok([from.col, from.row, to.col - from.col, to.row - from.row])
 }
 
 impl Geometry {

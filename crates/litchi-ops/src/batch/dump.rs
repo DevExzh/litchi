@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+mod charts;
+
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -1522,24 +1524,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
-    // Chart frames are omitted from the grid walk. Check the first frame
-    // per sheet separately, without requiring chart data to be readable.
-    if matches!(format, FileFormat::Xlsx | FileFormat::Xlsb)
-        && let Ok(charts) = file.query("chart")
-    {
-        for chart in charts.flatten() {
-            if let Some(sheet) = chart
-                .positional_path()
-                .to_string()
-                .strip_suffix("/chart[1]")
-            {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!("dump skipped charts on {sheet}"),
-                ));
-            }
-        }
-    }
+    charts::warn_skipped(out, file, format);
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
             let link = link?;

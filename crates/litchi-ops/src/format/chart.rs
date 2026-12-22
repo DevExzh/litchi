@@ -563,28 +563,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
     format_start: usize,
 }
 
-/// Resolve an alias to the shared series, axis and formatting index used by [`extra`].
-pub(crate) fn extra_alias(key: &str) -> Option<usize> {
-    use formatting::Field;
-    static ALIASES: [(&str, Field); 12] = [
-        ("legend.font", Field::LegendFont),
-        ("gradientfill", Field::Gradient),
-        ("titleoverlay", Field::TitleOverlay),
-        ("area.fill", Field::AreaFill),
-        ("chartarea.border", Field::ChartBorder),
-        ("plotareafill", Field::PlotFill),
-        ("plotarea.border", Field::PlotBorder),
-        ("styleid", Field::Style),
-        ("plotvisibleonly", Field::VisibleOnly),
-        ("serieslines", Field::SeriesLines),
-        ("showleaderlines", Field::LeaderLines),
-        ("barshape", Field::Shape),
-    ];
-    ALIASES
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, field)| SERIES_AND_AXIS.len() + *field as usize)
-}
+pub(crate) use formatting::extra_alias;
 
 fn format_index(key: &str) -> Option<usize> {
     const ORDER: [usize; FORMAT_PROPS.len()] = {

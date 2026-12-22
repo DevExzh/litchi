@@ -25,11 +25,9 @@ use std::sync::Arc;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_drawingml::chart::authoring::{Binding, Series};
-use litchi_sheet::{COLUMNS, ROWS};
 use litchi_xlsx as xlsx;
-use xlsx::builder::chart::Anchor;
-use xlsx::drawing::edit::{COLUMN_EMU, ROW_EMU};
 
+use super::feature_write::{chart_anchor, chart_bounds};
 use super::node::{ChartItem, Item, Node};
 use super::write::Commit;
 use super::{Nav, Xlsx};
@@ -45,7 +43,7 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Scalar, ValueType};
 
-fn error(code: Code, message: &'static str) -> Error {
+pub(super) fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Xlsx)
 }
 
@@ -199,29 +197,6 @@ pub(crate) enum ChartSetter {
     Numbered(u8),
     /// `series{N}.name`, `.values` or `.color`, by the zero-based number.
     Dotted(u8, shared::SeriesField),
-}
-
-// The outer grid edges have no following cell. Use a full cell offset
-// on the last marker, with the same units as other worksheet drawings.
-fn chart_bounds([x, y, width, height]: [u32; 4], ranged: bool) -> Result<Anchor> {
-    let col = x.saturating_add(width);
-    let row = y.saturating_add(height);
-    if x >= COLUMNS || y >= ROWS || col > COLUMNS || row > ROWS {
-        return Err(
-            error(Code::OutOfRange, "the chart extends past the worksheet")
-                .with_property_wire(if ranged { "anchor" } else { "width" }),
-        );
-    }
-    let mut anchor = Anchor::new(x, y, col, row);
-    if col == COLUMNS {
-        anchor.to_col -= 1;
-        anchor.to_col_offset = COLUMN_EMU;
-    }
-    if row == ROWS {
-        anchor.to_row -= 1;
-        anchor.to_row_offset = ROW_EMU;
-    }
-    Ok(anchor)
 }
 
 const CELL_SPAN: Constraint = Constraint::Int {
@@ -536,38 +511,6 @@ impl Xlsx {
         }))
     }
 
-    /// The two-cell anchor of the chart at `index` on the worksheet at
-    /// `sheet`, as OfficeCLI's cell geometry `[x, y, width, height]`; read
-    /// only when a view or a geometry `set` needs it.
-    pub(super) fn sheet_chart_cells(&self, sheet: usize, index: usize) -> Result<Option<[u32; 4]>> {
-        let anchor = self.0.owner.finish(|| {
-            Ok(match &self.0.owner {
-                super::XlsxOwner::Source(workbook) => match workbook.sheet(sheet)? {
-                    Some(worksheet) if worksheet.kind() == xlsx::WorksheetKind::Worksheet => {
-                        worksheet.chart_anchor(index)?
-                    },
-                    _ => None,
-                },
-                super::XlsxOwner::Eager(package) => match package.workbook_ref().sheet(sheet)? {
-                    Some(worksheet) if worksheet.kind() == xlsx::WorksheetKind::Worksheet => {
-                        package.chart_anchor(sheet, index)?
-                    },
-                    _ => None,
-                },
-            })
-        })?;
-        Ok(anchor.map(|anchor| {
-            [
-                anchor.from_col,
-                anchor.from_row,
-                anchor.to_col.saturating_sub(anchor.from_col)
-                    + u32::from(anchor.to_col == COLUMNS - 1 && anchor.to_col_offset == COLUMN_EMU),
-                anchor.to_row.saturating_sub(anchor.from_row)
-                    + u32::from(anchor.to_row == ROWS - 1 && anchor.to_row_offset == ROW_EMU),
-            ]
-        }))
-    }
-
     /// Add a chart to a worksheet.
     pub(super) fn add_chart(
         &self,
@@ -672,9 +615,7 @@ impl Xlsx {
                     },
                     ChartSetter::Anchor => {
                         staged.add(scalar_text_bytes(scalar), "anchor")?;
-                        placement = Some(super::feature_write::chart_anchor(
-                            text(scalar).unwrap_or_default(),
-                        )?);
+                        placement = Some(chart_anchor(text(scalar).unwrap_or_default())?);
                     },
                     ChartSetter::X => origin[0] = int(scalar),
                     ChartSetter::Y => origin[1] = int(scalar),
@@ -1323,9 +1264,7 @@ impl Xlsx {
                                 edit.format(summary()?, key, name, scalar)?
                             },
                             ChartSetter::Anchor => {
-                                placement = Some(super::feature_write::chart_anchor(
-                                    text(scalar).unwrap_or_default(),
-                                )?)
+                                placement = Some(chart_anchor(text(scalar).unwrap_or_default())?)
                             },
                             ChartSetter::X => geometry[0] = Some(int(scalar)),
                             ChartSetter::Y => geometry[1] = Some(int(scalar)),
