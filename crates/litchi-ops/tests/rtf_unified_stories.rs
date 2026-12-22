@@ -871,3 +871,24 @@ fn locked_or_ambiguous_style_names_are_not_writable() {
         assert_eq!(source.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[test]
+fn implicit_default_style_keeps_nested_destinations_and_explicit_resets() {
+    let input =
+        r"{\rtf1{\stylesheet{\ql {\*\vendor X;}\snext0 Normal;}{\s2\sbasedon0\b0 Child;}}Body}";
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let changed = file
+        .set(
+            "/styles/Normal",
+            props! {litchi_ops::Key::wire("bold")=>true},
+        )
+        .unwrap();
+    assert_eq!(
+        changed.to_bytes().unwrap(),
+        input.replace("Normal;", r"\b Normal;").as_bytes()
+    );
+    assert_eq!(
+        property(&changed, "/styles/Child", "bold").as_deref(),
+        Some("false")
+    );
+}

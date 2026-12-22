@@ -1373,21 +1373,16 @@ impl Package {
     ) -> Result<Commit, Error> {
         use crate::style::{Kind, Property as P};
         let index = position.get();
-        let invalid = || {
-            Error::unsupported_source(
-                "expected an unlocked RTF paragraph or character style with an explicit selector",
-            )
-        };
+        let invalid =
+            || Error::unsupported_source("expected an unlocked RTF paragraph or character style");
         let style = self
             .styles()
             .get(index)
             .filter(|s| !s.locked)
             .ok_or_else(invalid)?;
-        let selector = match style.style_type {
-            Kind::Paragraph => format!("\\s{}", style.id),
-            Kind::Character => format!("\\cs{}", style.id),
-            _ => return Err(invalid()),
-        };
+        if !matches!(style.style_type, Kind::Paragraph | Kind::Character) {
+            return Err(invalid());
+        }
         if patch.outline().is_some() || patch.highlight.is_some() {
             return Err(Error::unsupported_operation(
                 "unsupported RTF style formatting",
@@ -1431,7 +1426,7 @@ impl Package {
             .filter(|b| !crate::compressed::is_compressed_rtf(b))
             .ok_or_else(invalid)?;
         let input = std::str::from_utf8(bytes).map_err(|_| invalid())?;
-        let offset = style_name_offset(self, input, &selector)?;
+        let offset = style_name_offset(self, input, style)?;
         let controls = super::encoded_run_format_controls(patch, self.limits())?;
         let after = super::splice_body(bytes, offset..offset, &controls, self.limits())?;
         let candidate = Package::from_bytes_with_options(&after, self.options())?;
@@ -1455,7 +1450,13 @@ impl Package {
     }
 }
 
-fn style_name_offset(package: &Package, input: &str, selector: &str) -> Result<usize, Error> {
+fn style_name_offset(
+    package: &Package,
+    input: &str,
+    style: &crate::style::Style<'_>,
+) -> Result<usize, Error> {
+    use crate::lexer::ControlWord as C;
+    use crate::style::Kind;
     let bytes = input.as_bytes();
     let invalid = || Error::unsupported_source("could not locate a unique RTF style name");
     let arena = Bump::new();
@@ -1465,11 +1466,28 @@ fn style_name_offset(package: &Package, input: &str, selector: &str) -> Result<u
         .find(|g| g.depth == 1)
         .ok_or_else(invalid)?;
     let mut entries = source.groups.iter().filter(|g| {
-        g.depth == 2
-            && sheet.range.contains(&g.range.start)
-            && bytes
-                .get(g.word_span.clone())
-                .is_some_and(|b| b.trim_ascii_end() == selector.as_bytes())
+        if g.depth != 2 || !sheet.range.contains(&g.range.start) {
+            return false;
+        }
+        let first = g.next_word_index(&source.tokens, bytes, &source.spans);
+        match source.tokens.get(first) {
+            Some(Token::Control(C::ParagraphStyle(Some(id)))) => {
+                style.style_type == Kind::Paragraph && *id == i32::from(style.id)
+            },
+            Some(Token::Control(C::CharacterStyle(Some(id)))) => {
+                style.style_type == Kind::Character && *id == i32::from(style.id)
+            },
+            // In a stylesheet an unstarred entry without a selector defines
+            // the default paragraph style. Word commonly omits its `\s0`.
+            _ => {
+                style.style_type == Kind::Paragraph
+                    && style.id == 0
+                    && !matches!(
+                        source.tokens.get(g.open + 1),
+                        Some(Token::Control(C::IgnorableDestination))
+                    )
+            },
+        }
     });
     let entry = entries.next().ok_or_else(invalid)?;
     if entries.next().is_some() {
@@ -1483,9 +1501,8 @@ fn style_name_offset(package: &Package, input: &str, selector: &str) -> Result<u
             match source.tokens.get(i)? {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => depth = depth.saturating_sub(1),
-                Token::Text(_) | Token::Control(crate::lexer::ControlWord::Unicode(_))
-                    if depth == 0 =>
-                {
+                Token::Text(text) if text.trim().is_empty() => {},
+                Token::Text(_) | Token::Control(C::Unicode(_)) if depth == 0 => {
                     return Some(source.spans.get(i)?.start);
                 },
                 _ => {},
