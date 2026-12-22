@@ -423,6 +423,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking** — `litchi-convert` now enables media by family. Enable `images` and `equations` to restore both limit setters and fields in minimal builds. `litchi-imgconv` codecs are individually selectable. Add `rayon` alongside `extra-formats` to retain parallel processing.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
