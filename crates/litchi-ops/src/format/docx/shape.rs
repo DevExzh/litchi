@@ -356,6 +356,11 @@ impl Docx {
                     if !matches!(path, [body, _, _] if body.kind == Kind::Body) {
                         return Err(context(if path.iter().any(|s| s.kind == Kind::Table) {
                             "cannot edit a drawing inside a table"
+                        } else if path
+                            .iter()
+                            .any(|s| matches!(s.kind, Kind::Header | Kind::Footer))
+                        {
+                            "cannot edit a drawing in a header or footer"
                         } else {
                             "only drawings in direct body paragraphs can be edited"
                         }));

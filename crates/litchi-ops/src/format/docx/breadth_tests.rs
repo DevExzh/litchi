@@ -2253,6 +2253,8 @@ fn drawing_shape_noops_and_preset_adjustments() {
             )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let same = put(&file, path, "fill", "FF0000");
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         let same = put(&file, path, "fill.opacity", "50");
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         let changed = put(&file, path, "geometry", "rightArrow");

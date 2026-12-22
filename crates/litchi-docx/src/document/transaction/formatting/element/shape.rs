@@ -378,10 +378,22 @@ fn attr(xml: &[u8], key: &str, value: &str) -> Result<Vec<u8>> {
 fn same_property(old: &[u8], new: &[u8]) -> Result<bool> {
     let old = scan_qualified(old, 6, |_| true).map_err(Error::Document)?;
     let new = scan_qualified(new, 6, |_| true).map_err(Error::Document)?;
-    if old.elements.len() != new.elements.len() {
+    // A color-only assignment does not request an opacity change.
+    let mut current = old.elements.as_slice();
+    if new.elements.len() == 2
+        && new.elements[0].is(b"solidFill")
+        && let [fill, color, alpha] = current
+        && alpha.is(b"alpha")
+        && alpha.parent == Some(1)
+        && fill.is(b"solidFill")
+        && color.parent == Some(0)
+    {
+        current = &current[..2];
+    }
+    if current.len() != new.elements.len() {
         return Ok(false);
     }
-    for (a, b) in old.elements.iter().zip(&new.elements) {
+    for (a, b) in current.iter().zip(&new.elements) {
         if a.local != b.local || a.depth != b.depth {
             return Ok(false);
         }
