@@ -802,6 +802,14 @@ const RECIPES: &[Recipe] = &[
     // row or column, an image).
     Recipe {
         format: "xlsx",
+        element: "sparkline",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("dataRange", "A1:A4"), ("location", "B1")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
         element: "comment",
         fixture: "create()",
         parent: "/Sheet1",
