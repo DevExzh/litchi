@@ -408,7 +408,8 @@ fn odt_markdown(
             super::odt_error(err)
         }
     })?;
-    let write_pictures = |writer: &mut MarkdownWriter, pictures: &[litchi_odt::Image]| {
+    let write_pictures = |writer: &mut MarkdownWriter,
+                          pictures: &[litchi_odf_common::media::Image]| {
         for picture in pictures {
             let bytes = match odt.owner() {
                 OdtOwner::Eager(doc) => doc.image_bytes(picture),

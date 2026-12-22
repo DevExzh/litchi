@@ -132,6 +132,7 @@ pub(crate) fn owned_table(
                 cell.spacing().clone(),
             );
             owned_cell.set_layout(*cell.layout());
+            owned_cell.picture_refs = cell.picture_refs.clone();
             owned_cell.set_merge(cell.merge());
             owned_cell.set_right_boundary(cell.right_boundary());
             owned_cell.set_preferred_width(cell.preferred_width());

@@ -165,9 +165,10 @@ impl Parser {
         let mut foreign: Vec<bool> = Vec::new();
 
         loop {
-            let (namespace, event) = reader.read_resolved_event().map_err(|error| {
+            let event = reader.read_event().map_err(|error| {
                 Error::InvalidFormat(format!("invalid ODF document XML: {error}"))
             })?;
+            let (namespace, event) = reader.resolver().resolve_event(event);
             match event {
                 Event::Start(ref e) => {
                     if let Some(anchors) = &mut anchors {
