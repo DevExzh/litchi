@@ -1675,3 +1675,23 @@ mod metadata_dump {
         assert_eq!(property(&file, "/", "title").as_deref(), Some("表"));
     }
 }
+
+#[test]
+fn clearing_an_unfrozen_window_preserves_unusual_layouts() {
+    use litchi_ops::Key;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for name in [
+        "ole/xls/SimpleWithImages-mac.xls",
+        "ole/xls/SimpleWithImages-mac copy.xls",
+        "poi/test-data/spreadsheet/1900DateWindowing.xls",
+        "poi/test-data/spreadsheet/1904DateWindowing.xls",
+        "poi/test-data/spreadsheet/SharedFormulaTest.xls",
+    ] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        let file = open_owner(&bytes, true);
+        let cleared = file
+            .set("/sheet[1]", props! { Key::wire("freeze") => "none" })
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(cleared.to_bytes().unwrap() == bytes, "{name}");
+    }
+}

@@ -127,18 +127,27 @@ impl Edit {
             .split(|r| r.kind == crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE)
             .next()
             .unwrap_or_default();
-        let window = unique(records, stream::WINDOW2)?
-            .ok_or_else(|| unsupported("expected a BIFF8 worksheet window"))?;
+        let window = unique(records, stream::WINDOW2)?.ok_or_else(|| {
+            unsupported("the worksheet has no window settings. Re-save the workbook in Excel before changing frozen panes")
+        })?;
         // [MS-XLS] 2.1.7.20.6 orders Window2, optional PLV, Scl and
         // Pane, then the selections. Only replace the pane and its selections.
         let mut views = view::ViewCollector::new();
         views.feed_record_at(window.kind, window.payload(&self.stream), 0)?;
+        // An unfrozen window needs no edits, even when the following
+        // selections or split panes use a layout we cannot rewrite.
+        if panes.is_empty() && u16_at(window.payload(&self.stream), 0) & FROZEN == 0 {
+            self.operations = next;
+            return Ok(());
+        }
         let mut end = window.end;
         let mut start = end;
         for kind in [PLV, SCL_RECORD_TYPE, PANE_RECORD_TYPE] {
             if let Some(record) = unique(records, kind)? {
                 if record.start != end {
-                    return Err(unsupported("misplaced worksheet window record"));
+                    return Err(unsupported(
+                        "the worksheet window records are out of order. Re-save the workbook in Excel before changing frozen panes",
+                    ));
                 }
                 views.feed_record_at(kind, record.payload(&self.stream), 0)?;
                 end = record.end;
@@ -153,7 +162,9 @@ impl Edit {
             .filter(|(_, r)| r.kind == SELECTION_RECORD_TYPE);
         for (index, record) in selections.clone() {
             if record.start != end || continued(records, index) {
-                return Err(unsupported("misplaced or continued worksheet selection"));
+                return Err(unsupported(
+                    "the worksheet selection is misplaced or continued. Re-save the workbook in Excel before changing frozen panes",
+                ));
             }
             views.feed_record_at(record.kind, record.payload(&self.stream), 0)?;
             end = record.end;
