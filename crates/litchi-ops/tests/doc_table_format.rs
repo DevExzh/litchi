@@ -224,7 +224,9 @@ fn read(file: &litchi_ops::File, path: &str, key: &str) -> Option<String> {
 #[test]
 fn table_style_keeps_other_sides_when_overriding_one_border() {
     use litchi_doc::{StyleKind, writer::StyleDefinition};
-    let mut borders = vec![0x13, 0xd6, 48];
+    // The style centres the table. An explicit left alignment matches
+    // the original row but must override this style in either order.
+    let mut borders = vec![0x8a, 0x54, 1, 0, 0x13, 0xd6, 48];
     for _ in 0..6 {
         borders.extend([0, 0, 255, 0, 8, 1, 0, 0]);
     }
@@ -238,12 +240,16 @@ fn table_style_keeps_other_sides_when_overriding_one_border() {
     let blue = ("style", "Boxed");
     let red = ("border.top", "single;8;FF0000");
     let styled = file.set(table, Props::from_wire([blue])).unwrap();
+    assert_eq!(read(&styled, table, "align").as_deref(), Some("center"));
+    let left = ("align", "left");
     for result in [
-        styled.set(table, Props::from_wire([red])),
-        file.set(table, Props::from_wire([blue, red])),
-        file.set(table, Props::from_wire([red, blue])),
+        styled.set(table, Props::from_wire([red, left])),
+        file.set(table, Props::from_wire([blue, red, left])),
+        file.set(table, Props::from_wire([left, red, blue])),
     ] {
-        let saved = Package::from_bytes(&result.unwrap().to_bytes().unwrap()).unwrap();
+        let result = result.unwrap();
+        assert_eq!(read(&result, table, "align").as_deref(), Some("left"));
+        let saved = Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
         for r in saved.document().tables().unwrap()[0].iter_rows() {
             let p = r.properties().unwrap();
             assert_eq!(p.border_top.unwrap().color, Some((255, 0, 0)));
@@ -412,4 +418,254 @@ fn clearing_an_inherited_table_line_writes_a_cell_override_only_once() {
             .unwrap(),
         bytes
     );
+}
+
+// Shorten the builder's two-column TDefTable to just the grid. Keep the
+// PAPX size by using the old descriptor space for the header look and an
+// unknown variable-length SPRM.
+fn without_descriptors(bytes: &mut [u8]) {
+    let mut count = 0;
+    for i in 0..=bytes.len() - 51 {
+        if bytes[i..i + 5] == [0x08, 0xd6, 48, 0, 2] {
+            bytes[i + 2] = 8;
+            bytes[i + 11..i + 20].copy_from_slice(&[0x0a, 0x74, 0, 0, 0x20, 0, 0xfe, 0xd6, 31]);
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+}
+
+#[test]
+fn direct_cell_values_override_a_style_in_either_order_without_tc80() {
+    use litchi_doc::parts::tap::{
+        BorderStyle, BorderType, CellBorders, CellShading, TableConditionalFormatting,
+        TableStyleBorder, TableStyleCondition, TableStyleDefaults, TableStyleShading,
+        VerticalAlignment,
+    };
+    use litchi_doc::writer::{StyleDefinition, tap::generate_table_style_sprms_with_conditionals};
+    let line = Some(TableStyleBorder::Border(BorderStyle {
+        width: 8,
+        color: Some((0, 0, 255)),
+        border_type: BorderType::Single,
+        spacing: 0,
+        shadow: false,
+        frame: false,
+    }));
+    let mut style = StyleDefinition::new(litchi_doc::StyleKind::Table, "Boxed");
+    style.property_sets[0] = generate_table_style_sprms_with_conditionals(
+        &TableStyleDefaults {
+            no_wrap: Some(true),
+            vertical_alignment: Some(VerticalAlignment::Center),
+            padding_top: Some(200),
+            padding_left: Some(200),
+            padding_bottom: Some(200),
+            padding_right: Some(200),
+            shading: Some(TableStyleShading::Shading(CellShading {
+                background_color: Some((0, 0, 255)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        &[TableConditionalFormatting {
+            condition: TableStyleCondition::HeaderRow,
+            properties: TableStyleDefaults {
+                border_top: line,
+                border_left: line,
+                border_bottom: line,
+                border_right: line,
+                border_diagonal_down: line,
+                border_diagonal_up: line,
+                ..Default::default()
+            },
+            raw_grpprl: vec![],
+        }],
+    )
+    .unwrap();
+    let mut b = Builder::new();
+    b.add_style(style).unwrap();
+    b.add_table(1, 2).unwrap();
+    let mut bytes = b.build().unwrap().to_bytes().unwrap();
+    without_descriptors(&mut bytes);
+    let base = open_bytes(bytes)
+        .unwrap()
+        .set("/body/tbl[1]", Props::from_wire([("style", "Boxed")]))
+        .unwrap();
+    let cells = |file: &litchi_ops::File| {
+        let p = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        p.document().tables().unwrap()[0].rows().unwrap()[0]
+            .cells()
+            .unwrap()
+    };
+    let original = cells(&base);
+    let old = original[1].properties().unwrap();
+    assert!(old.no_wrap);
+    assert_eq!(old.vertical_alignment, VerticalAlignment::Center);
+    assert_eq!(old.background_color, Some((0, 0, 255)));
+    let lines = old.borders;
+    assert!(
+        [
+            lines.top,
+            lines.left,
+            lines.bottom,
+            lines.right,
+            lines.diagonal_down,
+            lines.diagonal_up
+        ]
+        .iter()
+        .all(Option::is_some)
+    );
+    let mut props = [
+        ("fill", "FF0000"),
+        ("nowrap", "false"),
+        ("valign", "top"),
+        ("padding.left", "0"),
+        ("padding.right", "0"),
+        ("padding.top", "0"),
+        ("padding.bottom", "0"),
+        ("border.left", "none"),
+        ("border.right", "none"),
+        ("border.top", "none"),
+        ("border.bottom", "none"),
+        ("border.tl2br", "none"),
+        ("border.tr2bl", "none"),
+    ];
+    for _ in 0..2 {
+        let saved = base.set(CELL, Props::from_wire(props)).unwrap();
+        let edited = cells(&saved);
+        let c = edited[1].properties().unwrap();
+        assert!(!c.no_wrap);
+        assert_eq!(c.vertical_alignment, VerticalAlignment::Top);
+        assert_eq!(c.background_color, Some((255, 0, 0)));
+        assert_eq!(
+            [
+                c.padding_top,
+                c.padding_left,
+                c.padding_bottom,
+                c.padding_right
+            ],
+            [Some(0); 4]
+        );
+        assert_eq!(c.borders, CellBorders::default());
+        let neighbour = edited[0].properties().unwrap();
+        assert_eq!(neighbour.background_color, old.background_color);
+        assert_eq!(neighbour.borders, old.borders);
+        props.reverse();
+        assert!(
+            saved
+                .set(CELL, Props::from_wire(props))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == saved.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn matching_grid_does_not_hide_a_different_preferred_cell_width() {
+    let mut bytes = document(2);
+    // Deliberately disagree with the 4320-twip grid in the first TC80.
+    for i in 0..=bytes.len() - 51 {
+        if bytes[i..i + 5] == [0x08, 0xd6, 48, 0, 2] {
+            bytes[i + 13..i + 15].copy_from_slice(&2000i16.to_le_bytes());
+        }
+    }
+    let file = open_bytes(bytes).unwrap();
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    assert_eq!(read(&file, cell, "width").as_deref(), Some("2000dxa"));
+    let saved = file
+        .set(
+            "/body/tbl[1]",
+            Props::from_wire([("colWidths", "4320,4320")]),
+        )
+        .unwrap();
+    assert_eq!(read(&saved, cell, "width").as_deref(), Some("4320dxa"));
+}
+
+#[test]
+fn column_and_table_widths_must_match_across_every_row() {
+    use litchi_doc::{body_text::TableValue as V, parts::tap::TableJustification as A};
+    let line = litchi_doc::parts::tap::BorderStyle {
+        width: 8,
+        color: Some((17, 34, 51)),
+        border_type: litchi_doc::parts::tap::BorderType::Single,
+        spacing: 0,
+        shadow: false,
+        frame: false,
+    };
+    let mut b = Builder::new();
+    b.add_style(litchi_doc::writer::StyleDefinition::new(
+        litchi_doc::StyleKind::Table,
+        "Grid",
+    ))
+    .unwrap();
+    b.add_table(3, 2).unwrap();
+    let src = b.build().unwrap();
+    let rows = src.document().tables().unwrap()[0].rows().unwrap();
+    let mut edit = src.edit().unwrap();
+    edit.set_row_values(
+        &rows[0],
+        None,
+        &[
+            V::Width(6000),
+            V::Columns(vec![2500, 3500]),
+            V::Style(15),
+            V::CellSpacing(40),
+            V::Indent(300),
+            V::Padding(15, 50),
+            V::Border(63, line),
+            V::Align(A::Center),
+        ],
+    )
+    .unwrap();
+    edit.set_row_values(&rows[1], None, &[V::Width(4000)])
+        .unwrap();
+    let file = open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    let props = [
+        ("width", "6000"),
+        ("align", "center"),
+        ("style", "Grid"),
+        ("indent", "300"),
+        ("cellSpacing", "40"),
+        ("colWidths", "2500,3500"),
+        ("padding", "50"),
+        ("border.all", "single;8;112233"),
+    ];
+    let table = "/body/tbl[1]";
+    for n in [1, 2, props.len()] {
+        let set = Props::from_wire(props[..n].iter().copied());
+        let saved = file.set(table, set.clone()).unwrap();
+        let bytes = saved.to_bytes().unwrap();
+        let doc = Package::from_bytes(&bytes).unwrap();
+        for row in doc.document().tables().unwrap()[0].iter_rows() {
+            let tap = row.properties().unwrap();
+            assert_eq!(tap.preferred_width.unwrap().value, 6000);
+            if n > 1 {
+                assert_eq!(tap.justification, A::Center);
+            }
+            if n == props.len() {
+                assert_eq!(tap.table_style_index, Some(15));
+                assert_eq!(
+                    [
+                        tap.border_top,
+                        tap.border_left,
+                        tap.border_bottom,
+                        tap.border_right,
+                        tap.border_horizontal,
+                        tap.border_vertical
+                    ],
+                    [Some(line); 6]
+                );
+                assert_eq!(tap.preferred_indent.unwrap().value, 300);
+                assert_eq!(tap.cell_spacing.unwrap().width, 40);
+                assert_eq!(tap.cell_boundaries, [300, 2800, 6300]);
+                assert!(
+                    tap.cell_properties
+                        .iter()
+                        .all(|c| c.padding_left == Some(50))
+                );
+            }
+        }
+        assert!(saved.set(table, set).unwrap().to_bytes().unwrap() == bytes);
+    }
 }
