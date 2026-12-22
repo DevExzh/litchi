@@ -3018,7 +3018,7 @@
       "context": "formatting-properties",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss"
+      "reason": "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting."
     },
     {
       "subject": "operation",

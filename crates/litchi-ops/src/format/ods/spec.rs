@@ -372,11 +372,11 @@ static CELL_ENTRIES: [Entry<CellSetter>; 33] = {
 };
 
 // Project just the setter keys for indexed reads, so no second entry table is needed.
-pub(super) static EXTRA_KEYS: [FormatKey; CELL_ENTRIES.len() - 11] = {
-    let mut keys = [FormatKey::Bold; CELL_ENTRIES.len() - 11];
+pub(super) static FORMAT_KEYS: [FormatKey; CELL_ENTRIES.len() - 4] = {
+    let mut keys = [FormatKey::Bold; CELL_ENTRIES.len() - 4];
     let mut i = 0;
     while i < keys.len() {
-        if let Access::SetAndAdd(CellSetter::Format(key)) = CELL_ENTRIES[i + 11].access {
+        if let Access::SetAndAdd(CellSetter::Format(key)) = CELL_ENTRIES[i + 4].access {
             keys[i] = key;
         }
         i += 1;
@@ -874,7 +874,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "cell",
         "formatting-properties",
-        "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss",
+        "Formatting requires one reproducible base style. Number formats support fixed decimals, grouping, percentages, yyyy-mm-dd and hh:mm:ss. Only Litchi-generated number styles read back as format codes. Changing the number format leaves cached display text unchanged. Dumps retain font, fill and wrapping and omit other cell formatting.",
     ),
     operation_gap(
         "set",
