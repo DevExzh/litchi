@@ -2771,6 +2771,32 @@ pub(crate) fn write_sheet_bounded(sheet: &Sheet, max_bytes: usize) -> Result<Str
     Ok(output)
 }
 
+/// A visibility boundary can split a staged run into several physical rows.
+/// Every part must retain the full row contents and their total repetition.
+pub(crate) fn matches_staged_sheet(actual: &Sheet, staged: &Sheet) -> bool {
+    if actual.rows.len() <= staged.rows.len() {
+        return actual == staged;
+    }
+    let mut rows = actual.rows.iter();
+    for expected in &staged.rows {
+        let mut remaining = expected.repeat();
+        while remaining > 0 {
+            let Some(row) = rows.next() else { return false };
+            if row.repeat() > remaining || !row.equivalent_run(expected) {
+                return false;
+            }
+            remaining -= row.repeat();
+        }
+    }
+    rows.next().is_none()
+        && actual.name == staged.name
+        && actual.style_name == staged.style_name
+        && actual.template_name == staged.template_name
+        && actual.style_usage == staged.style_usage
+        && actual.title == staged.title
+        && actual.description == staged.description
+}
+
 /// Render row fragments under an exact allocation and output byte bound.
 pub(crate) fn write_rows_bounded(rows: &[Row], max_bytes: usize) -> Result<String> {
     write_rows_with_calcext_bounded(rows, max_bytes, false, &[])
@@ -2790,22 +2816,31 @@ pub(crate) fn write_rows_with_calcext_bounded(
     let mut start = 0;
     for row in rows {
         let end = start + row.repeat();
-        let mut flag = None;
-        if let Some((range, value)) = visibility.first()
-            && range.start < end
-        {
-            if range.start > start || range.end < end {
-                return Err(Error::InvalidFormat(
-                    "ODS cell edit would merge rows across a visibility boundary".to_owned(),
-                ));
-            }
-            flag = Some(*value);
-            if range.end == end {
-                visibility = &visibility[1..];
-            }
+        // Compaction compares cell contents, but visibility belongs to the
+        // source row ranges. Emit one run per intersection without expanding it.
+        while start < end {
+            let (stop, flag) = match visibility.first() {
+                Some((range, _)) if start < range.start => (end.min(range.start), None),
+                Some((range, value)) => {
+                    let stop = end.min(range.end);
+                    if stop == range.end {
+                        visibility = &visibility[1..];
+                    }
+                    (stop, Some(*value))
+                },
+                None => (end, None),
+            };
+            write_row_with_calcext_bounded(
+                &mut output,
+                row,
+                stop - start,
+                max_bytes,
+                true,
+                calcext,
+                flag,
+            )?;
+            start = stop;
         }
-        write_row_with_calcext_bounded(&mut output, row, max_bytes, true, calcext, flag)?;
-        start = end;
     }
     if !visibility.is_empty() {
         return Err(Error::InvalidFormat(
@@ -3000,12 +3035,21 @@ fn write_row_bounded(
     max_bytes: usize,
     bind_namespaces: bool,
 ) -> Result<()> {
-    write_row_with_calcext_bounded(output, row, max_bytes, bind_namespaces, false, None)
+    write_row_with_calcext_bounded(
+        output,
+        row,
+        row.repeat(),
+        max_bytes,
+        bind_namespaces,
+        false,
+        None,
+    )
 }
 
 fn write_row_with_calcext_bounded(
     output: &mut String,
     row: &Row,
+    repeat: usize,
     max_bytes: usize,
     bind_namespaces: bool,
     calcext: bool,
@@ -3040,9 +3084,9 @@ fn write_row_with_calcext_bounded(
         bounded_push(output, value.as_str(), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
-    if row.repeat() > 1 {
+    if repeat > 1 {
         bounded_push(output, " table:number-rows-repeated=\"", max_bytes)?;
-        bounded_push(output, &row.repeat().to_string(), max_bytes)?;
+        bounded_push(output, &repeat.to_string(), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(value) = &row.style_name {
@@ -3359,6 +3403,16 @@ fn write_cell_inner(
     Ok(())
 }
 
+// A literal CR becomes LF during XML input normalization.
+fn escape_cell_text(text: &str) -> String {
+    let escaped = escape_xml(text);
+    if escaped.contains('\r') {
+        escaped.replace('\r', "&#13;")
+    } else {
+        escaped
+    }
+}
+
 /// Writes cell text as one `text:p` per line: the reader joins a cell's
 /// paragraphs with LF, so each LF starts a new paragraph. A hyperlink that
 /// spans a break is written as one anchor per paragraph.
@@ -3390,7 +3444,7 @@ fn write_cell_paragraphs(
             let to = range.end.min(end);
             bounded_push(
                 output,
-                &escape_xml(&text[cursor..range.start.max(cursor)]),
+                &escape_cell_text(&text[cursor..range.start.max(cursor)]),
                 max_bytes,
             )?;
             if range.start >= start && range.end <= end {
@@ -3406,7 +3460,7 @@ fn write_cell_paragraphs(
             }
             links.next();
         }
-        bounded_push(output, &escape_xml(&text[cursor..end]), max_bytes)?;
+        bounded_push(output, &escape_cell_text(&text[cursor..end]), max_bytes)?;
         bounded_push(output, "</text:p>", max_bytes)?;
         start = end + 1;
     }
@@ -3462,7 +3516,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
-    bounded_push(output, &escape_xml(&link.text), max_bytes)?;
+    bounded_push(output, &escape_cell_text(&link.text), max_bytes)?;
     bounded_push(output, "</text:a>", max_bytes)
 }
 
