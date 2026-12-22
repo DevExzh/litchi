@@ -390,6 +390,31 @@ impl SheetHandle {
             Self::Source { sheet, .. } => sheet.drawing_charts()?,
         })
     }
+
+    fn has_charts(&self) -> Result<bool> {
+        if !self.is_grid() {
+            return Ok(false);
+        }
+        Ok(match self {
+            Self::Eager { file, .. } => match &file.0.owner {
+                XlsbOwner::Eager(package) => {
+                    super::projection(package)?.has_drawing_charts(self.position().get())?
+                },
+                XlsbOwner::Source(_) => return Err(lost_owner()),
+            },
+            Self::Source { sheet, .. } => sheet.has_drawing_charts()?,
+        })
+    }
+}
+
+impl Node<'_> {
+    /// Whether a dump of this worksheet leaves charts out.
+    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
+        match self.item() {
+            Item::Sheet(sheet) => sheet.handle.has_charts(),
+            _ => Ok(false),
+        }
+    }
 }
 
 /// The charts of a worksheet, in drawing order.

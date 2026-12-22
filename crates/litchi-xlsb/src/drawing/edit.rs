@@ -299,17 +299,37 @@ pub(crate) fn eager_charts(package: &OpcPackage, worksheet: &PackURI) -> Result<
     Ok(charts)
 }
 
-/// The charts of a worksheet part's drawing in a source-backed package.
-pub(crate) fn source_charts(
+/// Whether a worksheet part's drawing in an eager package hosts a chart. The
+/// chart parts are not read.
+pub(crate) fn eager_has_charts(package: &OpcPackage, worksheet: &PackURI) -> Result<bool> {
+    let Some(drawing) = objects::drawing_of(package.get_part(worksheet)?.rels())? else {
+        return Ok(false);
+    };
+    let part = package.get_part(&drawing)?;
+    let limits = Limits::from_source_limits(package.read_limits());
+    Ok(!objects::chart_frames(part.blob(), part.rels(), &limits)?.is_empty())
+}
+
+/// Whether a worksheet part's drawing in a source-backed package hosts a
+/// chart. The chart parts are not read.
+pub(crate) fn source_has_charts(
     package: &litchi_opc::SourceBackedPackage,
     worksheet: &PackURI,
-) -> Result<Vec<ChartPart>> {
+) -> Result<bool> {
+    let limits = Limits::from_source_limits(package.read_limits());
+    Ok(!source_frames(package, worksheet, &limits)?.is_empty())
+}
+
+fn source_frames(
+    package: &litchi_opc::SourceBackedPackage,
+    worksheet: &PackURI,
+    limits: &Limits,
+) -> Result<Vec<objects::ChartFrame>> {
     let Some(drawing) = objects::drawing_of(package.part(worksheet)?.rels())? else {
         return Ok(Vec::new());
     };
     let part = package.part(&drawing)?;
     let declared = part.declared_uncompressed_size()?;
-    let limits = Limits::from_source_limits(package.read_limits());
     let declared = usize::try_from(declared).unwrap_or(usize::MAX);
     if declared > limits.max_drawing_bytes {
         return Err(PackageError::limit(
@@ -319,8 +339,17 @@ pub(crate) fn source_charts(
         ));
     }
     let data = part.data()?;
+    Ok(objects::chart_frames(data.as_bytes(), part.rels(), limits)?)
+}
+
+/// The charts of a worksheet part's drawing in a source-backed package.
+pub(crate) fn source_charts(
+    package: &litchi_opc::SourceBackedPackage,
+    worksheet: &PackURI,
+) -> Result<Vec<ChartPart>> {
+    let limits = Limits::from_source_limits(package.read_limits());
     let mut charts = Vec::new();
-    for frame in objects::chart_frames(data.as_bytes(), part.rels(), &limits)? {
+    for frame in source_frames(package, worksheet, &limits)? {
         let chart = package.part(&frame.target)?;
         let declared = chart.declared_uncompressed_size()?;
         let declared = usize::try_from(declared).unwrap_or(usize::MAX);

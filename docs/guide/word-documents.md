@@ -211,6 +211,24 @@ formatting such as `bold`, `size` or `highlight` on the same node.
 Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
 
+For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
+cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
+`bottom` and `border.left` to `single;8;336699` for a one-point blue
+border. Border widths are in eighths of a point. Use `height` on the row
+for a minimum height or `height.exact` for a fixed height. Bare distances
+are twips. On the table, `colWidths` takes comma-separated widths, one
+per cell in each row. A table `style` must already exist in the document.
+Read `height.rule` to distinguish `exact` from `atLeast`. Setting the
+reported height again keeps that rule. Table alignment, indent and cell
+spacing appear only when the rows agree.
+
+These edits require top-level tables with inline row formatting, as written
+by Word 97, LibreOffice and litchi. Word 2000 and later normally store a
+second copy of the table properties in the DOC Data stream. Litchi refuses
+tables with that copy (`sprmPTableProps`). To edit one, save a copy as Word
+97 DOC in LibreOffice first. Nested tables, vertically merged rows and
+rows too large for inline formatting can also be refused.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
