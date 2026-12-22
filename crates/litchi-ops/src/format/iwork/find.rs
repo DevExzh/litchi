@@ -65,7 +65,6 @@ pub(crate) struct Search<'a> {
 
 pub(super) struct Change {
     pub(super) text: String,
-    #[cfg(any(feature = "pages", feature = "keynote"))]
     pub(super) spans: Vec<Range<usize>>,
 }
 
@@ -128,11 +127,7 @@ impl Search<'_> {
         charge(source.len() - cursor)?;
         text.push_str(&source[cursor..]);
         self.count += spans.len();
-        Ok((source != text).then_some(Change {
-            text,
-            #[cfg(any(feature = "pages", feature = "keynote"))]
-            spans,
-        }))
+        Ok((source != text).then_some(Change { text, spans }))
     }
 
     #[cfg(any(feature = "pages", feature = "keynote"))]

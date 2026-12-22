@@ -1,7 +1,7 @@
 use super::super::find::{Scope, Search};
 use super::{
-    BTreeMap, CellValue, Chain, Change, Commit, FormulaCachedValue, Input, Iwork, Kind, Owner,
-    Package, Result, TargetArg, Targets, commit_cells, finish, targets,
+    CellValue, Chain, Change, Commit, FormulaCachedValue, Input, Iwork, Kind, Owner, Package,
+    Result, TargetArg, Targets, commit::commit_table, finish, targets,
 };
 
 /// Walk the sparse cell stores once, even for a selector naming many cells.
@@ -17,9 +17,11 @@ pub(in crate::format::iwork) fn find(
             scope.insert((node.kind_ordinal(), node.item().leaf()));
         }
     }
-    let mut cells = BTreeMap::<_, Vec<_>>::new();
+    let mut chain = Chain::new(package.clone());
     for (sheet, page) in package.sheets().iter().enumerate() {
         for (table, grid) in page.tables().enumerate() {
+            let mut changes = Vec::new();
+            let mut matches = Vec::new();
             let (s, t) = (sheet as u32, table as u32);
             let all = scope.contains(&(Kind::Workbook as u8, [0; 4]))
                 || scope.contains(&(Kind::Sheet as u8, [s, 0, 0, 0]))
@@ -37,19 +39,18 @@ pub(in crate::format::iwork) fn find(
                 if let CellValue::Text(value) = cell.value() {
                     if let Some(change) = search.rewrite(value)? {
                         let input = Input::Text(change.text);
-                        cells
-                            .entry((sheet, table))
-                            .or_default()
-                            .push(Change::set(at, input));
+                        changes.push(Change::set(at, input));
+                        matches.push((at, change.spans));
                     }
                 } else if let Some(FormulaCachedValue::Text(text)) = cell.formula_cache() {
                     search.fixed(text)?;
                 }
             }
+            if !changes.is_empty() {
+                commit_table(&mut chain, sheet, table, changes, &matches)?;
+            }
         }
     }
-    let mut chain = Chain::new(package.clone());
-    commit_cells(&mut chain, cells)?;
     finish(
         file,
         chain.changed,

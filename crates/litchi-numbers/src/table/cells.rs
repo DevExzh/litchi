@@ -385,7 +385,9 @@ impl fmt::Debug for State {
     }
 }
 
-type CommitFn = for<'source> fn(Plan<'source>) -> Result<Commit, Error>;
+pub(crate) type Matches = [(At, Vec<std::ops::Range<usize>>)];
+
+type CommitFn = for<'source> fn(Plan<'source>, &Matches) -> Result<Commit, Error>;
 
 /// One immutable selector-first cell batch under construction.
 pub struct Edit<'source> {
