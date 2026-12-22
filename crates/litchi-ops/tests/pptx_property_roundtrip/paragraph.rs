@@ -151,3 +151,38 @@ fn paragraph_tabs_and_spacing_replay_with_one_slide_warning() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
 }
+
+#[test]
+fn mixed_edits_apply_the_character_properties_to_an_empty_paragraph() {
+    for file in owners(&fixture(SHAPES)) {
+        let added = file
+            .add(
+                SHAPE,
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("level"), 2)
+                    .prop(Key::wire("size"), "14pt"),
+            )
+            .unwrap();
+        let path = added.path.to_string();
+        for level in [2, 3] {
+            let updated = added
+                .file
+                .set(
+                    path.as_str(),
+                    props! {
+                        Key::wire("level") => level,
+                        Key::wire("size") => "22pt",
+                        Key::wire("bold") => true
+                    },
+                )
+                .unwrap();
+            let reopened = open_bytes(updated.to_bytes().unwrap()).unwrap();
+            assert_eq!(value(&reopened, &path, "size").as_deref(), Some("22pt"));
+            assert_eq!(value(&reopened, &path, "level"), Some(level.to_string()));
+            let node = reopened.get(path.as_str()).unwrap();
+            let paragraph = node.as_pptx().unwrap().paragraph().unwrap();
+            assert_eq!(paragraph.end_properties.as_ref().unwrap().bold, Some(true));
+            assert!(paragraph.runs.is_empty());
+        }
+    }
+}

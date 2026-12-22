@@ -1199,6 +1199,7 @@ impl Pptx {
         kind: TextKind,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        include_paragraph_mark: bool,
     ) -> Result<Commit> {
         let values = match kind {
             TextKind::Paragraph => admit(&PARAGRAPH_WRITE_TABLE, props, limits)?,
@@ -1367,7 +1368,10 @@ impl Pptx {
             ));
         }
         targets.sort_by_key(|(notes, slide, _)| (*notes, *slide));
-        let properties = values.properties();
+        let mut properties = values.properties();
+        if include_paragraph_mark {
+            properties = properties.with_empty_paragraph_mark();
+        }
         let mut groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         let mut notes_groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         for (notes, slide, target) in &targets {

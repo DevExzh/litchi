@@ -229,6 +229,7 @@ pub struct TextProperties<'a> {
     strict: bool,
     // Shape-wide formatting keeps the existing attribute order.
     broadcast: bool,
+    include_paragraph_mark: bool,
     // Set during staging on run text in a body whose runs the same batch
     // splits: the replacement must not discard markup a split would refuse.
     keep_markup: bool,
@@ -2943,14 +2944,9 @@ fn rewrite_scoped_paragraph(
             .iter()
             .filter(|kid| is_run(kid.local(paragraph)))
             .collect();
-        // Legacy run assignments have no target in an empty paragraph.
-        // Only the additional character properties can create a mark.
-        if runs.is_empty() && properties.character != CharacterFormat::default() {
-            let mark_properties = TextProperties {
-                strict: properties.strict,
-                character: properties.character,
-                ..TextProperties::default()
-            };
+        if runs.is_empty()
+            && let Some(mark_properties) = properties.mark_properties()
+        {
             let name = qualified(&prefix, "endParaRPr");
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");

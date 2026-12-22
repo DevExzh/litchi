@@ -109,6 +109,26 @@ impl ParagraphFormat {
 }
 
 impl<'a> super::TextProperties<'a> {
+    /// Apply character assignments to the mark of a paragraph without runs.
+    #[must_use]
+    pub const fn with_empty_paragraph_mark(mut self) -> Self {
+        self.include_paragraph_mark = true;
+        self
+    }
+
+    pub(super) fn mark_properties(&self) -> Option<Self> {
+        if self.include_paragraph_mark {
+            return Some(*self);
+        }
+        // Preserve the existing run-only behavior for callers that did not
+        // opt in to formatting the mark.
+        (self.character != super::CharacterFormat::default()).then(|| Self {
+            strict: self.strict,
+            character: self.character,
+            ..Self::default()
+        })
+    }
+
     /// Apply local paragraph formatting to every addressed paragraph.
     #[must_use]
     pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {

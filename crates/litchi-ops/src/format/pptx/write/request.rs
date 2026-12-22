@@ -50,21 +50,22 @@ struct Rules {
 // keys. New shapes and runs have no producer markup to replace.
 const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
 const CLICK: &[&str] = &["link", "tooltip"];
+static PARAGRAPH_OVERRIDES: [&str; 8] = [
+    "level",
+    "marginLeft",
+    "marginRight",
+    "indent",
+    "lineSpacing",
+    "list",
+    "tabs",
+    "lang",
+];
 const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Paragraph],
         rules: &[Rule::Covers(
             "text",
-            &[
-                "level",
-                "marginLeft",
-                "marginRight",
-                "indent",
-                "lineSpacing",
-                "list",
-                "tabs",
-                "lang",
-            ],
+            &PARAGRAPH_OVERRIDES,
             Code::UnsupportedProperty,
         )],
     },
@@ -358,6 +359,9 @@ fn companion(field: &Field<'_>, required: &str) -> Result<bool> {
 pub(in crate::format::pptx) struct Request {
     charges: [usize; 5],
     dependents: Vec<(usize, usize)>,
+    // The paragraph mark remains a character target even when the local
+    // paragraph override is filtered out as unchanged.
+    pub(super) include_paragraph_mark: bool,
 }
 
 impl Request {
@@ -399,6 +403,10 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            request.include_paragraph_mark = kind == Kind::Paragraph
+                && fields
+                    .iter()
+                    .any(|field| PARAGRAPH_OVERRIDES.contains(&field.key));
             if kind == Kind::Cell
                 && matches!(operation, Operation::Set)
                 && fields.iter().any(|f| f.key == "text")
