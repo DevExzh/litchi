@@ -10,14 +10,14 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 #[cfg(feature = "doc")]
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
-use super::docx::{ParagraphProjection, RunPiece, RunProjection};
-#[cfg(feature = "doc")]
+use super::docx::{PackageContext, ParagraphProjection, RunObject, RunPiece, RunProjection};
+#[cfg(any(feature = "doc", feature = "docx"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::Piece;
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 use super::inline::escape_html_attribute;
 #[cfg(feature = "rtf")]
 use super::rtf::RtfContext;
@@ -403,16 +403,16 @@ enum CellPart {
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkStart {
         destination: String,
         title: Option<String>,
     },
-    #[cfg(any(feature = "doc", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "docx"))]
     Image(EmbeddedImage),
 }
 
@@ -421,6 +421,7 @@ enum CellPart {
 /// **Performance**: Extracts cell text once before rendering, avoiding repeated XML parsing.
 fn extract_table_cell_data(
     table: &Table,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<Vec<Vec<CellPart>>>> {
@@ -437,6 +438,8 @@ fn extract_table_cell_data(
                 .map(|cell| {
                     cell_parts(
                         cell,
+                        #[cfg(feature = "docx")]
+                        docx,
                         #[cfg(feature = "doc")]
                         doc,
                         #[cfg(feature = "rtf")]
@@ -456,6 +459,7 @@ fn extract_table_cell_data(
 )]
 fn cell_parts(
     cell: &crate::view::document::Cell,
+    #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
@@ -486,8 +490,14 @@ fn cell_parts(
     if let crate::view::document::Cell::Docx(cell) = cell {
         let paragraphs = cell.paragraphs()?;
         let mut pieces = Vec::with_capacity(paragraphs.len());
-        for paragraph in &paragraphs {
-            pieces.push(paragraph.text_and_equations()?);
+        let mut objects = Vec::new();
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            if let Some(projection) = docx.and_then(|package| package.cell_objects(paragraph)) {
+                objects.push((index, projection));
+                pieces.push(Vec::new());
+            } else {
+                pieces.push(paragraph.text_and_equations()?);
+            }
         }
         let math = pieces.iter().flatten().any(|piece| {
             matches!(
@@ -495,13 +505,18 @@ fn cell_parts(
                 litchi_docx::TextPiece::Equation(_) | litchi_docx::TextPiece::MathParagraph(_)
             )
         });
-        if math {
+        if math || !objects.is_empty() {
+            let mut objects = objects.into_iter().peekable();
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
                 if index > 0 {
                     // Match the paragraph separators in Cell::text() when
                     // equations require rendering individual text pieces.
                     parts.push(CellPart::Text("\n".into()));
+                }
+                if let Some((_, projection)) = objects.next_if(|(at, _)| *at == index) {
+                    docx_cell_parts(&paragraphs[index], projection, &mut parts)?;
+                    continue;
                 }
                 for piece in paragraph {
                     parts.push(match piece {
@@ -571,6 +586,64 @@ fn cell_parts(
         return Ok(parts);
     }
     Ok(vec![CellPart::Text(cell.text()?)])
+}
+
+/// Reuse the body projection for a cell paragraph with an OLE equation.
+#[cfg(feature = "docx")]
+fn docx_cell_parts(
+    paragraph: &litchi_docx::Paragraph,
+    projection: ParagraphProjection<'_>,
+    parts: &mut Vec<CellPart>,
+) -> Result<()> {
+    let mut equations = projection.equations.into_iter().peekable();
+    let mut links = projection.links.into_iter().peekable();
+    let mut end = None;
+    for (index, (run, projected)) in paragraph
+        .runs()?
+        .into_iter()
+        .zip(projection.runs)
+        .enumerate()
+    {
+        if let Some(link) = links.next_if(|link| link.start_run == index) {
+            parts.push(CellPart::LinkStart {
+                destination: link.destination,
+                title: link.title,
+            });
+            end = Some(link.end_run);
+        }
+        while let Some(eq) = equations.next_if(|eq| eq.before == index) {
+            parts.push(CellPart::Math(equation_latex(&eq.omml)?));
+        }
+        match projected {
+            RunProjection::Ordinary => parts.push(CellPart::Text(run.text()?)),
+            RunProjection::Objects(objects) => {
+                for object in objects {
+                    match object {
+                        RunObject::Image(image) => {
+                            parts.push(CellPart::Image(image.into_embedded()))
+                        },
+                        #[cfg(feature = "markdown-equations")]
+                        RunObject::Math(latex) => parts.push(CellPart::Math(latex)),
+                    }
+                }
+            },
+            RunProjection::Pieces(pieces) => {
+                for piece in pieces {
+                    if let RunPiece::Text(text) = piece {
+                        parts.push(CellPart::Text(text));
+                    }
+                }
+            },
+            RunProjection::Deleted | RunProjection::Note(_) => {},
+        }
+        if end == Some(index + 1) {
+            parts.push(CellPart::LinkEnd);
+        }
+    }
+    for eq in equations {
+        parts.push(CellPart::Math(equation_latex(&eq.omml)?));
+    }
+    Ok(())
 }
 
 /// Append a DOC cell paragraph's projected pieces: text to `text`, which
@@ -1781,16 +1854,23 @@ impl MarkdownWriter {
                         }
                     }
                 },
-                RunProjection::Images(images) => {
+                RunProjection::Objects(objects) => {
                     self.close_formatting();
-                    for image in images {
-                        if self.omit_empty && image.is_empty() {
-                            continue;
+                    for object in objects {
+                        match object {
+                            RunObject::Image(image) => {
+                                if self.omit_empty && image.is_empty() {
+                                    continue;
+                                }
+                                self.begin_inline_object();
+                                image.write(&mut self.buffer);
+                            },
+                            #[cfg(feature = "markdown-equations")]
+                            RunObject::Math(latex) => {
+                                self.begin_inline_object();
+                                self.buffer.push_str(&self.format_equation(latex, true));
+                            },
                         }
-                        // An embedded object whose preview could not be
-                        // resolved degrades to its alt-text placeholder.
-                        self.begin_inline_object();
-                        image.write(&mut self.buffer);
                     }
                 },
                 RunProjection::Note(key) => {
@@ -2466,6 +2546,8 @@ impl MarkdownWriter {
     pub(super) fn write_table(&mut self, table: &Table) -> Result<()> {
         self.write_table_in(
             table,
+            #[cfg(feature = "docx")]
+            None,
             #[cfg(feature = "doc")]
             None,
             #[cfg(feature = "rtf")]
@@ -2478,6 +2560,7 @@ impl MarkdownWriter {
     pub(super) fn write_table_in(
         &mut self,
         table: &Table,
+        #[cfg(feature = "docx")] docx: Option<PackageContext<'_, '_>>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
@@ -2500,6 +2583,8 @@ impl MarkdownWriter {
         let has_merged_cells = self.table_has_merged_cells(table)?;
         let cell_data = extract_table_cell_data(
             table,
+            #[cfg(feature = "docx")]
+            docx,
             #[cfg(feature = "doc")]
             doc,
             #[cfg(feature = "rtf")]
@@ -2605,7 +2690,7 @@ impl MarkdownWriter {
     /// whose `|` is written `\vert`, and links, note references and images
     /// with their `|` escaped, so that nothing ends the cell.
     fn write_markdown_cell(&mut self, parts: &[CellPart]) {
-        #[cfg(any(feature = "doc", feature = "rtf"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
         let mut link: Option<(&str, Option<&str>)> = None;
         for part in parts {
             match part {
@@ -2618,12 +2703,12 @@ impl MarkdownWriter {
                     let equation = self.format_equation(&latex, true);
                     self.buffer.push_str(&equation);
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     link = Some((destination, title.as_deref()));
                     self.buffer.push('[');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => {
                     let mut end = String::new();
                     if let Some((destination, title)) = link.take() {
@@ -2636,7 +2721,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Image(image) => {
                     let mut markdown = String::new();
                     image.write(&mut markdown);
@@ -2659,7 +2744,7 @@ impl MarkdownWriter {
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     html.push_str("<a href=\"");
                     escape_html_attribute(&mut html, destination);
@@ -2671,14 +2756,14 @@ impl MarkdownWriter {
                     }
                     html.push('>');
                 },
-                #[cfg(any(feature = "doc", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::LinkEnd => html.push_str("</a>"),
                 #[cfg(feature = "doc")]
                 CellPart::Note(key) => {
                     self.note_referenced(*key);
                     key.write_reference(&mut html);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Image(image) => image.write_html(&mut html),
             }
         }
@@ -3449,7 +3534,7 @@ fn docx_code_text(
                     }
                 }
             },
-            RunProjection::Images(_) | RunProjection::Note(_) => {
+            RunProjection::Objects(_) | RunProjection::Note(_) => {
                 return Err(unrepresentable(
                     "Markdown export cannot place a DOCX image or note reference in code",
                 ));

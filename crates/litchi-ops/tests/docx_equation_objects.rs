@@ -448,6 +448,10 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
 
 /// `MATHTYPE` with its embedded compound file replaced by `payload`.
 fn with_embedding(payload: &[u8]) -> Vec<u8> {
+    replace_member("word/embeddings/oleObject1.bin", |_| payload.to_vec())
+}
+
+fn replace_member(part: &str, edit: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     use std::io::Write as _;
     let mut source = zip::ZipArchive::new(Cursor::new(MATHTYPE)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -456,14 +460,104 @@ fn with_embedding(payload: &[u8]) -> Vec<u8> {
         let name = member.name().unwrap().into_owned();
         let mut contents = Vec::new();
         member.read_to_end(&mut contents).unwrap();
-        if name == "word/embeddings/oleObject1.bin" {
-            contents = payload.to_vec();
+        if name == part {
+            contents = edit(&contents);
         }
         out.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
             .unwrap();
         out.write_all(&contents).unwrap();
     }
     out.finish().unwrap().into_inner()
+}
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+fn edit_object_document(edit: impl Fn(&str) -> String) -> Vec<u8> {
+    replace_member("word/document.xml", |bytes| {
+        edit(std::str::from_utf8(bytes).unwrap()).into_bytes()
+    })
+}
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+#[test]
+fn markdown_uses_only_the_equation_objects_own_preview() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions, ToMarkdown};
+
+    let options =
+        MarkdownOptions::new().with_equation_style(litchi_ops::markdown::EquationStyle::Dollar);
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    let file = open(MATHTYPE, false);
+    assert!(file.to_markdown().unwrap().contains("data:image/"));
+    assert_eq!(
+        file.export_markdown(&options, &export)
+            .unwrap()
+            .assets
+            .len(),
+        1
+    );
+    export.omit_equation_previews = true;
+    export.convert_image = Some(|_, _| panic!("omitted preview reached image conversion"));
+    let math = file.export_markdown(&options, &export).unwrap();
+    assert!(math.text.contains('$') && math.assets.is_empty());
+
+    export.convert_image = None;
+    let bad = open(&with_embedding(b"unreadable"), false);
+    let fallback = bad.export_markdown(&options, &export).unwrap();
+    assert_eq!(fallback.assets.len(), 1);
+    assert!(fallback.text.contains("assets/image1.wmf"));
+    assert!(!fallback.text.contains('$'));
+
+    let picture = r#"<w:pict><v:shape alt="logo"><v:imagedata r:id="rId5"/></v:shape></w:pict>"#;
+    let mixed =
+        edit_object_document(|xml| xml.replace("</w:object>", &format!("</w:object>{picture}")));
+    let output = open(&mixed, false)
+        .export_markdown(&options, &export)
+        .unwrap();
+    assert_eq!(output.assets, fallback.assets);
+    assert!(output.text.contains("$![logo](<assets/image1.wmf>)"));
+    assert_eq!(output.text.matches("![").count(), 1);
+
+    let mismatch =
+        edit_object_document(|xml| xml.replace("ShapeID=\"_x0000_i1025\"", "ShapeID=\"other\""));
+    let output = open(&mismatch, false)
+        .export_markdown(&options, &export)
+        .unwrap();
+    assert_eq!(output.assets, fallback.assets);
+}
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+#[test]
+fn markdown_equation_in_link_and_cell_keeps_its_position() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions};
+    let input = edit_object_document(|xml| {
+        let object = &xml[xml.find("<w:object").unwrap()
+            ..xml.find("</w:object>").unwrap() + "</w:object>".len()];
+        let link = format!(r#"<w:hyperlink w:anchor="target"><w:r>{object}</w:r></w:hyperlink>"#);
+        let p = format!("<w:p><w:r><w:t>before</w:t></w:r>{link}<w:r><w:t>after</w:t></w:r></w:p>");
+        format!(
+            "{}<w:body>{p}<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl></w:body></w:document>",
+            xml.split_once("<w:body>").unwrap().0
+        )
+    });
+    let file = open(&input, false);
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_equation_previews = true;
+    let output = file
+        .export_markdown(
+            &MarkdownOptions::new()
+                .with_equation_style(litchi_ops::markdown::EquationStyle::Dollar),
+            &export,
+        )
+        .unwrap();
+    assert_eq!(
+        output.text.matches("before[$").count(),
+        2,
+        "{}",
+        output.text
+    );
+    assert_eq!(output.text.matches("$](<#target>)after").count(), 2);
+    assert!(output.assets.is_empty());
 }
 
 #[test]
@@ -667,6 +761,19 @@ fn objects_are_written_in_headers_footers_and_notes() {
             keep("docx-equation-objects-stories.docx", &bytes);
         }
         let mut file = open(&bytes, eager);
+        #[cfg(feature = "markdown")]
+        {
+            let mut export = litchi_ops::markdown::MarkdownExport::new();
+            export.omit_equation_previews = true;
+            let output = file.export_markdown(&Default::default(), &export).unwrap();
+            assert_eq!(
+                output.text.matches(r"\(a^{2}\)").count(),
+                2,
+                "{}",
+                output.text
+            );
+            assert!(!output.text.contains("!["));
+        }
         for parent in &parents {
             let path = format!("{parent}/equation[1]");
             assert_eq!(

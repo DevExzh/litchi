@@ -164,6 +164,8 @@ fn convert_in_format(
             DocumentElement::Table(table) => {
                 writer.write_table_in(
                     &table,
+                    #[cfg(feature = "docx")]
+                    docx_bundle.as_ref().map(|bundle| bundle.package),
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
                     #[cfg(feature = "rtf")]
@@ -713,6 +715,8 @@ fn doc_note_definitions(
                 )?,
                 DocumentElement::Table(table) => writer.write_table_in(
                     &table,
+                    #[cfg(feature = "docx")]
+                    None,
                     Some(context),
                     #[cfg(feature = "rtf")]
                     None,

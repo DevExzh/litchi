@@ -48,7 +48,6 @@ impl<T> EmbeddedImage<T> {
 
 #[cfg(any(feature = "doc", feature = "docx"))]
 impl EmbeddedImage {
-    #[cfg(any(feature = "doc", test))]
     /// Append the image's Markdown to `output`.
     pub(super) fn write(&self, output: &mut String) {
         self.write_to(output, |output, uri| output.push_str(uri));
@@ -85,7 +84,7 @@ impl<T> EmbeddedImage<T> {
     }
 }
 
-#[cfg(feature = "doc")]
+#[cfg(any(feature = "doc", feature = "docx"))]
 impl EmbeddedImage {
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
@@ -366,6 +365,18 @@ impl<'p> PackageImage<'p> {
         }
     }
 
+    /// A table cell owns its data until its table style is known.
+    pub(super) fn into_embedded(self) -> EmbeddedImage {
+        EmbeddedImage {
+            alt: self.alt,
+            title: self.title,
+            source: self.source.map(|source| match source {
+                PackageSource::Inline(mime, bytes) => Rc::new(data_uri(mime, &bytes)),
+                PackageSource::Reference(uri) => uri,
+            }),
+        }
+    }
+
     pub(super) fn write(&self, output: &mut String) {
         self.write_to(output, |output, source| match source {
             PackageSource::Inline(mime, bytes) => write_data_uri(output, mime, bytes),
@@ -375,7 +386,7 @@ impl<'p> PackageImage<'p> {
 }
 
 /// Escape `text` for a double-quoted HTML attribute value.
-#[cfg(any(feature = "doc", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(super) fn escape_html_attribute(output: &mut String, text: &str) {
     for character in text.chars() {
         match character {
