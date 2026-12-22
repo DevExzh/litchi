@@ -58,7 +58,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             slides -= 1;
             continue;
         };
-        let mut props = out.props(
+        let mut omitted_paint = false;
+        let mut props = shape_props(
+            out,
+            &mut omitted_paint,
             &child,
             ElementKind::Slide,
             Command::Add,
@@ -89,7 +92,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             slide_props.push(crate::Key::wire("name"), "");
         }
         out.set(&path, slide_props);
-        let mut omitted_paint = false;
         let mut added = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
@@ -227,7 +229,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
-                        "dump omitted shape paint or effects on {path} that cannot be replayed"
+                        "dump omitted background, shape paint or effects on {path} that cannot be replayed"
                     ),
                 )
                 .with_format(FileFormat::Pptx),

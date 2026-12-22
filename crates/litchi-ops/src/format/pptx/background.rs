@@ -134,6 +134,7 @@ pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
 
 #[derive(Default)]
 pub(super) struct Background {
+    pub(super) direct: bool,
     pub(super) paint: Option<String>,
     pub(super) tiled: bool,
     pub(super) scale: Option<i64>,
@@ -141,6 +142,21 @@ pub(super) struct Background {
 }
 
 impl Background {
+    /// A replay can only set a self-contained paint. Never interpret an
+    /// embedded image marker as a file name or load the image for a warning.
+    pub(super) fn prepare_dump(&mut self) -> bool {
+        if !self.direct
+            || self
+                .paint
+                .as_deref()
+                .is_some_and(|s| rgba(s).is_some() || paint(s).is_some())
+        {
+            return false;
+        }
+        self.paint = None;
+        true
+    }
+
     pub(super) fn value(&self, index: usize) -> Option<crate::node::Value<'static>> {
         use crate::node::Value;
         match index {

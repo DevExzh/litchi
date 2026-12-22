@@ -51,9 +51,6 @@ use crate::{opc, pptx};
 
 mod advance;
 mod background;
-pub(crate) fn replayable_background(value: &str) -> bool {
-    background::paint(value).is_some() || background::rgba(value).is_some()
-}
 mod borders;
 mod chart;
 mod children;

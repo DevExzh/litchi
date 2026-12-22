@@ -2423,6 +2423,7 @@ fn slide_size(width: i64, height: i64) -> Option<&'static str> {
 impl<'a> Props<'a> {
     pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         match &mut self.kind {
+            PropKind::Slide(_, background) => background.prepare_dump(),
             PropKind::Shape(props) => props.visual.prepare_dump(placeholder),
             _ => false,
         }

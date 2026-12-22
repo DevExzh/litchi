@@ -166,7 +166,10 @@ impl Visual {
                 },
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
-                (Some(Part::SlideData), b"bg") if pml => Part::Background,
+                (Some(Part::SlideData), b"bg") if pml => {
+                    result.background.direct = true;
+                    Part::Background
+                },
                 (Some(Part::Background), b"bgPr") if pml => Part::BackgroundProps,
                 (Some(Part::BackgroundProps), b"blipFill") if dml => {
                     result.fill = Some("image".into());
@@ -199,8 +202,7 @@ impl Visual {
                     result.fill = read_style(&mut style, false, &tag, &reader, open)
                         .filter(|()| style.opacity.is_none())
                         .and_then(|()| super::super::style::value(&style, ShapeKey::Gradient))
-                        .map(|v| v.to_string())
-                        .or_else(|| Some("gradient".into()));
+                        .map(|v| v.to_string());
                     Part::Other
                 },
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,

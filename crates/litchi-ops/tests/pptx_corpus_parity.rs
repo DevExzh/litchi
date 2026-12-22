@@ -353,6 +353,8 @@ fn slide_advance_preserves_the_effect_and_obeys_explicit_times_in_either_order()
     }
 }
 
+const GREEN_PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+
 #[test]
 fn backgrounds_inherit_and_share_embedded_images() {
     use litchi_ops::Key;
@@ -397,8 +399,8 @@ fn backgrounds_inherit_and_share_embedded_images() {
             }
             deck = deck.set(path, props! {bg.clone()=>"none"}).unwrap();
             assert_eq!(prop(&deck, path, "background"), None);
-            let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
-            deck = deck.set(path, props! {bg.clone()=>src}).unwrap();
+
+            deck = deck.set(path, props! {bg.clone()=>GREEN_PIXEL}).unwrap();
             assert_eq!(prop(&deck, path, "background").as_deref(), Some("image"));
         }
         let zip = zip::ZipArchive::new(std::io::Cursor::new(deck.to_bytes().unwrap())).unwrap();
@@ -432,12 +434,22 @@ fn slide_background_and_timing_replay_on_add() {
     ] {
         assert_eq!(prop(replay.file(), "/slide[1]", k).as_deref(), Some(v));
     }
+    let image = file
+        .set(
+            "/slide[1]",
+            props! {Key::wire("background")=>GREEN_PIXEL,Key::wire("background.mode")=>"tile"},
+        )
+        .unwrap();
+    let dump = image.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(prop(replay.file(), "/slide[1]", "background"), None);
 }
 
 #[test]
 fn background_controls_use_the_requested_fill_in_both_key_orders() {
     use litchi_ops::{Key, props::wire_entries};
-    let src = "background=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+    let src = format!("background={GREEN_PIXEL}");
     let file = open(&fixture(), false);
     for path in ["/slide[1]", "/slidemaster[1]", "/slidelayout[1]"] {
         let tiled = file
@@ -445,7 +457,7 @@ fn background_controls_use_the_requested_fill_in_both_key_orders() {
                 path,
                 wire_entries(
                     &[
-                        src,
+                        src.as_str(),
                         "background.scale=45",
                         "background.alpha=50",
                         "background.mode=tile",
