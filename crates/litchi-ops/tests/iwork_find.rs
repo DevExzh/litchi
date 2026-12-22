@@ -436,3 +436,29 @@ fn numbers_sheet_text_boxes_are_separate_from_cells() {
         "🦀 box"
     );
 }
+
+#[cfg(feature = "keynote")]
+#[test]
+fn keynote_shapes_are_searchable_in_their_own_scope_and_in_slides() {
+    let file = read("keynote/multi-slide.key");
+    let path = "/slide[1]/shape[1]";
+    for target in ["/", "/slide[1]", path, "/slide[1]/shape[1]/paragraph[1]"] {
+        let result = file.replace(target, "2026-08-07", "updated").unwrap();
+        assert_eq!(text(&result, path), "updated");
+    }
+    let added = file
+        .add(
+            "/slide[1]",
+            litchi_ops::NewNode::wire("textbox")
+                .prop(litchi_ops::Key::wire("text"), "draft and draft")
+                .prop(litchi_ops::Key::wire("x"), "1in")
+                .prop(litchi_ops::Key::wire("y"), "1in")
+                .prop(litchi_ops::Key::wire("width"), "3in")
+                .prop(litchi_ops::Key::wire("height"), "1in"),
+        )
+        .unwrap();
+    assert_eq!(
+        text(&replace(&added.file, "/", 2), &added.path.to_string()),
+        "🦀 and 🦀"
+    );
+}

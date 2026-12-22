@@ -144,7 +144,7 @@ impl Search<'_> {
     /// Copy each gap once, translating the UTF-8 offsets to native UTF-16
     /// units as we go. Bound expansion before allocating the output.
     pub(super) fn rewrite(&mut self, source: &str) -> Result<Option<Change>> {
-        Ok(self.plan(source, None)?.map(|(_, change)| change))
+        Ok(self.plan(source, None, true)?.map(|(_, change)| change))
     }
 
     /// Cells and header slots require complete values. A text storage
@@ -154,6 +154,7 @@ impl Search<'_> {
         &mut self,
         source: &str,
         mut select: Option<&mut dyn FnMut(usize) -> bool>,
+        whole: bool,
     ) -> Result<Option<(Range<usize>, Change)>> {
         let mut charge = |bytes: usize| {
             self.staged = self.staged.saturating_add(bytes);
@@ -174,7 +175,7 @@ impl Search<'_> {
                 if !selected(found.start) {
                     continue;
                 }
-                if spans.is_empty() {
+                if !whole && spans.is_empty() {
                     first = found.start;
                     start = units_in(&source[..first]);
                     cursor = first;
@@ -197,7 +198,7 @@ impl Search<'_> {
         if spans.is_empty() {
             return Ok(None);
         }
-        if select.is_none() {
+        if whole {
             charge(source.len() - cursor)?;
             text.push_str(&source[cursor..]);
             cursor = source.len();
@@ -245,10 +246,40 @@ impl Search<'_> {
             }
             let leaf = node.item().leaf();
             let slot = if position == 1 { 0 } else { leaf[1] };
-            groups.insert((LINE, [leaf[0], slot, leaf[position], 0]));
-            groups.insert((STORAGE, [leaf[0], slot, 0, 0]))
+            let owner = if position == 2 && leaf[3] != u32::MAX {
+                leaf[3]
+            } else {
+                0
+            };
+            groups.insert((LINE, [leaf[0], slot, leaf[position], owner]));
+            groups.insert((STORAGE, [leaf[0], slot, 0, owner]))
         });
         groups
+    }
+
+    #[cfg(feature = "keynote")]
+    pub(super) fn shape(
+        &mut self,
+        source: &str,
+        lines: Option<&Scope>,
+        [slide, role, _, drawable]: [u32; 4],
+    ) -> Result<Option<Change>> {
+        let Some(lines) = lines else {
+            return self.rewrite(source);
+        };
+        let mut line = 0;
+        let mut scanned = 0;
+        Ok(self
+            .plan(
+                source,
+                Some(&mut |at| {
+                    line += source[scanned..at].matches(is_break).count() as u32;
+                    scanned = at;
+                    lines.contains(&(LINE, [slide, role, line, drawable]))
+                }),
+                true,
+            )?
+            .map(|(_, change)| change))
     }
 
     /// Keep native attachment and note markers outside each splice. Publish
@@ -275,6 +306,7 @@ impl Search<'_> {
                     scanned = at;
                     scope.contains(&(LINE, [owner, slot, line as u32, 0]))
                 }),
+                false,
             )?;
             if let Some((range, change)) = change {
                 let span = TextSpan::from_utf16_indexes(start + range.start, start + range.end)

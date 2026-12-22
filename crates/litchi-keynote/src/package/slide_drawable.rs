@@ -16,6 +16,7 @@ mod inventory;
 mod named_styles;
 mod preset;
 pub(super) use preset::shape_info_position;
+mod replacements;
 pub(crate) mod shape_style;
 mod stage;
 mod table;
@@ -339,6 +340,8 @@ pub enum Unsupported {
     /// footnote or attachment marker (`U+FFFC`, `U+000E`), which the plain
     /// text write cannot keep consistent.
     InlineObjects,
+    /// A match crosses a protected text object.
+    ProtectedText(&'static str),
     /// The deck holds no slide table whose structure a new table can copy
     /// ([`Edit::add_table`]).
     TableTemplate,
@@ -361,6 +364,7 @@ impl fmt::Display for Unsupported {
             Self::TableStorage => f.write_str("this table cell storage"),
             Self::UnmodelledContent => f.write_str("unmodelled native content with references"),
             Self::RegistryShape => f.write_str("an unmodelled package-registry shape"),
+            Self::ProtectedText(kind) => f.write_str(kind),
             Self::InlineObjects => f.write_str("text with inline object markers"),
             Self::TableTemplate => f.write_str("a deck without a slide table to copy"),
             Self::ShapeStyle => f.write_str("a shape style outside the shared engine"),
@@ -567,6 +571,7 @@ impl From<Refusal> for Error {
 /// One staged operation with privately remembered native identity.
 #[derive(Clone)]
 enum Operation {
+    Replacement(replacements::Replacement),
     Geometry {
         slide: u64,
         drawable: u64,
@@ -1124,6 +1129,7 @@ impl<'a> Edit<'a> {
         }
         let untouched = !self.operations.iter().any(|operation| match operation {
             Operation::Geometry { .. }
+            | Operation::Replacement(_)
             | Operation::Text { .. }
             | Operation::TextStyle { .. }
             | Operation::NotesStyle { .. }
@@ -3889,6 +3895,21 @@ fn commit_operations(
                 created.push((*slide_position, *slide, drawable));
                 touched.entry(*slide).or_default().insert(drawable);
             },
+            Operation::Replacement(change) => {
+                stage::set_text_matches(
+                    &mut workspace,
+                    change.slide,
+                    change.owner,
+                    change.storage,
+                    &change.text,
+                    source,
+                    &change.matches,
+                )?;
+                touched
+                    .entry(change.slide)
+                    .or_default()
+                    .insert(change.owner);
+            },
             Operation::Text {
                 slide,
                 drawable,
@@ -4346,6 +4367,15 @@ fn commit_operations(
     }
     let bytes = workspace.publish().map_err(lift)?;
     let candidate = source.structure_reopen(bytes).map_err(map_read_error)?;
+    // A group's child has no separate top-level inventory entry.
+    for operation in operations {
+        if let Operation::Replacement(change) = operation
+            && inventory::storage_text(&candidate, change.storage, limits.wire).map_err(lift)?
+                != change.text
+        {
+            return Err(Error::Verification);
+        }
+    }
     for staged in &expected {
         if read_inventory(&candidate, staged.slide, limits)? != *staged {
             return Err(Error::Verification);

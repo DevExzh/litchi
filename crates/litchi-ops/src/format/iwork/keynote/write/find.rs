@@ -5,6 +5,12 @@ use super::{
     refusal, resolve,
 };
 
+impl From<litchi_keynote::slide::drawable::Error> for crate::Error {
+    fn from(error: litchi_keynote::slide::drawable::Error) -> Self {
+        failure(LeafError::KeynoteDrawables(error))
+    }
+}
+
 /// Search placeholder and notes storage once, independently of the run
 /// projection. A slide's table cells share one drawable transaction.
 pub(crate) fn find(
@@ -17,6 +23,7 @@ pub(crate) fn find(
     let paragraphs = Search::paragraphs(&mut nodes, 2);
     let mut chain = Chain::new(package.clone());
     let mut pending = Pending::default();
+    let mut shapes = Vec::new();
     while let Some(node) = nodes.pop() {
         let [slide, role, line, drawable] = node.item().leaf();
         let slide = slide as usize;
@@ -79,10 +86,46 @@ pub(crate) fn find(
                     }
                 }
             },
-            "run" | "paragraph" => return Err(element_refusal("find", &node)),
+            "shape" | "group" | "paragraph" => {
+                if node.kind() == "paragraph"
+                    || search.contains(node.item().text().unwrap_or_default())
+                {
+                    shapes.push(node);
+                }
+            },
+            "run" => return Err(element_refusal("find", &node)),
             _ => {},
         }
         file.check_expansion(node.at())?;
+    }
+    if !shapes.is_empty() {
+        let mut edit = chain.package.edit_slide_drawables();
+        let mut changed = false;
+        for node in &shapes {
+            let leaf = node.item().leaf();
+            let lines = (node.kind() == "paragraph").then_some(&paragraphs);
+            edit.replace_text_matches::<crate::Error>(
+                SlideSelector::index(leaf[0] as usize),
+                litchi_keynote::DrawableSelector::index(leaf[3] as usize),
+                &mut |current| {
+                    let change = search.shape(current, lines, leaf)?;
+                    changed |= change.is_some();
+                    Ok(change.map(|change| (change.text, change.spans)))
+                },
+            )
+            .map_err(|e| at(e, format_args!("{}", node.path())))?;
+        }
+        if changed {
+            let commit = edit.commit().map_err(|e| {
+                at(
+                    e.into(),
+                    format_args!("shape or group matches starting at {}", shapes[0].path()),
+                )
+            })?;
+            super::super::super::find::reject_noop(commit.patch().is_noop())?;
+            chain.package = commit.into_package();
+            chain.changed = true;
+        }
     }
     if !pending.is_empty() {
         pending.flush(&mut chain).map_err(|(error, _)| error)?;

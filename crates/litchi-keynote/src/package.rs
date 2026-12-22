@@ -1647,7 +1647,9 @@ impl Package {
                                     builder.push_text_storage(Storage::from_text(value.to_owned()));
                                 }
                             },
-                            GroupText::Storage { id, occurrences } => {
+                            GroupText::Storage {
+                                id, occurrences, ..
+                            } => {
                                 let storage = text.storage(self, id, budget, path)?;
                                 for _ in 1..occurrences {
                                     budget.charge_storage(
