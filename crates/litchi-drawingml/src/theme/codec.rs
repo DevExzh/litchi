@@ -228,16 +228,265 @@ pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
 /// # Errors
 /// Rejects missing schemes, invalid namespace declarations and exceeded limits.
 pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
-    let parsed = parse_part(xml, "theme", limits, true)?;
-    Ok(Theme {
-        name: parsed.name.unwrap_or_default(),
-        colors: parsed
-            .colors
-            .ok_or_else(|| invalid("theme has no color palette"))?,
-        fonts: parsed
-            .fonts
-            .ok_or_else(|| invalid("theme has no font set"))?,
-    })
+    producer_theme(xml, limits, ReadMode::Edit).map(|(theme, _)| theme)
+}
+
+/// Read the available theme properties and formatting scheme name.
+/// Unsupported and transformed colours are absent from the returned palette.
+/// Use [`read_for_edit`] to require a complete palette before editing.
+///
+/// # Errors
+/// Returns an error for an invalid theme or an exceeded input limit.
+pub fn read_with_format_scheme(xml: &[u8], limits: Limits) -> Result<(Theme, Option<String>)> {
+    producer_theme(xml, limits, ReadMode::Properties)
+}
+
+fn producer_theme(xml: &[u8], limits: Limits, mode: ReadMode) -> Result<(Theme, Option<String>)> {
+    let parsed = parse_part(xml, "theme", limits, mode)?;
+    Ok((
+        Theme {
+            name: parsed.name.unwrap_or_default(),
+            colors: parsed
+                .colors
+                .ok_or_else(|| invalid("theme has no color palette"))?,
+            fonts: parsed
+                .fonts
+                .ok_or_else(|| invalid("theme has no font set"))?,
+        },
+        parsed.format_scheme,
+    ))
+}
+
+/// Change selected theme colours while keeping unrelated slots byte-identical.
+/// Setting a system or transformed colour replaces its definition with explicit RGB.
+///
+/// # Errors
+/// Rejects ambiguous or missing targets, invalid themes and exceeded XML limits.
+pub fn replace_rgb_slots(xml: &[u8], colors: &Palette, limits: Limits) -> Result<Vec<u8>> {
+    let source = read_with_format_scheme(xml, limits)?.0.colors;
+    let mut reader = NsReader::strict(xml);
+    reader
+        .resolver_mut()
+        .set_max_declarations_per_element(limits.max_namespace_declarations);
+    let origin = ReaderOrigin::of(xml);
+    let offset = |pos| {
+        origin
+            .offset(pos)
+            .ok_or_else(|| invalid("invalid theme offset"))
+    };
+    let mut path: Vec<&[u8]> = Vec::new();
+    let mut pending = None;
+    let mut seen = BTreeSet::new();
+    let mut output = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let start = offset(reader.buffer_position())?;
+        let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        match event {
+            Event::Start(tag) => {
+                if path.len() >= limits.max_depth {
+                    return Err(limit(LimitKind::XmlDepth, path.len() + 1, limits.max_depth));
+                }
+                let local = tag.local_name();
+                let name = if is_drawingml_namespace(&namespace) {
+                    local.as_ref()
+                } else {
+                    b""
+                };
+                if let [b"theme", b"themeElements", b"clrScheme"] = path.as_slice()
+                    && let Some(slot) = std::str::from_utf8(name).ok().and_then(Slot::from_token)
+                    && source.color(slot) != colors.color(slot)
+                {
+                    if !seen.insert(slot.token()) {
+                        return Err(invalid("ambiguous theme colour slot"));
+                    }
+                    let Some(Color::Rgb(rgb)) = colors.color(slot) else {
+                        return Err(invalid("a replacement theme slot must be RGB"));
+                    };
+                    let prefix_len = tag
+                        .name()
+                        .prefix()
+                        .map_or(0, |prefix| prefix.as_ref().len() + 1);
+                    pending = Some((
+                        slot,
+                        rgb,
+                        offset(reader.buffer_position())?,
+                        &xml[start + 1..start + 1 + prefix_len],
+                    ));
+                }
+                path.push(match name {
+                    b"theme" => b"theme".as_slice(),
+                    b"themeElements" => b"themeElements",
+                    b"clrScheme" => b"clrScheme",
+                    _ => b"",
+                });
+            },
+            Event::End(_) => {
+                path.pop();
+                if path.len() == 3
+                    && let Some((slot, rgb, body, prefix)) = pending.take()
+                {
+                    let inner = &xml[body..start];
+                    let value = inner.trim_ascii();
+                    let begin = body + inner.len() - inner.trim_ascii_start().len();
+                    if matches!(source.color(slot), Some(Color::Rgb(_))) {
+                        let val = optional_attribute_value_range(value, b"val")?
+                            .ok_or_else(|| invalid("srgbClr lacks val"))?;
+                        output.extend_from_slice(&xml[cursor..begin + val.start]);
+                        output.extend_from_slice(rgb.to_hex().as_bytes());
+                        cursor = begin + val.end;
+                    } else {
+                        // ECMA-376 Part 1 §20.1.6. Only the addressed slot
+                        // changes. Its old transforms do not apply to the new RGB.
+                        output.extend_from_slice(&xml[cursor..begin]);
+                        output.push(b'<');
+                        output.extend_from_slice(prefix);
+                        output.extend_from_slice(b"srgbClr val=\"");
+                        output.extend_from_slice(rgb.to_hex().as_bytes());
+                        output.extend_from_slice(b"\"/>");
+                        cursor = begin + value.len();
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    output.extend_from_slice(&xml[cursor..]);
+    // Replacing an omitted slot appends it to the requested palette, but
+    // readback visits the original XML order. Compare by slot identity.
+    let actual = read_with_format_scheme(&output, limits)?.0.colors;
+    if actual.name() != colors.name()
+        || Slot::ALL
+            .into_iter()
+            .any(|slot| actual.color(slot) != colors.color(slot))
+    {
+        return Err(invalid("the requested palette could not be applied"));
+    }
+    Ok(output)
+}
+
+/// Replace the four Latin and East Asian typefaces in a producer theme.
+/// A changed face loses its old font classification and character set.
+/// Unchanged faces, supplemental scripts and extensions retain their source bytes.
+///
+/// # Errors
+/// Rejects invalid themes, ambiguous or missing targets, changes outside
+/// these four attributes and input or output exceeding the supplied limits.
+pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<Vec<u8>> {
+    super::model::retained_fonts(fonts)?;
+    let source = read_with_format_scheme(xml, limits)?.0;
+    let mut reader = NsReader::strict(xml);
+    reader
+        .resolver_mut()
+        .set_max_declarations_per_element(limits.max_namespace_declarations);
+    let origin = ReaderOrigin::of(xml);
+    let mut path: Vec<&[u8]> = Vec::new();
+    let mut seen = [false; 4];
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let start = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("invalid theme offset"))?;
+        let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let end = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("invalid theme offset"))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        let push = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                let local = element.local_name();
+                let tag = if is_drawingml_namespace(&namespace) {
+                    local.as_ref()
+                } else {
+                    b""
+                };
+                if let [b"theme", b"themeElements", b"fontScheme", face] = path.as_slice()
+                    && matches!(*face, b"majorFont" | b"minorFont")
+                    && matches!(tag, b"latin" | b"ea")
+                {
+                    let minor = *face == b"minorFont";
+                    let east = tag == b"ea";
+                    let index = 2 * usize::from(minor) + usize::from(east);
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(invalid("ambiguous theme typeface"));
+                    }
+                    let old = typeface(&source.fonts, minor, east);
+                    let new = typeface(fonts, minor, east);
+                    if new != old {
+                        out.extend_from_slice(&xml[cursor..start]);
+                        write_typeface_tag(&mut out, &xml[start..end], new)?;
+                        cursor = end;
+                    }
+                }
+                if push {
+                    if path.len() >= limits.max_depth {
+                        return Err(limit(LimitKind::XmlDepth, path.len() + 1, limits.max_depth));
+                    }
+                    path.push(match tag {
+                        b"theme" => b"theme".as_slice(),
+                        b"themeElements" => b"themeElements",
+                        b"fontScheme" => b"fontScheme",
+                        b"majorFont" => b"majorFont",
+                        b"minorFont" => b"minorFont",
+                        _ => b"",
+                    });
+                }
+            },
+            Event::End(_) => {
+                path.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    if !seen[1] && source.fonts.major().east_asian != fonts.major().east_asian {
+        return Err(invalid(
+            "the major theme font is missing its East Asian (ea) element",
+        ));
+    }
+    if !seen[3] && source.fonts.minor().east_asian != fonts.minor().east_asian {
+        return Err(invalid(
+            "the minor theme font is missing its East Asian (ea) element",
+        ));
+    }
+    out.extend_from_slice(&xml[cursor..]);
+    if read_with_format_scheme(&out, limits)?.0.fonts != *fonts {
+        return Err(invalid("the requested typefaces could not be applied"));
+    }
+    Ok(out)
+}
+
+// ECMA-376 Part 1 §20.1.4.2.24 and §20.1.4.2.13. CT_TextFont's
+// classification attributes describe the old typeface. Retaining them can
+// cause a reader to choose a substitute for the wrong font.
+fn write_typeface_tag(out: &mut Vec<u8>, raw: &[u8], new: &str) -> Result<()> {
+    let value = optional_attribute_value_range(raw, b"typeface")?
+        .ok_or_else(|| invalid("theme typeface is missing"))?;
+    let escaped = crate::lexical::escape_attribute(new);
+    let mut edits = vec![(value, escaped.as_bytes())];
+    for key in [b"panose".as_slice(), b"pitchFamily", b"charset"] {
+        if let Some(span) = attribute_span(raw, key)? {
+            edits.push((span.full, &[]));
+        }
+    }
+    edits.sort_unstable_by_key(|(range, _)| range.start);
+    let mut cursor = 0;
+    for (range, replacement) in edits {
+        out.extend_from_slice(&raw[cursor..range.start]);
+        out.extend_from_slice(replacement);
+        cursor = range.end;
+    }
+    out.extend_from_slice(&raw[cursor..]);
+    Ok(())
+}
+
+fn typeface(fonts: &FontSet, minor: bool, east: bool) -> &str {
+    let face = if minor { fonts.minor() } else { fonts.major() };
+    if east { &face.east_asian } else { &face.latin }
 }
 
 /// Parse a theme override, retaining only its typed color and font schemes.
@@ -259,7 +508,7 @@ pub fn read_override(xml: &[u8], limits: Limits) -> Result<Override> {
 /// # Errors
 /// Rejects malformed theme markup, invalid bindings and exceeded limits.
 pub fn validate_retained_override(xml: &[u8], limits: Limits) -> Result<()> {
-    parse_part(xml, "themeOverride", limits, true).map(|_| ())
+    parse_part(xml, "themeOverride", limits, ReadMode::Edit).map(|_| ())
 }
 
 /// Replace a direct `clrScheme` or `fontScheme` child of `themeElements`.
@@ -777,9 +1026,18 @@ fn output_string(length: usize, limits: Limits) -> Result<String> {
     Ok(output)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReadMode {
+    #[default]
+    Document,
+    Edit,
+    Properties,
+}
+
 #[derive(Default)]
 struct Parsed {
-    editing: bool,
+    mode: ReadMode,
+    format_scheme: Option<String>,
     name: Option<String>,
     colors: Option<Palette>,
     fonts: Option<FontSet>,
@@ -843,10 +1101,10 @@ fn is_font_face_parent(stack: &[Frame]) -> bool {
 }
 
 fn parse(xml: &[u8], root_name: &str, limits: Limits) -> Result<Parsed> {
-    parse_part(xml, root_name, limits, false)
+    parse_part(xml, root_name, limits, ReadMode::Document)
 }
 
-fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Result<Parsed> {
+fn parse_part(xml: &[u8], root_name: &str, limits: Limits, mode: ReadMode) -> Result<Parsed> {
     let limits = limits.validate()?;
     if xml.len() > limits.max_xml_bytes {
         return Err(limit(LimitKind::XmlBytes, xml.len(), limits.max_xml_bytes));
@@ -859,7 +1117,7 @@ fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Res
             limits.max_xml_bytes,
         ));
     }
-    let mut reader = if editing {
+    let mut reader = if mode != ReadMode::Document {
         NsReader::strict(processed.as_ref())
     } else {
         NsReader::from_reader(processed.as_ref())
@@ -870,7 +1128,7 @@ fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Res
         .set_max_declarations_per_element(limits.max_namespace_declarations);
     let mut stack: Vec<Frame> = Vec::new();
     let mut parsed = Parsed {
-        editing,
+        mode,
         ..Parsed::default()
     };
     let mut palette_name = String::new();
@@ -1060,7 +1318,7 @@ fn open(
         }
         palette_name.clear();
         let name = attr(element, b"name", decoder, limits)?;
-        if parsed.editing && name.is_none() {
+        if parsed.mode == ReadMode::Edit && name.is_none() {
             return Err(invalid("color scheme lacks its name attribute"));
         }
         palette_name.push_str(name.as_deref().unwrap_or_default());
@@ -1078,6 +1336,15 @@ fn open(
             minor: None,
             target: None,
         });
+    } else if parsed.mode == ReadMode::Properties
+        && drawingml
+        && depth == scheme_depth
+        && local == b"fmtScheme"
+        && is_parent(stack, scheme_parent)
+    {
+        // The label is optional. An unreadable label must not prevent
+        // edits to a different scheme.
+        parsed.format_scheme = attr(element, b"name", decoder, limits).ok().flatten();
     } else if drawingml
         && parsed.colors.is_none()
         && depth == scheme_depth + 1
@@ -1096,29 +1363,39 @@ fn open(
     {
         let color_attr = |key: &[u8]| -> Result<Option<String>> {
             let value = attr(element, key, decoder, limits)?;
-            // Only the native edit model accepts token whitespace. The
-            // public document model keeps the original validation rules.
-            Ok(if parsed.editing {
+            // Producer tokens may carry XML Schema whitespace.
+            Ok(if parsed.mode != ReadMode::Document {
                 value.map(|v| v.trim_matches([' ', '\t', '\n', '\r']).to_owned())
             } else {
                 value
             })
         };
         let color = match local {
-            b"srgbClr" => {
-                Color::rgb(&color_attr(b"val")?.ok_or_else(|| invalid("srgbClr lacks val"))?)?
-            },
-            b"sysClr" => {
-                let value = color_attr(b"val")?.ok_or_else(|| invalid("sysClr lacks val"))?;
-                Color::system_token(&value, color_attr(b"lastClr")?.as_deref())?
-            },
+            b"srgbClr" => color_attr(b"val")?
+                .ok_or_else(|| invalid("srgbClr lacks val"))
+                .and_then(|v| Color::rgb(&v)),
+            b"sysClr" => color_attr(b"val")?
+                .ok_or_else(|| invalid("sysClr lacks val"))
+                .and_then(|v| Color::system_token(&v, color_attr(b"lastClr")?.as_deref())),
             _ => return Ok(()),
+        };
+        let color = match color {
+            Err(Error::Invalid(_)) if parsed.mode == ReadMode::Properties => return Ok(()),
+            result => result?,
         };
         let slot = current_slot.ok_or_else(|| invalid("theme color slot is missing"))?;
         if palette_values.iter().any(|(existing, _)| *existing == slot) {
             return Err(invalid("theme contains a duplicate color slot"));
         }
         palette_values.push((slot, color));
+    } else if parsed.mode == ReadMode::Properties
+        && drawingml
+        && depth == scheme_depth + 3
+        && let Some(slot) = *current_slot
+    {
+        // ECMA-376 Part 1 §20.1.2.3. A child transform changes the
+        // effective colour. Do not expose the untransformed base as RGB.
+        palette_values.retain(|(key, _)| *key != slot);
     } else if drawingml && let Some(fonts) = fonts.as_mut() {
         if depth == scheme_depth + 1 && local == b"majorFont" && is_parent(stack, b"fontScheme") {
             if fonts.major.is_some() {
@@ -1161,7 +1438,7 @@ fn open(
                 b"font" => face.scripts.push(super::model::Script {
                     code: {
                         let code = attr(element, b"script", decoder, limits)?.unwrap_or_default();
-                        if parsed.editing {
+                        if parsed.mode != ReadMode::Document {
                             ScriptCode::from_source(code)?
                         } else {
                             ScriptCode::new(code)?
@@ -1199,10 +1476,10 @@ fn close(
         let palette = palette_values
             .drain(..)
             .fold(palette, |palette, (slot, color)| palette.with(slot, color));
-        if parsed.editing {
-            super::model::retained_palette(&palette)?;
-        } else {
-            validate_palette(&palette)?;
+        match parsed.mode {
+            ReadMode::Edit => super::model::retained_palette(&palette)?,
+            ReadMode::Document => validate_palette(&palette)?,
+            ReadMode::Properties => super::model::validate_label("color palette", palette.name())?,
         }
         parsed.colors = Some(palette);
     } else if drawingml
@@ -1220,7 +1497,7 @@ fn close(
             .minor
             .ok_or_else(|| invalid("font set lacks a minor face"))?;
         let value = FontSet::new(fonts.name, major, minor);
-        if parsed.editing {
+        if parsed.mode != ReadMode::Document {
             super::model::retained_fonts(&value)?;
         } else {
             validate_fonts(&value)?;
@@ -2569,6 +2846,15 @@ struct ExpandedAttributeName<'a> {
 }
 
 fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Range<usize>>> {
+    Ok(attribute_span(raw, wanted)?.map(|span| span.value))
+}
+
+struct AttributeSpan {
+    full: Range<usize>,
+    value: Range<usize>,
+}
+
+fn attribute_span(raw: &[u8], wanted: &[u8]) -> Result<Option<AttributeSpan>> {
     let mut cursor = 1usize;
     while cursor < raw.len()
         && !raw[cursor].is_ascii_whitespace()
@@ -2578,6 +2864,7 @@ fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Ra
     }
     let mut found = None;
     while cursor < raw.len() {
+        let start = cursor;
         while cursor < raw.len() && raw[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
@@ -2623,7 +2910,10 @@ fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Ra
                     "theme replacement has duplicate namespace attributes",
                 ));
             }
-            found = Some(value_start..value_end);
+            found = Some(AttributeSpan {
+                full: start..cursor + 1,
+                value: value_start..value_end,
+            });
         }
         cursor += 1;
     }
