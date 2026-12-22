@@ -20,6 +20,9 @@ pub(super) enum Namespace {
 }
 
 use Namespace::{Drawing, Presentation};
+#[path = "property_guard/shape.rs"]
+mod shape;
+use shape::edited_slot;
 
 /// Resolve each node under its own declarations, including default bindings
 /// and undeclarations, in the lexical scope inherited from the document.
@@ -968,23 +971,6 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"path" => key == b"path",
         b"fillToRect" | b"tileRect" => matches!(key, b"l" | b"t" | b"r" | b"b"),
         b"pattFill" => key == b"prst",
-        b"glow" | b"softEdge" => key == b"rad",
-        b"innerShdw" => matches!(key, b"blurRad" | b"dist" | b"dir"),
-        b"outerShdw" | b"reflection" => {
-            matches!(
-                key,
-                b"blurRad"
-                    | b"dist"
-                    | b"dir"
-                    | b"sx"
-                    | b"sy"
-                    | b"kx"
-                    | b"ky"
-                    | b"algn"
-                    | b"rotWithShape"
-            ) || (name == b"reflection"
-                && matches!(key, b"stA" | b"stPos" | b"endA" | b"endPos" | b"fadeDir"))
-        },
         b"normAutofit" => matches!(key, b"fontScale" | b"lnSpcReduction"),
         b"xfrm" => matches!(key, b"rot" | b"flipH" | b"flipV"),
         b"prstGeom" => key == b"prst",
@@ -993,7 +979,7 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"font" => matches!(key, b"script" | b"typeface"),
         b"comp" | b"gamma" | b"gray" | b"inv" | b"invGamma" => false,
         n if litchi_drawingml::color::is_transform_name(n) => key == b"val",
-        _ => false,
+        _ => shape::effect_attribute(name, key),
     }
 }
 
@@ -1014,18 +1000,6 @@ pub(super) fn change(
     new: Option<&[u8]>,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<()> {
-    // Check effect and opacity slots only when editing them. Other edits
-    // need not interpret these subtrees.
-    fn edited_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]> {
-        match (parent, name) {
-            (b"spPr", b"effectLst")
-            | (b"effectLst", b"glow" | b"innerShdw" | b"outerShdw" | b"reflection" | b"softEdge") => {
-                Some(name)
-            },
-            (p, b"alpha") if color(p) => Some(name),
-            _ => slot(parent, name, Drawing),
-        }
-    }
     let previous = old
         .map(|n| edited_slot(parent, n.local(xml)).ok_or_else(ambiguous))
         .transpose()?;
