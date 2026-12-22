@@ -1,6 +1,6 @@
 //! Admission of a literal title at its existing SeriesText record.
 
-use super::{Limits, Location, Range, ranges_with, selected_chart};
+use super::Range;
 use crate::chart::wire::{
     BEGIN, BRAI, END, FONT_X, OBJECT_LINK, SERIES_TEXT, TEXT, parse_short_text, record, short_text,
 };
@@ -20,15 +20,15 @@ fn unsupported() -> Error {
 /// Locate the unique title link, then admit just the plain ATTACHEDLABEL
 /// production ([MS-XLS] 2.1.7.20.1, 2.4.29 and 2.4.254). Formatting runs and
 /// future records can contain offsets into the old text.
-fn literal(input: &[u8], records: &[Range], current: &str) -> Result<Range> {
+fn literal(input: &[u8], records: &[Range], current: &str, target: u8) -> Result<Range> {
     let body = |r: &Range| &input[r.body_start..r.body_end];
     let mut links = records
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.kind == OBJECT_LINK && body(r).starts_with(&[1, 0]));
+        .filter(|(_, r)| r.kind == OBJECT_LINK && body(r).starts_with(&[target, 0]));
     let (index, link) = links.next().ok_or_else(unsupported)?;
     if links.next().is_some()
-        || body(link) != [1, 0, 0, 0, 0, 0]
+        || body(link) != [target, 0, 0, 0, 0, 0]
         || records.get(index + 1).is_none_or(|r| r.kind != END)
     {
         return Err(unsupported());
@@ -54,26 +54,16 @@ fn literal(input: &[u8], records: &[Range], current: &str) -> Result<Range> {
     Ok(*text)
 }
 
-pub(crate) fn title_replacement(
-    stream: &[u8],
-    location: &Location,
+pub(super) fn replacement(
+    input: &[u8],
+    records: &[Range],
+    current: Option<&str>,
+    link: u8,
     title: &str,
-) -> Result<Option<(std::ops::Range<usize>, Vec<u8>)>> {
-    let limits = Limits::default();
-    let check_size = |len: usize| {
-        if len > limits.max_workbook_bytes {
-            return Err(Error::Limit {
-                kind: crate::LimitKind::StreamBytes,
-                observed: len as u64,
-                maximum: limits.max_workbook_bytes as u64,
-            });
-        }
-        Ok(())
-    };
-    let chart = selected_chart(stream, location, limits)?;
-    let current = chart.entry.chart.title.as_deref().ok_or_else(unsupported)?;
+) -> Result<(std::ops::Range<usize>, Vec<u8>)> {
+    let current = current.ok_or_else(unsupported)?;
     if current == title {
-        return Ok(None);
+        return Ok((0..0, Vec::new()));
     }
     if title.is_empty() || title.chars().any(char::is_control) || title.encode_utf16().count() > 255
     {
@@ -83,17 +73,16 @@ pub(crate) fn title_replacement(
             "a chart title needs 1 to 255 UTF-16 code units without control characters",
         ));
     }
-    let input = &stream[chart.start..chart.end];
-    let records = ranges_with(input, limits.max_records_per_chart)?;
-    let text = literal(input, &records, current)?;
-    let range = chart.start + text.start..chart.start + text.end;
-    let replacement = record(SERIES_TEXT, &short_text(title)?)?;
-    check_size(stream.len() - range.len() + replacement.len())?;
-    Ok(Some((range, replacement)))
+    let text = literal(input, records, current, link)?;
+    Ok((
+        text.start..text.end,
+        record(SERIES_TEXT, &short_text(title)?)?,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::ranges_with;
     use super::*;
     use crate::Package;
 
@@ -185,7 +174,7 @@ mod tests {
         };
         for input in [label(2), [label(1), label(1)].concat()] {
             assert!(matches!(
-                literal(&input, &ranges_with(&input, 20).unwrap(), "Test"),
+                literal(&input, &ranges_with(&input, 20).unwrap(), "Test", 1),
                 Err(Error::Refused(_))
             ));
         }
