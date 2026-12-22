@@ -127,7 +127,9 @@ pub(super) struct Allocation {
 }
 
 mod inventory;
-pub(super) use inventory::{allocate, allocate_blank, validate, validate_insertions};
+pub(super) use inventory::{
+    allocate, allocate_blank, validate, validate_insertions, validate_shape,
+};
 
 /// Encodes a blank `SlideContainer` following `master_id`, with the given
 /// color scheme record (or the builder's default scheme).
@@ -465,10 +467,11 @@ pub(super) fn resize_drawing(
     drawing_id: u32,
     ids: &std::collections::BTreeSet<u32>,
     delta: i32,
+    element: &'static str,
 ) -> Result<(Vec<u8>, u32)> {
     let refusal = || {
         Error::Refused(Refusal::UnsupportedElement {
-            element: "table",
+            element,
             reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
         })
     };

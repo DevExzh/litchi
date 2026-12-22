@@ -1507,6 +1507,20 @@ fn sections_are_added_and_removed() {
 }
 
 #[test]
+fn body_tables_reject_an_empty_name() {
+    let error = read("pages/body-table-visible.pages")
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .prop(litchi_ops::Key::wire("data"), "a,b;c,d")
+                .prop(litchi_ops::Key::wire("name"), ""),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("name"));
+}
+
+#[test]
 fn body_tables_are_added_with_seeded_text() {
     let file = read("pages/body-table-visible.pages");
     let tables: usize = prop(&file, "/", "tableCount")
