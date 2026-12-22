@@ -105,6 +105,7 @@ mod exit;
 mod formats;
 mod import_eval;
 mod limits;
+mod markdown;
 mod merge;
 mod raw;
 mod refresh;

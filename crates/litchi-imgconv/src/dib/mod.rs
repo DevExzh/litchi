@@ -5,7 +5,7 @@
 //! deliberately strict: only the CORE, INFO, V4, and V5 headers described by
 //! MS-WMF are accepted.
 
-use std::io::{Cursor, Seek, SeekFrom, Write};
+use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, ImageReader};
 use litchi_core::error::{Error, Result};
@@ -509,11 +509,7 @@ impl<'a> Dib<'a> {
     /// Decodes and encodes the image as PNG under the configured output limit.
     pub fn to_png(&self) -> Result<Vec<u8>> {
         let image = self.to_dynamic_image()?;
-        let mut output = BoundedCursor::new(self.limits.max_output_bytes)?;
-        image
-            .write_to(&mut output, ImageFormat::Png)
-            .map_err(|error| parse(format!("failed to encode DIB as PNG: {error}")))?;
-        Ok(output.into_inner())
+        crate::codec::encode(&image, ImageFormat::Png, self.limits.max_output_bytes)
     }
 }
 
@@ -937,74 +933,6 @@ fn limit_u64(resource: &str, maximum: u64) -> Error {
     parse(format!(
         "{resource} exceeds the configured limit of {maximum}"
     ))
-}
-
-struct BoundedCursor {
-    inner: Cursor<Vec<u8>>,
-    maximum: u64,
-}
-
-impl BoundedCursor {
-    fn new(maximum: usize) -> Result<Self> {
-        Ok(Self {
-            inner: Cursor::new(Vec::new()),
-            maximum: u64::try_from(maximum)
-                .map_err(|_error| parse("DIB output limit does not fit u64"))?,
-        })
-    }
-
-    fn into_inner(self) -> Vec<u8> {
-        self.inner.into_inner()
-    }
-}
-
-impl Write for BoundedCursor {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        let end = self
-            .inner
-            .position()
-            .checked_add(u64::try_from(buffer.len()).unwrap_or(u64::MAX))
-            .ok_or_else(output_limit_error)?;
-        if end > self.maximum {
-            return Err(output_limit_error());
-        }
-        self.inner.write(buffer)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-impl Seek for BoundedCursor {
-    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
-        let target = match position {
-            SeekFrom::Start(value) => Some(value),
-            SeekFrom::End(delta) => {
-                let length = u64::try_from(self.inner.get_ref().len())
-                    .map_err(|_error| output_limit_error())?;
-                add_signed(length, delta)
-            },
-            SeekFrom::Current(delta) => add_signed(self.inner.position(), delta),
-        }
-        .ok_or_else(output_limit_error)?;
-        if target > self.maximum {
-            return Err(output_limit_error());
-        }
-        self.inner.seek(SeekFrom::Start(target))
-    }
-}
-
-fn add_signed(base: u64, delta: i64) -> Option<u64> {
-    if delta >= 0 {
-        base.checked_add(delta.cast_unsigned())
-    } else {
-        base.checked_sub(delta.unsigned_abs())
-    }
-}
-
-fn output_limit_error() -> std::io::Error {
-    std::io::Error::other("DIB output exceeds configured limit")
 }
 
 #[cfg(test)]

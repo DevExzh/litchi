@@ -721,7 +721,7 @@ fn length_cm(key: &'static str, arg: &Arg) -> Result<f64> {
 }
 
 /// A plain RGB color as `#rrggbb`.
-fn rgb(key: &'static str, color: &Color) -> Result<String> {
+pub(super) fn rgb(key: &'static str, color: &Color) -> Result<String> {
     match color.base() {
         crate::value::Base::Rgb(value) if color.transforms().is_empty() => Ok(format!(
             "#{:02x}{:02x}{:02x}",

@@ -54,6 +54,9 @@ fn invalid(key: &'static str, message: impl Into<String>) -> Error {
 pub(super) fn native(leaf: sf::edit::Error) -> Error {
     use sf::edit::Error as Leaf;
     match leaf {
+        Leaf::Refused(refusal) if refusal.operation() == "set cell fill" => {
+            super::write::fill_palette_error()
+        },
         Leaf::Refused(refusal) => error(refusal_code(refusal.kind()), refusal.reason()),
         Leaf::Limit {
             observed, maximum, ..

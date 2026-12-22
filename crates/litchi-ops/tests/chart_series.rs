@@ -474,6 +474,7 @@ fn mixed_axis_and_series_chart_settings_publish_together() {
                     Key::wire("dash")=>"dash",
                     Key::wire("axisFont")=>"11:447711:Calibri",
                     Key::wire("axisMin")=>1,
+                    Key::wire("chartFill")=>"FFEEDD",
                     Key::wire("minorUnit")=>2,
                     Key::wire("vtitle")=>"Quantity"
                 },
@@ -481,6 +482,7 @@ fn mixed_axis_and_series_chart_settings_publish_together() {
             .unwrap();
         let reopened = open_bytes(f.to_bytes().unwrap()).unwrap();
         let value = format!("{path}/axis[@role=value]");
+        check(&reopened, &path, "chartFill", "#FFEEDD");
         check(&reopened, &value, "min", "1");
         check(&reopened, &value, "title", "Quantity");
         check(&reopened, &value, "axisFont", "Calibri");
