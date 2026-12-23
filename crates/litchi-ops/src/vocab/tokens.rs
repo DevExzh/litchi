@@ -1192,6 +1192,13 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `sectPr`.
+    SectPr {
+        /// `present`
+        Present => "present",
+    }
+}
+token_enum! {
     /// The values of `shape`.
     Shape {
         /// `straightConnector1`
@@ -1829,12 +1836,17 @@ pub mod connector {
 pub mod document {
     pub use super::Alignment;
     pub use super::CharSpacingControl;
+    pub use super::GridType;
+    pub use super::Orientation;
     pub use super::Protection;
     pub use super::RecalcFields;
+    pub use super::SectPr;
 }
 
 pub mod endnote {
+    pub use super::Align;
     pub use super::Class;
+    pub use super::Direction;
     pub use super::Underline;
 }
 
@@ -1851,7 +1863,9 @@ pub mod footer {
 }
 
 pub mod footnote {
+    pub use super::Align;
     pub use super::Class;
+    pub use super::Direction;
     pub use super::Underline;
 }
 
