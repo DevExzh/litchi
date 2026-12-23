@@ -165,6 +165,19 @@ pub(crate) fn apply(
             properties.remove(entry.target).map(|_| ())
         } else {
             let text = scalar_text(value).ok_or_else(|| wrong_kind(name, format))?;
+            // A Unicode XLS document summary may still hold VT_LPSTR
+            // strings. Reassigning them as VT_LPWSTR changes the file.
+            if format == FileFormat::Xls {
+                let summary = properties.document_summary_information();
+                let stored = match entry.target {
+                    "company" => summary.company(),
+                    "manager" => summary.manager(),
+                    _ => None,
+                };
+                if stored == Some(text.as_str()) {
+                    continue;
+                }
+            }
             properties.set(entry.target, &text)
         };
         result.map_err(|_| invalid(name, format))?;
