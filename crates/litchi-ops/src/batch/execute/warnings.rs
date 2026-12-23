@@ -196,6 +196,16 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
     )
 }
 
+// A failed coalesced set needs the same key spelling and classification
+// as a standalone command, even for a conflict with another cell property.
+pub(super) fn formula_refusal(format: Option<litchi_core::FileFormat>, error: &Error) -> bool {
+    use litchi_core::FileFormat;
+    matches!(format, Some(FileFormat::Xls | FileFormat::Xlsb))
+        && error
+            .property_wire()
+            .is_some_and(|name| name.eq_ignore_ascii_case("formula"))
+}
+
 // Only inspect a formula after the binary writer has refused it. Preserve
 // strict caller errors for malformed input, including numeric overflow.
 #[cfg(any(feature = "xls", feature = "xlsb"))]
@@ -204,13 +214,13 @@ fn formula_warning(
     item: &BatchItem<'_>,
     error: Error,
 ) -> Error {
-    use litchi_core::FileFormat;
-    let Some(format @ (FileFormat::Xls | FileFormat::Xlsb)) = format else {
+    let Some(format) = format.filter(|_| formula_refusal(format, &error)) else {
         return error;
     };
-    if !error
-        .property_wire()
-        .is_some_and(|name| name.eq_ignore_ascii_case("formula"))
+    if item
+        .kind
+        .as_deref()
+        .is_some_and(|kind| !kind.eq_ignore_ascii_case("cell"))
     {
         return error;
     }

@@ -465,6 +465,13 @@ fn formula_warnings_keep_the_format_and_the_callers_key() {
                 );
             }
         }
+        let conflict = set(
+            path,
+            Props::from_wire([("value", "5"), ("FoRmUlA", "2^3^2")]),
+        );
+        let err = book.batch_with([&conflict], &warn()).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(err.property_wire(), Some("FoRmUlA"));
         for invalid in ["1+", "1E999"] {
             let item = set(
                 path,

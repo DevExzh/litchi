@@ -510,6 +510,7 @@ impl File {
                             Err(error)
                                 if unsupported == Unsupported::Warn
                                     && (error.code() == Code::UnsupportedProperty
+                                        || warnings::formula_refusal(self.format(), &error)
                                         || style_warning(&item, self.format(), &error)
                                             .is_some()) =>
                             {
