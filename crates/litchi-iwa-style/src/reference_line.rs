@@ -14,10 +14,10 @@
 
 use std::collections::HashSet;
 
+use litchi_iwa_codecs::chart::style::{self as codec, Limits as CodecLimits};
 use litchi_iwa_common::chart::reference_line::{Kind, Line, Value};
 use litchi_iwa_common::wire;
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::chart_style_codec::{self as codec, Limits as CodecLimits};
 
 use crate::graph::{
     self, Error, Location, Result, Workspace, push_message_field, push_varint, push_varint_field,

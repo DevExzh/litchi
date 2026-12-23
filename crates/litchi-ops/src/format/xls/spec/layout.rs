@@ -3,7 +3,7 @@
 use super::write_only;
 use crate::format::workbook::dimensions;
 use crate::node::spec::PropSpec;
-use crate::registry::{Access, Constraint, Entry, Table};
+use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::ValueType;
 pub(crate) use dimensions::{COLUMN_WRITE_TABLE, Setter as LayoutSetter};
 pub(crate) static ROW_WRITE_TABLE: Table<LayoutSetter, 4, 2> =
@@ -27,7 +27,34 @@ pub(in crate::format::xls) static AUTOFIT: Entry<()> = Entry {
     constraint: Constraint::None,
     clear: false,
 };
-pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 7] = {
+pub(in crate::format::xls) static COLUMN_FORMAT: Table<(), 1, 2> = Table::new(
+    [Entry {
+        spec: PropSpec::new("numberformat", ValueType::Text),
+        access: Access::Set(()),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    }],
+    [
+        Alias {
+            name: "numfmt",
+            entry: 0,
+        },
+        Alias {
+            name: "format",
+            entry: 0,
+        },
+    ],
+);
+pub(crate) static COLUMN_ALIASES: &[crate::registry::PropAlias] = &{
+    let [group, outline] = COLUMN_WRITE_TABLE.prop_aliases();
+    let [numfmt, format] = COLUMN_FORMAT.prop_aliases();
+    [group, outline, numfmt, format]
+};
+pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
+    let p = super::workbook::COLUMN_PROPS;
+    [p[0], p[1], p[2], p[3], p[4], COLUMN_FORMAT.readable()[0]]
+};
+pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 8] = {
     let [width, hidden, custom, level, collapsed, outline] =
         layout_props(dimensions::COLUMN_CAPABILITY_PROPS);
     [
@@ -38,5 +65,6 @@ pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 7] = {
         collapsed,
         outline,
         AUTOFIT.readable(),
+        COLUMN_FORMAT.readable()[0],
     ]
 };

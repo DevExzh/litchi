@@ -95,7 +95,7 @@ pub enum Error {
     /// A payload is not valid protobuf wire data.
     Wire(litchi_iwa_common::Error),
     /// A chart style codec failed.
-    Codec(litchi_iwa_protos::chart_style_codec::Error),
+    Codec(litchi_iwa_codecs::chart::style::Error),
     /// A graph adapter exhausted a resource that the wire layer does not
     /// model (for example scratch capacity or allocation events).
     Limit {
@@ -154,8 +154,8 @@ impl From<litchi_iwa_common::Error> for Error {
     }
 }
 
-impl From<litchi_iwa_protos::chart_style_codec::Error> for Error {
-    fn from(error: litchi_iwa_protos::chart_style_codec::Error) -> Self {
+impl From<litchi_iwa_codecs::chart::style::Error> for Error {
+    fn from(error: litchi_iwa_codecs::chart::style::Error) -> Self {
         Self::Codec(error)
     }
 }

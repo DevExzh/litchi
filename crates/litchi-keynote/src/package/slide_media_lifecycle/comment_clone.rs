@@ -9,11 +9,11 @@
 
 use std::mem::size_of;
 
-use litchi_iwa_common::WireLimits;
-use litchi_iwa_protos::comment_storage_codec::{
-    self, RewriteExecutionRequirements,
+use litchi_iwa_codecs::text::comment_storage::{
+    self as comment_storage_codec, RewriteExecutionRequirements,
     lifecycle::{CommentStorageLifecycleRewrite, prepare_comment_storage_lifecycle_rewrite},
 };
+use litchi_iwa_common::WireLimits;
 
 use super::budget::LifecycleBudget;
 use super::{Error, LimitKind};

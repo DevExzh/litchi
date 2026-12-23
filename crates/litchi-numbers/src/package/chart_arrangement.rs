@@ -14,6 +14,7 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::package::{Entry, EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::chart::style as chart_style_codec;
 use litchi_iwa_common::chart::arrangement::ChartArrangement;
 use litchi_iwa_common::wire::{WireDescent, WirePreflight, WireView, preflight_wire_tree};
 use litchi_iwa_common::{
@@ -25,7 +26,7 @@ use litchi_iwa_protos::chart_arrangement_codec::{
     RewriteExecutionRequirements,
 };
 use litchi_iwa_protos::numbers_sheet_order_codec;
-use litchi_iwa_protos::{chart_data_codec, chart_metadata_codec, chart_style_codec};
+use litchi_iwa_protos::{chart_data_codec, chart_metadata_codec};
 use thiserror::Error as ThisError;
 
 use super::{Error as PackageError, Package};
