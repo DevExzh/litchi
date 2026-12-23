@@ -231,3 +231,47 @@ fn warning_policy_retains_numbering_and_skips_unsupported_spacing() {
         Some("bullet")
     );
 }
+
+#[test]
+fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
+    let set = |path: &'static str, key: &'static str, v: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([(key, v)]));
+        item
+    };
+    let a = "/body/p[1]";
+    let b = "/body/p[2]";
+    let file = document("", r#"<text:p>First</text:p><text:p>Second</text:p>"#);
+    let joined = file
+        .batch(
+            [
+                set(b, "listStyle", "ordered"),
+                set(a, "listStyle", "ordered"),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    assert_eq!(prop(joined.file(), b, "start").as_deref(), Some("1"));
+    let interleaved = document(
+        "",
+        "<text:p>first</text:p><text:p>second</text:p><text:p>third</text:p>",
+    )
+    .batch(
+        [
+            set(a, "start", "4"),
+            set("/body/p[3]", "listStyle", "bullet"),
+            set(b, "listStyle", "ordered"),
+        ],
+        BatchMode::Atomic,
+    )
+    .unwrap();
+    assert_eq!(prop(interleaved.file(), b, "start").as_deref(), Some("5"));
+    let error = file
+        .batch(
+            [set(a, "start", "32767"), set(b, "listStyle", "ordered")],
+            BatchMode::Atomic,
+        )
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+}

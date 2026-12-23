@@ -19,16 +19,64 @@ impl Numbering {
 #[derive(Default, Debug)]
 pub(super) struct Lists {
     names: [Option<String>; 2],
-    previous: Option<(NodeId, Numbering)>,
+    // Only a following sibling can consume a pending ordinal.
+    following: std::collections::HashMap<NodeId, Numbering>,
+    append: Option<Numbering>,
 }
 
 impl Lists {
     pub(super) fn break_sequence(&mut self) {
-        self.previous = Some((NodeId::BODY, Numbering::None));
+        self.append = Some(Numbering::None);
+    }
+
+    fn remember(&mut self, target: Option<Node<'_>>, n: Numbering) {
+        if let Some(node) = target {
+            let data = node.body().data(node.id());
+            if data.next_sibling != super::super::NONE {
+                self.following.insert(NodeId(data.next_sibling), n);
+                return;
+            }
+            if data.parent != NodeId::BODY.0 {
+                return;
+            }
+        }
+        self.append = Some(n);
+    }
+}
+
+impl super::NodeEdit {
+    pub(super) fn merge_paragraph(
+        &mut self,
+        props: &super::ParagraphPropertyUpdate,
+        label: Option<Box<str>>,
+    ) {
+        let paragraph = self.paragraph_properties.get_or_insert_default();
+        paragraph.merge(props);
+        if label.is_some() {
+            self.numbering = label;
+            paragraph.numbering = None;
+            if paragraph.is_empty() {
+                self.paragraph_properties = None;
+            }
+        }
     }
 }
 
 impl StyleAllocator {
+    // Resolve the ordinal while the originating batch item is still known.
+    pub(super) fn stage_numbering(
+        &mut self,
+        node: Node<'_>,
+        numbering: Option<Numbering>,
+    ) -> Result<Option<Box<str>>> {
+        let Some(n) = numbering else {
+            return Ok(None);
+        };
+        check(node, n)?;
+        let label = self.label(node.body(), Some(node), n)?;
+        Ok(Some(label.into_boxed_str()))
+    }
+
     fn list_name(&mut self, body: Body<'_>, bullet: bool) -> Result<&str> {
         let slot = &mut self.lists.names[usize::from(bullet)];
         if slot.is_none() {
@@ -92,19 +140,20 @@ impl StyleAllocator {
         numbering: Numbering,
     ) -> Result<String> {
         let (bullet, level, start) = match numbering {
-            Numbering::None => return Ok(String::new()),
+            Numbering::None => {
+                self.lists.remember(target, Numbering::None);
+                return Ok(String::new());
+            },
             Numbering::Bullet(level) => (true, level, None),
             Numbering::Ordered(level, start) => (false, level, start),
         };
-        let index = target.map_or(NodeId::BODY, Node::id);
         let mut value = start.unwrap_or(1);
         if !bullet && start.is_none() {
-            let prior = self
-                .lists
-                .previous
-                .filter(|(next, _)| *next == index)
-                .map(|(_, n)| n)
-                .or_else(|| super::super::numbering::preceding(body, target));
+            let prior = match target {
+                Some(node) => self.lists.following.remove(&node.id()),
+                None => self.lists.append,
+            }
+            .or_else(|| super::super::numbering::preceding(body, target));
             if let Some(Numbering::Ordered(depth, Some(n))) = prior
                 && depth == level
             {
@@ -114,14 +163,14 @@ impl StyleAllocator {
                 value = n + 1;
             }
         }
-        self.lists.previous = Some((
-            target.map_or(NodeId::BODY, |n| NodeId(body.data(n.id()).next_sibling)),
+        self.lists.remember(
+            target,
             if bullet {
                 numbering
             } else {
                 Numbering::Ordered(level, Some(value))
             },
-        ));
+        );
         let p = body.prefixes();
         let t = p.prefix(Ns::Text);
         let name = self.list_name(body, bullet)?;
@@ -150,7 +199,7 @@ impl StyleAllocator {
     }
 }
 
-pub(super) fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
+fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
     if node.parent().is_some_and(|p| p.kind() == Kind::ListItem) {
         return Err(invalid(
             "a structured list item owns its paragraphs' numbering",
@@ -190,7 +239,7 @@ pub(super) fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
 
 pub(super) fn wrap(
     target: Node<'_>,
-    label: String,
+    label: &str,
     splices: &mut Vec<Splice>,
     first: usize,
 ) -> Result<()> {
@@ -200,7 +249,7 @@ pub(super) fn wrap(
         splices.push(Splice {
             range: w.start as usize..w.open_end as usize,
             start_tag: !label.is_empty(),
-            bytes: label.clone(),
+            bytes: label.to_owned(),
         });
         if label.is_empty() {
             splices.push(Splice {
@@ -210,7 +259,7 @@ pub(super) fn wrap(
             });
         }
     } else if !label.is_empty() {
-        let mut bytes = label;
+        let mut bytes = label.to_owned();
         let mut cursor = range.start;
         for change in splices.drain(first..) {
             bytes.push_str(

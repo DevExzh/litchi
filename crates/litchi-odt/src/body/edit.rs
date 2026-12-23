@@ -246,7 +246,7 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
-    numbering: Option<super::Numbering>,
+    numbering: Option<Box<str>>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     update_headers: bool,
@@ -664,19 +664,9 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        if let Some(n) = properties.numbering {
-            numbering::check(target, n)?;
-        }
+        let label = self.styles.stage_numbering(target, properties.numbering)?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
-        let edit = self.edit_mut(id);
-        let paragraph = edit.paragraph_properties.get_or_insert_default();
-        paragraph.merge(properties);
-        if let Some(list) = paragraph.numbering.take() {
-            edit.numbering = Some(list);
-            if paragraph.is_empty() {
-                edit.paragraph_properties = None;
-            }
-        }
+        self.edit_mut(id).merge_paragraph(properties, label);
         Ok(())
     }
 
@@ -2045,8 +2035,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut edits.styles,
             &mut splices,
         )?;
-        if let Some(list) = edit.numbering {
-            let label = edits.styles.label(body, Some(target), list)?;
+        if let Some(label) = &edit.numbering {
             numbering::wrap(target, label, &mut splices, first)?;
         }
     }
