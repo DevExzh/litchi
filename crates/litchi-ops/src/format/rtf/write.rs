@@ -8,9 +8,9 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
+    ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
     ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables,
-    RunTextReplacement, SemanticLimits as NativeLimits,
+    RunTextReplacement,
 };
 
 use super::{Nav, Node, Rtf};
@@ -468,7 +468,15 @@ pub(crate) fn set_with_limits<'p, 'v>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
-    let props = Props::from_props(props)?;
+    set_properties(file, target, Props::from_props(props)?, limits)
+}
+
+fn set_properties(
+    file: &Rtf,
+    target: TargetArg<'_>,
+    props: Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
@@ -965,15 +973,10 @@ fn publish_run_updates(
 }
 
 fn native_edit(file: &Rtf, limits: &SemanticLimits) -> Result<litchi_rtf::edit::Edit> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    Ok(file.0.package.edit_with_options(options))
+    Ok(file
+        .0
+        .package
+        .edit_with_options(destination::native_options(limits)?))
 }
 
 fn publish_format(

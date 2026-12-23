@@ -165,82 +165,92 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
     out
 }
 
-/// The control word and parameter that spell one section value, and the
-/// control names of its family (replaced by it).
+/// The spelling to insert and the family it replaces. Numeric settings
+/// share a single formatter, including the implicit restart of page numbers.
 fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
-    match value {
-        SectionValue::PageStart(n) => (
-            format!("\\pgnstarts{n}\\pgnrestart"),
-            &[b"pgnstarts", b"pgnrestart", b"pgncont"],
-        ),
-        SectionValue::PageFormat(f) => (format!("\\{}", f.control_word()), &[b"pgndec"]),
-        SectionValue::Direction(d) => (
-            match d {
-                TextDirection::RightToLeft => "\\rtlsect",
-                TextDirection::LeftToRight => "\\ltrsect",
-            }
-            .to_owned(),
-            &[b"rtlsect", b"ltrsect"],
-        ),
-        SectionValue::LineRestart(r) => (
-            match r {
-                Restart::Page => "\\lineppage",
-                Restart::Section => "\\linerestart",
-                Restart::Continuous => "\\linecont",
-            }
-            .to_owned(),
-            &[b"lineppage", b"linerestart", b"linecont"],
-        ),
-        SectionValue::LineCount(n) => (format!("\\linemod{n}"), &[b"linemod"]),
-        SectionValue::LineDistance(n) => (format!("\\linex{n}"), &[b"linex"]),
-        SectionValue::FirstTray(n) => (format!("\\binfsxn{n}"), &[b"binfsxn"]),
-        SectionValue::OtherTray(n) => (format!("\\binsxn{n}"), &[b"binsxn"]),
-        SectionValue::BreakType(kind) => (
-            match kind {
-                SectionBreakType::Continuous => "\\sbknone".to_owned(),
-                SectionBreakType::Column => "\\sbkcol".to_owned(),
-                SectionBreakType::Page => "\\sbkpage".to_owned(),
-                SectionBreakType::EvenPage => "\\sbkeven".to_owned(),
-                SectionBreakType::OddPage => "\\sbkodd".to_owned(),
-            },
-            &[b"sbknone", b"sbkcol", b"sbkpage", b"sbkeven", b"sbkodd"],
-        ),
-        SectionValue::PageWidth(value) => (format!("\\pgwsxn{value}"), &[b"pgwsxn"]),
-        SectionValue::PageHeight(value) => (format!("\\pghsxn{value}"), &[b"pghsxn"]),
-        SectionValue::Orientation(orientation) => (
-            match orientation {
-                PageOrientation::Landscape => "\\lndscpsxn".to_owned(),
-                _ => String::new(),
-            },
-            &[b"lndscpsxn"],
-        ),
-        SectionValue::MarginLeft(value) => (format!("\\marglsxn{value}"), &[b"marglsxn"]),
-        SectionValue::MarginRight(value) => (format!("\\margrsxn{value}"), &[b"margrsxn"]),
-        SectionValue::MarginTop(value) => (format!("\\margtsxn{value}"), &[b"margtsxn"]),
-        SectionValue::MarginBottom(value) => (format!("\\margbsxn{value}"), &[b"margbsxn"]),
-        SectionValue::MarginGutter(value) => (format!("\\guttersxn{value}"), &[b"guttersxn"]),
-        SectionValue::HeaderDistance(value) => (format!("\\headery{value}"), &[b"headery"]),
-        SectionValue::FooterDistance(value) => (format!("\\footery{value}"), &[b"footery"]),
-        SectionValue::Columns(count) => (format!("\\cols{count}"), &[b"cols"]),
-        SectionValue::ColumnSpacing(value) => (format!("\\colsx{value}"), &[b"colsx"]),
-        SectionValue::TitlePage(on) => (
-            if on {
-                "\\titlepg".to_owned()
-            } else {
-                String::new()
-            },
-            &[b"titlepg"],
-        ),
-        SectionValue::VerticalAlignment(alignment) => (
-            match alignment {
-                VerticalAlignment::Top => "\\vertalt".to_owned(),
-                VerticalAlignment::Center => "\\vertalc".to_owned(),
-                VerticalAlignment::Justify => "\\vertalj".to_owned(),
-                VerticalAlignment::Bottom => "\\vertalb".to_owned(),
-            },
-            &[b"vertalt", b"vertalc", b"vertalj", b"vertalb"],
-        ),
+    use SectionValue as V;
+    let (name, n, family): (&str, i32, &'static [&'static [u8]]) = match value {
+        V::PageStart(n) => ("pgnstarts", n, &[b"pgnstarts", b"pgnrestart", b"pgncont"]),
+        V::PageFormat(f) => return (format!("\\{}", f.control_word()), &[b"pgndec"]),
+        V::Direction(d) => {
+            return (
+                match d {
+                    TextDirection::RightToLeft => "\\rtlsect",
+                    TextDirection::LeftToRight => "\\ltrsect",
+                }
+                .to_owned(),
+                &[b"rtlsect", b"ltrsect"],
+            );
+        },
+        V::LineRestart(r) => {
+            return (
+                match r {
+                    Restart::Page => "\\lineppage",
+                    Restart::Section => "\\linerestart",
+                    Restart::Continuous => "\\linecont",
+                }
+                .to_owned(),
+                &[b"lineppage", b"linerestart", b"linecont"],
+            );
+        },
+        V::LineCount(n) => ("linemod", n.into(), &[b"linemod"]),
+        V::LineDistance(n) => ("linex", n, &[b"linex"]),
+        V::FirstTray(n) => ("binfsxn", n.into(), &[b"binfsxn"]),
+        V::OtherTray(n) => ("binsxn", n.into(), &[b"binsxn"]),
+        V::BreakType(kind) => {
+            return (
+                match kind {
+                    SectionBreakType::Continuous => "\\sbknone",
+                    SectionBreakType::Column => "\\sbkcol",
+                    SectionBreakType::Page => "\\sbkpage",
+                    SectionBreakType::EvenPage => "\\sbkeven",
+                    SectionBreakType::OddPage => "\\sbkodd",
+                }
+                .to_owned(),
+                &[b"sbknone", b"sbkcol", b"sbkpage", b"sbkeven", b"sbkodd"],
+            );
+        },
+        V::PageWidth(n) => ("pgwsxn", n, &[b"pgwsxn"]),
+        V::PageHeight(n) => ("pghsxn", n, &[b"pghsxn"]),
+        V::Orientation(o) => {
+            return (
+                if o == PageOrientation::Landscape {
+                    "\\lndscpsxn"
+                } else {
+                    ""
+                }
+                .to_owned(),
+                &[b"lndscpsxn"],
+            );
+        },
+        V::MarginLeft(n) => ("marglsxn", n, &[b"marglsxn"]),
+        V::MarginRight(n) => ("margrsxn", n, &[b"margrsxn"]),
+        V::MarginTop(n) => ("margtsxn", n, &[b"margtsxn"]),
+        V::MarginBottom(n) => ("margbsxn", n, &[b"margbsxn"]),
+        V::MarginGutter(n) => ("guttersxn", n, &[b"guttersxn"]),
+        V::HeaderDistance(n) => ("headery", n, &[b"headery"]),
+        V::FooterDistance(n) => ("footery", n, &[b"footery"]),
+        V::Columns(n) => ("cols", n.into(), &[b"cols"]),
+        V::ColumnSpacing(n) => ("colsx", n, &[b"colsx"]),
+        V::TitlePage(on) => return (if on { "\\titlepg" } else { "" }.to_owned(), &[b"titlepg"]),
+        V::VerticalAlignment(a) => {
+            return (
+                match a {
+                    VerticalAlignment::Top => "\\vertalt",
+                    VerticalAlignment::Center => "\\vertalc",
+                    VerticalAlignment::Justify => "\\vertalj",
+                    VerticalAlignment::Bottom => "\\vertalb",
+                }
+                .to_owned(),
+                &[b"vertalt", b"vertalc", b"vertalj", b"vertalb"],
+            );
+        },
+    };
+    let mut control = format!("\\{name}{n}");
+    if matches!(value, V::PageStart(_)) {
+        control.push_str("\\pgnrestart");
     }
+    (control, family)
 }
 
 /// The splices of a section's page-setup edit, inside the section's source

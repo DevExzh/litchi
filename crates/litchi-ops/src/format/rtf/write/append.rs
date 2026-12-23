@@ -2,8 +2,8 @@
 //! Each run starts at its paragraph’s default character state.
 
 use super::{
-    Commit, EditOptions, NativeLimits, NewNode, ParagraphLayoutPatch, Path, PathArg, Position,
-    Result, Rtf, RunTables, SemanticLimits, coalesce,
+    Commit, NewNode, ParagraphLayoutPatch, Path, PathArg, Position, Result, Rtf, RunTables,
+    SemanticLimits, coalesce,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
@@ -95,12 +95,7 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
-        let options = EditOptions::new().semantic_limits(
-            NativeLimits::builder()
-                .max_operations(limits.max_operations())?
-                .max_replacement_bytes(limits.max_staged_bytes())?
-                .build()?,
-        );
+        let options = super::destination::native_options(limits)?;
         let native = self
             .tables
             .commit_body(&self.paragraphs, &self.runs, options)?;

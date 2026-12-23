@@ -14,7 +14,7 @@ use litchi_rtf::table::TableCellPath;
 use super::super::node::Item;
 use super::super::{Node, Rtf};
 use super::coalesce::{body_step, name_is};
-use super::{Commit, bound, patch_snapshot_bytes, snapshot_limit, staged_limit};
+use super::{Commit, bound, staged_limit};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -445,26 +445,7 @@ pub(super) fn finish(
     native: litchi_rtf::edit::Commit,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let changed = native.diagnostics().changed();
-    let operations = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before: file.clone(),
-        after,
-        patch,
-        operations,
-        snapshot_bytes,
-    })
+    super::publish_format(file, native, limits)
 }
 
 /// An exact, purely positional destination-story path.
