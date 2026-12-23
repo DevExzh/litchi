@@ -7,7 +7,9 @@
 mod codec;
 mod model;
 mod package;
+mod pictures;
 #[cfg(test)]
 mod tests;
 
 pub use model::{ParsedCustomShow, ParsedSlideComments, Presentation};
+pub use pictures::{FillPictures, PictureIndex};

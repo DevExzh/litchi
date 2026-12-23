@@ -46,6 +46,32 @@ pub enum DrawingChange {
     Description(String),
     /// A solid RGB fill or no fill.
     Fill(Option<[u8; 3]>),
+    /// A two-color linear shade.
+    Gradient(LinearGradient),
+    /// Linear RGB stops in increasing order along the clockwise gradient.
+    GradientStops {
+        /// Checked 16.16 positions from zero through one.
+        stops: std::sync::Arc<[crate::odraw::prop::gradient::Stop]>,
+        /// Clockwise degrees from the horizontal.
+        angle: u16,
+    },
+    /// Monochrome tile (top row first, high bit at left), foreground and background RGB.
+    Pattern([u8; 8], [[u8; 3]; 2]),
+    /// An embedded picture or repeating texture.
+    Image {
+        /// Native bitmap format.
+        kind: crate::writer::PictureKind,
+        /// Native bitmap payload, without a BMP file header.
+        data: std::sync::Arc<[u8]>,
+        /// Repeat the image instead of stretching it.
+        tiled: bool,
+    },
+    /// Clear only a patterned fill.
+    ClearPattern,
+    /// Clear only a picture or texture fill.
+    ClearImage,
+    /// Clear a gradient, preserving other fill types.
+    ClearGradient,
     /// A solid RGB stroke or no stroke.
     Line(Option<[u8; 3]>),
     /// Restyle existing lines on this table or cell edge. A stroke gives
@@ -87,6 +113,13 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod bitmap;
+mod frames;
+mod gradient;
+mod pictures;
+mod stops;
+
+pub use gradient::LinearGradient;
 
 impl Transaction {
     pub(crate) fn set_drawing(
@@ -214,6 +247,9 @@ impl Transaction {
                 },
             };
             if !allowed {
+                if matches!(change, Gradient(_) | GradientStops { .. } | ClearGradient) {
+                    return Err(gradient::missing());
+                }
                 return Err(unsupported(
                     "this property does not apply to the selected frame",
                 ));
@@ -225,7 +261,9 @@ impl Transaction {
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
-        self.stage_records(Some(position), false, |view| {
+        let bitmap = changes.iter().any(DrawingChange::replaces_paint)
+            && pictures::has_store_fill(&presentation, persist_id);
+        self.stage_records(Some(position), bitmap, |view| {
             let original = view
                 .slide
                 .ok_or_else(|| unsupported("the slide has no drawing"))?
@@ -249,8 +287,13 @@ impl Transaction {
                 })?
             };
             Ok(Replacement {
+                document: pictures::release_slots(
+                    &presentation,
+                    view.document,
+                    original,
+                    &updated,
+                )?,
                 slide: (updated != original).then_some(updated),
-                document: None,
             })
         })
         .map(drop)
@@ -270,6 +313,7 @@ struct Fields<'a>(BTreeMap<u16, Field<'a>>);
 pub struct DrawingDefaults {
     scheme: Option<crate::ColorScheme>,
     values: BTreeMap<u16, i32>,
+    shade_stops: bool,
 }
 
 impl crate::Presentation {
@@ -303,6 +347,9 @@ impl DrawingDefaults {
             scheme: defaults.scheme,
             ..Self::default()
         };
+        if let Some(group) = defaults.group {
+            result.gradient_defaults(group);
+        }
         // A zero hspMaster is the null shape reference.
         let Some(id) = master_id.filter(|id| *id != 0) else {
             return Ok(result);
@@ -315,6 +362,7 @@ impl DrawingDefaults {
             let mut stack = drawing.shapes().iter().collect::<Vec<_>>();
             while let Some(shape) = stack.pop() {
                 if shape.id() == id as u32 {
+                    result.shade_stops |= shape.props().get(Id::FillShadeColors).is_some();
                     for prop in shape.props().iter() {
                         if let Value::Simple(value) = prop.value() {
                             result.values.insert(prop.raw_id(), *value);
@@ -346,7 +394,9 @@ impl DrawingDefaults {
     pub fn scalar(&self, id: Id) -> Option<i32> {
         self.values.get(&id.raw()).copied().or(match id {
             Id::LineWidth => Some(9525),
-            Id::LineOpacity | Id::FillOpacity | Id::PictureContrast => Some(65536),
+            Id::LineOpacity | Id::FillOpacity | Id::FillBackOpacity | Id::PictureContrast => {
+                Some(65536)
+            },
             Id::LineMiterLimit => Some(8 << 16),
             Id::TextLeft | Id::TextRight => Some(91440),
             Id::TextTop | Id::TextBottom => Some(45720),
@@ -494,6 +544,9 @@ impl Fields<'_> {
             },
             Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
             LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
+            Gradient(shade) => self.gradient(*shade),
+            GradientStops { angle, stops } => self.shade_stops(stops, *angle),
+            Pattern(..) | Image { .. } => self.bitmap(change),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -535,7 +588,7 @@ impl Fields<'_> {
             TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
                 Err(unsupported("a table border needs a grid"))
             },
-            Preset(_) => Ok(()),
+            Preset(_) | ClearGradient | ClearImage | ClearPattern => Ok(()),
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,
@@ -574,24 +627,24 @@ impl Fields<'_> {
             },
         }
     }
-    fn encode(&self) -> Result<Vec<u8>> {
-        if self.0.len() > 4095 {
-            return Err(invalid("the OfficeArt property count exceeds 4095"));
-        }
+    fn encode(&self, clear_shade: bool) -> Result<Vec<u8>> {
+        let kept = self
+            .0
+            .iter()
+            .filter(|&(&id, _)| !clear_shade || !gradient::shade_field(id));
         let mut data = Vec::new();
-        for (&id, f) in &self.0 {
+        for (&id, f) in kept.clone() {
             data.extend_from_slice(&(id | f.flags).to_le_bytes());
             data.extend_from_slice(&f.value.to_le_bytes());
         }
-        for f in self.0.values() {
+        let count = data.len() / 6;
+        if count > 4095 {
+            return Err(invalid("the OfficeArt property count exceeds 4095"));
+        }
+        for (_, f) in kept {
             data.extend_from_slice(&f.data);
         }
-        Ok(wire::encode(
-            RecordKind::Opt.raw(),
-            3,
-            self.0.len() as u16,
-            &data,
-        )?)
+        Ok(wire::encode(RecordKind::Opt.raw(), 3, count as u16, &data)?)
     }
 }
 
@@ -650,7 +703,7 @@ fn rewrite(
                     },
                 );
             }
-            if fields.encode()? != child {
+            if fields.encode(false)? != child {
                 return Err(unsupported(
                     "the property table cannot be reproduced exactly",
                 ));
@@ -670,6 +723,7 @@ fn rewrite(
     } else {
         DrawingDefaults::default()
     };
+    let repaint = fields.prepare_shade(&inherited, changes)?;
     for change in changes {
         if let DrawingChange::Preset(kind) = change {
             if *kind == preset {
@@ -689,7 +743,7 @@ fn rewrite(
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
-            return false;
+            return original.contains_key(&id);
         };
         let old = original.get(&id);
         if old == Some(field) {
@@ -759,7 +813,7 @@ fn rewrite(
             return Err(unsupported("rotation requires an explicit client anchor"));
         }
     }
-    let table = fields.encode()?;
+    let table = fields.encode(repaint && fields.get(Id::FillType)? == Some(0))?;
     let mut data = Vec::with_capacity(shape.len());
     for child in wire::children(shape)? {
         let child = child?;
@@ -779,154 +833,12 @@ fn rewrite(
             data.extend_from_slice(child);
         }
     }
-    Ok(wire::rebuild(shape, &data)?)
+    let mut result = wire::rebuild(shape, &data)?;
+    if repaint {
+        wire::finish_drawing_edit(shape, &mut result, 0)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn master_and_notes_placeholders_use_the_same_name_field() {
-        use crate::odraw::ShapeExt;
-        use crate::slide_order::{Snapshot, records};
-        use crate::{PlaceholderContext as Context, RecordType};
-
-        let bytes = include_bytes!("../../../../test-data/ole/ppt/SampleShow.ppt");
-        let source = Snapshot::from_bytes(bytes.to_vec()).unwrap();
-        let package = crate::Package::from_bytes(bytes).unwrap();
-        let reader = package.presentation().unwrap();
-        let masters = reader.masters().unwrap();
-        let slide = reader.slide_at(0).unwrap().unwrap();
-        let notes = slide.speaker_notes().unwrap().unwrap();
-        let limits = Limits::default();
-        for (persist, context) in [
-            (masters.main()[0].persist().id(), Context::MainMaster),
-            (
-                masters.notes().unwrap().persist().id(),
-                Context::NotesMaster,
-            ),
-            (notes.persist_id(), Context::NotesSlide),
-        ] {
-            let owner = records::Owner::Persist(persist);
-            let before = records::owner_record(&source, owner).unwrap();
-            let inspect = |bytes: &[u8]| {
-                let (record, _) = crate::Record::parse(bytes, 0, &reader.source_limits()).unwrap();
-                let drawing = record.find_child(RecordType::PPDrawing).unwrap();
-                let shapes = crate::odraw::parse(&drawing.data, &limits).unwrap();
-                let shape = &shapes[0];
-                (
-                    shape.id(),
-                    shape.placeholder_atom(context).unwrap().unwrap(),
-                    crate::odraw::shape_labels(shape).0,
-                )
-            };
-            let (id, atom, name) = inspect(&before);
-            assert!(name.is_some());
-            let change = DrawingChange::Name("見出し".into());
-            let after = crate::hyperlink::edit::rewrite_slide_shape(&before, id, &mut |bytes| {
-                rewrite(
-                    bytes,
-                    std::slice::from_ref(&change),
-                    limits,
-                    &Default::default(),
-                    false,
-                )
-            })
-            .unwrap();
-            let update = records::Rewrite {
-                owner,
-                before: before.into(),
-                after: after.into(),
-            };
-            let published = records::publish(&source, &[update]).unwrap();
-            let reopened = records::owner_record(&published, owner).unwrap();
-            assert_eq!(inspect(&reopened), (id, atom, Some("見出し".into())));
-        }
-    }
-
-    #[test]
-    fn empty_name_descriptor_becomes_complex_and_keeps_its_bid_bit() {
-        for flags in [0, 0x4000] {
-            let mut fields = Fields::default();
-            fields.set(Id::GroupName, 0).unwrap();
-            fields.0.get_mut(&Id::GroupName.raw()).unwrap().flags = flags;
-            fields.label(Id::GroupName, "A").unwrap();
-            let name = &fields.0[&Id::GroupName.raw()];
-            assert_eq!(name.flags, flags | 0x8000);
-            assert_eq!(name.data.as_ref(), b"A\0\0\0");
-        }
-    }
-
-    fn shape_with_fill_flags(other: u32) -> Vec<u8> {
-        let flags = |ty: RecordKind, value: u32| {
-            let mut payload = 0x01bfu16.to_le_bytes().to_vec();
-            payload.extend_from_slice(&value.to_le_bytes());
-            wire::encode(ty.raw(), 3, 1, &payload).unwrap()
-        };
-        wire::container(
-            RecordKind::SpContainer.raw(),
-            0,
-            &[
-                wire::encode(RecordKind::Sp.raw(), 2, 1, &[0; 8]).unwrap(),
-                flags(RecordKind::Opt, 0x0010_0000),
-                flags(RecordKind::TertiaryOpt, other),
-            ],
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn solid_paint_overrides_only_an_inherited_pattern() {
-        let mut fields = Fields::default();
-        let mut defaults =
-            DrawingDefaults::read(Some(0), &Default::default(), Limits::default()).unwrap();
-        defaults.values.insert(Id::FillType.raw(), 7);
-        let change = DrawingChange::Fill(Some([255, 170, 0]));
-        fields.apply(&change, &defaults).unwrap();
-        assert_eq!(fields.get(Id::FillType).unwrap(), Some(0));
-        assert_eq!(defaults.scalar(Id::FillType), Some(7));
-        fields.set(Id::FillType, 7).unwrap();
-        assert!(fields.apply(&change, &defaults).is_err());
-    }
-
-    #[test]
-    fn only_competing_boolean_bits_block_the_change() {
-        let paint = DrawingChange::Fill(Some([2, 4, 6]));
-        let change = std::slice::from_ref(&paint);
-        let different = shape_with_fill_flags(0x0060_0000);
-        let result = rewrite(
-            &different,
-            change,
-            Limits::default(),
-            &Default::default(),
-            false,
-        )
-        .unwrap();
-        assert_eq!(
-            wire::child_list(&different).unwrap().last(),
-            wire::child_list(&result).unwrap().last()
-        );
-        let competing = shape_with_fill_flags(0x0010_0000);
-        assert!(matches!(
-            rewrite(
-                &competing,
-                change,
-                Limits::default(),
-                &Default::default(),
-                false
-            ),
-            Err(Error::Refused(Refusal::UnsupportedElement { .. }))
-        ));
-        assert!(
-            rewrite(
-                &competing,
-                &[DrawingChange::Name("Fresh".into())],
-                Limits::default(),
-                &Default::default(),
-                false
-            )
-            .is_ok()
-        );
-    }
-}
+mod tests;

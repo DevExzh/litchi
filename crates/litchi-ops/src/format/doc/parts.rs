@@ -746,40 +746,7 @@ pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<
                 29 => p.borders.between,
                 _ => p.borders.bar,
             }?;
-            let style = match border.style {
-                litchi_doc::parts::pap::BorderStyle::None => "nil",
-                litchi_doc::parts::pap::BorderStyle::Single => "single",
-                litchi_doc::parts::pap::BorderStyle::Thick => "thick",
-                litchi_doc::parts::pap::BorderStyle::Double => "double",
-                litchi_doc::parts::pap::BorderStyle::Dotted => "dotted",
-                litchi_doc::parts::pap::BorderStyle::Dashed => "dashed",
-                litchi_doc::parts::pap::BorderStyle::DotDash => "dotDash",
-                litchi_doc::parts::pap::BorderStyle::DotDotDash => "dotDotDash",
-                litchi_doc::parts::pap::BorderStyle::Triple => "triple",
-                litchi_doc::parts::pap::BorderStyle::ThinThickSmallGap => "thinThickSmallGap",
-                litchi_doc::parts::pap::BorderStyle::ThickThinSmallGap => "thickThinSmallGap",
-                litchi_doc::parts::pap::BorderStyle::ThinThickThinSmallGap => {
-                    "thinThickThinSmallGap"
-                },
-                litchi_doc::parts::pap::BorderStyle::ThinThickMediumGap => "thinThickMediumGap",
-                litchi_doc::parts::pap::BorderStyle::ThickThinMediumGap => "thickThinMediumGap",
-                litchi_doc::parts::pap::BorderStyle::ThinThickThinMediumGap => {
-                    "thinThickThinMediumGap"
-                },
-                litchi_doc::parts::pap::BorderStyle::ThinThickLargeGap => "thinThickLargeGap",
-                litchi_doc::parts::pap::BorderStyle::ThickThinLargeGap => "thickThinLargeGap",
-                litchi_doc::parts::pap::BorderStyle::ThinThickThinLargeGap => {
-                    "thinThickThinLargeGap"
-                },
-                litchi_doc::parts::pap::BorderStyle::Wave => "wave",
-                litchi_doc::parts::pap::BorderStyle::DoubleWave => "doubleWave",
-                litchi_doc::parts::pap::BorderStyle::DashSmallGap => "dashSmallGap",
-                litchi_doc::parts::pap::BorderStyle::DashDotStroked => "dashDotStroked",
-                litchi_doc::parts::pap::BorderStyle::ThreeDEmboss => "threeDEmboss",
-                litchi_doc::parts::pap::BorderStyle::ThreeDEngrave => "threeDEngrave",
-                litchi_doc::parts::pap::BorderStyle::Outset => "outset",
-                litchi_doc::parts::pap::BorderStyle::Inset => "inset",
-            };
+            let style = super::edit::decoration::style_name(border.style)?;
             let color = border
                 .color
                 .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))

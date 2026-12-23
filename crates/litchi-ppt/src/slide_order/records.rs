@@ -10,6 +10,7 @@
 //! is unchanged, and carries the change through exact, inverse and durable
 //! patches. Every record an edit does not name keeps its bytes.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::{
@@ -21,6 +22,8 @@ use super::{
 pub(crate) enum Owner {
     /// The live `DocumentContainer`.
     Document,
+    /// The root Pictures stream containing delayed OfficeArt BLIPs.
+    Pictures,
     /// The slide at this position of the artifact's own slide list.
     Slide(Position),
     /// The persisted record with this persist identifier, such as a master.
@@ -89,6 +92,7 @@ impl Replacement {
 
 fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
     match owner {
+        Owner::Pictures => Err(super::invalid_durable_patch("Pictures is a stream")),
         Owner::Document => Ok(snapshot.document_persist_id),
         Owner::Slide(position) => snapshot
             .document
@@ -103,6 +107,7 @@ fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
 /// The current exact bytes of one owner in `snapshot`.
 pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>> {
     match owner {
+        Owner::Pictures => super::picture_stream(snapshot),
         Owner::Document => Ok(snapshot.document.bytes().to_vec()),
         Owner::Slide(_) => persisted_record(snapshot, owner_persist_id(snapshot, owner)?),
         Owner::Persist(persist_id) => persisted_object_record(snapshot, persist_id),
@@ -197,7 +202,21 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         snapshot.limits.max_package_bytes,
         snapshot.limits,
     )?;
+    let mut related = None;
     for rewrite in rewrites {
+        if rewrite.owner == Owner::Pictures {
+            if related.is_some() || editor.presentation_stream("Pictures") != Some(&*rewrite.before)
+            {
+                return Err(PackageError::Corrupted(
+                    "PPT picture stream changed before publication".into(),
+                )
+                .into());
+            }
+            let path = editor.presentation_stream_path("Pictures");
+            editor.replace_presentation_stream("Pictures", rewrite.after.to_vec())?;
+            related = Some((path, Cow::Borrowed(rewrite.after.as_ref())));
+            continue;
+        }
         let persist_id = owner_persist_id(snapshot, rewrite.owner)?;
         if rewrite.before.is_empty()
             && matches!(rewrite.owner, Owner::Persist(_))
@@ -214,7 +233,6 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         }
         editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
     }
-    let mut related = None;
     if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
         && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
         && let Some(updated) =
@@ -222,7 +240,7 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     {
         let path = editor.presentation_stream_path(super::link_cache::STREAM);
         editor.replace_presentation_stream(super::link_cache::STREAM, updated.clone())?;
-        related = Some((path, updated));
+        related = Some((path, Cow::Owned(updated)));
     }
     let bytes = editor.finish()?;
     crate::font::validate_streams(
@@ -230,7 +248,7 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         &bytes,
         related
             .as_ref()
-            .map(|(path, bytes)| (path.as_slice(), bytes.as_slice())),
+            .map(|(path, bytes)| (path.as_slice(), bytes.as_ref())),
     )?;
     let published = Snapshot::from_bytes_with_options(bytes, snapshot.open_options())?;
     if published.document.slides() != snapshot.document.slides()
@@ -279,6 +297,7 @@ pub(crate) fn durable_operation(
 
 fn owner_label(owner: Owner) -> String {
     match owner {
+        Owner::Pictures => "pictures".to_owned(),
         Owner::Document => "document".to_owned(),
         Owner::Slide(position) => format!("slide:{}", position.get()),
         Owner::Persist(persist_id) => format!("persist:{persist_id}"),
@@ -286,6 +305,9 @@ fn owner_label(owner: Owner) -> String {
 }
 
 fn parse_owner(label: &str) -> Result<Owner> {
+    if label == "pictures" {
+        return Ok(Owner::Pictures);
+    }
     if label == "document" {
         return Ok(Owner::Document);
     }

@@ -1,0 +1,117 @@
+//! Direct lookups for batches that compare many delayed pictures.
+use super::Presentation;
+use crate::package::Result;
+use litchi_odraw::image::{Block, Delay, Id, Offset, Storage};
+
+/// The delayed picture slots of one immutable presentation. Building the
+/// index walks the store once and retains only offsets and a shared reader.
+pub struct PictureIndex {
+    reader: Presentation,
+    offsets: Vec<Option<Offset>>,
+}
+
+impl PictureIndex {
+    /// Index the embedded pictures in the presentation's Pictures stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source has changed or the store is malformed.
+    pub fn new(reader: &Presentation) -> Result<Self> {
+        let mut offsets = Vec::new();
+        if let Some(store) = reader.image_store()? {
+            offsets.reserve(usize::from(store.len()));
+            for block in store.iter() {
+                offsets.push(match block? {
+                    Block::Entry(entry) if matches!(entry.storage()?, Storage::Delay(_)) => {
+                        entry.delay_offset()
+                    },
+                    _ => None,
+                });
+            }
+        }
+        Ok(Self {
+            reader: reader.clone(),
+            offsets,
+        })
+    }
+
+    /// Compare a stored picture with a standalone image. A missing, empty
+    /// or inline slot returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the reader is stale or the BLIP cannot be decoded.
+    pub fn matches(&self, id: Id, source: &[u8]) -> Result<Option<bool>> {
+        self.reader.check_source()?;
+        let Some(Some(offset)) = self.offsets.get(usize::from(id.get() - 1)) else {
+            return Ok(None);
+        };
+        let Some(stream) = self.reader.pictures_bytes()? else {
+            return Ok(None);
+        };
+        Ok(match Delay::new(stream, Default::default()).at(*offset)? {
+            Block::Blip(blip) => Some(
+                blip.data() == source || blip.data() == crate::writer::blip::bitmap_payload(source),
+            ),
+            _ => None,
+        })
+    }
+}
+
+/// Lazy store lookups for a pass over a slide's fills. An image referenced
+/// by many shapes is retained once. Inline-only slides never open the store.
+pub struct FillPictures<'a> {
+    reader: &'a Presentation,
+    slots: Option<Vec<FillSlot<'a>>>,
+}
+
+enum FillSlot<'a> {
+    Unread(Block<'a>),
+    Loaded(litchi_odraw::image::Kind, std::sync::Arc<[u8]>),
+}
+
+impl<'a> FillPictures<'a> {
+    /// Start a fill lookup pass against an immutable presentation.
+    pub fn new(reader: &'a Presentation) -> Self {
+        Self {
+            reader,
+            slots: None,
+        }
+    }
+
+    pub(crate) fn get(
+        &mut self,
+        id: u32,
+    ) -> Option<(litchi_odraw::image::Kind, std::sync::Arc<[u8]>)> {
+        use litchi_odraw::image::Context;
+        let index = usize::from(Id::new(id).ok()?.get() - 1);
+        let slots = self.slots.get_or_insert_with(|| {
+            let Some(store) = self.reader.image_store().ok().flatten() else {
+                return Vec::new();
+            };
+            store
+                .iter()
+                .map_while(std::result::Result::ok)
+                .map(FillSlot::Unread)
+                .collect()
+        });
+        let slot = slots.get_mut(index)?;
+        if let FillSlot::Unread(block) = slot {
+            let blip = match block {
+                Block::Blip(b) => b.clone(),
+                Block::Entry(entry) => {
+                    let mut context = Context::new();
+                    if let Some(stream) = self.reader.pictures_bytes().ok()? {
+                        context = context.with_delay(Delay::new(stream, Default::default()));
+                    }
+                    entry.resolve(context).ok()??
+                },
+            };
+            *slot = FillSlot::Loaded(blip.kind(), blip.data().into());
+        }
+        match slot {
+            FillSlot::Loaded(k, data) => Some((*k, data.clone())),
+            _ => None,
+        }
+    }
+}

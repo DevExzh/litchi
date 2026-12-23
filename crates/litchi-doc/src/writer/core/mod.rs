@@ -73,6 +73,7 @@
 //! - Other OLE2-based Word readers
 
 mod codec;
+pub(crate) use codec::{append_paragraph_border, append_tab_changes};
 mod model;
 mod package;
 
