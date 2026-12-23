@@ -12,6 +12,7 @@
 //! Only keys the leaf answers are declared; the others are listed in
 //! [`SPEC`]'s gaps.
 
+use super::properties::Properties;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
@@ -1427,7 +1428,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             &[],
             &["/slide[N]"],
-            SLIDE_PROPS,
+            SLIDE_READ_PROPS,
         ),
         element(
             Shape,
@@ -1476,7 +1477,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Row, Col],
             SHAPE_IDS,
             &["/slide[N]/table[@id=ID]", "/slide[N]/table[N]"],
-            TABLE_PROPS,
+            TABLE_READ_PROPS,
         ),
         element(
             Row,
@@ -1671,7 +1672,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             MASTER_CHILDREN,
             &[],
             &["/slidemaster[N]"],
-            MASTER_PROPS,
+            MASTER_CAPABILITY_PROPS,
         ),
         element(
             SlideLayout,
@@ -1681,7 +1682,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             LAYOUT_CHILDREN,
             &[],
             &["/slidemaster[N]/slidelayout[N]", "/slidelayout[N]"],
-            LAYOUT_PROPS,
+            LAYOUT_CAPABILITY_PROPS,
         ),
         element(
             Theme,
@@ -2800,8 +2801,8 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
     };
     entries
 }
-pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideProperty, SLIDE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(slide_write_entries(), []);
+pub(super) static SLIDE_WRITE_TABLE: Properties<SlideProperty, SLIDE_WRITE_COUNT, 0> =
+    Properties::new(slide_write_entries(), []);
 
 /// Speaker-notes `text` (set and add; null clears the
 /// text).
@@ -3272,7 +3273,9 @@ pub(super) const GROUP_WRITE_TABLE: crate::registry::Table<
     0,
 > = crate::registry::Table::new(group_write_entries(), []);
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
-pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
+pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
+    SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
+pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.props;
 
 /// Chart assignments: `add` builds a chart, `set` edits the
 /// title, legend, categories and category-axis title of an existing one.
@@ -3608,12 +3611,12 @@ const fn named_write_entries<const N: usize>(
     }
     entries
 }
-pub(super) static MASTER_WRITE_TABLE: crate::registry::Table<(), { MASTER_PROPS.len() }, 0> =
-    crate::registry::Table::new(named_write_entries(MASTER_PROPS), []);
-pub(crate) const MASTER_CAPABILITY_PROPS: &[PropSpec] = &MASTER_WRITE_TABLE.readable();
-pub(super) static LAYOUT_WRITE_TABLE: crate::registry::Table<(), { LAYOUT_PROPS.len() }, 0> =
-    crate::registry::Table::new(named_write_entries(LAYOUT_PROPS), []);
-pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.readable();
+pub(super) static MASTER_WRITE_TABLE: Properties<(), { MASTER_PROPS.len() }, 0> =
+    Properties::new(named_write_entries(MASTER_PROPS), []);
+pub(crate) const MASTER_CAPABILITY_PROPS: &[PropSpec] = &MASTER_WRITE_TABLE.props;
+pub(super) static LAYOUT_WRITE_TABLE: Properties<(), { LAYOUT_PROPS.len() }, 0> =
+    Properties::new(named_write_entries(LAYOUT_PROPS), []);
+pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.props;
 
 /// Table insertion assignments: OfficeCLI's `add --type
 /// table` keys Litchi authors: `rows`, `cols`, `data`, `name` and the frame.
@@ -3731,8 +3734,8 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
     }
     entries
 }
-pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 3> =
-    crate::registry::Table::new(
+pub(super) static TABLE_WRITE_TABLE: Properties<TableSetter, TABLE_WRITE_COUNT, 3> = {
+    let mut table = Properties::new(
         table_write_entries(),
         [
             crate::registry::Alias {
@@ -3749,7 +3752,12 @@ pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_W
             },
         ],
     );
-pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
+    table.props = super::frame::properties(Table, &table.props);
+    table
+};
+pub(crate) const TABLE_READ_PROPS: &[PropSpec] =
+    TABLE_WRITE_TABLE.props.split_at(TABLE_PROPS.len()).0;
+pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.props;
 
 /// Table row assignments: `height` on `add` and `set`; on
 /// `add`, OfficeCLI's `cols` check and `c1`…`c20` seed texts.

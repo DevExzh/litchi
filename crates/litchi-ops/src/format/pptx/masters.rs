@@ -199,7 +199,7 @@ impl Pptx {
 
     fn admit_catalog<const N: usize>(
         &self,
-        table: &crate::registry::Table<(), N, 0>,
+        table: &super::properties::Properties<(), N, 0>,
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Catalog> {

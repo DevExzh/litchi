@@ -52,8 +52,9 @@ use super::spec::{
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_PROPS, SLIDE_SIZE,
-    SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
+    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_READ_PROPS,
+    SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_READ_PROPS, THEME_PROPS,
+    TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -1464,9 +1465,9 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Slide(slide) if slide.listed => (SLIDE_PROPS, PropKind::Empty),
+            Item::Slide(slide) if slide.listed => (SLIDE_READ_PROPS, PropKind::Empty),
             Item::Slide(slide) => (
-                SLIDE_PROPS,
+                SLIDE_READ_PROPS,
                 PropKind::Slide(
                     slide.facts(self.file)?,
                     visual::background(slide.scene(self.file)?)?,
@@ -1525,7 +1526,7 @@ impl<'f> Node<'f> {
                     // Its absence must not make an existing table unreadable.
                     let layout = tree.handle.table()?.display_layout().unwrap_or_default();
                     (
-                        TABLE_PROPS,
+                        TABLE_READ_PROPS,
                         PropKind::Table(Box::new(TableProps {
                             tree: frame,
                             rows,
