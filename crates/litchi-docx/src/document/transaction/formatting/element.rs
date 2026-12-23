@@ -46,6 +46,7 @@ mod equation_object;
 mod grid;
 mod inline;
 pub mod marks;
+mod paragraph_runs;
 mod picture;
 mod shape;
 
