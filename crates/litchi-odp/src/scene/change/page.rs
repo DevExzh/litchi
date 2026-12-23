@@ -45,7 +45,11 @@ impl Scene {
                 Some("dissolve") => Some("dissolve"),
                 _ => None,
             },
-            Some(kind) => transition::preset(kind),
+            Some(kind) => transition::preset(
+                kind,
+                get(&p.smil, "subtype").as_deref(),
+                get(&p.smil, "direction").as_deref(),
+            ),
         };
         let fill = get(&p.draw, "fill");
         let color = get(&p.draw, "fill-color");

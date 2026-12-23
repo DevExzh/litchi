@@ -327,3 +327,53 @@ fn directional_transitions_report_the_preset_and_keep_the_direction() {
         }
     }
 }
+
+#[test]
+fn transition_type_alone_does_not_establish_equality() {
+    for (stored, reported, replacement) in [
+        (
+            r#"m:type="slideWipe" m:subtype="fromRight" m:direction="reverse""#,
+            Some("pull"),
+            "cover",
+        ),
+        (
+            r#"m:type="pushWipe" m:subtype="combHorizontal""#,
+            Some("comb"),
+            "push",
+        ),
+        (
+            r#"m:type="pushWipe" m:subtype="combVertical""#,
+            Some("comb"),
+            "push",
+        ),
+        (r#"m:type="fade" m:subtype="fadeOverColor""#, None, "fade"),
+    ] {
+        for file in presentations(&FLAT.replace(r#"p:visibility="visible""#, stored)) {
+            if let Some(name) = reported {
+                check(&file, FIRST, "transition", name);
+                let same = file
+                    .set(FIRST, props! {Key::wire("transition")=>name})
+                    .unwrap();
+                assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+            } else {
+                assert!(
+                    !file
+                        .get(FIRST)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == "transition")
+                );
+            }
+            let edited = file
+                .set(FIRST, props! {Key::wire("transition")=>replacement})
+                .unwrap();
+            check(&edited, FIRST, "transition", replacement);
+            assert_ne!(xml(&edited), xml(&file));
+            if let Some(name) = reported {
+                check(&edited, SECOND, "transition", name);
+            }
+        }
+    }
+}
