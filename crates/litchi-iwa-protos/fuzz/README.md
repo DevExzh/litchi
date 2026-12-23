@@ -6,9 +6,6 @@
 | `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
 | `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
 | `pages_section_text_codec` | Read and rewrite text in Pages sections. |
-| `pages_body_footnote_codec` | Read and rewrite footnotes in the document body. |
-| `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
-| `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
 | `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
 | `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
 | `table_dimension` | Decode table row and column header storage. |

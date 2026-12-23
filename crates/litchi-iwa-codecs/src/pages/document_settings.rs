@@ -7,7 +7,7 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_body_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_body_generated::LitchiIwaProjection as projection;
 
 const ROOT_SUPER: u32 = 15;
 const ROOT_SETTINGS: u32 = 7;
@@ -834,9 +834,9 @@ mod tests {
         )
     }
     fn fixture() -> (Vec<u8>, Vec<u8>) {
-        let root = crate::tp::DocumentArchive {
-            super_: crate::tsa::DocumentArchive::default(),
-            settings: Some(crate::tsp::Reference {
+        let root = litchi_iwa_protos::tp::DocumentArchive {
+            super_: litchi_iwa_protos::tsa::DocumentArchive::default(),
+            settings: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: 7,
                 deprecated_type: Some(-2),
                 deprecated_is_external: Some(false),
@@ -844,7 +844,7 @@ mod tests {
             ..Default::default()
         }
         .encode_to_vec();
-        let settings = crate::tp::SettingsArchive {
+        let settings = litchi_iwa_protos::tp::SettingsArchive {
             body: Some(false),
             headers: Some(true),
             footers: Some(false),

@@ -8,16 +8,18 @@
 //! scalar values, are copied byte-for-byte.  Known fields are always emitted
 //! with canonical keys, lengths, and scalar values.
 //!
-//! The generated Buffa projections remain private to their sibling codecs.
+//! Sibling codecs use hidden Buffa projections.
 //! This module only calls their generated-free APIs for candidate validation;
 //! no generated type is present in its public surface.
 
 use core::fmt;
 use std::{mem::size_of, num::NonZeroU64, str};
 
-use crate::{
-    pages_body_codec, pages_footnote_codec, pages_footnote_marker_codec, text_storage_codec,
+use super::{
+    body as pages_body_codec, footnote as pages_footnote_codec,
+    footnote_marker as pages_footnote_marker_codec,
 };
+use litchi_iwa_protos::text_storage_codec;
 
 const FOOTNOTE_REFERENCE_SUPER_FIELD: u32 = 1;
 const FOOTNOTE_REFERENCE_STORAGE_FIELD: u32 = 2;
@@ -2945,8 +2947,8 @@ fn verify_graph_payloads(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tsp, tswp};
     use buffa::Message as _;
+    use litchi_iwa_protos::{tsp, tswp};
 
     fn identifier(value: u64) -> NonZeroU64 {
         NonZeroU64::new(value).expect("nonzero test identifier")

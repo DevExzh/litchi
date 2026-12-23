@@ -11,7 +11,10 @@ fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
 fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
+fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
+fuzz/fuzz_targets/pages_footnote_graph_codec.rs fuzz
 fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
 src/chart/arrangement.rs wire
@@ -173,9 +176,15 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
+src/pages/body.rs lazy buffa_pages_body_generated
+src/pages/document_settings.rs lazy buffa_pages_body_generated
 src/pages/drawable_order.rs lazy buffa_pages_drawable_order_generated
+src/pages/footnote.rs lazy buffa_pages_footnote_generated
+src/pages/footnote_graph.rs raw
+src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
 src/pages/header_footer.rs lazy buffa_pages_drawable_order_generated
 src/pages/mod.rs structural
+src/pages/page_layout.rs lazy buffa_pages_body_generated
 src/pages/section.rs lazy buffa_pages_section_generated
 src/pages/section_background.rs lazy buffa_pages_section_background_generated
 src/text/annotation_author.rs wire

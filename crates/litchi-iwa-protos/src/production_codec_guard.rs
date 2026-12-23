@@ -53,7 +53,6 @@ mod tests {
         ),
         ("numbers_formula", include_str!("numbers_formula_codec.rs")),
         ("table_info", include_str!("table_info_codec.rs")),
-        ("pages_body", include_str!("pages_body_codec.rs")),
         (
             "pages_hidden_state",
             include_str!("pages_hidden_state_codec.rs"),
@@ -62,19 +61,6 @@ mod tests {
         (
             "pages_movie_caption",
             include_str!("pages_movie_caption_codec.rs"),
-        ),
-        ("pages_footnote", include_str!("pages_footnote_codec.rs")),
-        (
-            "pages_footnote_marker",
-            include_str!("pages_footnote_marker_codec.rs"),
-        ),
-        (
-            "pages_page_layout",
-            include_str!("pages_page_layout_codec.rs"),
-        ),
-        (
-            "pages_document_settings",
-            include_str!("pages_document_settings_codec.rs"),
         ),
     ];
 

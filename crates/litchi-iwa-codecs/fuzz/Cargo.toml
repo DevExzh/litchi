@@ -126,6 +126,27 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "pages_body_footnote_codec"
+path = "fuzz_targets/pages_body_footnote_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_footnote_codec"
+path = "fuzz_targets/pages_footnote_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_footnote_graph_codec"
+path = "fuzz_targets/pages_footnote_graph_codec.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1

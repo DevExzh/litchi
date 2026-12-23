@@ -67,14 +67,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_document_settings_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_page_layout_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_hidden_state_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
@@ -2449,11 +2443,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_table_info_generated {",
         ),
         (
-            "src/pages_body_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
-        (
             "src/pages_hidden_state_codec.rs",
             "crate::buffa_pages_hidden_state_generated::",
             "mod buffa_pages_hidden_state_generated {",
@@ -2468,26 +2457,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "crate::buffa_pages_movie_caption_generated::",
             "mod buffa_pages_movie_caption_generated {",
         ),
-        (
-            "src/pages_footnote_codec.rs",
-            "crate::buffa_pages_footnote_generated::",
-            "mod buffa_pages_footnote_generated {",
-        ),
-        (
-            "src/pages_footnote_marker_codec.rs",
-            "crate::buffa_pages_footnote_marker_generated::",
-            "mod buffa_pages_footnote_marker_generated {",
-        ),
-        (
-            "src/pages_page_layout_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
-        (
-            "src/pages_document_settings_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
@@ -2495,7 +2464,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
-        "src/pages_footnote_graph_codec.rs",
         "src/table_appearance_codec.rs",
         "src/numbers_table_cell_control_codec.rs",
         "src/numbers_table_cell_number_format_codec.rs",
@@ -6993,65 +6961,11 @@ fn enforce_pages_body_projection_provenance(
     const PROJECTION_DOCUMENT: &str = "message PagesDocumentBodyArchive {\n  optional .LitchiIwaProjection.Reference body_storage = 4;\n  optional .LitchiIwaProjection.Reference initial_section = 5;\n  optional .LitchiIwaProjection.Reference settings = 7;\n  optional float page_width = 30;\n  optional float page_height = 31;\n  optional float left_margin = 32;\n  optional float right_margin = 33;\n  optional float top_margin = 34;\n  optional float bottom_margin = 35;\n  optional float header_margin = 36;\n  optional float footer_margin = 37;\n  optional float page_scale = 38;\n  optional bool lays_out_body_vertically = 39;\n  optional uint32 orientation = 42 [default = 0];\n}";
     const PROJECTION_SETTINGS: &str = "message PagesSettingsArchive {\n  optional bool body = 1 [default = true];\n  optional bool headers = 2 [default = true];\n  optional bool footers = 3 [default = true];\n  optional bool hyphenation = 9 [default = false];\n  optional bool use_ligatures = 10 [default = false];\n  optional int32 footnote_kind = 30;\n  optional int32 footnote_format = 31;\n  optional int32 footnote_numbering = 32;\n  optional int32 footnote_gap = 33;\n  optional bool facing_pages = 34 [default = false];\n}";
     const PROJECTION_BOUNDARY: &str = "message PagesSectionBoundaryEntry {\n  required uint32 character_index = 1;\n  optional .LitchiIwaProjection.Reference section = 2;\n}";
-    const BODY_ROUTER_DECLARATIONS: [&str; 9] = [
-        "const DOCUMENT_BODY_STORAGE_FIELD: u32 = 4;",
-        "const DOCUMENT_INITIAL_SECTION_FIELD: u32 = 5;",
-        "const DOCUMENT_SUPER_FIELD: u32 = 15;",
-        "const BOUNDARY_CHARACTER_INDEX_FIELD: u32 = 1;",
-        "const BOUNDARY_SECTION_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-    ];
-    const LAYOUT_ROUTER_DECLARATIONS: [&str; 15] = [
-        "const SUPER: u32 = 15;",
-        "const BODY_STORAGE: u32 = 4;",
-        "const INITIAL_SECTION: u32 = 5;",
-        "const WIDTH: u32 = 30;",
-        "const HEIGHT: u32 = 31;",
-        "const LEFT: u32 = 32;",
-        "const RIGHT: u32 = 33;",
-        "const TOP: u32 = 34;",
-        "const BOTTOM: u32 = 35;",
-        "const HEADER: u32 = 36;",
-        "const FOOTER: u32 = 37;",
-        "const SCALE: u32 = 38;",
-        "const VERTICAL: u32 = 39;",
-        "const ORIENTATION: u32 = 42;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
-    const SETTINGS_ROUTER_DECLARATIONS: [&str; 18] = [
-        "const ROOT_SUPER: u32 = 15;",
-        "const ROOT_SETTINGS: u32 = 7;",
-        "const ROOT_BODY_STORAGE: u32 = 4;",
-        "const ROOT_INITIAL_SECTION: u32 = 5;",
-        "const REFERENCE_IDENTIFIER: u32 = 1;",
-        "const REFERENCE_TYPE: u32 = 2;",
-        "const REFERENCE_EXTERNAL: u32 = 3;",
-        "const SETTINGS_BODY: u32 = 1;",
-        "const SETTINGS_HEADERS: u32 = 2;",
-        "const SETTINGS_FOOTERS: u32 = 3;",
-        "const SETTINGS_HYPHENATION: u32 = 9;",
-        "const SETTINGS_USE_LIGATURES: u32 = 10;",
-        "const SETTINGS_FOOTNOTE_KIND: u32 = 30;",
-        "const SETTINGS_FOOTNOTE_FORMAT: u32 = 31;",
-        "const SETTINGS_FOOTNOTE_NUMBERING: u32 = 32;",
-        "const SETTINGS_FOOTNOTE_GAP: u32 = 33;",
-        "const SETTINGS_FACING_PAGES: u32 = 34;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TPDocumentBodyArchive.proto"))?;
-    let codec = fs::read_to_string("src/pages_body_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let settings_codec = fs::read_to_string("src/pages_document_settings_codec.rs")?;
-    let production_settings_codec = production_codec_source(&settings_codec);
-    let layout_codec = fs::read_to_string("src/pages_page_layout_codec.rs")?;
-    let production_layout_codec = production_codec_source(&layout_codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || !TP_FIELDS
             .iter()
@@ -7064,29 +6978,8 @@ fn enforce_pages_body_projection_provenance(
         || projection.matches(PROJECTION_DOCUMENT).count() != 1
         || projection.matches(PROJECTION_SETTINGS).count() != 1
         || projection.matches(PROJECTION_BOUNDARY).count() != 1
-        || !BODY_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !LAYOUT_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| layout_codec.matches(declaration).count() == 1)
-        || !SETTINGS_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| settings_codec.matches(declaration).count() == 1)
         || projection.len() > 3 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_settings_codec.contains("to_owned_message")
-        || production_settings_codec.contains("encode_to_vec")
-        || production_settings_codec.contains("try_encode")
-        || production_settings_codec.contains(".encode(")
-        || production_layout_codec.contains("to_owned_message")
-        || production_layout_codec.contains("encode_to_vec")
-        || production_layout_codec.contains("try_encode")
-        || production_layout_codec.contains(".encode(")
     {
         return Err(
             "derived Pages body/layout/settings projection or codec drifted from canonical TP/TSWP/TSP fields, exceeded its 3 KiB source budget, introduced generated repeated storage, or added production encoding"
@@ -8438,19 +8331,6 @@ fn enforce_pages_footnote_projection_provenance(
     const PROJECTION_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const PROJECTION_TEXTUAL: &str = "message TextualAttachmentArchive {\n  optional string string_equivalent = 1;\n  optional int32 kind = 2;\n}";
     const PROJECTION_FOOTNOTE: &str = "message FootnoteReferenceAttachmentArchive {\n  optional .LitchiIwaProjection.TextualAttachmentArchive super = 1;\n  optional .LitchiIwaProjection.Reference contained_storage = 2;\n  optional string custom_mark_string = 3;\n}";
-    const CODEC_MARKERS: [&str; 11] = [
-        "const FOOTNOTE_SUPER_FIELD: u32 = 1;",
-        "const FOOTNOTE_CONTAINED_STORAGE_FIELD: u32 = 2;",
-        "const FOOTNOTE_CUSTOM_MARK_FIELD: u32 = 3;",
-        "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
-        "const TEXTUAL_KIND_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_footnote_reference",
-        "decode_lazy_view",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
@@ -8461,8 +8341,6 @@ fn enforce_pages_footnote_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_footnote_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || text.matches(TSWP_TEXTUAL).count() != 1
         || !TEXTUAL_FIELDS
@@ -8475,14 +8353,6 @@ fn enforce_pages_footnote_projection_provenance(
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages footnote projection/codec drifted from TSWP textual-attachment/reference fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }
@@ -8497,14 +8367,6 @@ fn enforce_pages_footnote_marker_projection_provenance(
         "12cd2d1186d8c0241c6439085c5d0b911fde6ecd5dec759626a2d94dceca3c15";
     const TSWP_TEXTUAL: &str = "message TextualAttachmentArchive {\n  enum Kind {\n    kKindPageNumber = 0;\n    kKindPageCount = 1;\n    kKindFootnoteMark = 2;\n  }\n  optional string string_equivalent = 1;\n  optional .TSWP.TextualAttachmentArchive.Kind kind = 2;\n}";
     const PROJECTION: &str = "syntax = \"proto2\";\n\npackage LitchiIwaProjection;\n\nmessage TextualAttachmentArchive {\n  optional string string_equivalent = 1;\n  optional int32 kind = 2;\n}";
-    const CODEC_MARKERS: [&str; 6] = [
-        "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
-        "const TEXTUAL_KIND_FIELD: u32 = 2;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_textual_attachment",
-        "decode_lazy_view",
-        "pub const fn raw(self)",
-    ];
 
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
     let projection =
@@ -8513,21 +8375,11 @@ fn enforce_pages_footnote_marker_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_footnote_marker_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if text.matches(TSWP_TEXTUAL).count() != 1
         || projection.matches(PROJECTION).count() != 1
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages footnote-marker projection/codec drifted from TSWP TextualAttachmentArchive fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }

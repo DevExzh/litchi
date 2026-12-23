@@ -3,8 +3,9 @@
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_codecs::pages::body as pages_body_codec;
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{pages_body_codec, tp, tsp, tswp};
+use litchi_iwa_protos::{tp, tsp, tswp};
 
 // Inputs are skipped rather than truncated.  The two body/footnote entry
 // points therefore always inspect one unchanged caller-owned source under the

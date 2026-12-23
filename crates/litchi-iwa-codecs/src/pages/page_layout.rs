@@ -1,13 +1,13 @@
-//! Strict private Buffa projection for Pages document page-layout scalars.
+//! Strict hidden Buffa projection for Pages document page-layout scalars.
 //!
 //! Raw source bytes remain the sole preservation representation. This module
-//! validates canonical selected fields before forcing the private lazy view.
+//! validates canonical selected fields before forcing the hidden lazy view.
 
 use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_body_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_body_generated::LitchiIwaProjection as projection;
 
 const SUPER: u32 = 15;
 const BODY_STORAGE: u32 = 4;
@@ -654,8 +654,8 @@ mod tests {
     }
     #[test]
     fn native_parity_and_presence() -> Result<(), Box<dyn std::error::Error>> {
-        let s = crate::tp::DocumentArchive {
-            super_: crate::tsa::DocumentArchive::default(),
+        let s = litchi_iwa_protos::tp::DocumentArchive {
+            super_: litchi_iwa_protos::tsa::DocumentArchive::default(),
             page_width: Some(612.0),
             page_height: Some(792.0),
             left_margin: Some(72.0),

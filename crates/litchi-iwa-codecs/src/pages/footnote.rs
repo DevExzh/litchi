@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for the Pages footnote-reference edge.
+//! Strict hidden Buffa projection for the Pages footnote-reference edge.
 //!
 //! The handwritten pass validates the selected known fields and every source
 //! field's wire framing before Buffa observes the payload.  Buffa then
@@ -9,7 +9,7 @@ use std::{fmt, num::NonZeroU64, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_footnote_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_footnote_generated::LitchiIwaProjection as projection;
 
 const FOOTNOTE_SUPER_FIELD: u32 = 1;
 const FOOTNOTE_CONTAINED_STORAGE_FIELD: u32 = 2;
@@ -942,7 +942,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::{tsp, tswp};
+    use litchi_iwa_protos::{tsp, tswp};
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(

@@ -3,7 +3,7 @@
 use std::{hint::black_box, num::NonZeroU64, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::pages_footnote_graph_codec::{
+use litchi_iwa_codecs::pages::footnote_graph::{
     self as graph, BodyFootnoteEntryWrite, BodyFootnoteTableWrite, DecodeError, DecodeLimit,
     DecodeOptions, FootnoteGraphWrite,
 };

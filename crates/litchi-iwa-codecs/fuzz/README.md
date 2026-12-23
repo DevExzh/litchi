@@ -18,6 +18,9 @@
 | `pages_section_codec` | Read and rewrite Pages section settings. |
 | `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |
 | `pages_header_footer_codec` | Read and rewrite Pages section headers and footers. |
+| `pages_body_footnote_codec` | Read and rewrite footnotes in the document body. |
+| `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
+| `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
 
 ```sh
 cargo +nightly fuzz run <target>

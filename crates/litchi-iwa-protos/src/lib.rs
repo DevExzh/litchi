@@ -1077,24 +1077,20 @@ pub mod buffa_pages_section_background_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Pages root/body graph leaves.
-///
-/// It contains two root references and one singular section-boundary entry.
-/// The repeated enclosing table and opaque base document stay in caller-owned
-/// source bytes and never enter generated code.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_body_generated {
+pub mod buffa_pages_body_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "buffa-build output is generated from the derived wire projection."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1211,24 +1207,20 @@ mod buffa_pages_movie_caption_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Pages footnote reference edge.
-///
-/// The strict footnote codec validates selected known fields before forcing
-/// this view. Unknown source bytes remain caller-owned and are never retained
-/// by the generated projection.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_footnote_generated {
+pub mod buffa_pages_footnote_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "buffa-build output is generated from the derived wire projection."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1237,20 +1229,16 @@ mod buffa_pages_footnote_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for one Pages footnote marker.
-///
-/// The marker codec validates the selected scalar fields before forcing this
-/// view. Unknown source bytes remain caller-owned and are never retained by
-/// the generated projection.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_footnote_marker_generated {
+pub mod buffa_pages_footnote_marker_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "buffa-build generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1374,11 +1362,6 @@ pub mod group_node_category_codec;
 #[doc(hidden)]
 pub mod table_info_codec;
 
-/// Internal Pages root/body projection implemented by a private strict Buffa
-/// lazy-view adapter. Generated types remain inaccessible downstream.
-#[doc(hidden)]
-pub mod pages_body_codec;
-
 /// Internal strict Pages body-table hidden-state graph projection. Generated
 /// Buffa types remain private and caller-owned source bytes remain the rewrite
 /// authority.
@@ -1394,32 +1377,6 @@ pub mod pages_media_codec;
 /// remain private and caller-owned raw bytes remain authoritative.
 #[doc(hidden)]
 pub mod pages_movie_caption_codec;
-
-/// Internal strict Pages footnote-reference projection. Generated types
-/// remain private and caller-owned raw bytes remain authoritative.
-#[doc(hidden)]
-pub mod pages_footnote_codec;
-
-/// Internal strict raw-preserving Pages footnote-marker projection. Generated
-/// types remain private and caller-owned source bytes remain authoritative.
-#[doc(hidden)]
-pub mod pages_footnote_marker_codec;
-
-/// Internal generated-free Pages body-footnote graph creation and table
-/// rewrite codec.  It composes the focused body, footnote-reference, marker,
-/// and text-storage projections without exposing generated protobuf values.
-#[doc(hidden)]
-pub mod pages_footnote_graph_codec;
-
-/// Internal strict Pages document page-layout projection. Generated types stay
-/// private and caller-owned raw bytes remain authoritative.
-#[doc(hidden)]
-pub mod pages_page_layout_codec;
-
-/// Internal strict Pages document-settings projection. Generated types remain
-/// private and caller-owned raw bytes stay authoritative.
-#[doc(hidden)]
-pub mod pages_document_settings_codec;
 
 /// Internal strict Numbers names projection. Generated types remain private
 /// and all decoded names borrow caller-owned source bytes.

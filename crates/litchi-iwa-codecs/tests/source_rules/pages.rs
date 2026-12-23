@@ -64,3 +64,112 @@ fn drawable_order_routing_and_encoding() {
         &["prost", "try_encode", "Vec<ReferenceSnapshot", "Vec<u64>"],
     );
 }
+
+#[test]
+fn body_routing_and_encoding() {
+    check_codec(
+        "pages/body",
+        &[
+            "const DOCUMENT_BODY_STORAGE_FIELD: u32 = 4;",
+            "const DOCUMENT_INITIAL_SECTION_FIELD: u32 = 5;",
+            "const DOCUMENT_SUPER_FIELD: u32 = 15;",
+            "const BOUNDARY_CHARACTER_INDEX_FIELD: u32 = 1;",
+            "const BOUNDARY_SECTION_FIELD: u32 = 2;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
+            "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn page_layout_routing_and_encoding() {
+    check_codec(
+        "pages/page_layout",
+        &[
+            "const SUPER: u32 = 15;",
+            "const BODY_STORAGE: u32 = 4;",
+            "const INITIAL_SECTION: u32 = 5;",
+            "const WIDTH: u32 = 30;",
+            "const HEIGHT: u32 = 31;",
+            "const LEFT: u32 = 32;",
+            "const RIGHT: u32 = 33;",
+            "const TOP: u32 = 34;",
+            "const BOTTOM: u32 = 35;",
+            "const HEADER: u32 = 36;",
+            "const FOOTER: u32 = 37;",
+            "const SCALE: u32 = 38;",
+            "const VERTICAL: u32 = 39;",
+            "const ORIENTATION: u32 = 42;",
+            "const MAX_RECURSION: u32 = 64;",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn document_settings_routing_and_encoding() {
+    check_codec(
+        "pages/document_settings",
+        &[
+            "const ROOT_SUPER: u32 = 15;",
+            "const ROOT_SETTINGS: u32 = 7;",
+            "const ROOT_BODY_STORAGE: u32 = 4;",
+            "const ROOT_INITIAL_SECTION: u32 = 5;",
+            "const REFERENCE_IDENTIFIER: u32 = 1;",
+            "const REFERENCE_TYPE: u32 = 2;",
+            "const REFERENCE_EXTERNAL: u32 = 3;",
+            "const SETTINGS_BODY: u32 = 1;",
+            "const SETTINGS_HEADERS: u32 = 2;",
+            "const SETTINGS_FOOTERS: u32 = 3;",
+            "const SETTINGS_HYPHENATION: u32 = 9;",
+            "const SETTINGS_USE_LIGATURES: u32 = 10;",
+            "const SETTINGS_FOOTNOTE_KIND: u32 = 30;",
+            "const SETTINGS_FOOTNOTE_FORMAT: u32 = 31;",
+            "const SETTINGS_FOOTNOTE_NUMBERING: u32 = 32;",
+            "const SETTINGS_FOOTNOTE_GAP: u32 = 33;",
+            "const SETTINGS_FACING_PAGES: u32 = 34;",
+            "const MAX_RECURSION: u32 = 64;",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn footnote_routing_and_encoding() {
+    check_codec(
+        "pages/footnote",
+        &[
+            "const FOOTNOTE_SUPER_FIELD: u32 = 1;",
+            "const FOOTNOTE_CONTAINED_STORAGE_FIELD: u32 = 2;",
+            "const FOOTNOTE_CUSTOM_MARK_FIELD: u32 = 3;",
+            "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
+            "const TEXTUAL_KIND_FIELD: u32 = 2;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
+            "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+            "pub fn decode_footnote_reference",
+            "decode_lazy_view",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn footnote_marker_routing_and_encoding() {
+    check_codec(
+        "pages/footnote_marker",
+        &[
+            "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
+            "const TEXTUAL_KIND_FIELD: u32 = 2;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+            "pub fn decode_textual_attachment",
+            "decode_lazy_view",
+            "pub const fn raw(self)",
+        ],
+        &["try_encode", ".encode("],
+    );
+}

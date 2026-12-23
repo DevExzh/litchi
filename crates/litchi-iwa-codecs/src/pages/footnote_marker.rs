@@ -9,7 +9,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_footnote_marker_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_footnote_marker_generated::LitchiIwaProjection as projection;
 
 const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;
 const TEXTUAL_KIND_FIELD: u32 = 2;
@@ -666,7 +666,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::tswp;
+    use litchi_iwa_protos::tswp;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::for_source(source)

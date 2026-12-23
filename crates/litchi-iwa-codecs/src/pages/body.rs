@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for the Pages root/body graph leaves.
+//! Strict hidden Buffa projection for the Pages root/body graph leaves.
 //!
 //! A bounded raw-wire pass rejects ambiguous encodings before Buffa observes
 //! the payload. Buffa then supplies a borrowed lazy-view cross-check for the
@@ -10,7 +10,7 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_body_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_body_generated::LitchiIwaProjection as projection;
 
 const DOCUMENT_BODY_STORAGE_FIELD: u32 = 4;
 const DOCUMENT_INITIAL_SECTION_FIELD: u32 = 5;
@@ -195,7 +195,7 @@ impl<'source> DocumentRootSnapshot<'source> {
 
     /// Stream page-template references in native source order.
     //
-    // Each item is independently checked against the private lazy Buffa
+    // Each item is independently checked against the hidden lazy Buffa
     // `TSP.Reference` view. The strict root pass performed by
     // [`decode_document_root`] has already validated every item, so this
     // iterator does not retain a collection or defer an unchecked payload.
@@ -527,7 +527,7 @@ pub fn decode_document_body(
 
 /// Decode the focused Pages document-root facts.
 //
-// A complete strict source pass runs before the private Buffa lazy view is
+// A complete strict source pass runs before the hidden Buffa lazy view is
 // constructed. The view is used only for the already-selected scalar
 // `left_margin`; each singular root reference is forced through the shared
 // borrowed `TSP.Reference` view. The TSA super envelope is checked for its
@@ -1207,7 +1207,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::{tp, tsp, tswp};
+    use litchi_iwa_protos::{tp, tsp, tswp};
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(

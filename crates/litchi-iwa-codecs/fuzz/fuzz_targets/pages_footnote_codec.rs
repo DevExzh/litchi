@@ -3,9 +3,9 @@
 use std::{fmt::Debug, fmt::Display, hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_codecs::pages::footnote as reference_codec;
+use litchi_iwa_codecs::pages::footnote_marker as marker_codec;
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::pages_footnote_codec as reference_codec;
-use litchi_iwa_protos::pages_footnote_marker_codec as marker_codec;
 use litchi_iwa_protos::tswp::{FootnoteReferenceAttachmentArchive, TextualAttachmentArchive};
 
 // Keep every strict pass and every candidate no-op output finite. Oversized
