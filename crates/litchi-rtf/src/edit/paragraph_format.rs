@@ -93,7 +93,7 @@ impl super::RunTables {
                 }
                 let (p, run) = patch.apply(&source, &default)?;
                 body.append(br"{\pard\plain\uc1")?;
-                appearance::write_controls(&mut body, &p, run, &source)?;
+                appearance::write_controls(&mut body, &p, run.new, &source)?;
                 expected.push(super::ParagraphLayout::from_raw(&p));
             } else {
                 expected.push(paragraph_start(&mut body, &source, align, layout)?);

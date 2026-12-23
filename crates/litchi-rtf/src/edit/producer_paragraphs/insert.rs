@@ -92,9 +92,9 @@ impl edit::Edit {
             group.append(br"{\pard\plain\uc1")?;
             let (p, base) =
                 properties.apply(&source, &edit::paragraph_format::default_paragraph(&source))?;
-            appearance::write_controls(&mut group, &p, base, &source)?;
+            appearance::write_controls(&mut group, &p, base.new, &source)?;
             let mut character = crate::types::Formatting::default();
-            base.apply_to(&mut character);
+            base.new.apply_to(&mut character);
             run.apply_to(&mut character);
             expected = Some((p, character));
             edit::ParagraphLayout::from_raw(&p)

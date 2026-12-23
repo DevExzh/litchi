@@ -1,5 +1,8 @@
 #![cfg(feature = "rtf")]
 
+#[path = "rtf_paragraph_style/preservation.rs"]
+mod preservation;
+
 use litchi_ops::{File, Key, NewNode, PropValue, open_bytes, props};
 
 const INPUT: &[u8] = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\qc\sb120\b\fs32 Heading;}{\s2\sbasedon1\b0\i Sub;}{\*\cs3 Char;}}\pard A\par B\par\pard C\par}";

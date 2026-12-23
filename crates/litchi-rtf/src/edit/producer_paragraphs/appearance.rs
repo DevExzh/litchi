@@ -1,14 +1,13 @@
 //! Scope paragraph changes to the text and its mark. Adjacent paragraphs
 //! still inherit the original controls outside the new group.
 
-use super::{Bump, ControlWord, Error, Lexer, Package, Slot, Token, paragraph_ranges, verify};
+use super::{Error, Package, Slot, controls, style, verify};
 use crate::edit::{
     self, BoundedVec, Commit, Edit, ParagraphLayout, ParagraphLayoutPatch, RunFormatPatch,
 };
 use crate::types::Paragraph;
 use crate::write::Writer;
 use litchi_core::Position;
-use std::ops::Range;
 
 /// Interpretation of the RTF line spacing magnitude.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,101 +45,6 @@ pub struct ParagraphAppearance {
     pub rule: Option<LineRule>,
 }
 
-// RTF 1.9.1, Style Sheet. Style properties must accompany the handle.
-// Declaration provenance distinguishes explicit resets from inherited values.
-fn resolve(
-    source: &Package,
-    id: u16,
-    previous: Option<u16>,
-) -> Result<(Paragraph, RunFormatPatch), Error> {
-    use crate::style::Property as P;
-    let (index, style) = source
-        .styles()
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.is_paragraph_style() && s.id == id)
-        .ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
-    let mut paragraph = style.paragraph.unwrap_or_default();
-    let mut run = RunFormatPatch::new();
-    let declaration = |property| source.style_property_source(Position::new(index), property);
-    paragraph.widow_control = source.model().document_widow_control;
-    macro_rules! inherit {
-        ($($property:ident => $($field:ident).+),+ $(,)?) => {
-            $(if let Some(p) = declaration(P::$property).and_then(|s| s.paragraph.as_ref()) {
-                paragraph.$($field).+ = p.$($field).+;
-            })+
-        }
-    }
-    inherit!(
-        Alignment => alignment,
-        SpaceBefore => spacing.before,
-        SpaceAfter => spacing.after,
-        KeepTogether => keep_together,
-        KeepNext => keep_next,
-        PageBreakBefore => page_break_before,
-        WidowControl => widow_control,
-        OutlineLevel => outline_level,
-        LeftIndent => indentation.left,
-        RightIndent => indentation.right,
-        FirstLineIndent => indentation.first_line,
-        LineSpacing => spacing.line,
-        LineMultiple => spacing.line_multiple,
-        Direction => direction,
-        Shading => shading,
-        Borders => borders,
-        Tabs => tab_stops,
-        AutoBefore => spacing_policy.automatic_before,
-        AutoAfter => spacing_policy.automatic_after,
-    );
-    // A previous style may have left explicit run words such as bold and
-    // size. Reset just those properties the replacement no longer supplies.
-    let previous = previous.and_then(|id| {
-        source
-            .styles()
-            .iter()
-            .position(|s| s.is_paragraph_style() && s.id == id)
-    });
-    let default = crate::types::Formatting::default();
-    let character = |property| {
-        declaration(property).map(|s| &s.formatting).or_else(|| {
-            source
-                .style_property_source(Position::new(previous?), property)
-                .map(|_| &default)
-        })
-    };
-    macro_rules! apply_character {
-        ($($property:ident => $setter:ident($field:ident)),+ $(,)?) => {
-            $(if let Some(s) = character(P::$property) {
-                run = run.$setter(s.$field);
-            })+
-        }
-    }
-    apply_character!(
-        Bold => with_bold(bold),
-        Italic => with_italic(italic),
-        Underline => with_underline(underline),
-        Size => with_size(font_size),
-        Strike => with_strike(strike),
-        DoubleStrike => with_double_strike(double_strike),
-        Caps => with_all_caps(all_caps),
-        SmallCaps => with_small_caps(smallcaps),
-        Hidden => with_hidden(hidden),
-    );
-    if let Some(s) = character(P::Font) {
-        run.font = edit::slot(s.font_ref);
-    }
-    if let Some(s) = character(P::Color) {
-        run.color = edit::slot(s.color_ref);
-    }
-    if let Some(s) = character(P::Baseline) {
-        run = run.with_script(edit::Script::from_baseline(edit::effective_baseline(s)));
-    }
-    if let Some(s) = character(P::Expansion) {
-        run = run.with_expansion(s.character_positioning.expansion);
-    }
-    Ok((paragraph, run))
-}
-
 impl ParagraphAppearance {
     pub(in crate::edit) fn has_appearance(&self) -> bool {
         self.style.is_some()
@@ -157,19 +61,14 @@ impl ParagraphAppearance {
         &self,
         source: &Package,
         original: &Paragraph,
-    ) -> Result<(Paragraph, RunFormatPatch), Error> {
+    ) -> Result<(Paragraph, style::Characters), Error> {
         let mut p = *original;
-        let mut run = RunFormatPatch::new();
+        let mut run = style::Characters::default();
         if let Some(style) = self.style
             && style != p.paragraph_style
         {
             if let Some(id) = style {
-                (p, run) = resolve(source, id, original.paragraph_style)?;
-                p.paragraph_rsid = original.paragraph_rsid;
-                p.revision = original.revision;
-                p.list_override = original.list_override;
-                p.list_level = original.list_level;
-                p.legacy_numbering = original.legacy_numbering;
+                run = style::apply(source, id, &mut p)?;
             }
             p.paragraph_style = style;
         }
@@ -297,54 +196,6 @@ pub(in crate::edit) fn write_controls(
     out.append(&edit::encoded_run_format_controls(run, source.limits())?)
 }
 
-// Keep character groups inside the paragraph intact.
-fn scope(
-    source: &Package,
-    input: &str,
-    range: Range<usize>,
-) -> Result<(usize, Option<usize>), Error> {
-    let arena = Bump::new();
-    let segment = input
-        .get(range.clone())
-        .ok_or(Error::unsupported_source("invalid RTF paragraph span"))?;
-    let mut lexer = Lexer::new_with_limits(segment, &arena, source.limits())
-        .for_document(source.options().leniency_value());
-    let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let mark = tokens
-        .iter()
-        .rposition(|token| matches!(token, Token::Control(ControlWord::Par)));
-    let end = mark
-        .and_then(|i| spans.get(i))
-        .map_or(segment.len(), |span| span.end);
-    let mut depth = mark.map_or(0, |i| {
-        tokens
-            .iter()
-            .skip(i + 1)
-            .filter(|t| matches!(t, Token::CloseBrace))
-            .count()
-    });
-    // A mark at the root needs a group to contain the new properties.
-    // An existing enclosing group already does that. The final paragraph
-    // can also end at the document close without an explicit mark.
-    let close = (depth == 0 && mark.is_some()).then_some(range.start + end);
-    let mut start = 0;
-    for (token, span) in tokens.iter().zip(spans) {
-        match token {
-            Token::OpenBrace if depth > 0 => depth -= 1,
-            Token::Control(_)
-                if super::sets_state(segment.as_bytes().get(span.clone()).unwrap_or_default()) => {
-            },
-            Token::Text(s) if s.trim().is_empty() => {},
-            _ => break,
-        }
-        start = span.end;
-    }
-    if depth != 0 || start > end {
-        return Err(Error::unsupported_source("unbalanced RTF paragraph"));
-    }
-    Ok((range.start + start, close))
-}
-
 impl Edit {
     /// Apply one style and its explicit overrides to selected body paragraphs.
     ///
@@ -400,7 +251,14 @@ impl Edit {
         let input = std::str::from_utf8(bytes).map_err(|_| {
             Error::unsupported_source("RTF paragraph formatting requires ASCII or UTF-8 transport")
         })?;
-        let ranges = paragraph_ranges(&source, input)?;
+        let cut = super::segments_with(&source, input, true)?;
+        let ranges = &cut.ranges;
+        let paragraphs: Vec<_> = source.body().paragraphs().collect();
+        let run_map = if changes.iter().any(|(_, _, effect)| !effect.new.is_empty()) {
+            edit::mapped_run_sources(&source, true).ok()
+        } else {
+            None
+        };
         let mut order: Vec<_> = (0..source.paragraph_count()).map(Slot::Source).collect();
         let mut inserts = Vec::new();
         let mut room = source
@@ -411,16 +269,52 @@ impl Edit {
             let range = ranges
                 .get(*i)
                 .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
-            let (start, close) = scope(&source, input, range.clone())?;
-            let mut controls = BoundedVec::new(room);
-            if close.is_some() {
-                controls.append(b"{")?;
+            let para = paragraphs
+                .get(*i)
+                .ok_or(Error::Internal("missing RTF paragraph"))?;
+            let original = para.format().raw();
+            if original.legacy_numbering.is_some() {
+                return Err(Error::unsupported_source(
+                    "RTF paragraph uses legacy numbering (\\pn)",
+                ));
             }
-            controls.append(br"\pard")?;
-            write_controls(&mut controls, p, *run, &source)?;
-            room = room.saturating_sub(controls.bytes.len() + 1);
-            inserts.push((start..start, controls.bytes));
-            if let Some(end) = close {
+            let scope = controls::scope(&source, input, range.clone())?;
+            let mut prefix = controls::controls(&source, &scope, original, p, room)?;
+            room = room.saturating_sub(prefix.len() + 1);
+            let mark = scope.close;
+            if run.new.is_empty() {
+                inserts.push((scope.at..scope.at, prefix));
+            } else if let Some(map) = &run_map
+                && !para.is_empty()
+            {
+                inserts.push((scope.at..scope.at, prefix));
+                let offset = map.partition_point(|r| r.paragraph < *i);
+                for (j, text) in para.runs().enumerate() {
+                    let pos = map
+                        .get(offset + j)
+                        .filter(|r| r.paragraph == *i && r.run == j)
+                        .ok_or(Error::unsupported_source("missing RTF style run"))?
+                        .source
+                        .start;
+                    let effect = run.for_text(text.format().raw());
+                    let data = edit::encoded_run_format_controls(effect, source.limits())?;
+                    if data.len() > room {
+                        return Err(Error::unsupported_source(
+                            "RTF style controls exceed the document size limit",
+                        ));
+                    }
+                    room -= data.len();
+                    inserts.push((pos..pos, data));
+                }
+            } else {
+                let effect = para
+                    .runs()
+                    .next()
+                    .map_or(run.new, |r| run.for_text(r.format().raw()));
+                prefix.extend(edit::encoded_run_format_controls(effect, source.limits())?);
+                inserts.push((scope.at..scope.at, prefix));
+            }
+            if let Some(end) = mark {
                 inserts.push((end..end, b"}".to_vec()));
             }
             *order

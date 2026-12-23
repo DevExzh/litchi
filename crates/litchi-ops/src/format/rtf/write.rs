@@ -270,7 +270,13 @@ pub(crate) fn add_command(
             .map_err(Error::from)?;
         edit.commit()
     }
-    .map_err(Error::from)?;
+    .map_err(|e| {
+        if styled {
+            appearance::refusal(e)
+        } else {
+            Error::from(e)
+        }
+    })?;
 
     Ok((
         publish_format(file, native, limits)?,

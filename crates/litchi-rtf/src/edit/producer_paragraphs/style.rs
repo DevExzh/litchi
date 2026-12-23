@@ -1,0 +1,223 @@
+//! Resolve declared properties independently, retaining formatting that
+//! differs from the style being replaced.
+
+use super::{Error, Package};
+use crate::edit::{self, RunFormatPatch};
+use crate::style::Property as P;
+use crate::types::{Formatting, Paragraph};
+use litchi_core::Position;
+
+static FIELDS: &[P] = &[
+    P::Alignment,
+    P::SpaceBefore,
+    P::SpaceAfter,
+    P::KeepTogether,
+    P::KeepNext,
+    P::PageBreakBefore,
+    P::WidowControl,
+    P::OutlineLevel,
+    P::LeftIndent,
+    P::RightIndent,
+    P::FirstLineIndent,
+    P::LineSpacing,
+    P::LineMultiple,
+    P::Direction,
+    P::Shading,
+    P::Borders,
+    P::Tabs,
+    P::AutoBefore,
+    P::AutoAfter,
+    P::Font,
+    P::Size,
+    P::Bold,
+    P::Italic,
+    P::Underline,
+    P::Strike,
+    P::DoubleStrike,
+    P::Caps,
+    P::SmallCaps,
+    P::Hidden,
+    P::Baseline,
+    P::Expansion,
+    P::Color,
+];
+
+#[derive(Default, Clone, Copy)]
+pub(in crate::edit) struct Characters {
+    pub old: RunFormatPatch,
+    pub new: RunFormatPatch,
+}
+
+fn inherit<T: PartialEq + Copy>(actual: &mut T, old: T, new: T) {
+    if *actual == old {
+        *actual = new;
+    }
+}
+
+fn character(p: P, run: &mut RunFormatPatch, f: &Formatting) {
+    match p {
+        P::Font => run.font = edit::slot(f.font_ref),
+        P::Color => run.color = edit::slot(f.color_ref),
+        P::Size => run.size = Some(f.font_size),
+        P::Underline => run.underline = Some(f.underline),
+        P::Bold => *run = run.with_bold(f.bold),
+        P::Italic => *run = run.with_italic(f.italic),
+        P::Strike => *run = run.with_strike(f.strike),
+        P::DoubleStrike => *run = run.with_double_strike(f.double_strike),
+        P::Caps => *run = run.with_all_caps(f.all_caps),
+        P::SmallCaps => *run = run.with_small_caps(f.smallcaps),
+        P::Hidden => *run = run.with_hidden(f.hidden),
+        P::Baseline => {
+            *run = run.with_script(edit::Script::from_baseline(edit::effective_baseline(f)))
+        },
+        P::Expansion => *run = run.with_expansion(f.character_positioning.expansion),
+        _ => {},
+    }
+}
+
+fn position(source: &Package, id: u16) -> Option<Position> {
+    source
+        .styles()
+        .iter()
+        .position(|s| s.id == id && s.is_paragraph_style())
+        .map(Position::new)
+}
+
+pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Characters, Error> {
+    let previous = p.paragraph_style.and_then(|n| position(source, n));
+    let next =
+        position(source, id).ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
+    for style in source
+        .model()
+        .stylesheet()
+        .inheritance_chain(crate::StyleType::Paragraph, id)?
+    {
+        let f = &style.formatting;
+        let reason = if style
+            .paragraph
+            .is_some_and(|p| p.list_override.is_some() || p.list_level.is_some())
+        {
+            "RTF list style (\\ls or \\ilvl) requires its numbering definition"
+        } else if f.kerning != 0 {
+            "unsupported RTF style kerning"
+        } else if f.outline {
+            "unsupported RTF style outline (\\outl)"
+        } else if f.highlight_color.is_some() {
+            "unsupported RTF style highlight"
+        } else if f.underline_color.is_some() {
+            "unsupported RTF style underline color (\\ulc)"
+        } else if f.char_scale != 100 {
+            "unsupported RTF style character scaling (\\charscalex)"
+        } else {
+            continue;
+        };
+        return Err(Error::unsupported_source(reason));
+    }
+    let default = edit::paragraph_format::default_paragraph(source);
+    let plain = Formatting::default();
+    let mut runs = Characters::default();
+    for &key in FIELDS {
+        let before = previous.and_then(|i| source.style_property_source(i, key));
+        let after = source.style_property_source(next, key);
+        if before.is_none() && after.is_none() {
+            continue;
+        }
+        let a = before
+            .and_then(|s| s.paragraph.as_ref())
+            .unwrap_or(&default);
+        let b = after.and_then(|s| s.paragraph.as_ref()).unwrap_or(&default);
+        match key {
+            P::Alignment => inherit(&mut p.alignment, a.alignment, b.alignment),
+            P::SpaceBefore => inherit(&mut p.spacing.before, a.spacing.before, b.spacing.before),
+            P::SpaceAfter => inherit(&mut p.spacing.after, a.spacing.after, b.spacing.after),
+            P::KeepTogether => inherit(&mut p.keep_together, a.keep_together, b.keep_together),
+            P::KeepNext => inherit(&mut p.keep_next, a.keep_next, b.keep_next),
+            P::PageBreakBefore => inherit(
+                &mut p.page_break_before,
+                a.page_break_before,
+                b.page_break_before,
+            ),
+            P::WidowControl => inherit(&mut p.widow_control, a.widow_control, b.widow_control),
+            P::OutlineLevel => inherit(&mut p.outline_level, a.outline_level, b.outline_level),
+            P::LeftIndent => {
+                if p.indentation.left == a.indentation.left {
+                    p.indentation.left = b.indentation.left;
+                    inherit(
+                        &mut p.logical_indentation.start,
+                        a.logical_indentation.start,
+                        b.logical_indentation.start,
+                    );
+                }
+            },
+            P::RightIndent => {
+                if p.indentation.right == a.indentation.right {
+                    p.indentation.right = b.indentation.right;
+                    inherit(
+                        &mut p.logical_indentation.end,
+                        a.logical_indentation.end,
+                        b.logical_indentation.end,
+                    );
+                }
+            },
+            P::FirstLineIndent => inherit(
+                &mut p.indentation.first_line,
+                a.indentation.first_line,
+                b.indentation.first_line,
+            ),
+            P::LineSpacing => inherit(&mut p.spacing.line, a.spacing.line, b.spacing.line),
+            P::LineMultiple => inherit(
+                &mut p.spacing.line_multiple,
+                a.spacing.line_multiple,
+                b.spacing.line_multiple,
+            ),
+            P::Direction => inherit(&mut p.direction, a.direction, b.direction),
+            P::Shading => {
+                inherit(
+                    &mut p.shading.background_color,
+                    a.shading.background_color,
+                    b.shading.background_color,
+                );
+                inherit(
+                    &mut p.shading.foreground_color,
+                    a.shading.foreground_color,
+                    b.shading.foreground_color,
+                );
+                if p.shading.amount == a.shading.amount && p.shading.pattern == a.shading.pattern {
+                    p.shading.amount = b.shading.amount;
+                    p.shading.pattern = b.shading.pattern;
+                }
+            },
+            P::Borders => {
+                let (v, a, b) = (&mut p.borders, &a.borders, &b.borders);
+                inherit(&mut v.top, a.top, b.top);
+                inherit(&mut v.bottom, a.bottom, b.bottom);
+                inherit(&mut v.left, a.left, b.left);
+                inherit(&mut v.right, a.right, b.right);
+                inherit(&mut v.bar, a.bar, b.bar);
+                inherit(&mut v.between, a.between, b.between);
+            },
+            P::Tabs => inherit(&mut p.tab_stops, a.tab_stops, b.tab_stops),
+            P::AutoBefore => inherit(
+                &mut p.spacing_policy.automatic_before,
+                a.spacing_policy.automatic_before,
+                b.spacing_policy.automatic_before,
+            ),
+            P::AutoAfter => inherit(
+                &mut p.spacing_policy.automatic_after,
+                a.spacing_policy.automatic_after,
+                b.spacing_policy.automatic_after,
+            ),
+            _ => {
+                character(key, &mut runs.old, before.map_or(&plain, |s| &s.formatting));
+                character(key, &mut runs.new, after.map_or(&plain, |s| &s.formatting));
+            },
+        }
+    }
+    Ok(runs)
+}
+
+impl Characters {
+    pub(super) fn for_text(self, raw: &Formatting) -> RunFormatPatch {
+        self.new.restyle(self.old, raw)
+    }
+}

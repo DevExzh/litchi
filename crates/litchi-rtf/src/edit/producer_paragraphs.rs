@@ -39,7 +39,9 @@
 //! unchanged.
 
 pub(super) mod appearance;
+mod controls;
 mod insert;
+pub(super) mod style;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -130,11 +132,7 @@ enum Slot<'a> {
     New(&'a str),
     /// A source paragraph that reads back with the given paragraph format.
     Reformatted(usize, &'a crate::types::Paragraph),
-    Styled(
-        usize,
-        &'a crate::types::Paragraph,
-        &'a super::RunFormatPatch,
-    ),
+    Styled(usize, &'a crate::types::Paragraph, &'a style::Characters),
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
@@ -3243,7 +3241,7 @@ fn verify_with_copies(
                     if left.text() == right.text() && {
                         let mut required = *right.format().raw();
                         if let Slot::Styled(_, _, patch) = slot {
-                            patch.apply_to(&mut required);
+                            patch.for_text(&required).apply_to(&mut required);
                         }
                         *left.format().raw() == required
                     } => {},

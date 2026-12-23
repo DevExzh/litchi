@@ -510,6 +510,18 @@ impl RunFormatPatch {
         !Self::changed_from(current, self).is_empty()
     }
 
+    pub(super) fn restyle(mut self, old: Self, format: &crate::types::Formatting) -> Self {
+        let own = Self::changed_from(old, Self::from_format(format, self));
+        self.flags.values = (self.flags.values & !own.flags.present) | own.flags.values;
+        self.font = own.font.or(self.font);
+        self.color = own.color.or(self.color);
+        self.size = own.size.or(self.size);
+        self.underline = own.underline.or(self.underline);
+        self.script = own.script.or(self.script);
+        self.expansion = own.expansion.or(self.expansion);
+        self
+    }
+
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
             font: slot(formatting.font_ref),

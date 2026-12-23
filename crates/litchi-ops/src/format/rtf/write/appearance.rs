@@ -107,6 +107,14 @@ pub(super) fn staged_bytes(patch: &ParagraphAppearance) -> usize {
     size_of_val(patch) + patch.tabs.as_deref().map_or(0, size_of_val)
 }
 
+pub(super) fn refusal(error: litchi_rtf::edit::Error) -> Error {
+    if let litchi_rtf::edit::Error::Refused(r) = &error {
+        return Error::new(Code::UnsupportedCapability, r.reason())
+            .with_format(litchi_core::FileFormat::Rtf);
+    }
+    error.into()
+}
+
 pub(super) fn set(
     file: &Rtf,
     positions: &[Position],
@@ -135,8 +143,10 @@ pub(super) fn set(
             .saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
-    let native = tables.commit(super::native_edit(file, limits)?, |edit| {
-        edit.commit_paragraph_appearance(positions, &patch)
-    })?;
+    let native = tables
+        .commit(super::native_edit(file, limits)?, |edit| {
+            edit.commit_paragraph_appearance(positions, &patch)
+        })
+        .map_err(refusal)?;
     publish_format(file, native, limits)
 }

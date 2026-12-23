@@ -1,0 +1,181 @@
+//! Paragraph patches preserve direct formatting and unrelated source state.
+use super::{P, get, value};
+use litchi_ops::{Key, NewNode, PropValue, open_bytes, props};
+
+fn document(body: &str) -> Vec<u8> {
+    format!(r"{{\rtf1\ansi{{\colortbl;\red255;\blue255;\green255;}}{{\stylesheet{{\s0 Normal;}}{{\s1\qc\b\cf1\fs32\sbasedon0 Head;}}{{\s2\i\li720\sbasedon1 Kid;}}}}{body}}}").into_bytes()
+}
+
+#[test]
+fn style_keeps_direct_properties_and_numbering_in_either_order() {
+    let f=open_bytes(document(r"\pard\plain\s0\cf2\fs20\qr\ls1\ilvl0\cbpat2\fi-360\li600\brdrb\brdrs\brdrw10\tx360 Own\par\pard\plain Next\par")).unwrap();
+    let next = f.set(P, props! {Key::wire("style")=>"Kid"}).unwrap();
+    for key in [
+        "align",
+        "indent",
+        "firstLineIndent",
+        "numId",
+        "numLevel",
+        "border.bottom",
+        "tabs",
+        "fill",
+    ] {
+        assert_eq!(value(&f, P, key), value(&next, P, key), "{key}");
+    }
+    for (key, want) in [
+        ("color", "#0000FF"),
+        ("size", "10pt"),
+        ("bold", "true"),
+        ("italic", "true"),
+    ] {
+        assert_eq!(value(&next, "/body/p[1]/r[1]", key), want);
+    }
+    let f = open_bytes(document(r"\pard A\par Next\par")).unwrap();
+    let style = || props! {Key::wire("style")=>"Head"};
+    let fill = || props! {Key::wire("fill")=>"001122"};
+    for changed in [
+        f.set(P, fill()).unwrap().set(P, style()).unwrap(),
+        f.set(P, style()).unwrap().set(P, fill()).unwrap(),
+        f.set(
+            P,
+            props! {Key::wire("style")=>"Head",Key::wire("fill")=>"001122"},
+        )
+        .unwrap(),
+    ] {
+        assert_eq!(value(&changed, P, "fill"), "#001122");
+        assert_eq!(value(&changed, P, "style"), "Head");
+    }
+}
+
+#[test]
+fn every_run_has_its_own_overrides() {
+    let f = open_bytes(document(
+        r"\pard\plain{\cf2\fs20 Own} rest\par\pard\plain\s1\qc\b\cf2\fs32 Blue\par",
+    ))
+    .unwrap();
+    let f = f.set(P, props! {Key::wire("style")=>"Kid"}).unwrap();
+    for (r, color, size) in [
+        ("/body/p[1]/r[1]", "#0000FF", "10pt"),
+        ("/body/p[1]/r[2]", "#FF0000", "16pt"),
+    ] {
+        assert_eq!(value(&f, r, "color"), color);
+        assert_eq!(value(&f, r, "size"), size);
+        assert_eq!(value(&f, r, "bold"), "true");
+        assert_eq!(value(&f, r, "italic"), "true");
+    }
+    let f = f
+        .set("/body/p[2]", props! {Key::wire("style")=>"0"})
+        .unwrap();
+    assert_eq!(value(&f, "/body/p[2]/r[1]", "color"), "#0000FF");
+    assert_eq!(value(&f, "/body/p[2]/r[1]", "bold"), "false");
+}
+
+#[test]
+fn nested_stories_and_character_groups_do_not_terminate_the_body_scan() {
+    for body in [
+        r"\pard\plain {\b Bold} text\par plain\par",
+        r"\pard\plain Text{\footnote\pard\plain Note\par} more\par\pard next\par",
+        r"\pard\plain {\shp{\*\shpinst\shpleft0\shptop0\shpright100\shpbottom100{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain tb\par}}}A\par\pard B\par",
+    ] {
+        let f = open_bytes(document(body)).unwrap();
+        let changed = f.set(P, props! {Key::wire("fill")=>"123456"}).unwrap();
+        assert_eq!(value(&changed, P, "fill"), "#123456");
+        assert_eq!(get(&changed, "/body/p[2]", "fill"), None);
+        assert_eq!(f.text().unwrap(), changed.text().unwrap());
+    }
+}
+
+#[test]
+fn no_group_can_capture_a_section_boundary() {
+    for body in [
+        r"A\par B\sect\sectd\sbknone\cols2 C\par D\par",
+        r"A\par\sect\sectd\sbknone\cols2 C\par D\par",
+    ] {
+        let f = open_bytes(document(body)).unwrap();
+        let result = f.set("/body/p[2]", props! {Key::wire("fill")=>"123456"});
+        match result {
+            Err(e) => assert!(
+                e.to_string().contains("sect") || e.message().contains("sect"),
+                "{e:?}"
+            ),
+            Ok(next) => {
+                let bytes = next.to_bytes().unwrap();
+                let source = std::str::from_utf8(&bytes).unwrap();
+                let (before, _) = source.split_once(r"\sect\sectd\sbknone\cols2").unwrap();
+                assert_eq!(before.matches('{').count() - before.matches('}').count(), 1);
+            },
+        }
+    }
+}
+
+#[test]
+fn local_controls_leave_unrelated_words_in_effect() {
+    for word in [
+        r"\qd",
+        r"\qk10",
+        r"\qt",
+        r"\hyphpar0",
+        r"\rtlpar",
+        r"\spv",
+        r"\collapsed",
+        r"\level3",
+        r"\subdocument3",
+    ] {
+        for (key, v) in [
+            ("fill", "123456"),
+            ("border.top", "single"),
+            ("tabs", "180,720:center"),
+            ("lineSpacing", "1.5x"),
+        ] {
+            let src = format!(r"{{\rtf1\pard{word} X\par Next\par}}");
+            let file = open_bytes(src.as_bytes()).unwrap();
+            let bytes = file
+                .set(P, props! {Key::wire(key)=>v})
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let raw = std::str::from_utf8(&bytes).unwrap();
+            assert!(
+                raw.contains(word) && !raw.contains(r"\ql") && raw.matches(r"\pard").count() == 1,
+                "{key} {raw}"
+            );
+        }
+    }
+    let f = open_bytes(document(r"\pard\qd\tx720 X\par B\par")).unwrap();
+    assert!(
+        f.set(P, props! {Key::wire("tabs")=>PropValue::Null})
+            .is_err()
+    );
+}
+
+#[test]
+fn a_style_with_unsupported_properties_is_refused() {
+    for word in [
+        r"\kerning28",
+        r"\outl",
+        r"\highlight1",
+        r"\ulc1",
+        r"\charscalex80",
+        r"\ls1",
+    ] {
+        let f = open_bytes(
+            format!(
+                r"{{\rtf1{{\colortbl;\red255;}}{{\stylesheet{{\s2{word} Title;}}}}\pard X\par}}"
+            )
+            .into_bytes(),
+        )
+        .unwrap();
+        assert!(
+            f.set(P, props! {Key::wire("style")=>"Title"}).is_err(),
+            "{word}"
+        );
+        assert!(
+            f.add(
+                "/body",
+                NewNode::wire("p").prop(Key::wire("style"), "Title")
+            )
+            .is_err(),
+            "{word}"
+        );
+    }
+}
