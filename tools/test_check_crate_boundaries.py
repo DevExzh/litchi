@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 from tools import check_crate_boundaries as boundaries
+from tools.crate_boundaries.tests.iwa_codecs import IwaCodecBoundaryTests as IwaCodecBoundaryTests
 
 from tools.crate_boundary_fixtures import (
     SYNTHETIC_HOST,

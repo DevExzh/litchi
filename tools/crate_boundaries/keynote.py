@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .iwa_codecs import WIRE_CRATE
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_PROST_DEPENDENCY,
@@ -17132,16 +17133,14 @@ def audit_keynote_slide_table_physical_sort_facade_source_topology(
             # facade filter to find. Force declarations that mention this
             # physical-sort path or any protobuf/wire origin through the leak
             # scanner before applying the narrower unrelated-item filter.
-            physical_reexport = (
-                "pub use" in declaration
-                and re.search(
+            physical_reexport = "pub use" in declaration and (
+                WIRE_CRATE.search(declaration)
+                or re.search(
                     r"\b(?:slide_table_physical_sort|physical_sort|"
                     r"numbers_table_physical_sort_codec|table_physical_sort_codec|"
-                    r"keynote_table_physical_sort_codec|litchi_iwa_protos|"
-                    r"buffa|prost(?:_types)?)\b",
+                    r"keynote_table_physical_sort_codec|buffa|prost(?:_types)?)\b",
                     declaration,
                 )
-                is not None
             )
             if not dedicated and not physical_reexport and not identifiers.intersection(
                 facade_names - KEYNOTE_FAMILY_GENERIC_NAMES
