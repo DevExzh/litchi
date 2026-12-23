@@ -1,7 +1,9 @@
 //! Character formatting shared by runs, initial paragraph text and styles.
 
+use std::fmt::Write as _;
+
 use super::{Setter, bool_value, color, direct, int, invalid, parse_border, text, token};
-use crate::format::docx::props::{border_value, hex_color, scheme};
+use crate::format::docx::props::{border_value, shading_fill, shading_pattern};
 use crate::node::Value;
 use crate::value::{Color, ColorContext, Scalar, Tokens};
 use crate::{Props, Result};
@@ -16,7 +18,9 @@ pub(crate) static EMPHASIS: Tokens = Tokens::new(
     &["none", "dot", "comma", "circle", "underDot"],
     &[],
 );
-pub(crate) const MAX_KERN: i64 = 3277;
+/// The largest kerning threshold in half-points: [MS-DOC] sprmCHpsKern
+/// takes no more, so a larger one cannot be saved as DOC.
+pub(crate) const MAX_KERN: i64 = 3276;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Character {
@@ -38,20 +42,8 @@ impl Character {
             Self::Rtl => Value::Bool(run.right_to_left?),
             Self::Vertical => Value::Token(run.vertical_align?.as_str()),
             Self::Kern => Value::Int(run.kerning?.0),
-            Self::Fill => {
-                let sh = run.shading?;
-                if patterned(sh) {
-                    return None;
-                }
-                Value::Color(fill(sh)?)
-            },
-            Self::Shading => {
-                let sh = run.shading?;
-                if !patterned(sh) {
-                    return None;
-                }
-                crate::format::docx::props::shading_pattern(sh)
-            },
+            Self::Fill => shading_fill(run.shading?)?,
+            Self::Shading => shading(run.shading?),
             Self::Emphasis => Value::Token(run.emphasis?.as_str()),
             Self::Border => border_value(run.border?),
             Self::SpecialVanish => Value::Bool(run.special_vanish?),
@@ -81,30 +73,7 @@ impl Character {
             },
             Self::Kern => run.kerning = value.map(int).transpose()?.map(direct::HalfPoints),
             Self::Fill => set_fill(&mut run.shading, value)?,
-            Self::Shading => {
-                if value.is_none() {
-                    run.shading = None;
-                } else if let Some(raw) = text(value)?
-                    && raw.contains(';')
-                {
-                    let mut paragraph = direct::Paragraph::default();
-                    Setter::ParagraphShading.apply_paragraph(&mut paragraph, value)?;
-                    if !matches!((run.shading, paragraph.shading), (Some(a), Some(b))
-                            if (a.pattern, a.color, a.fill) == (b.pattern, b.color, b.fill))
-                    {
-                        run.shading = paragraph.shading;
-                    }
-                } else {
-                    let parsed = text(value)?
-                        .map(|raw| {
-                            Color::parse(raw, ColorContext::Word).map_err(|_| {
-                                invalid("expected a shading color or pattern;fill;color")
-                            })
-                        })
-                        .transpose()?;
-                    set_fill(&mut run.shading, parsed.map(Scalar::Color))?;
-                }
-            },
+            Self::Shading => set_shading(&mut run.shading, value)?,
             Self::Emphasis => run.emphasis = token(value)?.and_then(direct::Emphasis::from_xml),
             Self::Border => {
                 let raw = text(value)?;
@@ -128,26 +97,107 @@ impl Character {
     }
 }
 
-fn patterned(shading: direct::Shading) -> bool {
-    shading.pattern != direct::ShadingPattern::Clear
-        || shading.color.is_some()
-        || shading.fill.is_none() && shading.theme_fill.is_none()
+/// A clear background without a foreground. Word writes `w:color="auto"`
+/// into such shading, which draws nothing.
+fn plain(shading: direct::Shading) -> bool {
+    shading.pattern == direct::ShadingPattern::Clear
+        && matches!(shading.color, None | Some(direct::HexColor::Auto))
+        && shading.theme_color.is_none()
+        && (shading.fill.is_some() || shading.theme_fill.is_some())
 }
 
-pub(crate) fn fill(shading: direct::Shading) -> Option<Color> {
-    shading
-        .theme_fill
-        .and_then(scheme)
-        .map(Color::scheme)
-        .or_else(|| shading.fill.map(hex_color))
+/// The fill of plain shading, else `pattern;fill;color` with the theme
+/// references that accompany the two colors.
+pub(crate) fn shading(shading: direct::Shading) -> Value<'static> {
+    if plain(shading)
+        && let Some(fill) = shading_fill(shading)
+    {
+        return fill;
+    }
+    let mut text = shading_pattern(shading).to_string();
+    for (theme, tint, shade, names) in [
+        (
+            shading.theme_color,
+            shading.theme_tint,
+            shading.theme_shade,
+            ["themeColor", "themeTint", "themeShade"],
+        ),
+        (
+            shading.theme_fill,
+            shading.theme_fill_tint,
+            shading.theme_fill_shade,
+            ["themeFill", "themeFillTint", "themeFillShade"],
+        ),
+    ] {
+        if let Some(theme) = theme {
+            let _ = write!(text, ";{}={}", names[0], theme.as_str());
+        }
+        for (transform, name) in [tint, shade].into_iter().zip(&names[1..]) {
+            if let Some(transform) = transform {
+                let _ = write!(text, ";{name}={transform:02X}");
+            }
+        }
+    }
+    Value::Text(text.into())
 }
 
-pub(crate) fn set_fill(
+/// How a dump writes shading that [`shading`] read.
+pub(crate) enum Replay<'a> {
+    Exact,
+    /// The stored colors, without their theme references.
+    Colors(&'a str),
+    /// A color exists only as a theme reference that no assignment takes.
+    Unwritable,
+}
+
+pub(crate) fn replay_shading(text: &str) -> Replay<'_> {
+    let Some((colors, themes)) = text.find(";theme").map(|at| (&text[..at], &text[at..])) else {
+        return Replay::Exact;
+    };
+    let stored = |color: Option<&str>| !matches!(color, None | Some("" | "auto"));
+    let writable = match colors.split_once(';') {
+        None => stored(Some(colors)),
+        Some((_, channels)) => {
+            let mut channels = channels.split(';');
+            let (fill, color) = (channels.next(), channels.next());
+            (stored(fill) || !themes.contains(";themeFill"))
+                && (stored(color)
+                    || ![";themeColor", ";themeTint", ";themeShade"]
+                        .iter()
+                        .any(|name| themes.contains(name)))
+        },
+    };
+    if writable {
+        Replay::Colors(colors)
+    } else {
+        Replay::Unwritable
+    }
+}
+
+/// Set shading from a fill color or from `pattern;fill;color`.
+pub(super) fn set_shading(
     slot: &mut Option<direct::Shading>,
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
-    if let Some(Scalar::Color(c)) = value
-        && slot.and_then(fill) == Some(c)
+    let raw = text(value)?;
+    if raw.is_none_or(|raw| raw.contains(';')) {
+        let mut paragraph = direct::Paragraph::default();
+        Setter::ParagraphShading.apply_paragraph(&mut paragraph, value)?;
+        *slot = paragraph.shading;
+        return Ok(());
+    }
+    let color = raw
+        .map(|raw| {
+            Color::parse(raw, ColorContext::Word)
+                .map_err(|_| invalid("expected a shading color or pattern;fill;color"))
+        })
+        .transpose()?;
+    set_fill(slot, color.map(Scalar::Color))
+}
+
+fn set_fill(slot: &mut Option<direct::Shading>, value: Option<Scalar<'_>>) -> Result<()> {
+    if let Some(Scalar::Color(color)) = value
+        && matches!(slot.and_then(shading_fill), Some(Value::Color(current)) if current == color)
     {
         return Ok(());
     }
@@ -161,7 +211,9 @@ pub(crate) fn set_fill(
     shading.theme_fill = next.and_then(|c| c.theme);
     shading.theme_fill_shade = None;
     shading.theme_fill_tint = None;
-    if *shading == clear {
+    let mut rest = *shading;
+    rest.color = rest.color.filter(|c| *c != direct::HexColor::Auto);
+    if rest == clear {
         *slot = None;
     }
     Ok(())

@@ -552,7 +552,7 @@ fn decimal(value: f64, places: i32) -> String {
     text
 }
 
-pub(super) const fn scheme(theme: Theme) -> Option<Scheme> {
+const fn scheme(theme: Theme) -> Option<Scheme> {
     Some(match theme {
         Theme::Dark1 => Scheme::Dark1,
         Theme::Light1 => Scheme::Light1,
@@ -574,7 +574,7 @@ pub(super) const fn scheme(theme: Theme) -> Option<Scheme> {
     })
 }
 
-pub(super) const fn hex_color(value: HexColor) -> Color {
+const fn hex_color(value: HexColor) -> Color {
     match value {
         HexColor::Auto => Color::AUTO,
         HexColor::Rgb([red, green, blue]) => Color::rgb(red, green, blue),
@@ -1586,7 +1586,7 @@ fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
-fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
+pub(super) fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
     (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
         word_color(&direct::Color {
             value: s.fill.unwrap_or(HexColor::Auto),

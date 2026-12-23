@@ -849,7 +849,7 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
     writable("textAlignment", ValueType::Token(&TEXT_ALIGNMENT), Setter::ParagraphTextAlignment, Constraint::None, true),
     writable("textboxTightWrap", ValueType::Token(&TEXTBOX_TIGHT_WRAP), Setter::ParagraphTextboxTightWrap, Constraint::None, true),
     writable("markRPr.rtl", ValueType::Bool, Setter::ParagraphMarkRtl, Constraint::None, true),
-    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: super::setters::MAX_MARK_KERN }, true),
+    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: character::MAX_KERN }, true),
     mark!("bold"),
     mark!("italic"),
     mark!("strike"),

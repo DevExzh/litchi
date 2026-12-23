@@ -507,11 +507,11 @@ impl Docx {
             use super::super::setters::{Setter, character::Character};
             for a in assignments.iter_mut() {
                 if let crate::registry::Access::SetAndAdd(PartSetter::Run(Setter::Character(
-                    Character::Fill,
+                    Character::Shading,
                 ))) = a.entry.access
                 {
                     a.entry.access = crate::registry::Access::SetAndAdd(PartSetter::Paragraph(
-                        Setter::StyleFill,
+                        Setter::StyleShading,
                     ));
                 }
             }

@@ -1291,7 +1291,7 @@ crate::registry::registry! {
     run("lang.cs", "lang.cs", S::RunLanguageComplexScript),
     run("rtl", "rtl", S::Character(C::Rtl)),
     run("vertAlign", "vertAlign", S::Character(C::Vertical)),
-    run("shading", "fill", S::Character(C::Fill)),
+    run("shading", "shading", S::Character(C::Shading)),
     rsa("bidi", ValueType::Bool, PartSetter::Paragraph(S::StyleBidi), Constraint::None),
     write_only("pbdr", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
     write_only("pbdr.all", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
@@ -1918,7 +1918,7 @@ fn style_value<'a>(
             } else {
                 run.shading
             };
-            character::fill(shading?).map(NodeValue::Color)
+            shading.map(character::shading)
         },
         ID => Some(text_value(entry.id())),
         NAME => entry.name().map(text_value),

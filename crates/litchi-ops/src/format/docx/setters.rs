@@ -204,9 +204,10 @@ pub(crate) fn replayable_property(
             "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
         ) => replayable_tag(prior, key, value),
         (Paragraph, "rStyle") => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
-        (Run, "kern") => matches!(value, crate::PropValue::Int(0..=character::MAX_KERN)),
+        (Run | Paragraph, "kern") => {
+            matches!(value, crate::PropValue::Int(0..=character::MAX_KERN))
+        },
         (Run, "bdr") => value.as_text().is_some_and(|s| parse_border(s).is_ok()),
-        (Paragraph, "kern") => matches!(value, crate::PropValue::Int(0..=MAX_MARK_KERN)),
         (Paragraph, "tabs") => {
             matches!(value, crate::PropValue::List(items) if tab_stops(Some(Scalar::List(items))).is_ok())
         },
@@ -407,7 +408,7 @@ pub(crate) enum Setter {
     Character(Character),
     StyleBorder(Option<ParagraphEdge>),
     StyleBidi,
-    StyleFill,
+    StyleShading,
     RunText,
     RunFontLatin,
     RunFontAscii,
@@ -472,7 +473,7 @@ impl Setter {
             },
             Self::StyleBorder(side) => character::border(paragraph, side, value),
             Self::StyleBidi => set_bool(&mut paragraph.bidi, value),
-            Self::StyleFill => character::set_fill(&mut paragraph.shading, value),
+            Self::StyleShading => character::set_shading(&mut paragraph.shading, value),
             Self::ParagraphStyle => {
                 paragraph.style = text(value)?.map(str::to_owned);
                 Ok(())
@@ -501,7 +502,7 @@ impl Setter {
                         let (pattern, fill) = if let Some(fill) = fields.next() {
                             (
                                 direct::ShadingPattern::from_xml(first)
-                                    .ok_or_else(|| invalid("unknown paragraph shading pattern"))?,
+                                    .ok_or_else(|| invalid("unknown shading pattern"))?,
                                 fill,
                             )
                         } else {
@@ -543,7 +544,7 @@ impl Setter {
                 };
                 if let Some(token) = pattern {
                     let pattern = direct::ShadingPattern::from_xml(token)
-                        .ok_or_else(|| invalid("unknown paragraph shading pattern"))?;
+                        .ok_or_else(|| invalid("unknown shading pattern"))?;
                     paragraph
                         .shading
                         .get_or_insert_with(|| direct::Shading::new(pattern))
@@ -1062,9 +1063,6 @@ impl Setter {
         }
     }
 }
-
-// The largest Word font size is 819 points. The kerning threshold uses half-points.
-pub(super) const MAX_MARK_KERN: i64 = 1638;
 
 // ECMA-376 §17.3.1.37 and §17.3.1.38. Bare positions are signed twips.
 // The optional kind and leader preserve existing stops in dump and replay.
