@@ -221,3 +221,73 @@ fn merges_follow_custom_views_and_precede_tables() {
         assert_eq!(undo.package().to_bytes().unwrap(), input);
     }
 }
+
+#[test]
+fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
+    use litchi_xlsb::sheet::settings::Layout;
+    let source = Package::new().unwrap();
+    let data = sheet(&source);
+    let at = Records::new(data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|record| record.kind() == kind::BEGIN_SHEET_DATA)
+        .unwrap()
+        .offset();
+    let mut bytes = data[..at].to_vec();
+    let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+    writer.write_record(kind::BEGIN_COL_INFOS, &[]).unwrap();
+    for (first, last, width) in [(7u32, 7u32, 2304u32), (3, 3, 2048), (1, 5, 3072)] {
+        let mut info = [0; 18];
+        info[..4].copy_from_slice(&first.to_le_bytes());
+        info[4..8].copy_from_slice(&last.to_le_bytes());
+        info[8..12].copy_from_slice(&width.to_le_bytes());
+        info[16] = 2;
+        writer.write_record(kind::COL_INFO, &info).unwrap();
+    }
+    writer.write_record(kind::END_COL_INFOS, &[]).unwrap();
+    bytes.extend_from_slice(&data[at..]);
+    let mut opc = source.into_opc();
+    opc.get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap()
+        .set_blob(bytes);
+    let book = Package::from_opc(opc).unwrap();
+    let mut edit = book
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let hide = Layout {
+        hidden: Some(true),
+        ..Default::default()
+    };
+    for index in [6, 2, 0] {
+        edit.set_column_layout(
+            0,
+            litchi_sheet::Column::new(index).unwrap(),
+            &hide,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let updated = edit.commit().unwrap().into_package();
+    let columns: Vec<_> = Records::new(sheet(&updated), Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind::COL_INFO)
+        .map(|r| {
+            let info = r.payload();
+            let field = |i: usize| u32::from_le_bytes(info[i..i + 4].try_into().unwrap());
+            (field(0), field(4), field(8), info[16])
+        })
+        .collect();
+    assert_eq!(
+        columns.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
+        [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (6, 6), (7, 7)]
+    );
+    assert_eq!(
+        columns[1..5],
+        [
+            (1, 1, 3072, 2),
+            (2, 2, 3072, 3),
+            (3, 3, 2048, 2),
+            (4, 5, 3072, 2)
+        ]
+    );
+}

@@ -63,6 +63,21 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## XLSX table names
+
+Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
+to rename it. If you supply both, use the same name. Litchi checks formulas
+for both the old and new names. A matching sheet name or text inside a
+formula string can also prevent a rename.
+
+## XLSX column widths
+
+Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
+from the longest line of formatted text or cached formula results. Wide
+characters count twice. The estimate includes two characters of padding
+and stops at 255. Empty columns keep their width. Set `autofit=false` to
+clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
+
 ## XLSB worksheet layout
 
 On a worksheet, read or set `gridlines` and `headings` to control the
