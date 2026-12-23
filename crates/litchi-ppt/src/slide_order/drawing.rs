@@ -711,7 +711,7 @@ fn rewrite(
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
 ) -> Result<Vec<u8>> {
-    rewrite_fill(shape, changes, limits, defaults, attached, 0)
+    rewrite_fill(shape, changes, limits, defaults, attached, (0, false))
 }
 
 fn rewrite_fill(
@@ -720,7 +720,7 @@ fn rewrite_fill(
     limits: Limits,
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
-    slot: u32,
+    (slot, appended): (u32, bool),
 ) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
@@ -790,6 +790,26 @@ fn rewrite_fill(
     } else {
         DrawingDefaults::default()
     };
+    // A dangling fBid can coincide with the next slot. It proves
+    // neither an equal image nor a new reference to that slot.
+    if appended
+        && fields
+            .0
+            .get(&Id::FillBlip.raw())
+            .is_some_and(|f| f.flags == 0x4000 && f.value == slot as i32)
+    {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: if changes
+                .iter()
+                .any(|c| matches!(c, DrawingChange::Pattern(..)))
+            {
+                "pattern"
+            } else {
+                "image"
+            },
+            reason: "the previous fill refers to a missing picture store entry",
+        }));
+    }
     // A stored name, origin or scaling belongs to the original bitmap.
     // Leave them alone when reapplying the same image with another edit.
     let keep_image = slot != 0

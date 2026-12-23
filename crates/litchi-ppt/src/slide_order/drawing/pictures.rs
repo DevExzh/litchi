@@ -379,6 +379,7 @@ pub(super) fn release_slots(
 /// OfficeArt fillBlip_complex can be ignored by PowerPoint.
 #[derive(Default)]
 pub(super) struct FillStore {
+    existing: u32,
     slots: Vec<u32>,
     entries: Vec<Vec<u8>>,
     stream: Option<Rewrite>,
@@ -399,7 +400,10 @@ impl FillStore {
             .map(|c| c.bitmap_payload())
             .collect::<Vec<_>>();
         let mut stored = stored_images(&blocks, image::Delay::new(source, Default::default()));
-        let mut result = Self::default();
+        let mut result = Self {
+            existing: blocks.len() as u32,
+            ..Self::default()
+        };
         let mut pictures = Vec::new();
         for item in &payloads {
             let Some((kind, payload)) = item else {
@@ -435,8 +439,10 @@ impl FillStore {
         Ok(result)
     }
 
-    pub(super) fn slot(&self, index: usize) -> u32 {
-        self.slots.get(index).copied().unwrap_or_default()
+    /// The one-based slot and whether this edit will append it.
+    pub(super) fn slot(&self, index: usize) -> (u32, bool) {
+        let id = self.slots.get(index).copied().unwrap_or_default();
+        (id, id > self.existing)
     }
 
     pub(super) fn publish(

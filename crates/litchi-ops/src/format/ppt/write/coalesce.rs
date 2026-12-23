@@ -30,7 +30,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{Code, Error, Result};
 
 struct Fill {
-    linked: bool,
+    check_bitmap: bool,
     inherited_stops: bool,
     paint: Option<DrawingChange>,
     opacity: Option<i32>,
@@ -514,18 +514,22 @@ pub(crate) fn shape_plan(
             for entry in drawing.shapes() {
                 let props = entry.props();
                 let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
+                let paint = if defaults.stale_shade_colors(props) {
+                    None
+                } else {
+                    DrawingChange::read_gradient(props, &defaults)
+                        .or_else(|| DrawingChange::read_bitmap(props, &defaults, &mut pictures))
+                };
                 fills.push(Fill {
-                    linked: props
+                    // Let the ordinary writer report the caller's property if
+                    // a stale slot conflicts with a new allocation.
+                    check_bitmap: props
                         .get_int(Id::FillBlipFlags)
-                        .is_some_and(|v| v & 12 != 0),
+                        .is_some_and(|v| v & 12 != 0)
+                        || (paint.is_none() && props.get_int(Id::FillBlip).is_some()),
                     inherited_stops: defaults.has_shade_stops(props)
                         && props.get(Id::FillShadeColors).is_none(),
-                    paint: if defaults.stale_shade_colors(props) {
-                        None
-                    } else {
-                        DrawingChange::read_gradient(props, &defaults)
-                            .or_else(|| DrawingChange::read_bitmap(props, &defaults, &mut pictures))
-                    },
+                    paint,
                     opacity: defaults.uniform_opacity(props),
                 });
             }
@@ -541,7 +545,7 @@ pub(crate) fn shape_plan(
             return Ok(None);
         };
         if current.opacity.is_none()
-            || current.linked
+            || current.check_bitmap
                 && matches!(
                     shade,
                     DrawingChange::Pattern(..) | DrawingChange::Image { .. }
