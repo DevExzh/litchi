@@ -1,10 +1,10 @@
 //! Add image frames to the current slide without replacing other slide content.
 use super::super::registry::{Setter, property_entry};
 use super::{
-    Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, bound,
-    check_snapshot, finish, leaf_error, object_kind, owned_path,
+    Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, check_snapshot,
+    finish, leaf_error, object_kind, owned_path,
 };
-use crate::{Code, Error, NewNode, Result, transaction::LimitKind};
+use crate::{Code, Error, NewNode, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::{
     core::package::Package,
@@ -16,38 +16,19 @@ fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
-fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    let maximum = maximum.min(64 * 1024 * 1024);
-    let check = |size| bound(LimitKind::StagedBytes, size, maximum);
-    if let Some(data) = src.strip_prefix("data:") {
-        let (header, data) = data
-            .split_once(',')
-            .filter(|(h, _)| h.ends_with(";base64"))
-            .ok_or_else(|| invalid("expected a base64 image data URI"))?;
-        let data = data.trim();
-        check((data.len() / 4 * 3).saturating_sub(2))?;
-        let bytes = STANDARD
-            .decode(data)
-            .map_err(|_| invalid("invalid base64 picture data"))?;
-        check(bytes.len())?;
-        let media = header.split(';').next().unwrap_or_default();
-        if !media.is_empty()
-            && Format::sniff(&bytes).is_none_or(|f| !f.media_type().eq_ignore_ascii_case(media))
-        {
-            return Err(invalid(
-                "the data URI media type does not match the picture",
-            ));
-        }
-        Ok(bytes)
-    } else {
-        crate::format::picture_bytes(src, maximum, check)
-    }
-}
-
 fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format)> {
-    let bytes = read(src, maximum)?;
+    let (bytes, media) =
+        crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Odp)?;
     let format =
         validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
+    if let Some(media) = media
+        && !format.media_type().eq_ignore_ascii_case(media)
+        && !(format == Format::Jpeg && media.eq_ignore_ascii_case("image/jpg"))
+    {
+        return Err(invalid(
+            "the data URI media type does not match the picture",
+        ));
+    }
     let end: &[u8] = match format {
         Format::Png => b"\0\0\0\0IEND\xaeB`\x82",
         Format::Gif => b";",
