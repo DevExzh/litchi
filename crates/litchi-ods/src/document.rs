@@ -8,6 +8,7 @@
     clippy::unwrap_used
 )]
 
+mod bands;
 mod chart;
 mod drawing;
 

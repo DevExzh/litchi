@@ -1,5 +1,8 @@
 //! Automatic table styles and direct row, column and table attributes.
 
+pub(crate) mod bands;
+pub use bands::Bands;
+
 use super::{
     Group, MAX_COLUMNS, MAX_ROWS, OFFICE, Rect, Result, STYLE, Span, address,
     append_automatic_styles, attribute, automatic_styles, bind, children, column_runs, content,

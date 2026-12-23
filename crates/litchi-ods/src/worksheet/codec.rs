@@ -1,5 +1,6 @@
 //! Streaming ODF worksheet parser and canonical table writer.
 
+mod bands;
 pub(crate) mod objects;
 
 use super::{Cell, CellValue, Row, Sheet};
@@ -1390,6 +1391,7 @@ pub struct LayoutIndex {
 
 #[derive(Clone, Debug)]
 struct SheetLayout {
+    axes: Option<Box<[bands::Axis; 2]>>,
     protected: Option<bool>,
     print_ranges: Option<String>,
     column_layout: bool,
@@ -1451,6 +1453,7 @@ impl LayoutIndex {
             _ => None,
         };
         self.sheets.push(SheetLayout {
+            axes: None,
             protected,
             print_ranges: get(b"print-ranges"),
             column_layout: false,
@@ -1489,6 +1492,7 @@ pub(crate) struct WorksheetHandler {
     columns: ColumnDefaults,
     column: usize,
     column_depth: usize,
+    cursor: bands::Cursor,
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
@@ -1506,6 +1510,7 @@ impl WorksheetHandler {
             columns: ColumnDefaults::default(),
             column: 0,
             column_depth: 0,
+            cursor: bands::Cursor::default(),
             current_sheet: None,
             current_row: None,
             current_cell: None,
@@ -1529,7 +1534,15 @@ impl WorksheetHandler {
             return;
         }
         match tag.local_name().as_ref() {
-            b"table-column-group" | b"table-columns" | b"table-header-columns" if open => {
+            b"table-column-group"
+            | b"table-columns"
+            | b"table-header-columns"
+            | b"table-row-group"
+            | b"table-rows"
+            | b"table-header-rows"
+                if open =>
+            {
+                self.start_band(tag, resolver, decoder);
                 self.column_depth += 1
             },
             b"table-column" => {
@@ -1669,6 +1682,7 @@ impl WorksheetHandler {
                         self.columns.layout.push_sheet(element, resolver, decoder);
                         self.column_depth = self.stack.len() + 1;
                         self.column = 0;
+                        self.cursor.row = 0;
                         self.current_sheet = Some(Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1829,6 +1843,7 @@ impl WorksheetHandler {
                             "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
+                        self.cursor.row = self.cursor.row.saturating_add(row.repeat());
                         sheet.rows.push(row);
                     },
                     Kind::Cell => {
@@ -1983,6 +1998,7 @@ impl WorksheetHandler {
                             "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
+                        self.cursor.row = self.cursor.row.saturating_add(row.repeat());
                         sheet.rows.push(row);
                     },
                     Kind::Table => {
@@ -2002,7 +2018,12 @@ impl WorksheetHandler {
                     | Kind::DdeLink
                     | Kind::DdeCache
                     | Kind::Text => {},
-                    Kind::Other => self.column_depth = self.column_depth.min(self.stack.len()),
+                    Kind::Other => {
+                        if self.column_depth > self.stack.len() {
+                            self.end_band();
+                            self.column_depth = self.stack.len();
+                        }
+                    },
                 }
                 let _ = element;
             },
