@@ -295,7 +295,7 @@ pub(crate) struct Cache {
     format_styles: OnceLock<std::result::Result<FormatStyles, Error>>,
 }
 
-type FeatureSlot = std::result::Result<litchi_ods::advanced::sheet_features::Features, Error>;
+type FeatureSlot = std::result::Result<super::features::SheetFeatures, Error>;
 type FormatStyles =
     std::collections::BTreeMap<String, litchi_ods::advanced::sheet_features::FormatStyle>;
 
@@ -340,12 +340,12 @@ impl Cache {
 
     /// The worksheet features of the sheet at `position` of `count`
     /// sheets, read by `read` once.
-    pub(crate) fn features(
+    pub(super) fn features(
         &self,
         count: usize,
         position: usize,
-        read: impl FnOnce() -> Result<litchi_ods::advanced::sheet_features::Features>,
-    ) -> Result<&litchi_ods::advanced::sheet_features::Features> {
+        read: impl FnOnce() -> Result<super::features::SheetFeatures>,
+    ) -> Result<&super::features::SheetFeatures> {
         let slots = self.features.get_or_init(|| {
             (0..count)
                 .map(|_| OnceLock::new())

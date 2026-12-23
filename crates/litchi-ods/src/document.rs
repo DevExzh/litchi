@@ -9,6 +9,7 @@
 )]
 
 mod chart;
+mod drawing;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

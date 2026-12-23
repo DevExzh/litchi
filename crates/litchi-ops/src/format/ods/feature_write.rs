@@ -47,7 +47,7 @@ fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Ods)
 }
 
-fn invalid(key: &'static str, message: impl Into<String>) -> Error {
+pub(super) fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
 
@@ -57,7 +57,7 @@ fn missing(key: &'static str, message: &'static str) -> Error {
 
 /// A leaf error: a generic unsupported shape is a capability refusal, while a
 /// typed edit refusal keeps the `RefusalKind` supplied by the leaf.
-fn native(error: litchi_odf_common::Error) -> Error {
+pub(super) fn native(error: litchi_odf_common::Error) -> Error {
     let code = if matches!(
         &error,
         litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_))
@@ -104,7 +104,7 @@ mod tests {
 
 /// An admitted property value, detached from the request.
 #[derive(Debug, Clone)]
-enum Arg {
+pub(super) enum Arg {
     Null,
     Text(String),
     Bool(bool),
@@ -128,7 +128,7 @@ impl Arg {
         }
     }
 
-    fn text(&self) -> Option<String> {
+    pub(super) fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
             Self::Text(value) => Some(value.clone()),
@@ -140,7 +140,7 @@ impl Arg {
         }
     }
 
-    fn flag(&self) -> bool {
+    pub(super) fn flag(&self) -> bool {
         matches!(self, Self::Bool(true))
     }
 
@@ -244,7 +244,7 @@ pub(super) struct Parent {
     pub(super) reference: Option<Rect>,
 }
 
-fn sheet_name(file: &Ods, sheet: u32) -> Result<String> {
+pub(super) fn sheet_name(file: &Ods, sheet: u32) -> Result<String> {
     Ok(file
         .worksheets()?
         .get(sheet as usize)
@@ -374,7 +374,7 @@ pub(super) fn try_remove(
                 .ok_or_else(|| features::missing("the hyperlink is missing"))?;
             stage_cell(file, sheet, (link.row, link.column), cell, limits)?
         },
-        Data::Drawing(_) => {
+        Data::Drawing(..) => {
             let kind = drawing_kind(feature.kind);
             publish(file, limits, |edit| {
                 edit.remove_sheet_drawing(&name, kind, index)
@@ -840,7 +840,9 @@ fn add_drawing(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let kind = if picture { Kind::Picture } else { Kind::Shape };
+    let mut format = Vec::new();
     let mut frame = Frame::default();
+    let original = &[];
     let mut spec = DrawingSpec {
         name: String::new(),
         description: None,
@@ -857,6 +859,10 @@ fn add_drawing(
     let mut textbox = false;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
+            if let Some(attr) = key.attr() {
+                super::drawing::stage(&mut format, original, attr, name, &arg)?;
+                continue;
+            }
             match key {
                 PictureKey::Src => src = arg.text(),
                 PictureKey::Name => spec.name = arg.text().unwrap_or_default(),
@@ -872,6 +878,10 @@ fn add_drawing(
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Add, props)? {
             let text = || arg.text().unwrap_or_default();
+            if let Some(attr) = key.attr() {
+                super::drawing::stage(&mut format, original, attr, name, &arg)?;
+                continue;
+            }
             match key {
                 ShapeKey::Name => spec.name = text(),
                 ShapeKey::Text => spec.text = Some(text().replace("\\n", "\n")),
@@ -893,7 +903,7 @@ fn add_drawing(
                 },
                 ShapeKey::Line => spec.line = Some(stroke(name, &text())?),
                 ShapeKey::Alt => spec.description = arg.text(),
-                ShapeKey::Hyperlink | ShapeKey::Pending => {},
+                _ => {},
             }
         }
         if textbox {
@@ -943,12 +953,54 @@ fn add_drawing(
         index = edit
             .add_sheet_drawing(&name, &spec, resource)
             .map_err(native)?;
+        if !format.is_empty() {
+            edit.format_sheet_drawings(
+                &name,
+                &[sf::drawing::Assignment {
+                    kind: drawing_kind(kind),
+                    index,
+                    format,
+                }],
+            )
+            .map_err(native)?;
+        }
         Ok(())
     })?;
     Ok((
         commit,
         feature_path(parent.sheet, features::step_name(kind), Some(index)),
     ))
+}
+
+/// Only drawing style changes are independent across distinct positions.
+pub(super) fn drawing_plan(
+    feature: &Feature,
+    props: &Props<'_>,
+) -> Result<Option<sf::drawing::Assignment>> {
+    let Data::Drawing(_, original) = &feature.data else {
+        return Ok(None);
+    };
+    let mut format = Vec::new();
+    if feature.kind == Kind::Picture {
+        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
+            let Some(attr) = key.attr() else {
+                return Ok(None);
+            };
+            super::drawing::stage(&mut format, original, attr, name, &arg)?;
+        }
+    } else {
+        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
+            let Some(attr) = key.attr() else {
+                return Ok(None);
+            };
+            super::drawing::stage(&mut format, original, attr, name, &arg)?;
+        }
+    }
+    Ok(Some(sf::drawing::Assignment {
+        kind: drawing_kind(feature.kind),
+        index: feature.index as usize,
+        format,
+    }))
 }
 
 fn set_drawing(
@@ -958,7 +1010,7 @@ fn set_drawing(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let Data::Drawing(drawing) = &feature.data else {
+    let Data::Drawing(drawing, original) = &feature.data else {
         return Err(error(
             Code::InternalError,
             "a drawing node holds no drawing",
@@ -966,6 +1018,7 @@ fn set_drawing(
     };
     let picture = feature.kind == Kind::Picture;
     let mut change = DrawingChange::default();
+    let mut format = Vec::new();
     let mut frame = Frame::default();
     let mut set_name = |value: Option<String>| -> Result<()> {
         change.name = Some(
@@ -978,6 +1031,10 @@ fn set_drawing(
     let mut description = None;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
+            if let Some(attr) = key.attr() {
+                super::drawing::stage(&mut format, original, attr, name, &arg)?;
+                continue;
+            }
             match key {
                 PictureKey::Name => set_name(arg.text())?,
                 PictureKey::Alt => description = Some(arg.text()),
@@ -995,6 +1052,10 @@ fn set_drawing(
         }
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
+            if let Some(attr) = key.attr() {
+                super::drawing::stage(&mut format, original, attr, name, &arg)?;
+                continue;
+            }
             match key {
                 ShapeKey::Name => set_name(arg.text())?,
                 ShapeKey::Alt => description = Some(arg.text()),
@@ -1032,8 +1093,22 @@ fn set_drawing(
     let kind = drawing_kind(feature.kind);
     let index = feature.index as usize;
     publish(file, limits, |edit| {
-        edit.set_sheet_drawing(&name, kind, index, &change)
-            .map_err(native)
+        if change != DrawingChange::default() {
+            edit.set_sheet_drawing(&name, kind, index, &change)
+                .map_err(native)?;
+        }
+        if !format.is_empty() {
+            edit.format_sheet_drawings(
+                &name,
+                &[sf::drawing::Assignment {
+                    kind,
+                    index,
+                    format,
+                }],
+            )
+            .map_err(native)?;
+        }
+        Ok(())
     })
 }
 

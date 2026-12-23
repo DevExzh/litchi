@@ -1395,6 +1395,7 @@ struct SheetLayout {
     column_layout: bool,
     rich_text: bool,
     objects: Vec<Option<String>>,
+    drawings: bool,
 }
 
 impl LayoutIndex {
@@ -1461,6 +1462,7 @@ impl LayoutIndex {
             column_layout: false,
             rich_text: false,
             objects: Vec::new(),
+            drawings: false,
         });
     }
 }

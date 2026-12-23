@@ -2495,8 +2495,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flip": {
@@ -2506,8 +2506,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "contentType": {
@@ -2546,8 +2546,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flipV": {
@@ -2557,8 +2557,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flipBoth": {
@@ -2568,8 +2568,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "crop": {
@@ -2579,31 +2579,21 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "opacity": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
@@ -2612,8 +2602,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "reflection": {
@@ -2623,8 +2613,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "softEdge": {
@@ -2634,8 +2624,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         }
       },
@@ -2720,93 +2710,53 @@
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "underline": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "align": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "valign": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "rotation": {
           "type": "number",
@@ -2815,8 +2765,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flip": {
@@ -2826,8 +2776,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "hyperlink": {
@@ -2861,8 +2811,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flipV": {
@@ -2872,8 +2822,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "flipBoth": {
@@ -2883,20 +2833,15 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "margin": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "gradientFill": {
           "type": "string",
@@ -2905,20 +2850,15 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
@@ -2927,8 +2867,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "reflection": {
@@ -2938,8 +2878,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         },
         "softEdge": {
@@ -2949,8 +2889,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, effects and text styling",
-            "reason": "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored"
+            "followUp": "follow-up: ODS drawing transforms, crops and effects",
+            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
           }
         }
       },
