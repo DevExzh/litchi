@@ -16,9 +16,9 @@
 
 use std::mem::size_of;
 
+use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{ArchiveObject, Limits as ArchiveLimits, MessageInfo};
-use litchi_iwa_protos::comment_storage_codec;
 
 use super::budget::LifecycleBudget;
 use super::{Error, Package, SuperUuid};

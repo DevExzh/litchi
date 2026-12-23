@@ -800,23 +800,33 @@ trait CodeUnitSink {
     fn push_compressed(&mut self, chunk: &[u8]);
 }
 
-/// Materializes the code units so that they can be transcoded to UTF-8.
+/// Materializes the text. Compressed runs are appended as they are; the first
+/// uncompressed run turns what came before it into code units, because a
+/// surrogate pair may span two runs.
 struct CollectedCodeUnits {
+    text: String,
     units: Vec<u16>,
 }
 
 impl CollectedCodeUnits {
     fn with_capacity(count: u16) -> Result<Self> {
-        let mut units = Vec::new();
-        units.try_reserve_exact(count as usize).map_err(|error| {
+        let mut text = String::new();
+        text.try_reserve_exact(count as usize).map_err(|error| {
             Error::InvalidData(format!("cannot allocate shared string characters: {error}"))
         })?;
-        Ok(Self { units })
+        Ok(Self {
+            text,
+            units: Vec::new(),
+        })
     }
 }
 
 impl CodeUnitSink for CollectedCodeUnits {
     fn push_wide(&mut self, chunk: &[u8]) {
+        let earlier = std::mem::take(&mut self.text);
+        self.units
+            .reserve_exact(earlier.capacity().max(chunk.len() / 2));
+        self.units.extend(earlier.encode_utf16());
         self.units.extend(
             chunk
                 .as_chunks::<2>()
@@ -827,7 +837,15 @@ impl CodeUnitSink for CollectedCodeUnits {
     }
 
     fn push_compressed(&mut self, chunk: &[u8]) {
-        self.units.extend(chunk.iter().copied().map(u16::from));
+        if !self.units.is_empty() {
+            self.units.extend(chunk.iter().copied().map(u16::from));
+        } else if chunk.is_ascii()
+            && let Ok(text) = std::str::from_utf8(chunk)
+        {
+            self.text.push_str(text);
+        } else {
+            self.text.extend(chunk.iter().copied().map(char::from));
+        }
     }
 }
 
@@ -1215,6 +1233,9 @@ impl<'a> SstCursor<'a> {
         }
         let mut sink = CollectedCodeUnits::with_capacity(count)?;
         self.walk_characters(count, high_byte, &mut sink)?;
+        if sink.units.is_empty() {
+            return Ok(sink.text);
+        }
         match String::from_utf16(&sink.units) {
             Ok(text) => Ok(text),
             Err(_) => {
@@ -2799,6 +2820,47 @@ mod shared_string_tests {
         let table = SharedStringTable::parse_from_records(&refs, &Encoding::Utf16Le).unwrap();
 
         assert_eq!(table.strings, ["AB漢字"]);
+    }
+
+    #[test]
+    fn joins_compressed_text_across_continue_boundaries() {
+        let wide = |text: &str| -> Vec<u8> {
+            let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+            std::iter::once(1).chain(units).collect()
+        };
+        for (parts, expected) in [
+            (vec![b"\0AB".to_vec(), b"\0CD".to_vec()], "ABCD"),
+            (
+                vec![b"\0A\xE9".to_vec(), b"\0B".to_vec(), b"\0\xFC".to_vec()],
+                "AéBü",
+            ),
+            (
+                vec![
+                    b"\0\xE9".to_vec(),
+                    wide("漢"),
+                    b"\0\xFC".to_vec(),
+                    wide("字"),
+                ],
+                "é漢ü字",
+            ),
+            (vec![wide("漢"), b"\0A".to_vec(), b"\0B".to_vec()], "漢AB"),
+        ] {
+            let mut records = Vec::new();
+            for (index, part) in parts.iter().enumerate() {
+                if index == 0 {
+                    let mut first = sst_header(1, 1);
+                    let count = expected.encode_utf16().count() as u16;
+                    first.extend_from_slice(&count.to_le_bytes());
+                    first.extend_from_slice(part);
+                    records.push(record(0x00FC, first));
+                } else {
+                    records.push(record(0x003C, part.clone()));
+                }
+            }
+            let refs = record_refs(&records);
+            let table = SharedStringTable::parse_from_records(&refs, &Encoding::Utf16Le).unwrap();
+            assert_eq!(table.strings, [expected]);
+        }
     }
 
     #[test]

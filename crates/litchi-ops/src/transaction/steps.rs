@@ -121,6 +121,10 @@ impl super::Edit {
 
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
+        #[cfg(feature = "xls")]
+        if step.snapshot_bytes == 0 && matches!(step.leaf, Leaf::Xls(_)) {
+            return;
+        }
         self.append(Self {
             count: 1,
             leaf_operations: step.leaf_operations,

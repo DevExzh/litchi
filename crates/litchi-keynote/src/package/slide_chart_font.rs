@@ -15,6 +15,7 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, EntryInsertion, ExactArtifacts},
 };
+use litchi_iwa_codecs::chart::style::Limits as ChartCodecLimits;
 #[cfg(test)]
 use litchi_iwa_core::Limits as CoreLimits;
 use litchi_iwa_core::{Archive, ArchiveObject, MessageInfo, RawMessage, SnappyStream};
@@ -22,7 +23,6 @@ use litchi_iwa_core::{
     ArchiveReferenceKind, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
     ArchiveReferenceVisitor,
 };
-use litchi_iwa_protos::chart_style_codec::Limits as ChartCodecLimits;
 use litchi_iwa_style::{
     chart_font::{self as engine, Change as EngineChange},
     graph::{self, Components, Workspace},
@@ -4062,17 +4062,17 @@ fn map_wire_limit(kind: litchi_iwa_common::LimitKind) -> LimitKind {
     }
 }
 
-fn map_codec_limit(kind: litchi_iwa_protos::chart_style_codec::LimitKind) -> LimitKind {
+fn map_codec_limit(kind: litchi_iwa_codecs::chart::style::LimitKind) -> LimitKind {
     match kind {
-        litchi_iwa_protos::chart_style_codec::LimitKind::Bytes => LimitKind::WireBytes,
-        litchi_iwa_protos::chart_style_codec::LimitKind::Fields => LimitKind::WireFields,
+        litchi_iwa_codecs::chart::style::LimitKind::Bytes => LimitKind::WireBytes,
+        litchi_iwa_codecs::chart::style::LimitKind::Fields => LimitKind::WireFields,
         _ => LimitKind::WireBytes,
     }
 }
 
-fn map_codec_error(error: litchi_iwa_protos::chart_style_codec::Error) -> Error {
+fn map_codec_error(error: litchi_iwa_codecs::chart::style::Error) -> Error {
     match error {
-        litchi_iwa_protos::chart_style_codec::Error::Limit {
+        litchi_iwa_codecs::chart::style::Error::Limit {
             kind,
             observed,
             maximum,
@@ -4081,7 +4081,7 @@ fn map_codec_error(error: litchi_iwa_protos::chart_style_codec::Error) -> Error 
             observed: usize_to_u64(observed),
             maximum: usize_to_u64(maximum),
         },
-        litchi_iwa_protos::chart_style_codec::Error::Allocation { bytes } => {
+        litchi_iwa_codecs::chart::style::Error::Allocation { bytes } => {
             Error::Allocation { amount: bytes }
         },
         _ => Error::InvalidSource,

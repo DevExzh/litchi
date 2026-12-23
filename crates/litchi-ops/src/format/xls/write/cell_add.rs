@@ -3,6 +3,7 @@
 
 use litchi_core::selector::{CellRef, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
+use litchi_xls::sheet_features::edit::MergeChange;
 
 use super::super::{feature_write, structure};
 use super::{
@@ -11,7 +12,7 @@ use super::{
     formula_error, native_edit_error, snapshot_limit,
 };
 use crate::error::{Code, Error, Result};
-use crate::format::workbook::Label;
+use crate::format::workbook::{Label, merge::MergeWord};
 use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
@@ -97,6 +98,7 @@ pub(crate) fn add_cell(
     let mut payload = Props::new();
     let mut format = Props::new();
     let mut fill = None;
+    let mut merges = None;
     for (key, value) in node.props().iter() {
         let (_, entry) = CELL_WRITE_TABLE
             .resolve(key.as_str())
@@ -110,6 +112,17 @@ pub(crate) fn add_cell(
                     CellRef::parse(value.as_text().ok_or_else(bad_ref)?.trim())
                         .ok_or_else(bad_ref)?,
                 );
+            },
+            Access::SetAndAdd(CellSetter::Merge) => {
+                if merges.is_some() {
+                    return Err(duplicate_cell_property("merge"));
+                }
+                merges = Some(if super::merges::word(value) == Some(MergeWord::Unmerge) {
+                    structure::admit(1, value.as_text().map_or(0, str::len), limits)?;
+                    Vec::new()
+                } else {
+                    super::merges::ranges(value, limits)?
+                });
             },
             Access::SetAndAdd(CellSetter::Value | CellSetter::Formula | CellSetter::Clear) => {
                 payload.push(key.reborrow(), value.reborrow());
@@ -134,7 +147,7 @@ pub(crate) fn add_cell(
     if let Some((key, value)) = fill {
         format.push(key.reborrow(), value.reborrow());
     }
-    if payload.is_empty() && format.is_empty() {
+    if payload.is_empty() && format.is_empty() && merges.is_none() {
         return Err(invalid(
             Code::MissingProperty,
             "add a value, formula or formatting to the cell",
@@ -142,11 +155,17 @@ pub(crate) fn add_cell(
     }
     let payload = admit_cell_property(&payload, limits)?;
     let format = admit_cell_property(&format, limits)?;
-    let staged = payload.staged_bytes.saturating_add(format.staged_bytes);
+    let staged = payload
+        .staged_bytes
+        .saturating_add(format.staged_bytes)
+        .saturating_add(merges.as_ref().map_or(0, |v| v.len() * 64));
     structure::admit(1, staged, limits)?;
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file.editable_package()?.edit().map_err(native_edit_error)?;
     let at = destination(&edit, &parent, address)?;
+    if merges.is_some() {
+        super::merges::check_anchor(file, sheet, (at.row().into(), at.column().into()))?;
+    }
     match payload.assignment {
         CellAssignment::Formula(expression) => edit
             .insert_formula(sheet, at, &expression)
@@ -171,6 +190,21 @@ pub(crate) fn add_cell(
         file.publish_features(styled, limits)?
     } else {
         finish_commit(file, native, 1, limits)?
+    };
+    let commit = if let Some(ranges) = merges {
+        super::merges::apply(
+            file,
+            sheet,
+            if ranges.is_empty() {
+                MergeChange::Anchor(at.row(), at.column().into())
+            } else {
+                MergeChange::Add(&ranges)
+            },
+            Some(commit),
+            limits,
+        )?
+    } else {
+        commit
     };
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet))),

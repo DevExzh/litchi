@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE
+from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_PROST_DEPENDENCY,
@@ -1244,12 +1245,12 @@ KEYNOTE_MOVIE_PLAYBACK_TRANSACTION_MODULE = re.compile(
     r"(?m)^[ \t]*(?:pub[ \t]+)?mod[ \t]+(?:r#)?transaction\b"
 )
 KEYNOTE_MOVIE_PLAYBACK_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/movie_playback_codec.rs"
+    "crates/litchi-iwa-codecs/src/drawable/movie_playback.rs"
 )
 KEYNOTE_MOVIE_PLAYBACK_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/drawable/mod.rs"
 )
-KEYNOTE_MOVIE_PLAYBACK_CODEC_MODULE = "movie_playback_codec"
+KEYNOTE_MOVIE_PLAYBACK_CODEC_MODULE = "movie_playback"
 KEYNOTE_MOVIE_PLAYBACK_CODEC_FUNCTIONS = frozenset(
     {
         "decode_movie_playback_with_report",
@@ -1298,11 +1299,11 @@ KEYNOTE_MOVIE_PLAYBACK_CODEC_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/movie_playback_codec.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/movie_playback_codec.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_movie_playback.rs"),
 )
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/movie_playback_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/movie_playback_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_movie_playback"),
 )
 KEYNOTE_MOVIE_PLAYBACK_PACKAGE_MARKER_GROUPS = {
@@ -2727,13 +2728,13 @@ KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_NODE_CACHE_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec/lifecycle.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage/lifecycle.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_PARENT_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_TEST_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec/lifecycle_tests.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage/lifecycle/lifecycle_tests.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_APIS = (
     "CommentStorageLifecycleRewrite",
@@ -8001,13 +8002,13 @@ def audit_keynote_media_creation_codec_source_topology(
             )
         if re.search(
             rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
-            rf"^\s*mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
+            rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
             rf"\s*\{{",
             public_source,
         ) is None:
             violations.append(
                 "focused Keynote media-creation generated Buffa view must remain "
-                f"private: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"hidden: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
             )
         if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in public_source:
             violations.append(
@@ -11908,7 +11909,7 @@ def audit_keynote_movie_playback_facade_source_topology(
                 )
 
     codec_path = root / KEYNOTE_MOVIE_PLAYBACK_CODEC_SOURCE
-    codec = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+    codec = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     codec_code = _mask_rust_non_code(codec)
     for function in sorted(KEYNOTE_MOVIE_PLAYBACK_CODEC_FUNCTIONS):
         if re.search(rf"\b(?:pub[ \t]+)?fn[ \t]+{re.escape(function)}\b", codec_code) is None:
@@ -13207,7 +13208,7 @@ def _audit_keynote_slide_media_lifecycle_comment_codec(
             f"child: {KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_SOURCE}"
         ]
 
-    raw = child_path.read_text(encoding="utf-8")
+    raw = iwa_codec_source(child_path)
     production = _mask_rust_cfg_test_items(raw)
     code = _mask_rust_non_code(production)
     for name in KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_APIS:
@@ -16231,11 +16232,11 @@ def audit_keynote_media_properties_codec_source_topology(
         )
     if re.search(
         rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
-        rf"^\s*mod\s+{re.escape(KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE)}\s*\{{",
+        rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE)}\s*\{{",
         public_source,
     ) is None:
         violations.append(
-            "focused Keynote media-properties generated Buffa view must remain private: "
+            "focused Keynote media-properties generated Buffa view must remain hidden: "
             f"{KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE}"
         )
     for marker in (

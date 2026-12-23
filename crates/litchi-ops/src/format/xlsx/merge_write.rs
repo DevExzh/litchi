@@ -19,6 +19,7 @@ use super::spec::{MERGE_WRITE_TABLE, MergeSetter};
 use super::write::{Commit, PreparedCells, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::merge::{MergeWord, merge_word};
 use crate::props::{Key, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -229,22 +230,11 @@ fn parse_merge_text(text: &str, limits: &SemanticLimits) -> Result<MergeMode> {
     if text.len() > limits.max_staged_bytes() {
         return Err(staged_limit(text.len(), limits.max_staged_bytes()));
     }
-    let text = text.trim();
-    if text.eq_ignore_ascii_case("true") || text == "1" || text.eq_ignore_ascii_case("yes") {
-        return Ok(MergeMode::Enable);
-    }
-    if text.is_empty()
-        || text == "0"
-        || text.eq_ignore_ascii_case("no")
-        || text.eq_ignore_ascii_case("false")
-        || text.eq_ignore_ascii_case("none")
-        || text.eq_ignore_ascii_case("empty")
-        || text.eq_ignore_ascii_case("unmerge")
-    {
-        return Ok(MergeMode::Disable);
-    }
-    if text.eq_ignore_ascii_case("sweep") {
-        return Ok(MergeMode::Sweep);
+    match merge_word(text) {
+        Some(MergeWord::Merge) => return Ok(MergeMode::Enable),
+        Some(MergeWord::Unmerge) => return Ok(MergeMode::Disable),
+        Some(MergeWord::Sweep) => return Ok(MergeMode::Sweep),
+        None => {},
     }
     let mut ranges = Vec::new();
     let mut seen = HashSet::new();
