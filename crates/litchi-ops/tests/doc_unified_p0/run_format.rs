@@ -320,3 +320,83 @@ fn protected_underline_is_a_named_refusal() {
     assert_eq!(result.value().warnings[0].code(), Code::UnsupportedProperty);
     assert!(file.to_bytes().unwrap() == result.file().to_bytes().unwrap());
 }
+
+fn set<'a>(path: &'a str, props: Props<'a>) -> BatchItem<'a> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    item
+}
+
+#[test]
+fn run_border_clears_and_replays_without_a_loss_warning() {
+    let mut builder = Builder::new();
+    builder.add_paragraph("plain").unwrap();
+    let file = layout::built(builder);
+    let path = "/body/p[1]/r[1]";
+    let border = |style| Props::from_wire([("bdr", style)]);
+    let line = "single;8;112233;2";
+    let framed = reopen(&file.set(path, border(line)).unwrap());
+    assert_eq!(prop(&framed, path, "bdr").as_deref(), Some(line));
+    let cleared = reopen(&framed.set(path, border("none")).unwrap());
+    assert_eq!(prop(&cleared, path, "bdr"), None);
+    let bytes = cleared.to_bytes().unwrap();
+    assert!(bytes.windows(6).any(|b| b == [0x65, 0x68, 0, 0, 0, 0]));
+    assert!(
+        cleared
+            .set(path, border("none"))
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+    let dump = cleared.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("bdr"))
+    );
+    assert_eq!(prop(&layout::replay(&cleared), path, "bdr"), None);
+    for (base, a, b) in [(&framed, line, "none"), (&cleared, "none", line)] {
+        let items = [set(path, border(b)), set(path, border(a))];
+        let result = base.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(
+            prop(&reopen(result.file()), path, "bdr"),
+            prop(base, path, "bdr")
+        );
+        assert!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == base.to_bytes().unwrap()
+        );
+    }
+    let added = framed
+        .add(
+            "/body/p[1]",
+            NewNode::wire("run")
+                .prop(Key::wire("text"), " tail")
+                .prop(Key::wire("bdr"), "none"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(prop(&added, path, "bdr").as_deref(), Some(line));
+    assert_eq!(prop(&added, "/body/p[1]/r[2]", "bdr"), None);
+}
+
+#[test]
+fn clear_word_character_border() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/FloatingPictures.doc").to_vec())
+            .unwrap();
+    let path = "/body/p[84]/r[2]";
+    assert_eq!(prop(&file, path, "bdr").as_deref(), Some("single;4;;0"));
+    let cleared = reopen(&file.set(path, Props::from_wire([("bdr", "none")])).unwrap());
+    assert_eq!(prop(&cleared, path, "bdr"), None);
+    assert_eq!(super::text(&file, path), super::text(&cleared, path));
+}

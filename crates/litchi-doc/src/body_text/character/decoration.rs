@@ -72,6 +72,9 @@ impl CharacterValue<'_> {
                         a == b || (a == [0, 4] && run.properties().is_no_proof == Some(true))
                     },
                     Self::Shading(_) => a[1] >> 2 == b.get(8).copied().unwrap_or_default(),
+                    // Brc80 zeros the unused width of a cleared border.
+                    // Brc can retain a width even when its line type is zero.
+                    Self::Border(_) if a[1] == 0 => b.get(5) == Some(&0),
                     Self::Border(_) => Some(&a[..2]) == b.get(4..6),
                     _ => true,
                 };
