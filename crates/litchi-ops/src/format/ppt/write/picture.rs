@@ -49,19 +49,6 @@ pub(super) fn stage(
     Ok(())
 }
 
-// Warning mode removes the spelling in the original assignment.
-pub(super) fn source_key(error: Error, props: &crate::Props<'_>) -> Error {
-    if error.property_wire() == Some("src")
-        && props
-            .iter()
-            .any(|(key, _)| key.eq_ignore_ascii_case("path"))
-    {
-        error.with_property_wire("path")
-    } else {
-        error
-    }
-}
-
 /// Unsupported frames are rejected before trying to open a local path.
 pub(super) fn check_frame(node: &super::Node<'_>, props: &crate::Props<'_>) -> Result<()> {
     if node.native_shape_target().is_some()
@@ -71,5 +58,9 @@ pub(super) fn check_frame(node: &super::Node<'_>, props: &crate::Props<'_>) -> R
     {
         return Ok(());
     }
-    Err(source_key(Error::new(Code::UnsupportedProperty, "PPT source replacement requires a top-level embedded picture. OLE and media previews have separate owners").with_property_wire("src").with_format(FileFormat::Ppt),props))
+    let error = Error::new(
+        Code::UnsupportedProperty,
+        "PPT source replacement requires a top-level embedded picture. OLE and media previews have separate owners",
+    ).with_property_wire("src").with_format(FileFormat::Ppt);
+    Err(super::text::authored_key(error, props))
 }

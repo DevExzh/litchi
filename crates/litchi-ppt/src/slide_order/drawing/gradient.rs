@@ -21,6 +21,7 @@ impl LinearGradient {
     pub fn read(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<Self> {
         let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
         if !matches!(scalar(Id::FillType), Some(4 | 7))
+            || defaults.has_shade_stops(props)
             || defaults.uniform_opacity(props).is_none()
             || props.get_bool(Id::Filled).or_else(|| {
                 defaults
@@ -51,14 +52,16 @@ impl LinearGradient {
 }
 
 impl DrawingDefaults {
+    /// Whether the shape has an explicit or inherited gradient stop list.
+    pub fn has_shade_stops(&self, props: &Props<'_>) -> bool {
+        self.shade_stops || props.get(Id::FillShadeColors).is_some()
+    }
+
     /// The fill opacity when a single number can describe the entire shade.
     pub fn uniform_opacity(&self, props: &Props<'_>) -> Option<i32> {
         let scalar = |id| props.get_int(id).or_else(|| self.scalar(id));
         let front = scalar(Id::FillOpacity)?;
-        if matches!(scalar(Id::FillType), Some(4 | 7))
-            && (self.shade_stops
-                || props.get(Id::FillShadeColors).is_some()
-                || scalar(Id::FillBackOpacity) != Some(front))
+        if matches!(scalar(Id::FillType), Some(4..=8)) && scalar(Id::FillBackOpacity) != Some(front)
         {
             return None;
         }
@@ -134,21 +137,32 @@ impl Fields<'_> {
                 None
             }
         });
-        if !gradient && (!shade || opacity.is_none()) {
-            return Ok(false);
+        // Stops contain colors and positions. Opacity belongs to the two
+        // endpoints, including on shades with more than two stops.
+        if !gradient {
+            let Some(alpha) = opacity.filter(|_| matches!(current, Some(4..=8))) else {
+                return Ok(false);
+            };
+            if scalar(Id::FillBackOpacity) != Some(alpha) {
+                self.set(Id::FillBackOpacity, alpha)?;
+            }
+            return Ok(true);
         }
         let alpha = scalar(Id::FillOpacity).unwrap_or(65536);
-        let element = if gradient { "gradient" } else { "opacity" };
-        let refuse =
-            |reason| super::Error::Refused(Refusal::UnsupportedElement { element, reason });
+        let refuse = |reason| {
+            super::Error::Refused(Refusal::UnsupportedElement {
+                element: "gradient",
+                reason,
+            })
+        };
         if defaults.shade_stops || self.0.contains_key(&Id::FillShadeColors.raw()) {
             return Err(refuse(
                 "the gradient has explicit or inherited stops. Set a solid fill first",
             ));
         }
-        if shade && scalar(Id::FillBackOpacity) != Some(alpha) {
+        if shade && opacity.is_none() && scalar(Id::FillBackOpacity) != Some(alpha) {
             return Err(refuse(
-                "the gradient has different endpoint opacities. Set a solid fill first",
+                "the gradient has different endpoint opacities. Specify a uniform opacity to replace both",
             ));
         }
         self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;

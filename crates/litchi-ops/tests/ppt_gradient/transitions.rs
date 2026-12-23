@@ -92,15 +92,29 @@ fn one_transparent_end_is_neither_a_uniform_opacity_nor_a_plain_shade() {
     let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
     assert_eq!(gradient(&file, RECT), None);
     assert_eq!(value(&file, "opacity"), None);
-    for (key, change) in [
-        ("opacity", "opacity=100%"),
-        ("gradient", "gradient=linear;F01852;041BD3;90"),
-    ] {
-        let err = file.set(RECT, wire_entries(&[change][..])).unwrap_err();
-        assert_eq!(err.property_wire(), Some(key));
-        assert!(err.message().contains("opacities"));
-        assert!(file.to_bytes().unwrap() == bytes);
-    }
+    let err = file
+        .set(
+            RECT,
+            wire_entries(&["gradient=linear;F01852;041BD3;90"][..]),
+        )
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("gradient"));
+    assert!(err.message().contains("opacities"));
+    assert!(file.to_bytes().unwrap() == bytes);
+    // The foreground already has the requested value, the background does not.
+    let fields = ["opacity=100%"];
+    let opaque = file.set(RECT, wire_entries(&fields[..])).unwrap();
+    assert_eq!(value(&opaque, "opacity").as_deref(), Some("100%"));
+    assert!(gradient(&opaque, RECT).is_some());
+    assert!(opaque.to_bytes().unwrap() != bytes);
+    assert!(
+        opaque
+            .set(RECT, wire_entries(&fields[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == opaque.to_bytes().unwrap()
+    );
     let solid = file.set(RECT, wire_entries(&["fill=114488"][..])).unwrap();
     assert_eq!(value(&solid, "fill").as_deref(), Some("#114488"));
 }
@@ -184,7 +198,17 @@ fn a_master_stop_list_precludes_a_two_endpoint_projection() {
     }
     bytes[master + 8..master + 80].copy_from_slice(&body);
     let path = "/slide[18]/shape[5]";
-    assert!(gradient(&litchi_ops::open_bytes(bytes.clone()).unwrap(), path).is_none());
+    let inherited = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert!(gradient(&inherited, path).is_none());
+    assert!(
+        inherited
+            .get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "opacity" && p.value().to_string() == "100%")
+    );
     // With the same payload in an unrelated complex field the two master
     // colors and the angle are sufficient.
     bytes[master + 38] = 0x9d;
