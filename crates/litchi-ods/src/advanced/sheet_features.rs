@@ -14,6 +14,7 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+pub mod drawing;
 pub mod layout;
 pub(crate) mod view;
 pub use view::ViewChange;
@@ -778,7 +779,7 @@ fn style_properties(
         let Some(name) = attribute(xml, span, b"style:name").ok().flatten() else {
             continue;
         };
-        let tags: String = children(spans, index, STYLE, properties)
+        let tags: String = drawing::direct(spans, index, STYLE, properties)
             .into_iter()
             .filter_map(|child| xml.get(spans[child].start..spans[child].tag_end))
             .collect();
@@ -801,10 +802,15 @@ fn attr_in(tag: &str, name: &str) -> Option<String> {
 /// Returns an error when the sheet does not exist or the XML is malformed.
 pub fn read(content_xml: &str, sheet: &str) -> Result<Features> {
     let spans = scan(content_xml)?;
-    read_spans(content_xml, &spans, sheet)
+    read_spans(content_xml, &spans, sheet, &mut Vec::new())
 }
 
-fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
+fn read_spans(
+    xml: &str,
+    spans: &[Span],
+    sheet: &str,
+    drawings: &mut Vec<usize>,
+) -> Result<Features> {
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
@@ -832,7 +838,7 @@ fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
         }
         let kind = match span.local.as_str() {
             "frame" => {
-                if children(spans, index, DRAW, "image").is_empty() {
+                if drawing::direct(spans, index, DRAW, "image").is_empty() {
                     continue;
                 }
                 DrawingKind::Picture
@@ -840,6 +846,7 @@ fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => continue,
         };
+        drawings.push(index);
         out.drawings
             .push(drawing(xml, spans, index, kind, cell, &graphics)?);
     }
@@ -983,7 +990,7 @@ fn child_text(
     namespace: &str,
     local: &str,
 ) -> Option<String> {
-    children(spans, parent, namespace, local)
+    drawing::direct(spans, parent, namespace, local)
         .first()
         .map(|child| text_of(xml, &spans[*child]))
         .filter(|text| !text.is_empty())
@@ -1004,11 +1011,11 @@ fn drawing(
     let end_cell = attribute(xml, span, b"table:end-cell-address")?
         .and_then(|address| parse_address(&address))
         .map(|(_, rect)| (rect.0, rect.1));
-    let image = children(spans, index, DRAW, "image")
+    let image = drawing::direct(spans, index, DRAW, "image")
         .first()
         .and_then(|image| attribute(xml, &spans[*image], b"xlink:href").ok().flatten());
     let geometry = match span.local.as_str() {
-        "custom-shape" => children(spans, index, DRAW, "enhanced-geometry")
+        "custom-shape" => drawing::direct(spans, index, DRAW, "enhanced-geometry")
             .first()
             .and_then(|geometry| {
                 attribute(xml, &spans[*geometry], b"draw:type")
@@ -1021,7 +1028,7 @@ fn drawing(
     };
     let text = (kind == DrawingKind::Shape)
         .then(|| {
-            let paragraphs: Vec<String> = children(spans, index, TEXT, "p")
+            let paragraphs: Vec<String> = drawing::direct(spans, index, TEXT, "p")
                 .into_iter()
                 .map(|paragraph| text_of(xml, &spans[paragraph]))
                 .collect();
@@ -2183,7 +2190,7 @@ fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)
 
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
-    Ok(read_spans(xml, spans, sheet)?.validations)
+    Ok(read_spans(xml, spans, sheet, &mut Vec::new()).validations)
 }
 
 /// Add a validation bound to `spec.ranges`; returns the package and its
@@ -2849,7 +2856,9 @@ fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> R
             continue;
         }
         let this = match span.local.as_str() {
-            "frame" if !children(spans, index, DRAW, "image").is_empty() => DrawingKind::Picture,
+            "frame" if !drawing::direct(spans, index, DRAW, "image").is_empty() => {
+                DrawingKind::Picture
+            },
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => continue,
         };

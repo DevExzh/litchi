@@ -8,6 +8,8 @@
     clippy::unwrap_used
 )]
 
+mod drawing;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
