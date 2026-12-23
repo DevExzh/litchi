@@ -480,9 +480,11 @@ impl Docx {
             .get(index)
             .ok_or_else(|| error(Code::PathNotFound, "the style is gone"))?;
         let id = entry.id().to_owned();
-        let assignments = admit(&STYLE_REGISTRY, Operation::Set, props)?;
+        super::super::setters::character::check(props, crate::ElementKind::Style)?;
+        let mut assignments = admit(&STYLE_REGISTRY, Operation::Set, props)?;
         let change = self.style_change(
-            &assignments,
+            &mut assignments,
+            entry.kind().unwrap_or(StyleType::Paragraph),
             Operation::Set,
             || catalog.paragraph_properties(entry).map_err(Error::from),
             || catalog.run_properties(entry).map_err(Error::from),
@@ -494,11 +496,26 @@ impl Docx {
     /// The style change the assignments describe.
     fn style_change(
         &self,
-        assignments: &[Assignment<'_, '_>],
+        assignments: &mut [Assignment<'_, '_>],
+        kind: StyleType,
         operation: Operation,
         current_paragraph: impl FnOnce() -> Result<direct::Paragraph>,
         current_run: impl FnOnce() -> Result<direct::Run>,
     ) -> Result<StyleChange> {
+        // A paragraph style owns its shading in pPr. Other styles use rPr.
+        if kind == StyleType::Paragraph {
+            use super::super::setters::{Setter, character::Character};
+            for a in assignments.iter_mut() {
+                if let crate::registry::Access::SetAndAdd(PartSetter::Run(Setter::Character(
+                    Character::Fill,
+                ))) = a.entry.access
+                {
+                    a.entry.access = crate::registry::Access::SetAndAdd(PartSetter::Paragraph(
+                        Setter::StyleFill,
+                    ));
+                }
+            }
+        }
         let mut change = StyleChange::default();
         for assignment in assignments
             .iter()
@@ -801,6 +818,7 @@ impl Docx {
                 "a style is added under /styles",
             ));
         }
+        super::super::setters::character::check(node.props(), crate::ElementKind::Style)?;
         let assignments = admit(&STYLE_REGISTRY, Operation::Add, node.props())?;
         let mut id = None;
         let mut name = None;
@@ -850,7 +868,7 @@ impl Docx {
                 suffix += 1;
             }
         }
-        let others: Vec<Assignment<'_, '_>> = assignments
+        let mut others: Vec<Assignment<'_, '_>> = assignments
             .into_iter()
             .filter(|assignment| {
                 !matches!(
@@ -862,7 +880,8 @@ impl Docx {
             })
             .collect();
         let mut change = self.style_change(
-            &others,
+            &mut others,
+            kind,
             Operation::Add,
             || Ok(direct::Paragraph::default()),
             || Ok(direct::Run::default()),

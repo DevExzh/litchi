@@ -552,7 +552,7 @@ fn decimal(value: f64, places: i32) -> String {
     text
 }
 
-const fn scheme(theme: Theme) -> Option<Scheme> {
+pub(super) const fn scheme(theme: Theme) -> Option<Scheme> {
     Some(match theme {
         Theme::Dark1 => Scheme::Dark1,
         Theme::Light1 => Scheme::Light1,
@@ -574,7 +574,7 @@ const fn scheme(theme: Theme) -> Option<Scheme> {
     })
 }
 
-const fn hex_color(value: HexColor) -> Color {
+pub(super) const fn hex_color(value: HexColor) -> Color {
     match value {
         HexColor::Auto => Color::AUTO,
         HexColor::Rgb([red, green, blue]) => Color::rgb(red, green, blue),
@@ -748,7 +748,21 @@ const D_EXTENDED_TOTAL_TIME: usize = index_of(DOCUMENT_PROPS, "extended.totalTim
 // Paragraph
 // ---------------------------------------------------------------------------
 
-fn border_value(border: direct::Border) -> NodeValue<'static> {
+pub(super) fn shading_pattern(s: direct::Shading) -> NodeValue<'static> {
+    let channel = |c: HexColor| match c {
+        HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
+        HexColor::Auto => "auto".to_owned(),
+    };
+    let fill = s.fill.map(channel).unwrap_or_default();
+    let mut result = format!("{};{fill}", s.pattern.as_str());
+    if let Some(color) = s.color {
+        result.push(';');
+        result.push_str(&channel(color));
+    }
+    NodeValue::Text(Cow::Owned(result))
+}
+
+pub(super) fn border_value(border: direct::Border) -> NodeValue<'static> {
     let color = match border.color {
         Some(HexColor::Rgb([r, g, b])) => format!("{r:02X}{g:02X}{b:02X}"),
         Some(HexColor::Auto) => "auto".to_owned(),
@@ -963,20 +977,7 @@ pub(super) fn paragraph_value<'a>(
                     .find(|(_, word)| *word == pattern)
                     .map(|(n, _)| NodeValue::Int(*n))
             },
-            "shd" => {
-                let s = props.shading?;
-                let channel = |c: HexColor| match c {
-                    HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
-                    HexColor::Auto => "auto".to_owned(),
-                };
-                let fill = s.fill.map(channel).unwrap_or_default();
-                let mut result = format!("{};{fill}", s.pattern.as_str());
-                if let Some(color) = s.color {
-                    result.push(';');
-                    result.push_str(&channel(color));
-                }
-                Some(NodeValue::Text(Cow::Owned(result)))
-            },
+            "shd" => Some(shading_pattern(props.shading?)),
             "shading.val" => Some(owned(props.shading?.pattern.as_str())),
             _ => None,
         },
@@ -1109,6 +1110,12 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_POSITION => props.position.and_then(|position| half_points(position.0)),
         R_CHAR_SPACING => props.character_spacing.and_then(|spacing| twips(spacing.0)),
         R_STYLE => props.style.as_deref().map(owned),
+        i if i > R_STYLE => match super::spec::RUN_REGISTRY.access(i)? {
+            crate::registry::Access::SetAndAdd(super::setters::Setter::Character(key)) => {
+                key.read(props)
+            },
+            _ => None,
+        },
         _ => None,
     }
 }

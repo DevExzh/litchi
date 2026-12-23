@@ -449,6 +449,20 @@ impl Out {
             if exclude.contains(&key) {
                 continue;
             }
+            // Emit just one spelling for each DOCX run or style property.
+            if self.format == FileFormat::Docx
+                && matches!(
+                    (element, key),
+                    (ElementKind::Run, "rtl")
+                        | (ElementKind::Style, "bidi")
+                        | (
+                            ElementKind::Run | ElementKind::Style,
+                            "superscript" | "subscript"
+                        )
+                )
+            {
+                continue;
+            }
             // DOC views expose effective values after style inheritance.
             // Surface formatting that the batch has no assignment for.
             if self.format == FileFormat::Doc

@@ -22,6 +22,7 @@ use litchi_docx::header_footer::catalog::Entry as StoryPart;
 use litchi_docx::header_footer::{Kind as StoryKind, Role};
 use litchi_docx::numbering::catalog::Catalog as NumberingCatalog;
 use litchi_docx::properties as direct;
+use litchi_docx::styles::Type as StyleType;
 use litchi_docx::styles::catalog::{Catalog as StyleCatalog, Flag};
 
 use super::node::{Address, Node, Step, Value};
@@ -1160,7 +1161,8 @@ const fn run(
     }
 }
 
-use super::setters::Setter as S;
+use super::setters::character::{self, Character as C};
+use super::setters::{ParagraphEdge, Setter as S};
 
 /// A `level<N>.*` level value of a new definition: add only.
 const fn seed(
@@ -1287,6 +1289,27 @@ crate::registry::registry! {
     run("lang.latin", "lang.latin", S::RunLanguageLatin),
     run("lang.ea", "lang.ea", S::RunLanguageEastAsia),
     run("lang.cs", "lang.cs", S::RunLanguageComplexScript),
+    run("rtl", "rtl", S::Character(C::Rtl)),
+    run("vertAlign", "vertAlign", S::Character(C::Vertical)),
+    run("shading", "fill", S::Character(C::Fill)),
+    rsa("bidi", ValueType::Bool, PartSetter::Paragraph(S::StyleBidi), Constraint::None),
+    write_only("pbdr", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
+    write_only("pbdr.all", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
+    paragraph("pbdr.top", "pbdr.top", S::StyleBorder(Some(ParagraphEdge::Top))),
+    paragraph("pbdr.left", "pbdr.left", S::StyleBorder(Some(ParagraphEdge::Left))),
+    paragraph("pbdr.bottom", "pbdr.bottom", S::StyleBorder(Some(ParagraphEdge::Bottom))),
+    paragraph("pbdr.right", "pbdr.right", S::StyleBorder(Some(ParagraphEdge::Right))),
+    paragraph("pbdr.between", "pbdr.between", S::StyleBorder(Some(ParagraphEdge::Between))),
+    paragraph("pbdr.bar", "pbdr.bar", S::StyleBorder(Some(ParagraphEdge::Bar))),
+    paragraph("kinsoku", "kinsoku", S::ParagraphKinsoku),
+    paragraph("snapToGrid", "snapToGrid", S::ParagraphSnapToGrid),
+    paragraph("wordWrap", "wordWrap", S::ParagraphWordWrap),
+    paragraph("autoSpaceDE", "autoSpaceDE", S::ParagraphAutoSpaceDE),
+    paragraph("autoSpaceDN", "autoSpaceDN", S::ParagraphAutoSpaceDN),
+    paragraph("overflowPunct", "overflowPunct", S::ParagraphOverflowPunct),
+    paragraph("topLinePunct", "topLinePunct", S::ParagraphTopLinePunct),
+    paragraph("suppressAutoHyphens", "suppressAutoHyphens", S::ParagraphSuppressAutoHyphens),
+    paragraph("suppressLineNumbers", "suppressLineNumbers", S::ParagraphSuppressLineNumbers),
     paragraph("align", "align", S::ParagraphAlign),
     paragraph("direction", "direction", S::ParagraphDirection),
     paragraph("spaceBefore", "spaceBefore", S::ParagraphSpaceBefore),
@@ -1714,7 +1737,7 @@ const fn sources<const N: usize>(table: &[PropSpec], own: &[&str]) -> [From; N] 
             From::Own(own_at(own, name))
         } else if same(name, "font") {
             From::Font
-        } else if same(name, "direction") || same(name, "align") {
+        } else if same(name, "direction") || same(name, "align") || same(name, "snapToGrid") {
             match find(PARAGRAPH_PROPS, name) {
                 Some(at) => From::Paragraph(at),
                 None => From::Own(u8::MAX),
@@ -1744,6 +1767,8 @@ const fn sources<const N: usize>(table: &[PropSpec], own: &[&str]) -> [From; N] 
 }
 
 const STYLE_OWN: &[&str] = &[
+    "shading",
+    "bidi",
     "id",
     "name",
     "type",
@@ -1886,6 +1911,15 @@ fn style_value<'a>(
     const LOCKED: u8 = own_at(STYLE_OWN, "locked");
     const CUSTOM_STYLE: u8 = own_at(STYLE_OWN, "customStyle");
     match own {
+        i if i == own_at(STYLE_OWN, "bidi") => paragraph.bidi.map(NodeValue::Bool),
+        i if i == own_at(STYLE_OWN, "shading") => {
+            let shading = if entry.kind().unwrap_or(StyleType::Paragraph) == StyleType::Paragraph {
+                paragraph.shading
+            } else {
+                run.shading
+            };
+            character::fill(shading?).map(NodeValue::Color)
+        },
         ID => Some(text_value(entry.id())),
         NAME => entry.name().map(text_value),
         TYPE => entry.kind().map(|kind| NodeValue::Token(kind.to_xml())),

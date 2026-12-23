@@ -666,6 +666,7 @@ pub(super) fn new_paragraph_with_list(
     props: &Props<'_>,
 ) -> Result<(NewParagraph, Option<super::lists::Request>)> {
     super::write::check_tab_aliases(props)?;
+    super::setters::character::check(props, crate::ElementKind::Paragraph)?;
     let mut paragraph = NewParagraph::new();
     let mut run = NewRun::new("");
     let mut has_run = false;
@@ -699,7 +700,9 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::Add(_) | Access::SetAndAdd(Setter::Character(_)), None) => {
+                    prepare_run_entry(entry, value, &mut run, &mut has_run)
+                },
                 _ => prepare_paragraph_entry(entry, value, &mut paragraph, &mut run, &mut has_run),
             };
             result.map_err(|error| property_error(error, key))?;
@@ -720,6 +723,7 @@ pub(super) fn new_paragraph_with_list(
 pub(super) fn new_run(props: &Props<'_>) -> Result<NewRun> {
     let mut run = NewRun::new("");
     let mut has_text = false;
+    super::setters::character::check(props, crate::ElementKind::Run)?;
     for (key, value) in props.iter() {
         let (_, entry) = RUN_REGISTRY
             .resolve(key.as_str())

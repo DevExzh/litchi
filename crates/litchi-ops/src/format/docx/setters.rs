@@ -5,6 +5,8 @@
 //! this module only performs the scalar-to-model conversion that the
 //! registry has already admitted.
 
+pub(crate) mod character;
+use character::Character;
 use litchi_docx::color::Theme;
 use litchi_docx::paragraph::{LineSpacingRule, RunUnderline, RunUnderlineColor};
 use litchi_docx::properties::{self as direct, Fonts, Indentation, Language};
@@ -202,6 +204,8 @@ pub(crate) fn replayable_property(
             "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
         ) => replayable_tag(prior, key, value),
         (Paragraph, "rStyle") => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
+        (Run, "kern") => matches!(value, crate::PropValue::Int(0..=character::MAX_KERN)),
+        (Run, "bdr") => value.as_text().is_some_and(|s| parse_border(s).is_ok()),
         (Paragraph, "kern") => matches!(value, crate::PropValue::Int(0..=MAX_MARK_KERN)),
         (Paragraph, "tabs") => {
             matches!(value, crate::PropValue::List(items) if tab_stops(Some(Scalar::List(items))).is_ok())
@@ -400,6 +404,10 @@ pub(crate) enum Setter {
     ParagraphNumId,
     ParagraphNumLevel,
     ParagraphOutlineLevel,
+    Character(Character),
+    StyleBorder(Option<ParagraphEdge>),
+    StyleBidi,
+    StyleFill,
     RunText,
     RunFontLatin,
     RunFontAscii,
@@ -462,6 +470,9 @@ impl Setter {
             Self::ParagraphText | Self::RunText | Self::HyperlinkText | Self::CellText => {
                 Err(unsupported_text())
             },
+            Self::StyleBorder(side) => character::border(paragraph, side, value),
+            Self::StyleBidi => set_bool(&mut paragraph.bidi, value),
+            Self::StyleFill => character::set_fill(&mut paragraph.shading, value),
             Self::ParagraphStyle => {
                 paragraph.style = text(value)?.map(str::to_owned);
                 Ok(())
@@ -934,6 +945,7 @@ impl Setter {
             Self::ParagraphText | Self::RunText | Self::HyperlinkText | Self::CellText => {
                 Err(unsupported_text())
             },
+            Self::Character(key) => key.apply(run, value),
             Self::RunFontLatin => {
                 let value = text(value)?.map(str::to_owned);
                 let fonts = run.fonts.get_or_insert_default();
