@@ -184,7 +184,7 @@ impl<'a> Node<'a> {
             )
     }
 
-    fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
+    pub(super) fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
         let tag = &self.body.content[w.start as usize..w.open_end as usize];
         xml::attribute(
             tag,
@@ -248,8 +248,8 @@ impl<'a> Node<'a> {
             return (!before.is_some_and(|n| {
                 n.kind() == Kind::List
                     && target.is_some_and(|target| {
-                        target == n.id.0
-                            || (target < n.id.0
+                        target as usize == n.range().start
+                            || ((target as usize) < n.range().start
                                 && n.raw_attribute(Ns::Text, "continue-list").as_deref()
                                     == Some(&id))
                     })

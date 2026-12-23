@@ -18,7 +18,6 @@ impl Numbering {
 pub(super) struct Lists {
     names: [Option<String>; 2],
     append: [Option<u32>; 2],
-    pub(super) anchors: String,
     last_id: u32,
 }
 
@@ -167,10 +166,12 @@ impl super::BodyEdits {
                     .max()
                     .unwrap_or_default();
                 if lists.last_id != 0
-                    && body.content().contains(&format!(
-                        "<{t}:list xml:id=\"litchiList{}\"/>",
-                        lists.last_id
-                    ))
+                    && target.is_some_and(|n| {
+                        body.content()[..n.block_range().start].ends_with(&format!(
+                            "<{t}:list xml:id=\"litchiList{}\"/>",
+                            lists.last_id
+                        ))
+                    })
                     && !body
                         .tree()
                         .numbered
@@ -186,7 +187,7 @@ impl super::BodyEdits {
                     .checked_add(1)
                     .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
                 lists.last_id = group;
-                let _ = write!(lists.anchors, "<{t}:list xml:id=\"litchiList{group}\"/>");
+                let _ = write!(out, "<{t}:list xml:id=\"litchiList{group}\"/>");
             }
         }
         if target.is_none() {
@@ -230,24 +231,29 @@ impl super::BodyEdits {
         None
     }
 
-    // Keep identities before the first body block, outside removable
-    // sections and before either end of a cross-list swap.
-    pub(super) fn publish_anchors(&mut self, body: Body<'_>, splices: &mut Vec<Splice>) {
-        let anchors = std::mem::take(&mut self.styles.lists.anchors);
-        if anchors.is_empty() {
-            return;
+    // A moved item must not precede its anchor or lose it when the old
+    // parent is removed. Move only our empty tag, retaining its exact bytes.
+    #[inline(never)]
+    pub(super) fn move_anchor(&mut self, node: Node<'_>) -> Result<()> {
+        let body = node.body();
+        if let Some(w) = node.wrapper().filter(|w| w.group != 0)
+            && let Some(id) = node.group_name(w)
+            && let Some(start) =
+                super::super::lookup(&body.tree().native_ids, &id).map(|n| n as usize)
+            && start >= super::first_offset(body.root()).unwrap_or_default()
+            && let Some(end) = xml::tag_end(body.content().as_bytes(), start)
+            && body.content()[start..end].ends_with("/>")
+            && !self.marker_removals.contains(&(start..end))
+        {
+            self.place(
+                body,
+                body.root(),
+                super::Placement::Start,
+                super::Fragment::Copy(start..end),
+            )?;
+            self.marker_removals.push(start..end);
         }
-        if let Some(at) = super::first_offset(body.root()) {
-            if let Some(splice) = splices.iter_mut().find(|s| s.range == (at..at)) {
-                splice.bytes.insert_str(0, &anchors);
-            } else {
-                splices.push(Splice {
-                    range: at..at,
-                    bytes: anchors,
-                    start_tag: false,
-                });
-            }
-        }
+        Ok(())
     }
 }
 

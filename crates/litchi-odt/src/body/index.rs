@@ -263,12 +263,16 @@ impl Builder<'_> {
                 return Ok(Open::Plain);
             }
             let tag = &self.xml[start as usize..end as usize];
-            if empty
-                && local == b"list"
-                && tag.contains("xml:id=\"litchiList")
-                && tag.matches('=').count() == 1
+            if local == b"list"
+                && tag.contains("xml:id")
+                && let Some(id) = attribute(tag, &self.prefixes, Ns::Xml, "id")
             {
-                return Ok(Open::Plain);
+                let anchor = empty && id.starts_with("litchiList") && tag.matches('=').count() == 1;
+                self.native_ids
+                    .push((id.into_owned().into_boxed_str(), start));
+                if anchor {
+                    return Ok(Open::Plain);
+                }
             }
             let group = if local == b"list"
                 && !empty
@@ -319,17 +323,6 @@ impl Builder<'_> {
         // run (e.g. notes) still belong to the enclosing paragraph.
         while kind != Kind::Span && self.nodes[parent as usize].kind == Kind::Span {
             parent = self.nodes[parent as usize].parent;
-        }
-        if kind == Kind::List
-            && let Some(id) = attribute(
-                &self.xml[start as usize..end as usize],
-                &self.prefixes,
-                Ns::Xml,
-                "id",
-            )
-        {
-            self.native_ids
-                .push((id.into_owned().into_boxed_str(), self.nodes.len() as u32));
         }
         let id = if empty {
             self.push_node(kind, parent, start, end, end, end)?
