@@ -3247,9 +3247,7 @@ impl Edit {
             .editor
             .replace_bitmap(cp, shape, bytes)
             .map_err(Error::Invalid)?
-            .ok_or(Error::Refused(Refusal::DrawingDependency {
-                dependency: DrawingDependency::UnsupportedPictureGraph,
-            }))?;
+            .map_err(|dependency| Error::Refused(Refusal::DrawingDependency { dependency }))?;
         if changed {
             self.auxiliary_operations += 1;
             self.auxiliary_changed = true;
