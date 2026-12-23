@@ -135,7 +135,7 @@ fn sparkline_insert_reset_remove_and_refused_edits() {
             props! {Key::wire("location")=>"C1",Key::wire("ref")=>"B1"},
             props! {Key::wire("lineWeight")=>1600,Key::wire("type")=>"column"},
             props! {Key::wire("type")=>"column",Key::wire("data")=>"A1:B2"},
-            props! {Key::wire("data")=>"Missing!A1"},
+            props! {Key::wire("data")=>"Missing!A1", Key::wire("markers")=>false},
         ] {
             assert!(file.set(path, bad).is_err());
         }
@@ -154,4 +154,29 @@ fn sparkline_insert_reset_remove_and_refused_edits() {
             0
         );
     }
+}
+
+#[test]
+fn matching_followup_keeps_the_add_and_undo_restores_the_original_package() {
+    let start = workbook();
+    let path = "/Sheet1/sparkline[1]";
+    let edit = start
+        .edit(|tx| {
+            tx.add(
+                "/Sheet1",
+                NewNode::wire("sparkline")
+                    .prop(Key::wire("data"), "A1")
+                    .prop(Key::wire("location"), "D1"),
+            )?;
+            tx.set(
+                path,
+                props! {Key::wire("range")=>"Sheet1!A1", Key::wire("lineWeight")=>0.75},
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert!(edit.diagnostics().changed());
+    assert_eq!(prop(edit.file(), path, "dataRange").unwrap(), "Sheet1!A1");
+    let back = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(back.to_bytes().unwrap(), start.to_bytes().unwrap());
 }
