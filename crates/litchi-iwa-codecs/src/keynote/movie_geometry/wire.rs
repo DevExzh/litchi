@@ -1,7 +1,7 @@
 use super::{
     DRAWABLE_GEOMETRY_FIELD, DecodeError, DecodeLimit, DecodeOptions, GEOMETRY_ANGLE_FIELD,
     GEOMETRY_FLAGS_FIELD, GEOMETRY_POSITION_FIELD, GEOMETRY_SIZE_FIELD, MOVIE_SUPER_FIELD,
-    POINT_X_FIELD, POINT_Y_FIELD, size_of,
+    POINT_X_FIELD, POINT_Y_FIELD, read_varint, size_of, varint_len,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -275,32 +275,5 @@ fn is_known_at_depth(number: u32, depth: u32) -> bool {
         ),
         4 => matches!(number, POINT_X_FIELD | POINT_Y_FIELD),
         _ => false,
-    }
-}
-
-fn read_varint(source: &[u8], mut offset: usize, end: usize) -> Result<(u64, usize), DecodeError> {
-    let mut value = 0u64;
-    for index in 0..10 {
-        if offset >= end {
-            return Err(DecodeError::plain("truncated protobuf varint"));
-        }
-        let byte = source[offset];
-        offset += 1;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::plain("protobuf varint overflow"));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            return Ok((value, offset));
-        }
-    }
-    Err(DecodeError::plain("protobuf varint too long"))
-}
-
-pub(super) fn varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        ((64 - value.leading_zeros()).div_ceil(7)) as usize
     }
 }

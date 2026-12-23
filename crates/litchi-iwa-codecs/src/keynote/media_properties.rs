@@ -12,6 +12,10 @@ use std::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "media_varint.rs"]
+mod media_varint;
+use media_varint::{read_varint, varint_len};
+
 mod rewrite;
 use rewrite::NormalizedWrite;
 pub use rewrite::{
@@ -32,7 +36,7 @@ use limits::{
 };
 
 mod wire;
-use wire::{parse_message, read_varint, varint_len};
+use wire::parse_message;
 
 mod emit;
 use emit::{RewriteMeasure, emit_rewrite, measure_rewrite};

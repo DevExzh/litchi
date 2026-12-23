@@ -10,6 +10,10 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "input.rs"]
+mod input;
+use input::{take_exact, take_varint};
+
 mod wire;
 use wire::{
     mark_singular, next_strict_field, require_canonical_bool, require_canonical_int32, require_seen,

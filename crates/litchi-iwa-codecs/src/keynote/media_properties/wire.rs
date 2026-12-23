@@ -1,7 +1,7 @@
 use super::{
     Budget, DRAWABLE_ACCESSIBILITY_DESCRIPTION_FIELD, DRAWABLE_ASPECT_RATIO_LOCKED_FIELD,
     DRAWABLE_HYPERLINK_FIELD, DRAWABLE_LOCKED_FIELD, DecodeError, DecodeLimit, DecodeOptions,
-    MOVIE_SUPER_FIELD, ParsedField, size_of,
+    MOVIE_SUPER_FIELD, ParsedField, read_varint, size_of, varint_len,
 };
 
 pub(super) fn parse_message(
@@ -205,36 +205,5 @@ fn is_known_at_depth(number: u32, depth: u32) -> bool {
                 | DRAWABLE_ACCESSIBILITY_DESCRIPTION_FIELD
         ),
         _ => false,
-    }
-}
-
-pub(super) fn read_varint(
-    source: &[u8],
-    mut offset: usize,
-    end: usize,
-) -> Result<(u64, usize), DecodeError> {
-    let mut value = 0u64;
-    for index in 0..10 {
-        if offset >= end {
-            return Err(DecodeError::plain("truncated protobuf varint"));
-        }
-        let byte = source[offset];
-        offset += 1;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::plain("protobuf varint overflow"));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            return Ok((value, offset));
-        }
-    }
-    Err(DecodeError::plain("protobuf varint too long"))
-}
-
-pub(super) fn varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        ((64 - value.leading_zeros()).div_ceil(7)) as usize
     }
 }

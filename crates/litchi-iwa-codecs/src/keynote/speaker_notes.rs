@@ -10,6 +10,10 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "input.rs"]
+mod input;
+use input::{take_exact, take_varint};
+
 mod read;
 use read::Budget;
 pub use read::{
