@@ -359,3 +359,31 @@ fn warning_mode_validates_numeric_colors_and_repeated_alpha_before_skipping() {
         }
     }
 }
+
+#[test]
+fn libreoffice_background_reopens_with_its_new_picture_or_pattern() {
+    let source = open("office-interop/libreoffice-resaved/45543-transition-litchi.ppt");
+    let path = "/slide[1]";
+    let image = format!("background={}", picture_fill());
+    let pattern = "background=pattern:pct50:FF0000:00FF00";
+    for (field, expected) in [
+        (image.as_str(), "image"),
+        (pattern, "pattern:pct50:#FF0000:#00FF00"),
+    ] {
+        let result = set(&source, path, &[field]);
+        assert_eq!(props(&result, path)["background"], expected);
+        check_background(&result, |_, data| {
+            if field == pattern {
+                assert_eq!(&data[40..48], &[255, 255, 255, 0, 0, 0, 0, 0]);
+                assert_eq!(
+                    data[48..80].iter().step_by(4).copied().collect::<Vec<_>>(),
+                    [0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55]
+                );
+            } else {
+                assert_eq!(data, PNG);
+            }
+        });
+        same(&result, path, &[field]);
+        same(&result, path, &[&format!("background={expected}")]);
+    }
+}
