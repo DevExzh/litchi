@@ -33,9 +33,23 @@ pub enum LimitKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EditOptions {
     limits: Option<Limits>,
+    max_snapshot_bytes: Option<usize>,
 }
 
 impl EditOptions {
+    /// Bound the exact before/after payload bytes retained by the patch.
+    #[must_use]
+    pub const fn max_snapshot_bytes(mut self, maximum: usize) -> Self {
+        self.max_snapshot_bytes = Some(maximum);
+        self
+    }
+
+    /// The configured retained-payload ceiling, if any.
+    #[must_use]
+    pub const fn max_snapshot_bytes_value(&self) -> Option<usize> {
+        self.max_snapshot_bytes
+    }
+
     /// Select the sparkline policy of the edit; the default is the package's
     /// [`crate::SemanticLimits::sparklines_value`].
     #[must_use]
@@ -55,6 +69,8 @@ impl EditOptions {
 #[derive(Debug, Clone)]
 pub struct Edit {
     staged: Staged,
+    max_snapshot_bytes: Option<usize>,
+    context: Option<crate::package::formula::Context>,
     limits: Limits,
 }
 
@@ -79,6 +95,8 @@ impl Package {
     pub fn edit_sparklines_with_options(&self, options: EditOptions) -> Result<Edit> {
         Ok(Edit {
             staged: Staged::of_package(self)?,
+            context: None,
+            max_snapshot_bytes: options.max_snapshot_bytes,
             limits: options
                 .limits
                 .unwrap_or_else(|| self.semantic_limits().sparklines_value()),
@@ -101,13 +119,54 @@ impl Edit {
     /// Discard every staged change.
     pub fn reset(&mut self) {
         self.staged.reset();
+        self.context = None;
+    }
+
+    /// Compile an unqualified A1 row or column on the specified source tab.
+    /// Stages a workbook link if the source has no existing Xti entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing worksheet, invalid range, or a link
+    /// table that cannot represent the reference.
+    pub fn data_range(&mut self, sheet: usize, reference: &str) -> Result<super::Formula> {
+        let invalid = || Error::InvalidFormula("expected one sparkline source row or column");
+        let area = litchi_sheet::Rect::from_a1(reference).map_err(|_error| invalid())?;
+        if area.rows() > 1 && area.columns() > 1 {
+            return Err(invalid());
+        }
+        self.staged.worksheet(sheet)?;
+        let book = self.staged.opc().main_document_part()?;
+        let (index, updated) = crate::cell_values::names::worksheet_link(
+            book.blob(),
+            sheet,
+            self.staged.raw_limits(),
+        )?;
+        // The regular formula compiler retains the absolute/relative flags.
+        // Convert its single PtgRef or PtgArea to the corresponding 3-D token.
+        let mut tokens = crate::package::formula::text::Compiler::compile(reference)?.rgce;
+        let first = tokens.first_mut().ok_or_else(invalid)?;
+        *first = match *first & 0x1f {
+            4 => 0x3a,
+            5 => 0x3b,
+            _ => return Err(invalid()),
+        };
+        tokens.splice(1..1, index.to_le_bytes());
+        let formula =
+            super::Formula::new(tokens, Vec::new(), self.limits).map_err(Error::Sparkline)?;
+        if let Some(stream) = updated {
+            let context = self.staged.workbook()?.sparkline_context(&stream)?;
+            let name = book.partname().clone();
+            self.staged.replace_blob(&name, stream)?;
+            self.context = Some(context);
+        }
+        Ok(formula)
     }
 
     fn snapshot(&self, sheet: usize) -> Result<(litchi_opc::PackURI, worksheet::Snapshot)> {
         let uri = self.staged.worksheet(sheet)?;
-        let snapshot = worksheet::read(self.staged.blob(&uri)?, self.limits).map_err(|_error| {
-            crate::part_edit::invalid("the worksheet sparkline records are not valid")
-        })?;
+        let snapshot =
+            worksheet::read(self.staged.blob(&uri)?, self.limits).map_err(Error::Sparkline)?;
         Ok((uri, snapshot))
     }
 
@@ -133,20 +192,19 @@ impl Edit {
                 draft.remove();
             },
         }
-        let commit = draft.commit().map_err(|_error| {
-            crate::part_edit::invalid("the worksheet sparkline records are not valid")
-        })?;
+        let commit = draft.commit().map_err(Error::Sparkline)?;
         let workbook = self.staged.workbook()?;
-        validate_commit_context(&commit, &workbook.formula_context)?;
+        validate_commit_context(
+            &commit,
+            self.context.as_ref().unwrap_or(&workbook.formula_context),
+        )?;
         if commit.is_noop() {
             return Ok(false);
         }
         let (_, _, patch) = commit.into_publication();
         let (_, updated) = patch
             .apply_owned(self.staged.blob(&uri)?)
-            .map_err(|_error| {
-                crate::part_edit::invalid("the worksheet sparkline records are not valid")
-            })?;
+            .map_err(Error::Sparkline)?;
         self.staged.replace_worksheet(&uri, updated)
     }
 
@@ -180,6 +238,9 @@ impl Edit {
     /// Returns [`Error::Signed`] for a changed staging of a signed workbook
     /// and the workbook validation errors of the staged package.
     pub fn commit(self) -> Result<Commit> {
-        Ok(Commit::new(self.staged.commit()?))
+        Ok(Commit::new(
+            self.staged
+                .commit_with_snapshot_limit(self.max_snapshot_bytes)?,
+        ))
     }
 }

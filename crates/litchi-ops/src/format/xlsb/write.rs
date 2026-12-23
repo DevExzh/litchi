@@ -1176,6 +1176,18 @@ fn set_sheet_with_limits(
         check_limits(positions.len(), &SheetAssignments::default(), limits)?;
         return file.set_direction(&positions, direction, limits.max_snapshot_bytes());
     }
+    if let Some((_, title)) = props
+        .iter()
+        .find_map(|(key, _)| super::spec::TITLES.lookup(key.as_str()))
+    {
+        check_limits(positions.len(), &SheetAssignments::default(), limits)?;
+        return file.set_titles(
+            &positions,
+            props,
+            title.spec.name,
+            limits.max_snapshot_bytes(),
+        );
+    }
     let assignments = admit_sheet_properties(Operation::Set, props, limits)?;
     check_limits(positions.len(), &assignments, limits)?;
 
@@ -1879,6 +1891,14 @@ fn append_sheet(
         )
         .with_format(FileFormat::Xlsb)
         .with_suggestion("use a path such as /sheet[1]/row[3] or /sheet[1]/col[B]"));
+    }
+    if node.element() == Kind::Sparkline {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "XLSB sparkline edits require a single member path",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("use a path such as /sheet[1]/sparkline[2]"));
     }
     if node.element() != Kind::Sheet {
         return Err(Error::new(
