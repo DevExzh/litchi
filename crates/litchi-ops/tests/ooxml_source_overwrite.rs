@@ -159,3 +159,43 @@ fn edited_document_keeps_its_members() {
 fn edited_presentation_keeps_its_members() {
     exercise("powerpoint/powerpoint-visual-objects.pptx");
 }
+
+fn check_unsigned(fixture: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(fixture);
+    fs::copy(
+        Path::new("../../test-data/poi/test-data/xmldsign").join(fixture),
+        &path,
+    )
+    .unwrap();
+    let File::Signed(signed) = open(&path).unwrap() else {
+        panic!("expected signed fixture {fixture}")
+    };
+    let source = signed.unsign();
+    let metadata = source
+        .set("/", props! {Key::wire("title") => "Updated"})
+        .unwrap();
+    let changed = edit(&source, false);
+    let expected = [metadata.to_bytes().unwrap(), changed.to_bytes().unwrap()];
+    fs::write(&path, []).unwrap();
+    for (file, bytes) in [metadata, changed].iter().zip(expected) {
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        file.save_as(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!open(&path).unwrap().is_signed());
+        assert_ne!(edit(file, true).to_bytes().unwrap(), bytes);
+    }
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn unsigned_document_survives_truncation() {
+    check_unsigned("hello-world-signed.docx");
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn unsigned_presentation_survives_truncation() {
+    check_unsigned("hello-world-signed.pptx");
+    check_unsigned("ms-office-2010-signed.pptx");
+}

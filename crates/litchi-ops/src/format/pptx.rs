@@ -592,13 +592,8 @@ impl Pptx {
 
     fn eager_source_guard(&self) -> Option<pptx::SourceBackedPresentation> {
         match &self.0.owner {
-            // Ordinary path edits own the entire promoted package. Explicit
-            // signature removal and managed sources retain their fences.
-            PptxOwner::Source(_)
-                if self.origin().is_some() && self.signature() == Signature::Unsigned =>
-            {
-                None
-            },
+            // The promoted path owner has all its bytes, including after unsigning.
+            PptxOwner::Source(_) if self.origin().is_some() => None,
             PptxOwner::Source(source) => Some(source.clone()),
             PptxOwner::Eager(_) => self.0.source_guard.clone(),
         }
