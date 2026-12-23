@@ -67,7 +67,7 @@ pub mod rtf;
 ))]
 pub(crate) mod signature;
 #[cfg(any(feature = "doc", feature = "docx"))]
-mod word;
+mod word_shading;
 #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 pub(crate) mod workbook;
 #[cfg(feature = "xls")]

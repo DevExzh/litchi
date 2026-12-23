@@ -83,4 +83,4 @@ pub(super) fn replace_text<P: Clone>(
     Ok(())
 }
 
-pub(super) use super::super::word::SHADING_PATTERNS;
+pub(super) use super::super::word_shading::SHADING_PATTERNS;

@@ -2,7 +2,7 @@
 
 use super::super::{marks, marks_write};
 use super::{ParagraphValue as V, PropValue, Result, boolean, color, invalid};
-use crate::format::word::SHADING_PATTERNS;
+use crate::format::word_shading::SHADING_PATTERNS;
 use crate::node::Value;
 use litchi_doc::parts::pap::{
     Border, BorderStyle as B, ParagraphProperties, Shading, ShadingPattern, TabLeader as L, TabStop,
@@ -55,7 +55,7 @@ fn width(token: &str) -> Option<u8> {
     None
 }
 
-pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
+fn border(wire: &str, key: &'static str) -> Result<Border> {
     let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
     let mut fields = [""; 4];
     if wire.contains(';') {

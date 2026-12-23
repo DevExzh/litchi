@@ -1,7 +1,7 @@
 //! Direct paragraph layout in the PAPX of an ordinary main-story paragraph.
 
 mod batch;
-pub(super) mod decoration;
+mod decoration;
 pub(crate) use batch::Layouts;
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};

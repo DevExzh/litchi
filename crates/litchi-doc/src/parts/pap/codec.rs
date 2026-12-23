@@ -600,7 +600,7 @@ impl ParagraphProperties {
     }
 
     /// Parse a Word 97 `Brc80` paragraph border.
-    pub(crate) fn parse_border80(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
+    pub(super) fn parse_border80(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
         let data = sprm.operand_bytes();
         if data.len() != 4 {
             return Err(PackageError::Corrupted(
@@ -630,7 +630,7 @@ impl ParagraphProperties {
     }
 
     /// Parse a current 8-byte `Brc` wrapped by a `BrcOperand`.
-    pub(crate) fn parse_current_border(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
+    pub(super) fn parse_current_border(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
         let data = sprm.operand_bytes();
         if data.len() != 8 {
             return Err(PackageError::Corrupted(

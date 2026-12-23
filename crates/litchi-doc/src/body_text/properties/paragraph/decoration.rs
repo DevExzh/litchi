@@ -45,15 +45,6 @@ pub(super) static BORDERS: [[u16; 3]; 6] = [
 
 pub(super) fn border(out: &mut Vec<u8>, side: u8, line: Border) -> Result<()> {
     let &[old, current, _] = BORDERS.get(usize::from(side)).ok_or(INVALID)?;
-    border_pair(out, old, current, line)
-}
-
-pub(in crate::body_text::properties) fn border_pair(
-    out: &mut Vec<u8>,
-    old: u16,
-    current: u16,
-    line: Border,
-) -> Result<()> {
     if line.spacing > 31 || (line.style != BorderStyle::None && !(2..=96).contains(&line.width)) {
         return Err(INVALID);
     }

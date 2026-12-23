@@ -746,20 +746,16 @@ pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<
                 29 => p.borders.between,
                 _ => p.borders.bar,
             }?;
-            border_value(border)
+            let style = super::edit::decoration::style_name(border.style)?;
+            let color = border
+                .color
+                .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
+                .unwrap_or_default();
+            Some(Value::Text(Cow::Owned(format!(
+                "{style};{};{color};{}",
+                border.width, border.spacing
+            ))))
         },
         _ => None,
     }
-}
-
-pub(super) fn border_value(border: litchi_doc::parts::pap::Border) -> Option<Value<'static>> {
-    let style = super::edit::decoration::style_name(border.style)?;
-    let color = border
-        .color
-        .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
-        .unwrap_or_default();
-    Some(Value::Text(Cow::Owned(format!(
-        "{style};{};{color};{}",
-        border.width, border.spacing
-    ))))
 }

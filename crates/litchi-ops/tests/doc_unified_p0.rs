@@ -1077,8 +1077,6 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
 mod decoration;
 #[path = "doc_unified_p0/layout.rs"]
 mod layout;
-#[path = "doc_unified_p0/section.rs"]
-mod section;
 
 #[test]
 fn body_run_effects_round_trip_without_moving_text_or_changing_neighbours() {

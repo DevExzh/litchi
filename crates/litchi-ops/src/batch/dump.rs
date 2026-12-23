@@ -200,13 +200,6 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
-            if let Some(props) = crate::format::doc::replay_section(doc) {
-                if !props.is_empty() {
-                    out.set("/section[1]", props);
-                }
-            } else {
-                out.warnings.push(Error::new(Code::UnsupportedProperty,"dump skipped section settings that a single new DOC section cannot reproduce").with_format(FileFormat::Doc));
-            }
         }
         Ok(Dump {
             items: out.items,
