@@ -177,13 +177,13 @@ struct RootReference<'source> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct StrictRoot<'source> {
-    pub(super) floating_drawables: Option<RootReference<'source>>,
-    pub(super) theme: Option<RootReference<'source>>,
-    pub(super) drawables_zorder: Option<RootReference<'source>>,
-    pub(super) page_template_count: usize,
-    pub(super) left_margin: Option<f32>,
-    pub(super) document_language: Option<&'source str>,
+struct StrictRoot<'source> {
+    floating_drawables: Option<RootReference<'source>>,
+    theme: Option<RootReference<'source>>,
+    drawables_zorder: Option<RootReference<'source>>,
+    page_template_count: usize,
+    left_margin: Option<f32>,
+    document_language: Option<&'source str>,
 }
 
 fn preflight_root<'source>(

@@ -119,14 +119,14 @@ struct ReferenceSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct StrictCaptionInfo {
+struct StrictCaptionInfo {
     parent: ReferenceSnapshot,
     deprecated_storage: Option<ReferenceSnapshot>,
     owned_storage: Option<ReferenceSnapshot>,
-    pub(super) is_text_box: Option<bool>,
+    is_text_box: Option<bool>,
     style: Option<ReferenceSnapshot>,
     placement: Option<ReferenceSnapshot>,
-    pub(super) child_info_kind: Option<i32>,
+    child_info_kind: Option<i32>,
 }
 
 fn preflight_caption_info(

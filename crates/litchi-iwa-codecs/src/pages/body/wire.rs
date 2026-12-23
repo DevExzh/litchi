@@ -22,7 +22,7 @@ pub(super) fn decode_int32(value: u64) -> i32 {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum StrictValue<'source> {
+enum StrictValue<'source> {
     Varint(u64),
     Fixed64,
     LengthDelimited(&'source [u8]),
@@ -34,7 +34,7 @@ pub(super) enum StrictValue<'source> {
 pub(super) struct StrictField<'source> {
     pub(super) number: u32,
     wire_type: buffa::encoding::WireType,
-    pub(super) value: StrictValue<'source>,
+    value: StrictValue<'source>,
 }
 
 impl<'source> StrictField<'source> {

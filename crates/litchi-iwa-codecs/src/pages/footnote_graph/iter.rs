@@ -17,7 +17,7 @@ pub(super) struct UnmeteredField<'source> {
     pub(super) number: u32,
     pub(super) raw: &'source [u8],
     pub(super) payload: Option<&'source [u8]>,
-    pub(super) value: UnmeteredValue<'source>,
+    value: UnmeteredValue<'source>,
 }
 
 pub(super) fn parse_field_unmetered<'source>(
