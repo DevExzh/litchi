@@ -221,3 +221,27 @@ fn preexisting_merges_allow_shrink_and_do_not_mask_new_conflicts() {
         assert_eq!(err.code(), Code::UnsupportedProperty);
     }
 }
+
+#[test]
+fn unreadable_dependency_is_a_rename_warning_and_does_not_block_style() {
+    use crate::batch::{Options, Unsupported};
+    use crate::{BatchItem, Props};
+
+    let file = File::Xlsx(super::open_path(
+        "libreoffice-core/sc/qa/unit/data/xlsx/tdf66377.xlsx",
+    ));
+    let mut item = BatchItem::new("set");
+    item.path = Some("/sheet[1]/table[1]".into());
+    let style = Props::new().with(Key::wire("style"), "TableStyleMedium3");
+    let expected = file.set("/sheet[1]/table[1]", style.clone()).unwrap();
+    item.props = Some(style.with(Key::wire("naMe"), "Orders"));
+    let change = file
+        .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(change.value().warnings.len(), 1);
+    assert_eq!(change.value().warnings[0].property_wire(), Some("naMe"));
+    assert_eq!(
+        change.file().to_bytes().unwrap(),
+        expected.to_bytes().unwrap()
+    );
+}

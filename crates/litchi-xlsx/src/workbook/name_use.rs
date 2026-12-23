@@ -77,6 +77,11 @@ impl<'a> CatalogChange<'a> {
             crate::Error::Refused(r) if r.operation() == "replace_defined_names" => {
                 crate::Error::refused(r.kind(), "rename_table", r.reason())
             },
+            // The requested spelling has already been validated. A rule the
+            // dependency scan cannot interpret prevents only the rename.
+            crate::Error::Invalid(_) => crate::Error::Unsupported {
+                feature: "renaming a table with unreadable formula dependencies",
+            },
             err => err,
         })
     }
