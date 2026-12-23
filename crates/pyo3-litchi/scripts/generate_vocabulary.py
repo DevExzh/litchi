@@ -134,6 +134,10 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:
+                        # DOC keeps its text-typed lineRule key for compatibility
+                        # and accepts exactly the published DOCX literals.
+                        if pair == ("doc", "paragraph") and name == "lineRule":
+                            continue
                         if pair in (("docx", "cell"), ("pptx", "run"), ("rtf", "run"), ("rtf", "paragraph")):
                             specific = registry.format_props.setdefault(pair, {})
                             specific.setdefault(name, PropertyType()).add(spec)

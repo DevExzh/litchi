@@ -13,8 +13,10 @@
 
 mod presentation;
 use presentation::presentation;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
+#[cfg(feature = "xlsb")]
+mod xlsb;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -79,7 +81,7 @@ impl Dump {
 
     /// Elements and properties omitted from the batch. Each sheet gets one
     /// warning for omitted XLSB or ODS row and column layout and one for
-    /// omitted XLSX or XLSB charts. XLSX also warns once per sheet whose
+    /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
@@ -307,6 +309,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "xlsb")]
+    xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     format: FileFormat,
@@ -346,6 +350,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsb")]
+            xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
@@ -446,6 +452,18 @@ impl Out {
         };
         for prop in format {
             let key = prop.key();
+            #[cfg(feature = "xlsb")]
+            if element == ElementKind::Cell
+                && let Node::Xlsb(cell) = node
+                && cell.omit_dump_property(
+                    &prop,
+                    &props,
+                    &mut dropped,
+                    &mut self.xlsb_styles.omitted_default_lock,
+                )?
+            {
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }
@@ -836,6 +854,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
             "listStyle",
             "start",
             "hangingIndent",
+            "rtl",
         ];
     }
     if has_id {
@@ -887,6 +906,9 @@ fn doc_layout(key: &str) -> bool {
             | "autoSpaceDN"
             | "mirrorIndents"
             | "suppressOverlap"
+            | "direction"
+            | "lineRule"
+            | "fill"
     )
 }
 
@@ -1138,10 +1160,18 @@ fn paragraph(
         if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
             return props;
         }
+        // In RTL, an explicit logical left aligns at the right edge.
+        // Omitting it would leave the blank template's physical left.
+        let rtl = props
+            .get(crate::Key::wire("direction"))
+            .and_then(PropValue::as_text)
+            == Some("rtl");
         props
             .into_iter()
             .filter(|(key, value)| {
-                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+                (rtl && key == "align")
+                    || !doc_layout(key.as_str())
+                    || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect()
     };
@@ -1260,7 +1290,13 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
             out.skip(&child);
             continue;
         }
-        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        // DOC's font assignment already preserves all script slots.
+        let excluded: &[&str] = if out.format == FileFormat::Doc {
+            &["text", "direction", "font.latin", "font.ea", "font.cs"]
+        } else {
+            &["text"]
+        };
+        let props = out.props(&child, ElementKind::Run, Command::Set, excluded)?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {
@@ -1549,6 +1585,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
+        std::mem::take(&mut out.xlsb_styles).emit(out);
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1724,7 +1761,7 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
-    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsx")]
     if sheet
@@ -1754,6 +1791,11 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsb")]
+    if out.format == FileFormat::Xlsb {
+        out.xlsb_styles
+            .end_sheet(index, &mut out.items, &mut out.warnings);
+    }
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -1866,6 +1908,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, content);
         out.set(&path, props);
     } else {
+        #[cfg(feature = "xlsb")]
+        if !props.is_empty()
+            && let Node::Xlsb(node) = cell
+            && let Some(at) = node.cell()
+        {
+            out.xlsb_styles
+                .defer(sheet, at, !content.is_empty(), &mut props, &mut out.items);
+        }
         for (key, value) in content.iter() {
             props.push(key.clone(), value.clone());
         }

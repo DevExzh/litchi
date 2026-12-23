@@ -943,3 +943,6 @@ fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
         .must();
     assert_eq!(prop(&cleared, "/Data", "tabColor"), None);
 }
+
+#[path = "ods_features/charts.rs"]
+mod charts;

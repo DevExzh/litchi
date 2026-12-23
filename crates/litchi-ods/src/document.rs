@@ -8,6 +8,7 @@
     clippy::unwrap_used
 )]
 
+mod chart;
 mod drawing;
 
 use std::{

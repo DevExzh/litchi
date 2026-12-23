@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 #[path = "cli/docx_shapes.rs"]
 mod docx_shapes;
+#[path = "cli/ppt_chart.rs"]
+mod ppt_chart;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
@@ -3264,7 +3266,7 @@ fn presentation_text_and_frame_properties_are_writable_by_set_and_batch() {
     );
     let before = std::fs::read(&path).unwrap();
     let unsupported = r#"[
-        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]","props":{"lineSpacing":"1.25x"}}
+        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]","props":{"rotation":"15"}}
     ]"#;
     let run = expect(
         4,

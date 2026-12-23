@@ -229,9 +229,17 @@ fn gaps_are_typed_per_element() {
         .element(litchi_ops::ElementKind::Cell)
         .expect("cell element");
     assert!(cell.operations().get && cell.operations().query);
+    for kind in [
+        litchi_ops::ElementKind::Chart,
+        litchi_ops::ElementKind::Axis,
+    ] {
+        let element = capabilities.element(kind).unwrap();
+        assert!(element.gap().is_none());
+        assert!(element.operations().get && element.operations().query && element.operations().set);
+    }
     assert!(
         capabilities
-            .element(litchi_ops::ElementKind::Chart)
+            .element(litchi_ops::ElementKind::Series)
             .unwrap()
             .gap()
             .is_some()

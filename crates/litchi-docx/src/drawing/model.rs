@@ -382,6 +382,8 @@ impl Object {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ShapeChange {
+    /// Replacement text of an existing text box, with paragraphs separated by LF.
+    pub text: Option<String>,
     /// Frame and transform extents in EMUs, width then height.
     pub extent: [Option<i64>; 2],
     /// Alternative text.

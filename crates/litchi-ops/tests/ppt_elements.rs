@@ -8,6 +8,9 @@
 
 use std::path::PathBuf;
 
+#[path = "ppt_elements/language.rs"]
+mod language;
+
 #[path = "ppt_elements/theme.rs"]
 mod theme;
 
@@ -791,81 +794,9 @@ fn a_text_change_clips_a_partial_run_hyperlink() {
     });
 }
 
-/// A deck with a bar and a pie Microsoft Graph chart.
-fn chart_deck() -> Vec<u8> {
-    use litchi_ppt::builder::{Chart, ChartKind};
-    let mut writer = litchi_ppt::writer::Builder::new();
-    let slide = writer.add_slide().unwrap();
-    for kind in [ChartKind::Bar, ChartKind::Pie] {
-        let mut chart = Chart::new(kind);
-        chart.set_title("Quarterly sales");
-        chart.set_categories(["Q1", "Q2", "Q3", "Q4"]);
-        chart
-            .add_series(Some("2024"), vec![1.5, 2.5, 3.5, 4.5])
-            .unwrap();
-        writer.add_chart(slide, 50, 50, 400, 240, chart).unwrap();
-    }
-    let mut output = std::io::Cursor::new(Vec::new());
-    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
-    output.into_inner()
-}
-
-#[test]
-fn embedded_graph_charts_read_like_pptx_charts() {
-    let deck = eager(&chart_deck());
-    assert_eq!(
-        paths(&deck, "chart"),
-        ["/slide[1]/chart[1]", "/slide[1]/chart[2]"]
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[1]", "chartType").as_deref(),
-        Some("bar")
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[1]", "title").as_deref(),
-        Some("Quarterly sales")
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[2]", "chartType").as_deref(),
-        Some("pie")
-    );
-    assert!(prop(&deck, "/slide[1]/chart[1]", "width").is_some());
-    assert_eq!(
-        deck.get("/slide[1]/chart[3]").unwrap_err().code(),
-        Code::PathNotFound
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[1]", "seriesCount").as_deref(),
-        Some("1")
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[1]/series[1]", "valueCount").as_deref(),
-        Some("4")
-    );
-    assert_eq!(
-        prop(&deck, "/slide[1]/chart[1]/series[1]", "categoryCount").as_deref(),
-        Some("4")
-    );
-    assert_eq!(
-        paths(&deck, "series"),
-        [
-            "/slide[1]/chart[1]/series[1]",
-            "/slide[1]/chart[2]/series[1]"
-        ]
-    );
-    assert!(
-        prop(&deck, "/slide[1]/chart[1]", "progId")
-            .unwrap()
-            .starts_with("MSGraph")
-    );
-    assert!(
-        deck.set(
-            "/slide[1]/chart[1]/series[1]",
-            props! {litchi_ops::Key::wire("name")=>"Sales"}
-        )
-        .is_err()
-    );
-}
+#[path = "ppt_elements/chart.rs"]
+mod chart;
+use chart::chart_deck;
 
 #[test]
 fn ole_and_media_frames_read_their_object_kinds() {

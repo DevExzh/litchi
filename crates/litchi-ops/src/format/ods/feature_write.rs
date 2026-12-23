@@ -314,7 +314,7 @@ fn feature_target<'f>(file: &'f Ods, target: &TargetArg<'_>) -> Result<Option<No
     else {
         return Ok(None);
     };
-    if !features::is_feature(kind) {
+    if !features::is_feature(kind) && kind != Kind::Axis {
         return Ok(None);
     }
     let node = crate::path::resolve::get(&super::Nav::new(file), path)?;
@@ -336,6 +336,7 @@ pub(super) fn try_set(
     };
     let sheet = node.sheet_position();
     Ok(Some(match feature.kind {
+        Kind::Chart | Kind::Axis => super::charts::set(file, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
         Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
@@ -361,6 +362,12 @@ pub(super) fn try_remove(
     let name = sheet_name(file, sheet)?;
     let index = feature.index as usize;
     Ok(Some(match &feature.data {
+        Data::Chart(..) => {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "embedded charts cannot be removed",
+            ));
+        },
         Data::Hyperlink(link) => {
             let mut cell = existing_cell(file, sheet, link.row, link.column)?;
             cell.remove_hyperlink(link.slot)

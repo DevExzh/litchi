@@ -626,7 +626,7 @@ struct BoundFormulaList {
     artifact_disposable_bytes: usize,
 }
 
-fn commit_plan(plan: Plan<'_>) -> Result<Commit, Error> {
+fn commit_plan(plan: Plan<'_>, matches: &crate::table::cells::Matches) -> Result<Commit, Error> {
     let (source, path, dimensions, mut changes, _owned_value_bytes, staging_usage) =
         plan.into_parts();
     for change in &changes {
@@ -687,6 +687,7 @@ fn commit_plan(plan: Plan<'_>) -> Result<Commit, Error> {
         changed_owned_value_bytes,
         staging_usage,
         requested,
+        matches,
     )
 }
 
@@ -724,6 +725,7 @@ fn commit_existing_scalar_tiles(
     owned_value_bytes: usize,
     staging_usage: crate::table::cells::StagingUsage,
     requested: usize,
+    matches: &crate::table::cells::Matches,
 ) -> Result<Commit, Error> {
     let mut budget = budget::TransactionBudget::new(source)?;
     budget.reserve(caller_staging_usage(
@@ -1750,6 +1752,7 @@ fn commit_existing_scalar_tiles(
         source,
         &target,
         &changes,
+        matches,
         &mut budget,
         path,
     )?;

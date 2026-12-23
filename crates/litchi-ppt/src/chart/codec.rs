@@ -121,10 +121,12 @@ pub(super) fn parse(
     }
 }
 
-pub(super) fn graph_plot(
-    presentation: &Presentation,
-    persist_id: u32,
-) -> Result<litchi_ograph::chart::Plot> {
+/// Open the bounded Workbook of a Graph object, retaining any preview
+/// streams in the original storage.
+///
+/// # Errors
+/// Returns an error for missing, oversized or malformed storage or workbook data.
+pub fn graph_book(presentation: &Presentation, persist_id: u32) -> Result<Book> {
     let mut limits = Limits::default();
     limits.max_package_bytes = limits
         .max_package_bytes
@@ -143,7 +145,14 @@ pub(super) fn graph_plot(
             as_u64(maximum),
         ));
     }
-    let book = Book::open(cfb.open_stream(&[WORKBOOK])?, limits)?;
+    Ok(Book::open(cfb.open_stream(&[WORKBOOK])?, limits)?)
+}
+
+pub(super) fn graph_plot(
+    presentation: &Presentation,
+    persist_id: u32,
+) -> Result<litchi_ograph::chart::Plot> {
+    let book = graph_book(presentation, persist_id)?;
     let mut charts = book.charts()?;
     let chart = charts
         .next()

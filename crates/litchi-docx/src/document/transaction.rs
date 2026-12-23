@@ -196,7 +196,7 @@ pub enum Refusal {
     /// so replacing the content's text would either keep that text or drop
     /// the object.
     AlternateContentText,
-    /// A drawing is wrapped in markup compatibility content.
+    /// The alternatives do not identify one editable Word shape.
     DrawingAlternateContent,
     /// A drawing belongs to a hyperlink.
     DrawingHyperlink,
@@ -206,6 +206,8 @@ pub enum Refusal {
     DrawingInTextBox,
     /// The selected frame contains a drawing group.
     DrawingGroup,
+    /// The stored drawing position is relative to a percentage of its reference.
+    DrawingPercentagePosition,
     /// The change names a property the operation does not write (a table
     /// edit writes its style and borders, a row edit its
     /// height and flags).
@@ -279,6 +281,7 @@ impl Refusal {
             | Self::DrawingRevision
             | Self::DrawingInTextBox
             | Self::DrawingGroup
+            | Self::DrawingPercentagePosition
             | Self::AlternateContentText => RefusalKind::UnsupportedContent,
         }
     }
@@ -328,10 +331,11 @@ impl std::fmt::Display for Refusal {
             },
             Self::FieldInterior => "insertion point lies inside a complex field",
             Self::BlockNotFound => "anchor block was not found",
-            Self::DrawingAlternateContent => "cannot edit a drawing in alternate content",
+            Self::DrawingAlternateContent => "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink",
             Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",
             Self::DrawingRevision => "cannot edit a drawing inside a tracked change",
             Self::DrawingInTextBox => "cannot edit a drawing nested inside a text box",
+            Self::DrawingPercentagePosition => "cannot replace a percentage position with an offset or alignment",
             Self::DrawingGroup => "cannot edit a grouped drawing",
             Self::AlternateContentText => {
                 "content holds markup-compatibility alternate content (a text box) with its own text"
@@ -11373,7 +11377,7 @@ fn is_preserved_paragraph_marker(
         && is_fragment_word_element(namespace, fragment_prefix)
         && matches!(
             name.local_name().as_ref(),
-            b"bookmarkStart" | b"bookmarkEnd"
+            b"bookmarkStart" | b"bookmarkEnd" | b"proofErr"
         )
 }
 
