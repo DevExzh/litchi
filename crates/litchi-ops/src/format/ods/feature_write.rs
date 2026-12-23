@@ -656,7 +656,7 @@ const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn read_source(src: &str) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, litchi_core::FileFormat::Ods)?.0)
+    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
 }
 
 /// The extension and media type of image bytes.
