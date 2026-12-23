@@ -9,6 +9,9 @@ src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
 src/drawable/image_adjustments/parity_tests.rs test
+src/drawable/image_adjustments/rewrite.rs raw
+src/drawable/image_adjustments/scan.rs raw
+src/drawable/image_adjustments/tests.rs test
 src/drawable/mod.rs structural
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
