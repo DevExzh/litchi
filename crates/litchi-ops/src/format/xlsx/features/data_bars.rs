@@ -1,7 +1,5 @@
 //! Project a linked data bar once, from its classic rule. The extension
 //! rule has no independently replayable priority.
-use std::collections::BTreeMap;
-
 use super::{CfData, Data, Item, Kind, Node, SheetHandle, list, ranges};
 use crate::{Key, Props, Result};
 use litchi_xlsx::conditional_formatting::{
@@ -28,45 +26,55 @@ impl Node<'_> {
             DataBarMarkup::Other => return Ok((Vec::new(), true)),
             DataBarMarkup::Candidate { same_color } => same_color,
         };
-        // Priority and position of a bar, and the bar while it can replay.
-        let mut bars = BTreeMap::new();
         let features = list(self.file(), sheet, Kind::Cf)?;
-        for feature in &features {
-            let Data::Cf(cf) = &feature.data else {
-                continue;
-            };
-            for (index, rule) in cf.formatting.rules.iter().enumerate() {
-                if !matches!(rule.payload, Some(Payload::DataBar(_))) {
-                    continue;
-                }
-                if let Association::EnhancesCore { priority } = rule.extension_association {
-                    let id = rule.extension_id.as_ref();
-                    if let Some(slot) = bars.get_mut(&priority)
-                        && (id.is_some_and(|id| same_color.contains(id))
-                            || !matches!(slot, Some((owner, _)) if *owner == &cf.formatting.ranges))
-                    {
-                        *slot = None;
-                    }
-                } else {
-                    let props = (index == 0 && rule.source == Source::Core)
+        let rules = || {
+            features
+                .iter()
+                .filter_map(|feature| match &feature.data {
+                    Data::Cf(cf) => Some(cf),
+                    _ => None,
+                })
+                .flat_map(|cf| cf.formatting.rules.iter().map(move |rule| (cf, rule)))
+                .filter(|(_, rule)| matches!(rule.payload, Some(Payload::DataBar(_))))
+        };
+        // The bars that can replay, and all by priority.
+        let mut bars = Vec::new();
+        let mut order = Vec::new();
+        for (cf, rule) in rules() {
+            if !matches!(rule.extension_association, Association::EnhancesCore { .. }) {
+                let addressed = rule.source == Source::Core
+                    && cf
+                        .formatting
+                        .rules
+                        .first()
+                        .is_some_and(|r| std::ptr::eq(r, rule));
+                order.push((rule.priority.unwrap_or(0) as usize, bars.len()));
+                bars.push(
+                    addressed
                         .then(|| replay(cf))
-                        .flatten();
-                    bars.insert(
-                        // Independent extension rules carry a priority too.
-                        rule.priority.unwrap_or(i32::MAX),
-                        props.map(|props| (&cf.formatting.ranges, props)),
-                    );
-                }
+                        .flatten()
+                        .map(|props| (&cf.formatting.ranges, props)),
+                );
             }
         }
-        let skipped = bars.values().any(Option::is_none);
-        Ok((
-            bars.into_values()
-                .flatten()
-                .map(|(_, props)| props)
-                .collect(),
-            skipped,
-        ))
+        order.sort_unstable();
+        for (cf, rule) in rules() {
+            if let Association::EnhancesCore { priority } = rule.extension_association
+                && let Ok(at) = order.binary_search_by_key(&(priority as usize), |(n, _)| *n)
+            {
+                let bar = &mut bars[order[at].1];
+                bar.take_if(|(ranges, _)| {
+                    **ranges != cf.formatting.ranges
+                        || rule
+                            .extension_id
+                            .as_ref()
+                            .is_some_and(|id| same_color.contains(id))
+                });
+            }
+        }
+        let skipped = bars.iter().any(Option::is_none);
+        let props = order.iter().filter_map(|(_, at)| Some(bars[*at].take()?.1));
+        Ok((props.collect(), skipped))
     }
 }
 

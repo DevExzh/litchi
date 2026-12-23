@@ -92,59 +92,51 @@ pub enum DataBarMarkup {
 
 impl DataBarMarkup {
     pub(crate) fn probe(xml: &[u8]) -> Self {
-        use memchr::memmem::find;
-        use quick_xml::events::Event;
+        use memchr::memmem::{find, rfind};
         if find(xml, b"dataBar").is_none() || find(xml, b"conditionalFormatting").is_none() {
             return Self::Absent;
         }
         // Only the extension can supply the negative and axis settings.
-        // Check its opening tags without loading styles or decoding rules.
-        let Some(at) =
-            find(xml, b"conditionalFormattings").and_then(|i| memchr::memrchr(b'<', &xml[..i]))
-        else {
+        // Look at its opening tags without loading styles or decoding rules.
+        let Some(at) = find(xml, b"conditionalFormattings") else {
             return Self::Other;
         };
-        const SAME: &[u8] = b"negativeBarColorSameAsPositive";
-        let flagged = find(&xml[at..], SAME).is_some();
+        // The text after an attribute's name and the opening quote.
+        fn value<'a>(tag: &'a [u8], name: &str) -> Option<&'a [u8]> {
+            let rest = &tag[find(tag, name.as_bytes())? + name.len()..];
+            let start = rest.iter().position(|b| !b" \t\r\n=\"'".contains(b))?;
+            Some(&rest[start..])
+        }
+        let on = |tag, name| value(tag, name).map(|text| matches!(text[0], b'1' | b't'));
+        let xml = &xml[at..];
         let mut same_color = Vec::new();
         let mut candidate = false;
-        let mut id = String::new();
-        let mut reader = quick_xml::Reader::from_reader(&xml[at..]);
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(tag)) => {
-                    let local = tag.local_name();
-                    let rule = flagged && local.as_ref() == b"cfRule";
-                    if !rule && local.as_ref() != b"dataBar" {
-                        continue;
-                    }
-                    let mut opaque = rule;
-                    for a in litchi_ooxml_common::xml::attributes::first_wins(&tag).flatten() {
-                        let on = matches!(a.value.as_ref(), b"1" | b"true");
-                        match a.key.as_ref() {
-                            b"id" if rule => id = String::from_utf8_lossy(&a.value).into_owned(),
-                            b"border" => opaque |= on,
-                            b"gradient" => opaque |= matches!(a.value.as_ref(), b"0" | b"false"),
-                            SAME if on => same_color.push(std::mem::take(&mut id)),
-                            _ => {},
-                        }
-                    }
-                    candidate |= !opaque;
-                    if candidate && !flagged {
-                        break;
-                    }
-                },
-                Ok(Event::End(tag)) if tag.local_name().as_ref() == b"conditionalFormattings" => {
-                    if !candidate {
-                        return Self::Other;
-                    }
-                    break;
-                },
-                Err(_) | Ok(Event::Eof) => break,
-                _ => {},
+        let mut cursor = 0;
+        while let Some(found) = find(&xml[cursor..], b"dataBar") {
+            let start = cursor + found;
+            cursor = start + b"dataBar".len();
+            let open = memchr::memrchr(b'<', &xml[..start]).map_or(0, |n| n + 1);
+            // Skip closing tags and the `type` attribute of the rule.
+            let prefix = xml[open..start].strip_suffix(b":").unwrap_or(b" ");
+            if open != start && prefix.iter().any(|b| b" /\t\r\n".contains(b)) {
+                continue;
+            }
+            let end = memchr::memchr(b'>', &xml[cursor..]).map_or(xml.len(), |n| cursor + n);
+            let tag = &xml[cursor..end];
+            candidate |= on(tag, "gradient") != Some(false) && on(tag, "border") != Some(true);
+            if on(tag, "negativeBarColorSameAsPositive") == Some(true)
+                && let Some(rule) = rfind(&xml[..start], b"cfRule")
+                && let Some(id) = value(&xml[rule..start], " id")
+            {
+                let id = id.split(|b| b"\"'".contains(b)).next().unwrap_or_default();
+                same_color.push(String::from_utf8_lossy(id).into_owned());
             }
         }
-        Self::Candidate { same_color }
+        if candidate {
+            Self::Candidate { same_color }
+        } else {
+            Self::Other
+        }
     }
 }
 
@@ -634,5 +626,43 @@ mod table_lookup_tests {
         .unwrap();
         assert_eq!(found.0, 2);
         assert_eq!(found.1.table.name, "winner");
+    }
+}
+
+#[cfg(test)]
+mod data_bar_tests {
+    use super::DataBarMarkup;
+
+    fn probe(prefix: &str, bar: &str) -> DataBarMarkup {
+        DataBarMarkup::probe(
+            format!(
+                "<worksheet><conditionalFormatting/><{prefix}conditionalFormattings>\
+                 <{prefix}cfRule type=\"dataBar\" id = '{{1}}'><{prefix}dataBar{bar}>\
+                 </{prefix}dataBar></{prefix}cfRule></{prefix}conditionalFormattings></worksheet>"
+            )
+            .as_bytes(),
+        )
+    }
+
+    #[test]
+    fn opening_tags_decide_with_any_prefix_or_quote() {
+        for prefix in ["", "x14:"] {
+            let same_color = Vec::new();
+            assert_eq!(probe(prefix, ""), DataBarMarkup::Candidate { same_color });
+            let same_color = vec!["{1}".to_owned()];
+            for flag in [
+                " negativeBarColorSameAsPositive=\"1\"",
+                " negativeBarColorSameAsPositive = 'true'",
+            ] {
+                let same_color = same_color.clone();
+                assert_eq!(probe(prefix, flag), DataBarMarkup::Candidate { same_color });
+            }
+            for bar in [" gradient=\"0\"", " border='true'", " gradient='false'"] {
+                assert_eq!(probe(prefix, bar), DataBarMarkup::Other);
+            }
+        }
+        let classic = b"<conditionalFormatting><cfRule type='dataBar'/></conditionalFormatting>";
+        assert_eq!(DataBarMarkup::probe(classic), DataBarMarkup::Other);
+        assert_eq!(DataBarMarkup::probe(b"<sheetData/>"), DataBarMarkup::Absent);
     }
 }

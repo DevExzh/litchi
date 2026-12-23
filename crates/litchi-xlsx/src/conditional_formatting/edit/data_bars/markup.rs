@@ -31,8 +31,11 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
     } else {
         package::CORE
     };
-    let mut links = HashMap::new();
-    let mut updates = HashMap::new();
+    // Links to add to classic rules, by position of the bar, and bars to
+    // change, by extension id.
+    let mut links = vec![None; plan.bars.len()];
+    let mut updates = HashMap::<&str, usize>::new();
+    let mut waiting = 0;
     let mut cores = String::new();
     let mut extensions = String::new();
     package::validate_authored(&plan.core[plan.original..], count)?;
@@ -41,18 +44,17 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
             let Some(priority) = rule.priority else {
                 continue;
             };
-            let Some(binding) = plan.bars.get(&priority) else {
+            let Some(at) = plan.position(priority) else {
                 continue;
             };
+            let binding = &plan.bars[at];
             let Some(after) = binding.staged else {
                 continue;
             };
             if let Some(before) = binding.original {
                 if before != after {
-                    updates.insert(
-                        rule.extension_id.as_deref().ok_or_else(unsupported)?,
-                        (before, after),
-                    );
+                    updates.insert(rule.extension_id.as_deref().ok_or_else(unsupported)?, at);
+                    waiting += 1;
                 }
                 continue;
             }
@@ -63,7 +65,8 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
             let full = (bar.min_length, bar.max_length) == (0, 100);
             let binding = link(prefix, &id);
             if index < plan.original {
-                links.insert(priority, (binding, full));
+                links[at] = Some((binding, full));
+                waiting += 1;
             } else {
                 let mut fallback;
                 let mut base = group;
@@ -120,10 +123,12 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     (None, b"worksheet") if core => Root,
                     (Some(Root), b"conditionalFormatting") if core => Group,
                     (Some(Group), b"cfRule") if core => {
-                        let priority = attr(b"priority")?.and_then(|n| n.parse::<i32>().ok());
-                        pending = priority.and_then(|n| links.remove(&n));
-                        link_owner = priority
-                            .and_then(|n| plan.bars.get(&n))
+                        let at = attr(b"priority")?
+                            .and_then(|n| n.parse().ok())
+                            .and_then(|n| plan.position(n));
+                        pending = at.and_then(|n| links[n].take());
+                        link_owner = at
+                            .map(|n| &plan.bars[n])
                             .filter(|b| b.original.is_some() && b.staged.is_some());
                         Rule
                     },
@@ -163,11 +168,14 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     (Some(Container), b"conditionalFormattings") if x14 => Collection,
                     (Some(Collection), b"conditionalFormatting") if x14 => ExtendedGroup,
                     (Some(ExtendedGroup), b"cfRule") if x14 => {
-                        update = attr(b"id")?.and_then(|id| updates.remove(id.as_str()));
+                        update = attr(b"id")?.and_then(|id| updates.get(id.as_str()).copied());
                         ExtendedRule
                     },
                     (Some(ExtendedRule), b"dataBar") if x14 => {
-                        if let Some((old, new)) = update.take() {
+                        if let Some(bar) = update.take().map(|n: usize| &plan.bars[n])
+                            && let (Some(old), Some(new)) = (bar.original, bar.staged)
+                        {
+                            waiting -= 1;
                             colors = Some(Colors::edit(xml, start..end, old, new, &mut edits)?);
                         }
                         Bar
@@ -208,6 +216,7 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
         match owner {
             RuleList => {
                 if let Some((binding, _)) = pending.take() {
+                    waiting -= 1;
                     slot.insert(binding, &mut edits);
                 }
             },
@@ -216,6 +225,7 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     return Err(unsupported());
                 }
                 if let Some((binding, _)) = pending.take() {
+                    waiting -= 1;
                     slot.insert(list(prefix, &binding), &mut edits);
                 }
             },
@@ -230,7 +240,7 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
             _ => {},
         }
     }
-    if !updates.is_empty() || !links.is_empty() {
+    if waiting != 0 {
         return Err(unsupported());
     }
     if !extensions.is_empty() {
