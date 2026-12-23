@@ -43,3 +43,31 @@ layer: `parts()` and the explicit wire helper `raw_wire("/content")` (see
 
 The `litchi::odt`, `litchi::ods` and `litchi::odp` modules are the format
 crates for text, spreadsheet and presentation documents.
+
+## Embedded spreadsheet charts
+
+Use `/Sheet1/chart[1]` for a packaged chart and
+`/Sheet1/chart[1]/axis[@role=value]` for its value axis. You can set the
+chart title and its font, size, bold and color, legend position, axis titles,
+bounds, intervals, direction, visibility, gridlines and bar spacing. A minor
+interval must divide an explicit major interval evenly. Changing the major
+interval preserves a specified minor interval. If it would no longer divide
+evenly, set both intervals together. Logarithmic axes use base 10.
+
+Replacing a title keeps the formatting of its first run, including plain
+text before a styled span. When the runs have different styles, supply new
+text and formatting together. Formatting alone is refused even if it matches
+the first run. Title font, size and bold edits apply to Western, Asian and
+complex scripts. A title that mixes scripts reports the values of its first
+script. Setting the reported size or weight again also updates the other
+scripts, while setting the reported font again changes nothing.
+
+Use `query("chart")` or `query("axis")` to include embedded charts. General
+queries skip them. When the two primary axes have different visibility,
+the chart omits `axisVisible`. Setting it shows or hides both axes.
+
+An edit changes only the chart's `content.xml`. The package keeps its
+replacement image and manifest entry. LibreOffice loads the edited chart,
+but preview-only viewers can still display the old image. Flat spreadsheets
+and inline objects do not support these edits. Dump warns once per sheet
+when it omits charts. Replay does not recreate them.

@@ -13,8 +13,10 @@
 
 mod presentation;
 use presentation::presentation;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
+#[cfg(feature = "xlsx")]
+mod data_bars;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 
@@ -81,7 +83,7 @@ impl Dump {
 
     /// Elements and properties omitted from the batch. Each sheet gets one
     /// warning for omitted XLSB or ODS row and column layout and one for
-    /// omitted XLSX or XLSB charts. XLSX also warns once per sheet whose
+    /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
@@ -1493,6 +1495,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     let workbook_start = out.items.len();
+    #[cfg(feature = "xlsx")]
+    let mut bars = data_bars::Bars::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1532,6 +1536,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             layout.emit(out, node, sheets)?;
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsx")]
+        bars.collect(&child, sheets);
         #[cfg(feature = "xls")]
         if separate {
             let path = format!("/sheet[{sheets}]");
@@ -1689,6 +1695,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        bars.emit(out);
     }
     Ok(())
 }
@@ -1761,7 +1768,7 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
-    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsx")]
     if sheet
