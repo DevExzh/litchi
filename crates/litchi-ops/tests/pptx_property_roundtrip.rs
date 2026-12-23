@@ -479,6 +479,8 @@ fn check_readback(file: &File, path: &str, key: &str) {
     }
 }
 
+#[path = "pptx_property_roundtrip/background.rs"]
+mod background;
 #[path = "pptx_property_roundtrip/paragraph.rs"]
 mod paragraph;
 #[path = "pptx_property_roundtrip/shape_effects.rs"]

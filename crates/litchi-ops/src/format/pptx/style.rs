@@ -50,7 +50,7 @@ fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-fn gradient(text: &str) -> Option<LinearGradient> {
+pub(super) fn gradient(text: &str, background: bool) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -87,6 +87,11 @@ fn gradient(text: &str) -> Option<LinearGradient> {
         } else {
             stop
         };
+        // Backgrounds use trailing alpha, which a bare DrawingML ARGB
+        // stop could silently reinterpret. Shapes accept opaque ARGB.
+        if background && super::background::rgba(name).is_some() {
+            return None;
+        }
         colors.push(color(name)?);
     }
     if !positions.is_empty() && positions.len() != colors.len() {
@@ -146,7 +151,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t)?),
+                    Some(t) => Some(gradient(t, false)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);

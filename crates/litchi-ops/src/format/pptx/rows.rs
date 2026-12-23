@@ -287,7 +287,7 @@ struct TableOptions {
     switches: [Option<bool>; TABLE_SWITCHES.len()],
     widths: Option<Vec<i64>>,
     row_height: Option<i64>,
-    dividers: [Option<Option<litchi_pptx::table::CellBorder>>; 2],
+    borders: [Option<Option<litchi_pptx::table::CellBorder>>; 7],
     fills: [Option<litchi_pptx::opened::CellFill>; 2],
 }
 
@@ -320,9 +320,8 @@ impl TableOptions {
                         options.fills[usize::from(row)] =
                             Some(super::write::text::cell_fill(&color)?);
                     },
-                    (TableSetter::HorizontalBorder | TableSetter::VerticalBorder, value) => {
-                        options.dividers
-                            [usize::from(matches!(setter, TableSetter::VerticalBorder))] =
+                    (TableSetter::Border(index), value) => {
+                        options.borders[usize::from(index)] =
                             Some(value.map(super::borders::parse).transpose()?);
                     },
                     (TableSetter::ColWidths, Some(Scalar::Text(value))) => {
@@ -387,7 +386,7 @@ impl TableOptions {
 
     fn needs_grid(&self) -> bool {
         self.row_height.is_some()
-            || self.dividers.iter().any(Option::is_some)
+            || self.borders.iter().any(Option::is_some)
             || self.fills.iter().any(Option::is_some)
     }
 
@@ -400,7 +399,7 @@ impl TableOptions {
         limits: &SemanticLimits,
         payload_limit: usize,
     ) -> Result<()> {
-        if self.dividers.iter().any(Option::is_some) || self.fills.iter().any(Option::is_some) {
+        if self.borders.iter().any(Option::is_some) || self.fills.iter().any(Option::is_some) {
             let grid =
                 grid.ok_or_else(|| error(Code::UnsupportedCapability, "the table has no grid"))?;
             super::borders::set_cells(
@@ -408,7 +407,7 @@ impl TableOptions {
                 slide,
                 Position::new(shape),
                 grid,
-                self.dividers,
+                self.borders,
                 self.fills,
                 &limits.with_staged_budget(payload_limit),
             )?;

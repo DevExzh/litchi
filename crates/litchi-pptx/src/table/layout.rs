@@ -23,6 +23,10 @@ pub struct Layout {
     pub uniform_height: Option<i64>,
     /// Horizontal and vertical dividers, when uniform on both facing edges.
     pub inner_borders: [Option<CellBorder>; 2],
+    /// Uniform perimeter strokes in left, right, top, bottom order.
+    pub outer_borders: [Option<CellBorder>; 4],
+    /// Common stroke of every exposed edge, excluding seams inside merged cells.
+    pub all_borders: Option<CellBorder>,
     /// Individually readable first row, first column, last row, last column,
     /// banded row and banded column switches. Unusable switches are absent.
     pub switches: [Option<bool>; 6],
@@ -66,8 +70,11 @@ struct Projection {
     heights: Option<Option<i64>>,
     row_cells: usize,
     ragged: bool,
-    pending_bottom: Option<Option<CellBorder>>,
-    pending_right: Option<Option<CellBorder>>,
+    perimeter: [Option<Option<CellBorder>>; 4],
+    all: Option<Option<CellBorder>>,
+    above: Vec<[Option<CellBorder>; 4]>,
+    previous: [Option<CellBorder>; 4],
+    covered: [bool; 2],
     dividers: [Option<Option<CellBorder>>; 2],
     cell: [Option<CellBorder>; 4],
     line: Option<(CellEdge, Stroke)>,
@@ -132,10 +139,6 @@ impl Projection {
                 Column
             },
             (Some(Table), b"tr") => {
-                if let Some(bottom) = self.pending_bottom.take() {
-                    include(&mut self.dividers[0], bottom);
-                }
-                self.pending_right = None;
                 self.row_cells = 0;
                 self.layout.rows += 1;
                 if self.layout.rows > super::shape::MAX_ROWS {
@@ -152,6 +155,13 @@ impl Projection {
             },
             (Some(Row), b"tc") => {
                 self.cell = [None; 4];
+                self.covered = match super::Merge::for_cell(tag, false) {
+                    Ok(m) => [m.h_merge, m.v_merge],
+                    Err(_) => {
+                        self.all = Some(None);
+                        [false; 2]
+                    },
+                };
                 Cell
             },
             (Some(Cell), b"tcPr") => CellProperties,
@@ -201,16 +211,32 @@ impl Projection {
                 }
             },
             Node::Cell => {
-                let [left, right, top, bottom] = self.cell;
-                if let Some(previous) = self.pending_right {
-                    include(&mut self.dividers[1], previous);
+                // Carry the anchor's strokes through its continuations.
+                // Compare facing edges only across logical cell boundaries.
+                let above = self.above.get(self.row_cells).copied().unwrap_or_default();
+                if self.covered[0] && self.row_cells > 0 {
+                    self.cell = self.previous;
+                } else if self.covered[1] {
+                    self.cell = above;
+                }
+                let [left, _, top, _] = self.cell;
+                if self.row_cells == 0 {
+                    include(&mut self.perimeter[0], left);
+                } else if !self.covered[0] {
+                    include(&mut self.dividers[1], self.previous[1]);
                     include(&mut self.dividers[1], left);
                 }
-                self.pending_right = Some(right);
-                if self.layout.rows > 1 {
-                    include(&mut self.dividers[0], top);
+                if self.layout.rows == 1 {
+                    include(&mut self.perimeter[2], top);
+                    self.above.push(self.cell);
+                } else if let Some(previous) = self.above.get_mut(self.row_cells) {
+                    if !self.covered[1] {
+                        include(&mut self.dividers[0], above[3]);
+                        include(&mut self.dividers[0], top);
+                    }
+                    *previous = self.cell;
                 }
-                include(&mut self.pending_bottom, bottom);
+                self.previous = self.cell;
                 self.row_cells += 1;
                 if self.row_cells > super::shape::MAX_CELLS {
                     return Err(super::shape::limit(
@@ -220,8 +246,14 @@ impl Projection {
                     ));
                 }
             },
-            Node::Row if self.layout.rows == 1 => self.layout.first_row_cells = self.row_cells,
-            Node::Row if self.layout.first_row_cells != self.row_cells => self.ragged = true,
+            Node::Row => {
+                include(&mut self.perimeter[1], self.previous[1]);
+                if self.layout.rows == 1 {
+                    self.layout.first_row_cells = self.row_cells;
+                } else if self.layout.first_row_cells != self.row_cells {
+                    self.ragged = true;
+                }
+            },
             _ => {},
         }
         Ok(())
@@ -286,6 +318,17 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>, display: bool) 
     p.layout.uniform_height = p.heights.flatten();
     if !p.ragged {
         p.layout.inner_borders = p.dividers.map(Option::flatten);
+        for cell in p.above {
+            include(&mut p.perimeter[3], cell[3]);
+        }
+        for divider in p.dividers.into_iter().flatten() {
+            include(&mut p.all, divider);
+        }
+        p.layout.outer_borders = p.perimeter.map(Option::flatten);
+        for edge in p.layout.outer_borders {
+            include(&mut p.all, edge);
+        }
+        p.layout.all_borders = p.all.flatten();
     }
     Ok(p.layout)
 }
