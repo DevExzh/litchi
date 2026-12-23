@@ -43,7 +43,7 @@ pub(super) fn section_values(
     for (name, value) in props.iter() {
         let i = resolve(name.as_str()).ok_or_else(|| {
             Error::new(
-                Code::UnsupportedCapability,
+                Code::UnsupportedProperty,
                 "the requested RTF section property is not writable",
             )
             .with_property_wire(name.as_str().to_owned())

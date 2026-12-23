@@ -74,7 +74,7 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
             })
             .ok_or_else(|| {
                 Error::new(
-                    Code::UnsupportedCapability,
+                    Code::UnsupportedProperty,
                     "the requested RTF picture property is not writable",
                 )
                 .with_property_wire(key.as_str().to_owned())

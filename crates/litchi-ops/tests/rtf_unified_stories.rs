@@ -312,10 +312,8 @@ fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
     let link = "/body/p[2]/hyperlink[1]";
-    let picture = "/body/p[3]/picture[1]";
     for (path, key, value) in [
         ("/body/tbl[1]/tr[1]/tc[1]", "vmerge", "restart"),
-        (picture, "type", "jpeg"),
         ("/field[1]", "fldLock", "true"),
         (link, "url", "https://example.org/new"),
         (link, "anchor", "Target"),

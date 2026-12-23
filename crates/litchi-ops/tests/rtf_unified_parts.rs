@@ -356,7 +356,7 @@ fn numbering_and_direction_ignore_embedded_section_breaks() {
                 litchi_ops::wire_props! {"columns.separator"=>true},
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
     }
 }
 

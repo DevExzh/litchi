@@ -90,3 +90,37 @@ fn oversized_alt_text_keeps_the_item_index() {
     assert_eq!(error.item(), Some(1));
     assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
 }
+
+#[test]
+fn warning_mode_skips_unknown_and_read_only_keys_in_either_order() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let raw = br"{\rtf1\ansi\sectd\pard A{\pict\pngblip\picwgoal6000 00}\par}";
+    let file = open_bytes(raw.to_vec()).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (path, key, value, read_only) in [
+        ("/body/p[1]/picture[1]", "width", "2in", "type"),
+        ("/section[1]", "pageStart", "7", "columns.separator"),
+    ] {
+        let expected = file.apply(&set(path, key, value)).unwrap();
+        for skipped in [read_only, "unknown"] {
+            for props in [
+                litchi_ops::wire_props! {key=>value,skipped=>"true"},
+                litchi_ops::wire_props! {skipped=>"true",key=>value},
+            ] {
+                let mut item = set(path, key, value);
+                item.props = Some(props);
+                assert_eq!(
+                    file.apply(&item).unwrap_err().code(),
+                    litchi_ops::Code::UnsupportedProperty
+                );
+                let applied = file.apply_with(&item, &warn).unwrap();
+                assert_eq!(applied.value().warnings.len(), 1);
+                assert_eq!(applied.value().warnings[0].property_wire(), Some(skipped));
+                assert_eq!(
+                    applied.file().to_bytes().unwrap(),
+                    expected.file().to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
