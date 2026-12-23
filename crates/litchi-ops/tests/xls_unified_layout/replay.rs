@@ -338,3 +338,29 @@ fn a_mixed_run_formats_cells_of_legacy_index_layouts() {
     let undone = changed.patch().inverse().apply(changed.file()).unwrap();
     assert_eq!(undone.to_bytes().unwrap(), book.to_bytes().unwrap());
 }
+
+#[test]
+fn a_dump_near_the_history_limit_keeps_the_values_and_drops_formats() {
+    // Fourteen sheets of about 400 KB leave no room for one more edit.
+    let book = source(14, 3, 49, 10, 5, 8000, true);
+    let dump = book.dump().unwrap();
+    let formats = |item: &litchi_ops::BatchItem<'_>| {
+        item.props.as_ref().is_some_and(|props| {
+            ["numberformat", "quotePrefix"]
+                .iter()
+                .any(|key| props.get(Key::wire(*key)).is_some())
+        })
+    };
+    assert!(!dump.items().iter().any(formats));
+    let skipped = dump
+        .warnings()
+        .iter()
+        .filter(|warning| warning.to_string().contains("replay history limit"))
+        .count();
+    assert_eq!(skipped, 14);
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), book.text().unwrap());
+}

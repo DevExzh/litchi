@@ -44,6 +44,8 @@ pub(super) struct XlsLayout {
     extras: Vec<Extra>,
     /// Formats and geometry of all sheets, which replay as one edit.
     late: Vec<(usize, String, crate::Props<'static>)>,
+    /// Where those items are in the dump. The last extras are theirs.
+    late_slots: std::ops::Range<usize>,
 }
 
 #[cfg(feature = "xls")]
@@ -132,6 +134,7 @@ impl XlsLayout {
     /// Write the collected items after every sheet and before the sheet
     /// settings, which may protect a sheet.
     pub(super) fn after_sheets(&mut self, out: &mut Out) {
+        self.late_slots.start = out.items.len();
         for (sheet, path, props) in std::mem::take(&mut self.late) {
             self.extras.push(Extra {
                 slot: out.items.len(),
@@ -140,9 +143,34 @@ impl XlsLayout {
             });
             out.set(&path, props);
         }
+        self.late_slots.end = out.items.len();
     }
 
-    pub(super) fn finish(self, out: &mut Out) {
+    /// Drop the late items when their edit could take the replay beyond the
+    /// history limit, so the values and layout still replay.
+    fn fit_history(&mut self, out: &mut Out, source: usize) {
+        if self.late_slots.is_empty() {
+            return;
+        }
+        let limit = crate::transaction::SemanticLimits::default().max_snapshot_bytes();
+        // The estimate can be a few percent low.
+        if super::replay_cost::snapshot_bytes(&out.items, source) <= limit / 16 * 15 {
+            return;
+        }
+        let kept = self.extras.len() - self.late_slots.len();
+        for group in self.extras[kept..].chunk_by(|a, b| a.sheet == b.sheet) {
+            out.skip_sheet_format(
+                group[0].sheet,
+                "XLS column formats, quote prefixes and merged ranges at the replay history limit",
+            );
+        }
+        self.extras.truncate(kept);
+        out.items.drain(self.late_slots.clone());
+    }
+
+    /// `source` is the size of the dumped file.
+    pub(super) fn finish(mut self, out: &mut Out, source: usize) {
+        self.fit_history(out, source);
         let limit = crate::transaction::SemanticLimits::default().max_operations();
         if out.items.len() <= limit || self.extras.is_empty() {
             return;

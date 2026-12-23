@@ -28,6 +28,8 @@ use crate::capabilities::{Capabilities, Support};
 use crate::node::{Node, Value, ViewOptions};
 use crate::{Code, Error, File, PropValue, Props, Result};
 
+#[cfg(feature = "xls")]
+mod replay_cost;
 mod sheet;
 
 /// A document as OfficeCLI v2 batch items.
@@ -1592,7 +1594,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         for (path, settings) in sheet_settings {
             out.set(&path, settings);
         }
-        layout.finish(out);
+        let source = match file {
+            File::Xls(book) => book.retained_source_len(),
+            _ => 0,
+        };
+        layout.finish(out, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
