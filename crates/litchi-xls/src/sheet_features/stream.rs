@@ -203,7 +203,11 @@ pub(super) fn has_no_drawings(stream: &[u8], start: usize) -> Result<bool> {
     Ok(dimensions && !drawing)
 }
 
-fn visit_substream(stream: &[u8], start: usize, mut visit: impl FnMut(Raw)) -> Result<()> {
+pub(super) fn visit_substream(
+    stream: &[u8],
+    start: usize,
+    mut visit: impl FnMut(Raw),
+) -> Result<()> {
     let (kind, end) = header(stream, start)?;
     if kind != BOF {
         return Err(Error::InvalidData(
