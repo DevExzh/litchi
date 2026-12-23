@@ -6777,7 +6777,7 @@ fn rewrite_movie_title_operation(
             )
             codec.write_text(
                 codec.read_text(encoding="utf-8")
-                + "fn codec_route() { keynote_movie_caption_codec; }\n",
+                + "fn codec_route() { litchi_iwa_codecs::keynote::movie_caption; }\n",
                 encoding="utf-8",
             )
             graph_codec.write_text(
