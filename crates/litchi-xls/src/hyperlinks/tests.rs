@@ -104,6 +104,19 @@ fn parses_url_email_document_file_and_string_monikers() {
 }
 
 #[test]
+fn reserved_uri_flag_bits_are_ignored_and_kept() {
+    let mut data = url_link();
+    let flags = data.len() - 4;
+    data[flags..].copy_from_slice(&0x0300_ABA5u32.to_le_bytes());
+    let link = parse_hlink_record(&data, &limits()).unwrap();
+    assert_eq!(link.address(), Some("https://example.com"));
+    let Some(HyperlinkMoniker::Url(url)) = link.moniker() else {
+        panic!("expected a URL moniker");
+    };
+    assert_eq!(url.serialization_uri_flags(), Some(0x0300_ABA5));
+}
+
+#[test]
 fn links_only_an_immediately_following_matching_tooltip() {
     let mut collector = HyperlinkCollector::new(limits());
     collector.feed(RECORD_TYPE, &url_link()).unwrap();

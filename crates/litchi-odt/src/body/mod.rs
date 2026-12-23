@@ -806,7 +806,11 @@ impl<'a> Style<'a> {
     fn start_tag(self) -> &'a str {
         let (xml, _) = self.source();
         let data = self.data();
-        &xml[data.start as usize..data.open_end as usize]
+        self.source()
+            .1
+            .tags
+            .get(data.start as usize)
+            .unwrap_or(&xml[data.start as usize..data.open_end as usize])
     }
 
     #[inline(never)]
@@ -901,7 +905,15 @@ impl<'a> Style<'a> {
 
     fn property_tag(self, range: Option<&Range<u32>>) -> Option<(&'a str, &'a Prefixes)> {
         let (xml, prefixes) = self.source();
-        range.map(|range| (&xml[range.start as usize..range.end as usize], prefixes))
+        range.map(|range| {
+            (
+                prefixes
+                    .tags
+                    .get(range.start as usize)
+                    .unwrap_or(&xml[range.start as usize..range.end as usize]),
+                prefixes,
+            )
+        })
     }
 
     /// The `style:text-properties` the declaration sets.

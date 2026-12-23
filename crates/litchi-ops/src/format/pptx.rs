@@ -50,7 +50,7 @@ use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
 mod advance;
-mod background;
+pub(in crate::format) mod background;
 mod borders;
 mod chart;
 mod children;

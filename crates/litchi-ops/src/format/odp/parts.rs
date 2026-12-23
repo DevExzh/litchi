@@ -7,7 +7,7 @@
 //! handle, on the first read that needs them, into [`Index`].
 
 use litchi_odf_common::chart::{Dimension, Element, Kind as ChartKind};
-use litchi_odp::scene::{FrameContent, Object, ObjectRef, Scene, Scope};
+use litchi_odp::scene::{FrameContent, Object, ObjectRef, Scene, Scope, ShapeAction};
 
 use super::Odp;
 use crate::Result;
@@ -216,70 +216,132 @@ fn summarize(element: &Element) -> Chart {
     Chart { series, axes }
 }
 
+/// Resolve a slide jump or check a proposed rename against the same snapshot.
+pub(super) fn page_named(file: &Odp, name: &str) -> Option<usize> {
+    let scene = file.scene().ok()?;
+    file.0
+        .page_names
+        .get_or_init(|| {
+            let mut pages = std::collections::HashMap::new();
+            for (index, page) in scene.pages().iter().enumerate() {
+                if let Some(name) = page.name() {
+                    pages.entry(name.to_owned()).or_insert(index);
+                }
+            }
+            pages
+        })
+        .get(name)
+        .copied()
+}
+
+// Preferred spellings precede aliases for the same jump.
+static ACTIONS: &[(&str, &str, Option<ShapeAction>)] = &[
+    ("firstslide", "first-page", Some(ShapeAction::FirstPage)),
+    ("lastslide", "last-page", Some(ShapeAction::LastPage)),
+    ("nextslide", "next-page", Some(ShapeAction::NextPage)),
+    (
+        "previousslide",
+        "previous-page",
+        Some(ShapeAction::PreviousPage),
+    ),
+    (
+        "prevslide",
+        "previous-page",
+        Some(ShapeAction::PreviousPage),
+    ),
+    ("endshow", "stop", Some(ShapeAction::Stop)),
+    ("none", "", None),
+    ("hide", "", None),
+    ("execute", "", None),
+    ("verb", "", None),
+    ("fade-out", "", None),
+    ("sound", "", None),
+    ("last-visited-page", "", None),
+];
+
+#[inline(never)]
+fn action(link: &str) -> Option<&'static Option<ShapeAction>> {
+    ACTIONS
+        .iter()
+        .find(|entry| entry.0.eq_ignore_ascii_case(link))
+        .map(|entry| &entry.2)
+}
+
 /// The DOCX/PPTX `link` value of a shape's click action: a URL,
 /// `slide[N]` for a page jump, or the PresentationML jump names.
-pub(crate) fn click_link(scene: &Scene, click: &litchi_odp::scene::parts::Click) -> Option<String> {
+pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) -> Option<String> {
     match click.action() {
         None | Some("show") => {
             let href = click.href()?;
             if let Some(name) = href.strip_prefix('#') {
-                let page = scene
-                    .pages()
-                    .iter()
-                    .position(|page| page.name() == Some(name));
-                return Some(match page {
+                return Some(match page_named(file, name) {
                     Some(page) => format!("slide[{}]", page + 1),
                     None => href.to_owned(),
                 });
             }
+            // A file named after a native action or a jump needs the
+            // explicit relative spelling to round-trip through `link`.
+            if action(href).is_some()
+                || href
+                    .get(..6)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("slide["))
+                    && href.ends_with(']')
+            {
+                return Some(format!("./{href}"));
+            }
             Some(href.to_owned())
         },
-        Some("first-page") => Some("firstslide".to_owned()),
-        Some("last-page") => Some("lastslide".to_owned()),
-        Some("next-page") => Some("nextslide".to_owned()),
-        Some("previous-page") => Some("previousslide".to_owned()),
-        Some("stop") => Some("endshow".to_owned()),
-        Some(other) => Some(other.to_owned()),
+        Some("none") => None,
+        Some(other) => Some(
+            ACTIONS
+                .iter()
+                .find(|entry| entry.2.is_some() && entry.1 == other)
+                .map_or(other, |entry| entry.0)
+                .to_owned(),
+        ),
     }
 }
 
 /// A unified `link` value as an ODP click action.
-pub(crate) fn shape_action(
-    scene: &Scene,
-    link: &str,
-) -> std::result::Result<litchi_odp::scene::ShapeAction, &'static str> {
-    use litchi_odp::scene::ShapeAction;
+pub(crate) fn shape_action(scene: &Scene, link: &str) -> Result<ShapeAction> {
+    use crate::{Code, Error};
+    if let Some(Some(jump)) = action(link) {
+        return Ok(jump.clone());
+    }
     let lower = link.to_ascii_lowercase();
-    Ok(match lower.as_str() {
-        "firstslide" => ShapeAction::FirstPage,
-        "lastslide" => ShapeAction::LastPage,
-        "nextslide" => ShapeAction::NextPage,
-        "previousslide" | "prevslide" => ShapeAction::PreviousPage,
-        "endshow" => ShapeAction::Stop,
-        _ => {
-            if let Some(number) = lower
-                .strip_prefix("slide[")
-                .and_then(|rest| rest.strip_suffix(']'))
-            {
-                let index = number
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|number| number.checked_sub(1))
-                    .ok_or("a slide link names a slide by its 1-based number")?;
-                let page = scene
-                    .pages()
-                    .get(index)
-                    .ok_or("the slide link names a slide past the end")?;
-                let name = page
-                    .name()
-                    .ok_or("the target slide has no draw:name to link to")?;
-                ShapeAction::Page(name.to_owned())
-            } else {
-                check_url(link)?;
-                ShapeAction::Url(link.to_owned())
-            }
+    Ok(
+        if let Some(number) = lower
+            .strip_prefix("slide[")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            let index = number
+                .parse::<usize>()
+                .ok()
+                .and_then(|number| number.checked_sub(1))
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::InvalidValue,
+                        "a slide link names a slide by its 1-based number",
+                    )
+                })?;
+            let page = scene.pages().get(index).ok_or_else(|| {
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "the slide link names a slide past the end",
+                )
+            })?;
+            let name = page.name().ok_or_else(|| {
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "the target slide has no draw:name to link to",
+                )
+            })?;
+            ShapeAction::Page(name.to_owned())
+        } else {
+            check_url(link).map_err(|e| Error::new(Code::InvalidValue, e))?;
+            ShapeAction::Url(link.to_owned())
         },
-    })
+    )
 }
 
 /// Refuse script, data, file and archive links (OfficeCLI's allow-list).
