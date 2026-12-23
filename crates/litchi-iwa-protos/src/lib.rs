@@ -124,11 +124,11 @@ mod buffa_data_reference_generated {
 pub mod buffa_theme_archive_generated {
     #![allow(
         unreachable_pub,
-        reason = "The theme sidecar is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated theme views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -167,7 +167,7 @@ pub mod buffa_comment_storage_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -189,11 +189,11 @@ pub mod buffa_annotation_author_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated annotation-author views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -306,11 +306,11 @@ mod buffa_keynote_movie_caption_generated {
 pub mod buffa_movie_playback_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.2 generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -328,11 +328,11 @@ pub mod buffa_image_adjustments_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -374,11 +374,11 @@ pub mod buffa_keynote_media_properties_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -419,11 +419,11 @@ pub mod buffa_keynote_media_creation_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -736,7 +736,7 @@ pub mod buffa_number_attachment_generated {
         elided_lifetimes_in_paths,
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1213,11 +1213,11 @@ pub mod buffa_drawable_parent_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1235,11 +1235,11 @@ pub mod buffa_drawable_container_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(

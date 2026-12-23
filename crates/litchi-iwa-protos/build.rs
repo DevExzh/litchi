@@ -3494,7 +3494,7 @@ optional .LitchiIwaCommentStorageProjection.Date creation_date = 2;\n\
 optional .LitchiIwaCommentStorageProjection.Reference author = 3;\n\
 optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
 }";
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
         "#[doc(hidden)]\npub mod buffa_comment_storage_generated {",
         "\"/buffa-numbers-comment-storage/iwa_comment_storage_buffa_protos.rs\"",
     ];
@@ -3529,12 +3529,12 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         || projection_digest != EXPECTED_PROJECTION_DIGEST
         || projection.len() > 3 * 1024
         || projection_schema.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Numbers comment-storage projection/router drifted from canonical TSD/TSP fields, exposed repeated generated replies, or introduced Prost/generated/production encoding"
+            "derived Numbers comment-storage projection drifted from canonical TSD/TSP fields, exposed repeated generated replies, or lost its hidden module"
                 .into(),
         );
     }
@@ -3876,7 +3876,7 @@ optional int32 loop_option = 24;\n\
         || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
         return Err(
-            "movie playback projection/router drifted from canonical TSD MovieArchive fields, lost its private lazy-view boundary, introduced repeated storage, or added production encoding"
+            "movie playback projection drifted from canonical TSD MovieArchive fields, lost its hidden module, or introduced repeated storage"
                 .into(),
         );
     }
@@ -3937,7 +3937,7 @@ optional ImageAdjustmentsArchive image_adjustments = 14;\n\
         || !lib.contains(&format!("#[doc(hidden)]\npub {SHARED_MODULE_DECLARATION}"))
         || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
-        return Err("image-adjustments projection/router drifted from canonical ImageArchive fields, lost its private lazy-view boundary, or introduced generated/encoding ownership".into());
+        return Err("image-adjustments projection drifted from canonical ImageArchive fields, lost its hidden module, or introduced repeated storage".into());
     }
     Ok(())
 }
