@@ -228,8 +228,13 @@
         },
         "style": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "styleId",
+            "styleName"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numId": {
@@ -277,6 +282,124 @@
         },
         "contextualSpacing": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "aliases": [
+            "shading"
+          ],
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "aliases": [
+            "pBdr.top"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "aliases": [
+            "pBdr.left"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "aliases": [
+            "pBdr.bottom"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "aliases": [
+            "pBdr.right"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "aliases": [
+            "pBdr.between"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "aliases": [
+            "pBdr.bar"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineRule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
+          "valueAliases": {
+            "multiple": "auto"
+          },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2595,7 +2718,7 @@
       "context": "style-application",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF style application",
-      "reason": "paragraph `style`, `numId` and `numLevel` are read-only: applying a style or list requires emitting the referenced definition's properties with the handle"
+      "reason": "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition"
     },
     {
       "subject": "operation",

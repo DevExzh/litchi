@@ -420,7 +420,7 @@ fn unsupported_add_keys_and_invalid_run_spacing_identify_the_target() {
                     .prop(Key::wire(key), "Heading"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(error.property_wire(), Some(key));
         assert!(error.message().contains("paragraph"), "{error}");
     }
