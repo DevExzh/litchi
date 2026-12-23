@@ -151,3 +151,68 @@ fn failing_remove_group_keeps_the_first_missing_ordinal() {
         1,
     );
 }
+
+#[test]
+fn a_later_removal_cannot_erase_an_earlier_refusal() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/pptx/connectorConnection.pptx");
+    for eager in [false, true] {
+        let file = open(bytes, eager);
+        let shape = remove("/slide[1]/shape[1]");
+        let connector = remove("/slide[1]/connector[1]");
+        let error = first_error(&file, &[shape.clone(), connector.clone()], 0);
+        assert_eq!(error.code(), Code::UnsupportedType);
+        file.batch([connector, shape], BatchMode::Atomic).unwrap();
+    }
+
+    // Structural edits must also publish a pending formatting run before
+    // removing the shape that carries the unpublishable formatting.
+    let file = open(&deck(), false);
+    let bold = item(
+        "/slide[1]/shape[1]".into(),
+        Props::new().with(Key::wire("bold"), true),
+    );
+    first_error(
+        &file,
+        &[remove("/slide[1]"), bold, remove("/slide[1]/shape[1]")],
+        1,
+    );
+}
+
+#[test]
+fn a_shorter_replacement_does_not_mask_an_earlier_snapshot_limit() {
+    use litchi_ops::{EditOptions, transaction::SemanticLimits};
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let slide = builder.presentation().unwrap().add_slide().unwrap();
+    for size in [1, 1, 4096, 1, 1] {
+        slide.add_text_box(&"x".repeat(size), 0, 0, 914400, 914400);
+    }
+    let file = open(&builder.build().unwrap().to_bytes().unwrap(), false);
+    let edits: Vec<_> = [2, 2048, 1, 2, 8192]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            item(
+                format!("/slide[1]/shape[{}]", i + 1),
+                Props::new().with(Key::wire("text"), "y".repeat(n)),
+            )
+        })
+        .collect();
+    let size = file
+        .batch(&edits[..2], BatchMode::Atomic)
+        .unwrap()
+        .diagnostics()
+        .snapshot_bytes();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(size - 1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = EditOptions::new().semantic_limits(limits);
+    let check = |len| file.batch_with_options(&edits[..len], BatchMode::Atomic, options);
+    check(1).unwrap();
+    let expected = check(2).unwrap_err();
+    assert_eq!(expected.item(), Some(1));
+    let failure = check(edits.len()).unwrap_err();
+    assert_eq!(failure.code(), Code::LimitExceeded);
+    assert_eq!(failure.item(), expected.item());
+}

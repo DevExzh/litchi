@@ -2825,7 +2825,7 @@ impl Edit {
         // framing: no retained change is being emitted in this case.
         // Removing an earlier insertion can return the working package to
         // its physical catalog while the source still contains an extra slide.
-        let structural = self.source.topology.is_some() || self.working.topology.is_some();
+        let structural = self.uses_topology_patch();
         if !structural
             && self.changes.is_empty()
             && self.working.root.as_bytes() == self.source.root.as_bytes()

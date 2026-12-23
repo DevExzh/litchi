@@ -327,6 +327,7 @@ pub(crate) struct Run {
     /// replacing it when the slide changes bounds derived-cache retention.
     scene: Option<(usize, CachedScene)>,
     allow_repeated: bool,
+    custom_snapshot_limit: bool,
 }
 
 impl Pptx {
@@ -370,6 +371,8 @@ impl Run {
             seen: HashMap::new(),
             staged_bytes: 0,
             max_snapshot_bytes: remaining_snapshot,
+            custom_snapshot_limit: limits.max_snapshot_bytes()
+                != SemanticLimits::default().max_snapshot_bytes(),
             target_count: 0,
             max_staged_bytes: limits.max_staged_bytes(),
             max_expanded_targets: limits.max_expanded_targets(),
@@ -445,6 +448,7 @@ impl Run {
             .with_format(FileFormat::Pptx));
         }
         self.base.check_source_for_write()?;
+        self.check_first_format()?;
         self.items
             .try_reserve(1)
             .map_err(|source| TransactionError::Allocation { source })?;
@@ -481,6 +485,7 @@ impl Run {
             mut items,
             allow_repeated,
             max_snapshot_bytes,
+            custom_snapshot_limit,
             scene,
             seen,
             ..
@@ -556,6 +561,7 @@ impl Run {
                 &items,
                 error,
                 max_snapshot_bytes,
+                custom_snapshot_limit,
             )),
         }
     }
@@ -1154,6 +1160,7 @@ fn format_plan(
         staged_bytes,
         limits.max_staged_bytes(),
     )?;
+    let first_lookup = scene_cache.is_none();
     if scene_cache
         .as_ref()
         .is_none_or(|(cached_slide, cached)| *cached_slide != slide || cached.scene.is_none())
@@ -1178,6 +1185,14 @@ fn format_plan(
     // A fill alone belongs to spPr. Every other coalescible shape
     // assignment here needs the same text body as a text-only edit.
     if values.has_shape_fill() {
+        // Leave a missing properties element to the ordinary writer. It
+        // can report this target immediately, before we collect more plans.
+        if first_lookup
+            && handle.view().bounds().is_none()
+            && memchr::memmem::find(handle.view().xml()?, b"spPr").is_none()
+        {
+            return Ok(None);
+        }
         if file.signature() == crate::format::signature::Signature::Signed {
             return Ok(None);
         }
@@ -2216,6 +2231,8 @@ fn stage_notes(
 }
 
 fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
+    #[cfg(test)]
+    failure::SINGLE_STAGES.with(|count| count.set(count.get() + 1));
     if plan.notes {
         let Some(format) = &plan.format else {
             return Err(Error::new(
@@ -2244,6 +2261,13 @@ fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
             format.values.properties(),
         )];
         return match edit {
+            NativeEdit::Source(edit)
+                if format.scope != Scope::Shape && format.values.has_paragraph_or_language() =>
+            {
+                edit.set_text_property_chunks(Position::new(plan.target.slide), &[&edits])
+                    .map(|_| ())
+                    .map_err(native_error)
+            },
             NativeEdit::Source(edit) => edit
                 .set_text_properties(Position::new(plan.target.slide), &edits)
                 .map(|_| ())

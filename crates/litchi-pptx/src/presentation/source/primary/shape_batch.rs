@@ -4,6 +4,13 @@ use crate::opened::ShapeBatch;
 use crate::{Error, Result};
 
 impl Edit {
+    /// Whether a local formatting change must also replay as a topology patch.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn uses_topology_patch(&self) -> bool {
+        self.source.topology.is_some() || self.working.topology.is_some()
+    }
+
     /// Apply independent shape commands, returning the original scene and direct shape counts.
     #[doc(hidden)]
     pub fn edit_direct_shapes(
