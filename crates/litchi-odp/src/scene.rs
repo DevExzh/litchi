@@ -92,14 +92,7 @@ pub(crate) fn apply_changes(
             )
         })
     {
-        return Err(litchi_core::Error::ResourceLimit(
-            litchi_core::ResourceLimit {
-                resource: litchi_core::Resource::InputBytes,
-                observed: updated.len() as u64,
-                limit: limit as u64,
-                scope: "FODP content with inline picture".into(),
-            },
-        ));
+        change::frame::check_inline_size(updated.len(), limit)?;
     }
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, fragment) in &plan.edits {

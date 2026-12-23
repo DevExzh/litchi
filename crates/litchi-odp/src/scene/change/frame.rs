@@ -17,6 +17,21 @@ pub enum PictureSource {
     Inline(String),
 }
 
+// Both one base64 text node and the assembled document have byte limits.
+pub(in crate::scene) fn check_inline_size(observed: usize, limit: usize) -> Result<()> {
+    if observed > limit {
+        return Err(litchi_core::Error::ResourceLimit(
+            litchi_core::ResourceLimit {
+                resource: litchi_core::Resource::InputBytes,
+                observed: observed as u64,
+                limit: limit as u64,
+                scope: "FODP content with inline picture".into(),
+            },
+        ));
+    }
+    Ok(())
+}
+
 impl Planner<'_> {
     pub(super) fn insert_text_box(
         &mut self,
@@ -85,6 +100,10 @@ impl Planner<'_> {
                 markup.push_str(&format!(r#" xmlns:{x}="http://www.w3.org/1999/xlink" {x}:href="{}" {x}:type="simple" {x}:show="embed" {x}:actuate="onLoad"/>"#, escape_attribute(path)));
             },
             PictureSource::Inline(data) => {
+                check_inline_size(
+                    data.len(),
+                    xml_minifier::audit::Limits::default().max_token_bytes(),
+                )?;
                 let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
                 markup.push_str(&format!(
                     "><{office}:binary-data>{}</{office}:binary-data></{draw}:image>",

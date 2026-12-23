@@ -273,6 +273,23 @@ fn complete_images_may_have_trailers_and_large_dimensions() {
 }
 
 #[test]
+fn an_oversized_inline_image_names_its_source() {
+    let file = litchi_ops::open_bytes(FLAT.as_bytes().to_vec()).unwrap();
+    // One complete PNG with a trailer larger than the XML text token budget.
+    let mut src = PNG.trim_end_matches('=').to_owned();
+    src.push_str(&"A".repeat(4 * 1024 * 1024));
+    src.push('=');
+    let error = file
+        .add(
+            FIRST,
+            NewNode::wire("picture").prop(Key::wire("SrC"), src.as_str()),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+    assert_eq!(error.property_wire(), Some("SrC"));
+}
+
+#[test]
 fn crop_must_leave_source_pixels_even_in_a_resized_frame() {
     for file in presentations(FLAT) {
         let source = picture(PNG).prop(Key::wire("width"), "8cm");
