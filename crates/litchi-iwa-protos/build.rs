@@ -9796,7 +9796,7 @@ fn enforce_number_attachment_projection_provenance(
         || normalized != PROJECTION
         || projection.len() > 2 * 1024
     {
-        return Err("number-attachment Buffa projection drifted from TSWP schema or lost its private lazy boundary".into());
+        return Err("number-attachment Buffa projection drifted from the TSWP schema or exceeded 2 KiB".into());
     }
     Ok(())
 }
