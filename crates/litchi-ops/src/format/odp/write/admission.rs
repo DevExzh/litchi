@@ -88,6 +88,14 @@ pub(super) fn admit(
         entry
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
+                if let Some(node) = target
+                    && matches!(
+                        setter,
+                        Setter::Page(_) | Setter::Graphic(_) | Setter::Table(_)
+                    )
+                {
+                    node.file().automatic_styles()?;
+                }
                 values.reads_style |= matches!(
                     setter,
                     Setter::Style(_)

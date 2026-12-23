@@ -2034,6 +2034,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         });
     }
     if !edits.styles.definitions.is_empty() {
+        litchi_odf_common::drawing::style::check_prefixes(content)?;
         let definitions = edits.styles.definitions.concat();
         let o = prefixes.prefix(Ns::Office);
         let splice = match body.tree().automatic_insert {

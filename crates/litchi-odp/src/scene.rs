@@ -225,6 +225,7 @@ impl Scene {
                 "the ODP scene does not index this content".to_string(),
             ));
         }
+        litchi_odf_common::drawing::style::check_prefixes(xml)?;
         styles::parse(xml, self.styles_range.clone(), &self.prefixes)
     }
 

@@ -414,6 +414,7 @@ pub(crate) fn apply(
     limit: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
+    litchi_odf_common::drawing::style::check_prefixes(&xml)?;
     let used: BTreeSet<_> = super::automatic_styles(&xml, &spans)
         .1
         .into_iter()

@@ -1,5 +1,8 @@
 //! Copy automatic drawing and paragraph styles, preserving unedited properties.
 
+mod prefixes;
+pub use prefixes::check_prefixes;
+
 use litchi_core::{Error, Result};
 use std::ops::Range;
 
