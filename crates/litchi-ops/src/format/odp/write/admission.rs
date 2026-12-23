@@ -1,0 +1,288 @@
+//! Admit and coerce properties against the target's original styles.
+use super::super::registry::{
+    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
+};
+use super::{Kind, Node, Values, bound, rgb, unsupported_target};
+use crate::{
+    Code, Error, Result,
+    props::Props,
+    registry::Operation,
+    transaction::{LimitKind, SemanticLimits},
+    value::{Length, Scalar},
+};
+use litchi_core::FileFormat;
+
+/// A font size as ODF points (`18pt`, `10.5pt`).
+fn points(length: Length) -> litchi_odf_common::value::Length {
+    // Rounded to four decimals, as the size is written in points.
+    let points = (length.emu() as f64 / 12_700.0 * 10_000.0).round() / 10_000.0;
+    litchi_odf_common::value::Length::new(points, litchi_odf_common::value::LengthUnit::Point)
+}
+
+/// Resolve the element-specific entry before coercion so add and set share
+/// the same property handling for all drawing targets.
+pub(super) fn admit(
+    target: Option<&Node<'_>>,
+    kind: Kind,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Values> {
+    let operation = if target.is_some() {
+        Operation::Set
+    } else {
+        Operation::Add
+    };
+    let mut values = Values::default();
+    let mut current = None;
+    let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
+    let mut position = false;
+    let mut seen = 0_u128;
+    for (key, value) in props.iter() {
+        let key = key.as_str();
+        let property_entry;
+        let (index, entry) = match kind {
+            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
+            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Shape
+            | Kind::Placeholder
+            | Kind::Paragraph
+            | Kind::Run
+            | Kind::Table
+            | Kind::Cell => match super::super::registry::property_entry(kind, key) {
+                Ok((index, entry)) => {
+                    property_entry = entry;
+                    Ok((index, &property_entry))
+                },
+                Err(error) => Err(error),
+            },
+            Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
+            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
+            _ => {
+                return Err(unsupported_target(
+                    "this ODP element has no writable properties",
+                ));
+            },
+        }
+        .map_err(|error| {
+            error
+                .with_format(FileFormat::Odp)
+                .with_property_wire(key.to_owned())
+        })?;
+        let bit = 1_u128 << (index % 128);
+        if seen & bit != 0 {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "an ODP property was assigned more than once",
+            )
+            .with_format(FileFormat::Odp)
+            .with_property_wire(entry.spec.name));
+        }
+        seen |= bit;
+        entry
+            .prepare(operation, value, |setter, value| {
+                use litchi_odp::scene::TextAttribute;
+                values.reads_style |= matches!(
+                    setter,
+                    Setter::Style(_)
+                        | Setter::Strike
+                        | Setter::Align
+                        | Setter::Graphic(
+                            litchi_odf_common::drawing::GraphicAttribute::WritingMode
+                        )
+                );
+                if let Some(node) = target
+                    && !matches!(kind, Kind::Cell | Kind::Notes)
+                    && matches!(
+                        setter,
+                        Setter::Style(_)
+                            | Setter::Strike
+                            | Setter::Align
+                            | Setter::Bold
+                            | Setter::Italic
+                            | Setter::Underline
+                            | Setter::Size
+                            | Setter::Color
+                            | Setter::Font
+                    )
+                {
+                    // A whole-story shortcut decides which runs to update
+                    // from the current paragraph and run styles.
+                    values.reads_style |= kind != Kind::Run;
+                    if current.is_none() {
+                        current = Some(super::super::node::Props::new(node)?);
+                    }
+                    let equal = current
+                        .as_ref()
+                        .and_then(|p| p.get(index))
+                        .is_some_and(|v| Some(v.as_scalar()) == value);
+                    same_style &= equal;
+                    // Preserve an existing RFC language tag verbatim, including
+                    // variants outside the language/script/country writer.
+                    if equal
+                        && matches!(setter, Setter::Style(TextAttribute::Language))
+                        && !props
+                            .iter()
+                            .any(|(key, _)| key.as_str().eq_ignore_ascii_case("text"))
+                    {
+                        return Ok(());
+                    }
+                }
+                match setter {
+                    Setter::Font => {
+                        let Some(Scalar::Text(font)) = value else {
+                            unreachable!("ODP font coercion requires text")
+                        };
+                        if values
+                            .format
+                            .font
+                            .as_deref()
+                            .is_some_and(|name| name != font)
+                        {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "font and font.latin disagree",
+                            ));
+                        }
+                        values.format.font = Some(font.to_owned());
+                    },
+                    Setter::Style(attr) => {
+                        if attr == TextAttribute::Position && std::mem::replace(&mut position, true)
+                        {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "conflicting baseline properties",
+                            ));
+                        }
+                        super::super::text::stage(
+                            &mut values.format,
+                            attr,
+                            entry.spec.name,
+                            value.expect("style properties cannot be cleared"),
+                        )?;
+                    },
+                    Setter::Table(key) => super::super::table::stage(
+                        &mut values.table,
+                        key,
+                        value.expect("table property requires a value"),
+                    )?,
+                    Setter::Strike | Setter::Align => {
+                        let Some(Scalar::Token(s)) = value else {
+                            unreachable!("ODP formatting token")
+                        };
+                        if setter == Setter::Strike {
+                            values.format.strike = litchi_odp::scene::Strike::parse(s);
+                        } else {
+                            values.format.align = litchi_odf_common::value::TextAlign::parse(s);
+                        }
+                    },
+                    Setter::Graphic(key) => {
+                        super::super::graphic::stage(
+                            &mut values.graphic,
+                            target,
+                            key,
+                            value.expect("graphic properties cannot be cleared"),
+                        )?;
+                    },
+                    Setter::ZIndex => {
+                        let Some(Scalar::Int(index)) = value else {
+                            unreachable!("ODP stacking order requires an integer")
+                        };
+                        values.z_index = Some(u32::try_from(index).map_err(|_| {
+                            Error::new(Code::InvalidValue, "invalid stacking order")
+                        })?);
+                    },
+                    Setter::Text => {
+                        let text = match value {
+                            Some(Scalar::Text(text)) => text,
+                            None => "",
+                            _ => unreachable!("ODP text coercion returned a non-text scalar"),
+                        };
+                        bound(
+                            LimitKind::StagedBytes,
+                            text.len(),
+                            limits.max_staged_bytes(),
+                        )?;
+                        values.text = Some(text.to_owned());
+                    },
+                    Setter::Name => {
+                        let Some(Scalar::Text(name)) = value else {
+                            unreachable!("ODP name coercion returned a non-text scalar");
+                        };
+                        values.name = Some(name.to_owned());
+                    },
+                    Setter::X | Setter::Y | Setter::Width | Setter::Height => {
+                        let Some(Scalar::Length(length)) = value else {
+                            unreachable!("ODP geometry coercion returned a non-length scalar");
+                        };
+                        let index = match setter {
+                            Setter::X => 0,
+                            Setter::Y => 1,
+                            Setter::Width => 2,
+                            _ => 3,
+                        };
+                        values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
+                    },
+                    Setter::Bold | Setter::Italic | Setter::Underline => {
+                        let Some(Scalar::Bool(flag)) = value else {
+                            unreachable!("ODP boolean coercion returned a non-boolean scalar");
+                        };
+                        let slot = match setter {
+                            Setter::Bold => &mut values.format.bold,
+                            Setter::Italic => &mut values.format.italic,
+                            _ => &mut values.format.underline,
+                        };
+                        *slot = Some(flag);
+                    },
+                    Setter::Size => {
+                        let Some(Scalar::Length(length)) = value else {
+                            unreachable!("ODP size coercion returned a non-length scalar");
+                        };
+                        if length.emu() <= 0 {
+                            return Err(Error::new(
+                                Code::OutOfRange,
+                                "ODP font sizes are positive",
+                            )
+                            .with_property_wire("size"));
+                        }
+                        values.format.size = Some(points(length));
+                    },
+                    Setter::Color => {
+                        let Some(Scalar::Color(color)) = value else {
+                            unreachable!("ODP colour coercion returned a non-colour scalar");
+                        };
+                        values.format.color = Some(rgb(color)?);
+                    },
+                }
+                Ok(())
+            })
+            .map_err(|error| error.with_format(FileFormat::Odp))?;
+    }
+    if seen == 0 && (target.is_some() || kind != Kind::Paragraph) {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "the ODP write has no writable property",
+        )
+        .with_format(FileFormat::Odp));
+    }
+    if let Some(node) = target
+        && same_style
+        && !values.format.is_empty()
+        && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
+    {
+        values.reads_style = true;
+        // Changing the text area's writing mode replaces the value a
+        // paragraph may inherit. Keep an explicit direction in that case.
+        let mut requested = std::mem::take(&mut values.format);
+        if values
+            .graphic
+            .iter()
+            .any(|(key, _)| *key == litchi_odf_common::drawing::GraphicAttribute::WritingMode)
+        {
+            requested
+                .attributes
+                .retain(|(key, _)| *key == litchi_odp::scene::TextAttribute::WritingMode);
+            values.format.attributes = requested.attributes;
+        }
+    }
+    Ok(values)
+}
