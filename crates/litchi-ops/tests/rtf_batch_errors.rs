@@ -101,7 +101,7 @@ fn warning_mode_skips_unknown_and_read_only_keys_in_either_order() {
         ("/body/p[1]/picture[1]", "width", "2in", "type"),
         ("/section[1]", "pageStart", "7", "columns.separator"),
     ] {
-        let expected = file.apply(&set(path, key, value)).unwrap();
+        let expected = file.apply(set(path, key, value)).unwrap();
         for skipped in [read_only, "unknown"] {
             for props in [
                 litchi_ops::wire_props! {key=>value,skipped=>"true"},
