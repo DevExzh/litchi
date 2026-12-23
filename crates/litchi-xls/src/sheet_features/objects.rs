@@ -1414,15 +1414,28 @@ impl Edit {
     /// Returns [`Error::Refused`] for an image that is not PNG or JPEG
     /// or an anchor outside the grid.
     pub fn add_picture(&mut self, sheet: usize, spec: &PictureSpec) -> Result<usize> {
+        self.add_picture_frame(sheet, spec, None)
+    }
+
+    fn add_picture_frame(
+        &mut self,
+        sheet: usize,
+        spec: &PictureSpec,
+        shared: Option<[u8; 16]>,
+    ) -> Result<usize> {
         self.ensure_ready()?;
         self.step()?;
         spec.anchor.check()?;
-        let kind = image_kind(&spec.data).ok_or(refused(
-            RefusalKind::InvalidValue,
-            "the image is not PNG or JPEG",
-        ))?;
         let count = self.drawing_positions(sheet, true)?.len();
-        let pib = self.add_blip(kind, &spec.data)?;
+        let pib = if let Some(uid) = shared {
+            self.share_blip(uid)?
+        } else {
+            let kind = image_kind(&spec.data).ok_or(refused(
+                RefusalKind::InvalidValue,
+                "the image is not PNG or JPEG",
+            ))?;
+            self.add_blip(kind, &spec.data)?
+        };
         let mut properties = PropertyBuilder::new();
         let rotation = fixed_rotation(spec.rotation)?;
         if rotation != 0 {

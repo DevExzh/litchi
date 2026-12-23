@@ -20,6 +20,12 @@ pub struct Pictures {
 }
 
 impl Pictures {
+    /// The OfficeArt image identifier the XLS writer assigns to these bytes.
+    #[must_use]
+    pub fn image_uid(data: &[u8]) -> [u8; 16] {
+        image::write::digest(data).bytes()
+    }
+
     /// Read the one-based picture referenced by an OfficeArt shape.
     ///
     /// # Errors

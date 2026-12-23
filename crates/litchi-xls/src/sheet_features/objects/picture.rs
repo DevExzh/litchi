@@ -46,6 +46,56 @@ impl PictureFormat {
 }
 
 impl Edit {
+    /// Add a frame sharing an embedded PNG or JPEG already in the workbook.
+    ///
+    /// # Errors
+    /// Refuses an unknown or ambiguous image, nonempty source data or invalid geometry.
+    pub fn add_shared_picture(
+        &mut self,
+        sheet: usize,
+        spec: &super::PictureSpec,
+        uid: [u8; 16],
+    ) -> Result<usize> {
+        if !spec.data.is_empty() {
+            return Err(refused(
+                RefusalKind::InvalidValue,
+                "a shared picture takes no new image data",
+            ));
+        }
+        self.add_picture_frame(sheet, spec, Some(uid))
+    }
+
+    pub(super) fn share_blip(&mut self, uid: [u8; 16]) -> Result<u32> {
+        let missing = || {
+            refused(
+                RefusalKind::InvalidValue,
+                "expected one embedded picture with this content ID",
+            )
+        };
+        let globals = super::Globals::parse(&self.stream)?;
+        let mut group = Self::group(&self.stream, &globals)?.ok_or_else(missing)?;
+        let (_, entries) = group.store()?.ok_or_else(missing)?;
+        let mut matches = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.fbse && entry.uid == uid);
+        let (index, entry) = matches.next().ok_or_else(missing)?;
+        if matches.next().is_some() || !matches!(entry.win, 5 | 6 | 0x12) {
+            return Err(missing());
+        }
+        let at = entry.at + 8 + 24;
+        let count = super::u32_at(&group.bytes, at)
+            .checked_add(1)
+            .ok_or_else(super::group_overflow)?;
+        group.bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
+        let range = (
+            globals.records[group.first].start,
+            globals.records[group.end - 1].end,
+        );
+        self.put_group(group.bytes, Some(range), group.continuation)?;
+        u32::try_from(index + 1).map_err(|_| super::group_overflow())
+    }
+
     /// Apply a picture format and any accompanying drawing changes together.
     ///
     /// # Errors
@@ -228,7 +278,19 @@ fn rewrite<'a>(
                 builder.add_simple(id, n as i32);
             },
             Some(Property::Complex(data)) => {
-                builder.add_complex(id, data.as_slice());
+                // Keep producer flags on replacement. Excel sets fBid on a
+                // new pihlShape even though [MS-ODRAW] 2.3.4.5 ignores it.
+                let opid = props.prop(Id::from(id)).map_or_else(
+                    || {
+                        if id == Id::Hyperlink.raw() {
+                            id | 0x4000
+                        } else {
+                            id
+                        }
+                    },
+                    |p| p.raw_opid(),
+                );
+                builder.add_complex(opid, data.as_slice());
             },
             _ => {},
         };

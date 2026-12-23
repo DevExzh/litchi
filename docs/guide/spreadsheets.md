@@ -348,6 +348,8 @@ percentage such as `75%`) and `decorative` (whether assistive technology
 should skip the image). XLSX reads return opacity as a fraction.
 
 An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
+If several pictures share an image, the first add embeds it. Later adds use a
+`cid:` reference to that image in the workbook. Keep those adds in order.
 The add command uses whole cells for position and size. The dump warns once
 per sheet when it omits pictures, offsets within cells, unsupported links or
 other formatting. An XLSX dump skips pictures and warns once per sheet whose

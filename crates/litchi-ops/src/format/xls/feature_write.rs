@@ -1239,8 +1239,15 @@ impl Xls {
             }
         }
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let data = read_source(&src)?;
-        if !(data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(&[0xff, 0xd8, 0xff])) {
+        let shared = picture::content_id(&src)?;
+        let data = if shared.is_some() {
+            Vec::new()
+        } else {
+            read_source(&src)?
+        };
+        if shared.is_none()
+            && !(data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(&[0xff, 0xd8, 0xff]))
+        {
             return Err(error(
                 Code::UnsupportedCapability,
                 "the legacy drawing stores PNG and JPEG pictures",
@@ -1265,7 +1272,12 @@ impl Xls {
             flip_v,
         };
         let (commit, index) = publish!(self, limits, |edit| {
-            let index = edit.add_picture(parent.sheet, &spec).map_err(native)?;
+            let index = if let Some(uid) = shared {
+                edit.add_shared_picture(parent.sheet, &spec, uid)
+                    .map_err(|e| native(e).with_property_wire("src"))?
+            } else {
+                edit.add_picture(parent.sheet, &spec).map_err(native)?
+            };
             if format != sf::PictureFormat::default() {
                 edit.set_picture_format(parent.sheet, index, &DrawingChange::default(), &format)
                     .map_err(|e| picture::failure(props, e))?;

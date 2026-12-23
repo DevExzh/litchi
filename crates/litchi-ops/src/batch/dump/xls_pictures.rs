@@ -25,6 +25,9 @@ pub(super) fn emit(
     };
     let start = out.items.len();
     let mut budget = None;
+    // Index by the source BLIP slot across all sheets, even when the first
+    // frame using that slot cannot be emitted.
+    let mut emitted: Vec<Option<u128>> = Vec::new();
     for sheet in 0..sheets {
         let frames = match reader.picture_frames(sheet, store.as_ref()) {
             Ok(frames) if frames.is_empty() => continue,
@@ -46,35 +49,54 @@ pub(super) fn emit(
                 limited = true;
                 break;
             }
-            let Some(image) = frame
-                .picture_id
-                .and_then(|id| store.as_ref()?.get(id).ok()?)
-            else {
+            let Some(id) = frame.picture_id else {
                 omitted = true;
                 continue;
             };
-            let Some(bytes) = image.data().ok().filter(|b| {
-                b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(&[0xff, 0xd8, 0xff])
-            }) else {
-                omitted = true;
-                continue;
-            };
+            let shared = emitted.get(id as usize).copied().flatten();
             let Some((mut props, text)) = xls::picture_props(frame, &mut omitted) else {
                 omitted = true;
                 continue;
             };
-            let growth = bytes.len() + replay_cost::PICTURE + text;
-            let cost = 2 * *size + (2 * trailing + 4) * growth;
-            // The base64 source must fit in one batch item.
-            if bytes.len() > 3 * 1024 * 1024 - 8192 || cost > *remaining {
+            let mut growth = replay_cost::PICTURE + text;
+            let picture_cost = |growth| 2 * *size + (2 * trailing + 4) * growth;
+            let src = if let Some(uid) = shared {
+                format!("cid:{uid:032x}@xls")
+            } else {
+                let Some(image) = store.as_ref().and_then(|s| s.get(id).ok()?) else {
+                    omitted = true;
+                    continue;
+                };
+                let Some(bytes) = image.data().ok().filter(|b| {
+                    b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(&[0xff, 0xd8, 0xff])
+                }) else {
+                    omitted = true;
+                    continue;
+                };
+                growth += bytes.len();
+                if bytes.len() > 3 * 1024 * 1024 - 8192 || picture_cost(growth) > *remaining {
+                    limited = true;
+                    continue;
+                }
+                let mut src = format!(
+                    "data:{};base64,",
+                    frame.drawing.image.map_or("image/png", |v| v.0)
+                );
+                STANDARD.encode_string(bytes, &mut src);
+                // get() verified the slot against the actual store.
+                if emitted.len() <= id as usize {
+                    emitted.resize(id as usize + 1, None);
+                }
+                emitted[id as usize] = Some(u128::from_be_bytes(
+                    litchi_xls::sheet_features::Pictures::image_uid(bytes),
+                ));
+                src
+            };
+            let cost = picture_cost(growth);
+            if cost > *remaining {
                 limited = true;
                 continue;
             }
-            let mut src = format!(
-                "data:{};base64,",
-                frame.drawing.image.map_or("image/png", |v| v.0)
-            );
-            STANDARD.encode_string(bytes, &mut src);
             props.push(Key::wire("src"), src);
             out.add(&path, ElementKind::Picture, props);
             *slots -= 1;

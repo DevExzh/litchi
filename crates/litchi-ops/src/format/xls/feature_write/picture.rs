@@ -144,3 +144,20 @@ pub(super) fn failure(props: &Props<'_>, leaf: sf::edit::Error) -> Error {
     }
     reason.with_property_wire(key)
 }
+
+// Dump embeds a shared image at its first use. Later frames refer to the
+// OfficeArt identifier the writer computed for those exact image bytes.
+pub(super) fn content_id(src: &str) -> Result<Option<[u8; 16]>> {
+    let Some(id) = src
+        .strip_prefix("cid:")
+        .and_then(|s| s.strip_suffix("@xls"))
+    else {
+        return Ok(None);
+    };
+    if id.len() == 32
+        && let Ok(value) = u128::from_str_radix(id, 16)
+    {
+        return Ok(Some(value.to_be_bytes()));
+    }
+    Err(super::invalid("src", "invalid XLS picture content ID"))
+}

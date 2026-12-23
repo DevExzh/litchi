@@ -388,3 +388,42 @@ fn dump_retains_the_image_and_warns_once_for_an_unsupported_link_or_offsets() {
         );
     }
 }
+
+#[test]
+fn one_embedded_source_replays_independent_frames_across_sheets() {
+    let mut file = workbook()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file;
+    for (sheet, left) in [("/Sheet1", "5"), ("/Other", "10"), ("/Other", "20")] {
+        file = file
+            .add(
+                sheet,
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), PNG)
+                    .prop(Key::wire("cropLeft"), left),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    let serialized = serde_json::to_string(&dump).unwrap();
+    assert_eq!(serialized.matches(PNG).count(), 1);
+    assert_eq!(serialized.matches("cid:").count(), 2);
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    let file = reopen(replay.file(), false);
+    assert_eq!(file.dump().unwrap().items(), dump.items());
+    assert_eq!(
+        prop(&file, "/Other/picture[2]", "cropLeft").as_deref(),
+        Some("20")
+    );
+    let file = file.remove(FIRST).unwrap();
+    assert_eq!(
+        prop(&file, "/Other/picture[1]", "contentType").as_deref(),
+        Some("image/png")
+    );
+    assert_eq!(
+        prop(&file, "/Other/picture[1]", "cropLeft").as_deref(),
+        Some("10")
+    );
+}
