@@ -90,34 +90,36 @@ struct Inherited {
     placeholders: Vec<(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)>,
 }
 
+pub(crate) fn placeholder_family(token: &str) -> &str {
+    match token {
+        "ctrTitle" | "title" => "title",
+        "subTitle" | "body" | "obj" | "" => "body",
+        other => other,
+    }
+}
+
 impl Inherited {
     fn find(
         &self,
         kind: &str,
         index: Option<u32>,
     ) -> Option<&(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)> {
-        fn family(token: &str) -> &str {
-            match token {
-                "ctrTitle" | "title" => "title",
-                "subTitle" | "body" | "obj" | "" => "body",
-                other => other,
-            }
-        }
         self.placeholders
             .iter()
             .find(|entry| entry.0 == kind && index.is_some() && entry.1 == index)
             .or_else(|| self.placeholders.iter().find(|entry| entry.0 == kind))
             .or_else(|| {
                 index.and_then(|index| {
-                    self.placeholders
-                        .iter()
-                        .find(|entry| entry.1 == Some(index) && family(&entry.0) == family(kind))
+                    self.placeholders.iter().find(|entry| {
+                        entry.1 == Some(index)
+                            && placeholder_family(&entry.0) == placeholder_family(kind)
+                    })
                 })
             })
             .or_else(|| {
                 self.placeholders
                     .iter()
-                    .find(|entry| family(&entry.0) == family(kind))
+                    .find(|entry| placeholder_family(&entry.0) == placeholder_family(kind))
             })
     }
 }
@@ -2046,6 +2048,16 @@ fn overlay(base: &mut ListStyle, top: &ListStyle) {
 }
 
 fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
+    adjust_hsl(
+        rgb,
+        [1., 1., modulate as f64 / 100_000.],
+        [0., 0., offset as f64 / 100_000.],
+    )
+}
+
+/// Apply scale and offset to hue (turns), saturation and lightness, in that order.
+#[must_use]
+pub fn adjust_hsl(rgb: RGBColor, scale: [f64; 3], offset: [f64; 3]) -> RGBColor {
     let (r, g, b) = (
         f64::from(rgb.r) / 255.0,
         f64::from(rgb.g) / 255.0,
@@ -2072,8 +2084,9 @@ fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
         };
         (hue / 6.0, saturation)
     };
-    lightness =
-        (lightness * modulate as f64 / 100_000.0 + offset as f64 / 100_000.0).clamp(0.0, 1.0);
+    let hue = hue * scale[0] + offset[0];
+    let saturation = (saturation * scale[1] + offset[1]).clamp(0.0, 1.0);
+    lightness = (lightness * scale[2] + offset[2]).clamp(0.0, 1.0);
     let convert = |p: f64, q: f64, mut t: f64| {
         t = t.rem_euclid(1.0);
         if t < 1.0 / 6.0 {

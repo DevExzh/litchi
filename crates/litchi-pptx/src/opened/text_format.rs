@@ -50,6 +50,7 @@ pub(super) mod background;
 mod background_attributes;
 #[path = "character_format.rs"]
 mod character_format;
+pub(super) mod inheritance;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
