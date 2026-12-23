@@ -13,21 +13,17 @@ pub(super) use crate::format::xlsb::print;
 #[path = "../xlsx_print.rs"]
 pub(super) mod print;
 pub(crate) static SHEET_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 9];
+    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + print::DETAILS.len()];
     let mut i = 0;
     while i < print::SHEET.len() {
         props[i] = print::SHEET[i];
         i += 1;
     }
-    props[i] = PropSpec::new("paperSize", ValueType::Int);
-    props[i + 1] = PropSpec::new("fitToPage", ValueType::Text);
-    props[i + 2] = PropSpec::new("rowBreaks", ValueType::Text);
-    props[i + 3] = PropSpec::new("colBreaks", ValueType::Text);
-    props[i + 4] = PropSpec::new("passwordHash", ValueType::Text);
-    props[i + 5] = PropSpec::new("protection.algorithm", ValueType::Text);
-    props[i + 6] = PropSpec::new("protection.hash", ValueType::Text);
-    props[i + 7] = PropSpec::new("protection.salt", ValueType::Text);
-    props[i + 8] = PropSpec::new("protection.spinCount", ValueType::Int);
+    let mut j = 0;
+    while j < print::DETAILS.len() {
+        props[i + j] = print::DETAILS[j];
+        j += 1;
+    }
     props
 };
 pub(crate) use workbook::{
