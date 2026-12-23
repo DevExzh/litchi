@@ -1807,14 +1807,8 @@ impl RevisionEditor {
             self.pieces.last().map_or(self.main_ccp, |piece| piece.end),
         )?;
         let intervals = self.fc_intervals(start, end)?;
-        // A body edit may stage hundreds of format changes before it renders
-        // its candidate.  Keep the semantic CHPX model current for the next
-        // validation, but defer the FKP rebuild and package publication until
-        // the edit is rendered.  Cloning just this vector preserves the
-        // operation's atomicity when a transformed group would exceed the
-        // one-byte FKP limit without cloning the complete DOC owner.
-        let mut chpx = self.chpx.clone();
-        split_transform_chpx(&mut chpx, &intervals, |group| {
+        // The splice publishes only after checking all groups and coverage.
+        split_transform_chpx(&mut self.chpx, &intervals, self.chpx_dirty, &|group| {
             let mut output = retain_sprms(group, &[opcode])?;
             if let Some(enabled) = value {
                 output.extend_from_slice(&opcode.to_le_bytes());
@@ -1827,7 +1821,6 @@ impl RevisionEditor {
             }
             Ok(output)
         })?;
-        self.chpx = chpx;
         self.chpx_dirty = true;
         self.changed = true;
         self.release_retained_render();
@@ -1895,7 +1888,7 @@ impl RevisionEditor {
         // Repeated valued assignments can share the same deferred FKP
         // rebuild as toggles. split_transform_chpx replaces the run list
         // only after every transformation and coverage check succeeds.
-        split_transform_chpx(&mut self.chpx, &intervals, |group| {
+        split_transform_chpx(&mut self.chpx, &intervals, self.chpx_dirty, &|group| {
             let mut output = retain_sprms(group, opcodes)?;
             crate::body_text::insert_character_fragment(&mut output, fragment)?;
             if output.len() > 255 {
@@ -3247,7 +3240,11 @@ impl RevisionEditor {
         let mut output = Vec::new();
         for (interval_start, interval_end) in intervals {
             let mut cursor = interval_start;
-            for run in &self.chpx {
+            let first = self.chpx.partition_point(|run| run.end <= interval_start);
+            for run in &self.chpx[first..] {
+                if run.start >= interval_end {
+                    break;
+                }
                 let left = interval_start.max(run.start);
                 let right = interval_end.min(run.end);
                 if left >= right {
@@ -3728,7 +3725,7 @@ impl RevisionEditor {
             | RevisionKind::MoveFrom
             | RevisionKind::MoveTo
             | RevisionKind::CharacterFormatting => {
-                split_transform_chpx(&mut self.chpx, &intervals, |grp| {
+                split_transform_chpx(&mut self.chpx, &intervals, false, &|grp| {
                     replace_revision_sprms(grp, kind, replacement)
                 })?;
                 self.rewrite_chpx()?;
@@ -3752,7 +3749,7 @@ impl RevisionEditor {
         let intervals = self.fc_intervals(revision.start_cp, revision.end_cp)?;
         match revision.kind {
             RevisionKind::CharacterFormatting => {
-                split_transform_chpx(&mut self.chpx, &intervals, |grp| {
+                split_transform_chpx(&mut self.chpx, &intervals, false, &|grp| {
                     restore_before_wall(
                         grp,
                         SPRM_C_WALL,
@@ -3797,7 +3794,11 @@ impl RevisionEditor {
 
     fn fc_intervals(&self, start: u32, end: u32) -> Result<Vec<(u32, u32)>> {
         let mut output = Vec::new();
-        for piece in &self.pieces {
+        let first = self.pieces.partition_point(|piece| piece.end <= start);
+        for piece in &self.pieces[first..] {
+            if piece.start >= end {
+                break;
+            }
             let left = start.max(piece.start);
             let right = end.min(piece.end);
             if left >= right {
