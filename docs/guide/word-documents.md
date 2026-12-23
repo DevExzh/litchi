@@ -288,6 +288,20 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## ODT and FODT page layout
+
+At `/`, read or set `pageWidth`, `pageHeight`, `orientation`, `marginTop`,
+`marginBottom`, `marginLeft`, `marginRight`, `columns`, `columnSpace`,
+`columns.separator`, `pageNumFmt` and `direction`. The root uses the first
+master page declared in the document. The first paragraph can select a
+different master through `style:master-page-name`. All masters sharing
+the edited layout change together.
+
+With a header, `marginTop` measures the distance from the page edge to
+the header. Without a header it measures the distance to the body text.
+LibreOffice can save individual column widths. Those layouts keep their
+column count and gap. A single column can store a gap for later use.
+
 ## DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing
