@@ -459,11 +459,15 @@ impl Odp {
         if let Some(annotations) = self.0.annotations.get() {
             return Ok(annotations);
         }
-        let annotations = litchi_odp::annotation::inventory(
-            self.content_xml()?,
-            &self.odf_options().xml_limits_value(),
-        )
-        .map_err(core_error)?;
+        // Slide queries need a child count. Avoid a second XML walk just
+        // to count comments when no annotation element can be present.
+        let xml = self.content_xml()?;
+        let annotations = if xml.contains("annotation") {
+            litchi_odp::annotation::inventory(xml, &self.odf_options().xml_limits_value())
+                .map_err(core_error)?
+        } else {
+            Vec::new()
+        };
         Ok(self.0.annotations.get_or_init(|| annotations))
     }
 
