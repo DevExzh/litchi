@@ -222,6 +222,8 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "chart" => XLS_CHART_ALIASES,
             "cell" => XLS_CELL_ALIASES,
             "run" => XLS_RUN_ALIASES,
+            "row" => XLS_ROW_ALIASES,
+            "col" => XLS_COLUMN_ALIASES,
             _ => &[],
         };
     }
@@ -247,6 +249,10 @@ static XLS_CHART_ALIASES: &[PropAlias] = &crate::format::xls::CHART_TABLE.prop_a
 const XLS_RUN_ALIASES: &[PropAlias] = &crate::format::xls::RUN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 const XLS_CELL_ALIASES: &[PropAlias] = &crate::format::xls::CELL_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+static XLS_ROW_ALIASES: &[PropAlias] = &crate::format::xls::ROW_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+static XLS_COLUMN_ALIASES: &[PropAlias] = &crate::format::xls::COLUMN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "ods")]
 const ODS_CELL_ALIASES: &[PropAlias] = &crate::format::ods::CELL_WRITE_TABLE.prop_aliases();
 
