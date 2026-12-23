@@ -1,25 +1,40 @@
-//! Bounded probes on the retained ZIP index.
+//! Bounded header probes for embedded resources.
 use super::OwnedPackage;
-use soapberry_zip::office::VerifiedEntryReaderError;
+use flate2::{Decompress, FlushDecompress};
+use soapberry_zip::{CompressionMethod, ZipArchive};
 
 impl OwnedPackage {
-    /// Read at most one buffer from an embedded member for header inspection.
-    /// A prefix does not establish the integrity of the complete member.
+    /// Borrow a stored prefix or inflate at most one buffer of a Deflate member.
+    /// This metadata probe does not verify the complete member's checksum.
     #[doc(hidden)]
-    pub fn member_prefix<'a>(&self, path: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
-        let id = self.index.entry_id(path)?;
-        let size = self.index.metadata_for(id).ok()?.uncompressed_size();
-        let n = size.min(buffer.len() as u64) as usize;
-        // Abort at the end of the prefix instead of draining a large member.
-        let read = self
-            .index
-            .with_verified_entry_reader_abortable(id, |reader| {
-                reader.read_exact(&mut buffer[..n]).map_err(|_| false)?;
-                if size > n as u64 { Err(true) } else { Ok(()) }
-            });
-        match read {
-            Ok(()) | Err(VerifiedEntryReaderError::Callback(true)) => Some(&buffer[..n]),
-            _ => None,
+    pub fn member_prefix<'a>(&'a self, path: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+        let archive = ZipArchive::from_slice(self.as_bytes()).ok()?;
+        for entry in archive.entries() {
+            let entry = entry.ok()?;
+            if entry.file_path().as_bytes() != path.as_bytes() {
+                continue;
+            }
+            if entry.is_encrypted() || entry.is_dir() {
+                return None;
+            }
+            let local = archive.get_entry_borrowed(entry.wayfinder()).ok()?;
+            if local.file_path().as_bytes() != path.as_bytes() {
+                return None;
+            }
+            let data = local.data();
+            let n = entry.uncompressed_size_hint().min(buffer.len() as u64) as usize;
+            return match entry.compression_method() {
+                CompressionMethod::Store => data.get(..n),
+                CompressionMethod::Deflate => {
+                    let mut reader = Decompress::new(false);
+                    reader
+                        .decompress(data, &mut buffer[..n], FlushDecompress::None)
+                        .ok()?;
+                    (reader.total_out() == n as u64).then_some(&buffer[..n])
+                },
+                _ => None,
+            };
         }
+        None
     }
 }

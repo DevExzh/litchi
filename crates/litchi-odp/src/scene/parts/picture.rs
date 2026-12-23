@@ -39,7 +39,7 @@ impl crate::Package {
 
     /// Read a bounded prefix of an embedded image. Never follow a link.
     #[doc(hidden)]
-    pub fn picture_prefix<'a>(&self, href: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+    pub fn picture_prefix<'a>(&'a self, href: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
         let path = litchi_odf_common::package::resolve_package_path(href).ok()?;
         self.owned_package().member_prefix(&path, buffer)
     }

@@ -337,3 +337,38 @@ fn crop_must_leave_source_pixels_even_in_a_resized_frame() {
         }
     }
 }
+
+#[test]
+fn crop_checks_the_header_in_a_large_deflated_member() {
+    use litchi_odf_common::core::package::Package;
+    use std::io::{Cursor, Write};
+    let [file, _] = presentations(FLAT);
+    let added = file.add(FIRST, picture(PNG)).unwrap().file;
+    let bytes = added.to_bytes().unwrap();
+    let source = Package::new(&bytes).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut paths = source.files().unwrap();
+    paths.sort_by_key(|name| name != "mimetype");
+    for path in paths {
+        let mut data = source.get_file(&path).unwrap();
+        let method = if path == "Pictures/image1.png" {
+            data.resize(128 * 1024, 0);
+            zip::CompressionMethod::Deflated
+        } else {
+            zip::CompressionMethod::Stored
+        };
+        writer
+            .start_file(
+                path,
+                zip::write::SimpleFileOptions::default().compression_method(method),
+            )
+            .unwrap();
+        writer.write_all(&data).unwrap();
+    }
+    let file = litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap();
+    let error = file
+        .set(PATH, props! {Key::wire("cropLeft")=>"3pt"})
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("cropLeft"));
+}
