@@ -1,0 +1,247 @@
+//! An estimate of what replaying an XLS dump charges to the history limit.
+//!
+//! A replay keeps the workbook before and after every native edit, so many
+//! sheets with much text approach the limit although the file is small. The
+//! estimate lets a dump leave out formatting instead of failing the replay.
+
+use super::BatchItem;
+use crate::Key;
+
+/// The workbook a replay starts from.
+const EMPTY_BOOK: usize = 4096;
+/// A sheet's own records.
+const SHEET: usize = 3072;
+/// A cell or row record, or a string's header in the shared table.
+const RECORD: usize = 20;
+/// Consecutive values share one native edit up to this much patch data, in
+/// which each text is repeated.
+const RUN: usize = 4 * 1024 * 1024;
+const TEXT_COPIES: usize = 4;
+const CHANGE: usize = 1536;
+
+/// Items that replay in one native edit when they follow each other.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Value,
+    Height,
+    Feature,
+    Single,
+}
+
+/// Whether an item assigns this property.
+#[inline(never)]
+pub(super) fn assigns(item: &BatchItem<'_>, key: &'static str) -> bool {
+    item.props
+        .as_ref()
+        .is_some_and(|props| props.get(Key::wire(key)).is_some())
+}
+
+/// What one item adds to a replay.
+struct Cost {
+    kind: Kind,
+    /// The value in a patch, which stores it as JSON.
+    escaped: usize,
+    /// The bytes the item adds to the workbook.
+    stored: usize,
+}
+
+/// Read an item once. The names are the ones the dump itself writes.
+fn cost(item: &BatchItem<'_>) -> Cost {
+    let mut kind = Kind::Single;
+    let mut text = "";
+    let props = item
+        .props
+        .as_ref()
+        .map_or(&[][..], |props| props.as_slice());
+    for (key, value) in props {
+        kind = match key.as_str() {
+            "merge" => Kind::Feature,
+            "numberformat" if item.path.as_deref().is_some_and(|p| p.contains("/col[")) => {
+                Kind::Feature
+            },
+            "quotePrefix" if props.len() == 1 => Kind::Feature,
+            "height" if kind != Kind::Feature => Kind::Height,
+            "value" => {
+                text = value.as_text().unwrap_or_default();
+                if kind == Kind::Single {
+                    Kind::Value
+                } else {
+                    kind
+                }
+            },
+            _ => kind,
+        };
+    }
+    let (escaped, stored) = text_bytes(text);
+    Cost {
+        kind,
+        escaped,
+        stored: if item.command.as_str() == "add" {
+            SHEET
+        } else {
+            stored + RECORD
+        },
+    }
+}
+
+/// The bytes of a text inside a JSON string, and in the shared string table.
+fn text_bytes(text: &str) -> (usize, usize) {
+    let (blocks, rest) = text.as_bytes().as_chunks();
+    let mut last = [b' '; BLOCK];
+    last[..rest.len()].copy_from_slice(rest);
+    let escapes = blocks.iter().map(escapes).sum::<usize>() + escapes(&last);
+    let stored = if text.is_ascii() {
+        text.len()
+    } else {
+        let (units, wide) = blocks
+            .iter()
+            .chain([&last])
+            .map(code_units)
+            .fold((0, false), |(sum, any), (units, wide)| {
+                (sum + units, any | wide)
+            });
+        let units = units - (BLOCK - rest.len());
+        if wide { 2 * units } else { units }
+    };
+    (text.len() + escapes, stored)
+}
+
+/// Blocks of a fixed size compile to vector code. A block's sum fits a `u8`.
+const BLOCK: usize = 48;
+
+/// The bytes that JSON escapes add to a block.
+fn escapes(block: &[u8; BLOCK]) -> usize {
+    let mut quotes = 0_u8;
+    let mut controls = 0_u8;
+    for &byte in block {
+        quotes += u8::from(byte == b'"') + u8::from(byte == b'\\');
+        controls |= u8::from(byte < 0x20);
+    }
+    let mut more = 0_u8;
+    if controls != 0 {
+        for &byte in block {
+            let short = matches!(byte, b'\n' | b'\r' | b'\t' | 8 | 12);
+            more += if short {
+                1
+            } else if byte < 0x20 {
+                5
+            } else {
+                0
+            };
+        }
+    }
+    usize::from(quotes) + usize::from(more)
+}
+
+/// The UTF-16 length of a block, and whether it leaves Latin-1. A character
+/// counts at its first byte, and twice if it needs a surrogate pair.
+fn code_units(block: &[u8; BLOCK]) -> (usize, bool) {
+    let mut units = 0_u8;
+    let mut wide = 0_u8;
+    for &byte in block {
+        units += u8::from(byte & 0xC0 != 0x80) + u8::from(byte >= 0xF0);
+        wide |= u8::from(byte >= 0xC4);
+    }
+    (usize::from(units), wide != 0)
+}
+
+/// The history charge of all `items`, for a source file of `source` bytes.
+pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
+    let mut size = EMPTY_BOOK;
+    // The sizes of the workbook at each edit, and all patches.
+    let mut sizes = 0_usize;
+    let mut patches = 0_usize;
+    let mut patch = 0;
+    let mut run = Kind::Single;
+    for item in items {
+        let Cost {
+            kind,
+            escaped,
+            stored,
+        } = cost(item);
+        let bytes = CHANGE + TEXT_COPIES * escaped;
+        let joins =
+            kind == run && run != Kind::Single && !(run == Kind::Value && patch + bytes > RUN);
+        if !joins && patch > 0 {
+            sizes = sizes.saturating_add(size);
+            patches = patches.saturating_add(patch);
+            patch = 0;
+        }
+        run = kind;
+        size += stored;
+        patch += bytes;
+    }
+    if patch > 0 {
+        sizes = sizes.saturating_add(size);
+        patches = patches.saturating_add(patch);
+    }
+    // Repeated texts are stored once. The file bounds the replayed size,
+    // unless it holds less than the empty workbook does.
+    let ratio = if source > EMPTY_BOOK && source < size {
+        source as f64 / size as f64
+    } else {
+        1.0
+    };
+    // An edit keeps the workbook before and after it.
+    patches.saturating_add((2.0 * ratio * sizes as f64) as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Props;
+
+    fn set(path: &str, key: &'static str, value: &str) -> BatchItem<'static> {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.to_owned().into());
+        item.props = Some(Props::new().with(Key::wire(key), value.to_owned()));
+        item
+    }
+
+    #[test]
+    fn a_feature_run_costs_one_edit_and_single_items_cost_one_each() {
+        let cell = set("/sheet[1]/A1", "value", &"x".repeat(100_000));
+        let merges = [
+            set("/sheet[1]", "merge", "B1:C1"),
+            set("/sheet[2]", "merge", "B1:C1"),
+        ];
+        let names = [
+            set("/sheet[1]", "name", "One"),
+            set("/sheet[2]", "name", "Two"),
+        ];
+        let cost = |rest: &[BatchItem<'static>]| {
+            let items: Vec<_> = std::iter::once(cell.clone())
+                .chain(rest.iter().cloned())
+                .collect();
+            snapshot_bytes(&items, 1 << 20)
+        };
+        let (base, run, single) = (cost(&[]), cost(&merges), cost(&names));
+        assert!((200_000..300_000).contains(&(run - base)), "{run} {base}");
+        assert!((400_000..600_000).contains(&(single - base)));
+    }
+
+    #[test]
+    fn repeated_texts_are_bounded_by_the_file() {
+        let items: Vec<_> = (1..=100)
+            .map(|row| set(&format!("/sheet[1]/A{row}"), "height", "12"))
+            .collect();
+        assert!(snapshot_bytes(&items, 5000) < snapshot_bytes(&items, 0));
+    }
+
+    #[test]
+    fn text_is_counted_as_a_patch_and_a_workbook_store_it() {
+        for (text, stored) in [
+            (String::new(), 0),
+            ("plain".into(), 5),
+            ("é\"ü".repeat(60), 180),
+            ("a日\u{1f600}".repeat(30), 240),
+            ("block boundary \"".repeat(9), 144),
+            ("\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f}".repeat(40), 360),
+            ("é\"".into(), 2),
+            ("日本\u{1f600}\\".into(), 10),
+        ] {
+            let json = serde_json::to_string(&text).unwrap();
+            assert_eq!(text_bytes(&text), (json.len() - 2, stored), "{text:?}");
+        }
+    }
+}

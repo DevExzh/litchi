@@ -1804,6 +1804,7 @@ __all__ = [
     "RtfRunProps",
     "OdfParagraphProps",
     "OdfRunProps",
+    "OdfStyleProps",
 ]
 
 AbstractNumProps = TypedDict(
@@ -3676,6 +3677,7 @@ StyleProps = TypedDict(
         "font.eaTheme": Literal["majorAscii", "majorBidi", "majorEastAsia", "majorHAnsi", "minorAscii", "minorBidi", "minorEastAsia", "minorHAnsi"],
         "font.hAnsi": str,
         "font.hAnsiTheme": Literal["majorAscii", "majorBidi", "majorEastAsia", "majorHAnsi", "minorAscii", "minorBidi", "minorEastAsia", "minorHAnsi"],
+        "font.latin": str,
         "hangingChars": int,
         "hangingIndent": Union[int, float, str, Length],
         "hidden": bool,
@@ -3715,7 +3717,7 @@ StyleProps = TypedDict(
         "rightIndent": Union[int, float, str, Length],
         "rtl": bool,
         "semiHidden": bool,
-        "shading": str,
+        "shading": Union[str, RGBColor],
         "size": Union[int, float, str, Length],
         "size.cs": Union[int, float, str, Length],
         "smallCaps": bool,
@@ -4091,3 +4093,40 @@ OdfRunProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Run in ODT, ODM and OTH``."""
+
+OdfStyleProps = TypedDict(
+    "OdfStyleProps",
+    {
+        "align": Literal["center", "justify", "left", "right"],
+        "basedOn": str,
+        "bold": bool,
+        "caps": bool,
+        "charSpacing": Union[int, float, str, Length],
+        "color": Union[str, RGBColor],
+        "direction": Literal["ltr", "rtl"],
+        "font": str,
+        "font.cs": str,
+        "font.ea": str,
+        "font.latin": str,
+        "highlight": Union[str, RGBColor],
+        "id": str,
+        "italic": bool,
+        "keepLines": bool,
+        "keepNext": bool,
+        "lineSpacing": str,
+        "name": str,
+        "next": str,
+        "outlineLvl": int,
+        "shading": Union[str, RGBColor],
+        "size": Union[int, float, str, Length],
+        "smallCaps": bool,
+        "spaceAfter": Union[int, float, str, Length],
+        "spaceBefore": Union[int, float, str, Length],
+        "strike": bool,
+        "type": Literal["character", "paragraph"],
+        "underline": Literal["false", "none", "single", "true"],
+        "vertAlign": Literal["baseline", "subscript", "superscript"],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Style in ODT, ODM and OTH``."""

@@ -1,0 +1,63 @@
+//! Stage body and style operations for a single publication.
+use super::{
+    CoreResult, Edit, FamilyResult, LimitKind, MAX_BODY_OPERATIONS, Operation, PackageError,
+    SemanticLimitKind,
+};
+
+type BodyStage<'a> =
+    dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
+
+impl Edit {
+    /// Stage one structural body edit against the source's body index.
+    pub(super) fn stage_body(
+        &mut self,
+        stage: impl FnOnce(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()>,
+    ) -> FamilyResult<&mut Self> {
+        // Borrow the callback for this one invocation. Both owned payloads
+        // and borrowed formatting edits use the same transaction machinery.
+        let mut stage = Some(stage);
+        self.stage_one(&mut |edits, body| {
+            let apply = stage.take().ok_or_else(|| {
+                litchi_core::Error::InvalidFormat("ODT edit already staged".into())
+            })?;
+            apply(edits, body)
+        })
+    }
+
+    #[inline(never)]
+    fn stage_one(&mut self, stage: &mut BodyStage<'_>) -> FamilyResult<&mut Self> {
+        let staged = match self.operations.as_slice() {
+            [] => 0,
+            [Operation::Body { count }]
+                if !self.body.as_ref().is_some_and(|edits| edits.named_style) =>
+            {
+                *count
+            },
+            _ => {
+                return Err(PackageError::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedOperation,
+                    "odt.edit.stage_body",
+                    "body edits must precede other staged operations",
+                ));
+            },
+        };
+        if staged >= MAX_BODY_OPERATIONS {
+            return Err(PackageError::Limit {
+                kind: LimitKind::Semantic(SemanticLimitKind::Edits),
+                observed: staged.saturating_add(1) as u64,
+                maximum: MAX_BODY_OPERATIONS as u64,
+            });
+        }
+        let document = self.source.document()?;
+        let body = document.body()?;
+        let edits = self.body.get_or_insert_with(Box::default);
+        stage(edits, body)?;
+        match self.operations.first_mut() {
+            Some(Operation::Body { count }) => {
+                *count += 1;
+                Ok(self)
+            },
+            _ => self.push(Operation::Body { count: 1 }),
+        }
+    }
+}

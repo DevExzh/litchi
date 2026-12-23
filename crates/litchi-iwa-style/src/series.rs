@@ -20,9 +20,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 
+use litchi_iwa_codecs::chart::style::{self as codec, Limits as CodecLimits};
 use litchi_iwa_common::{WireLimits, wire};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage};
-use litchi_iwa_protos::chart_style_codec::{self as codec, Limits as CodecLimits};
 
 use crate::graph::{
     self, DOCUMENT_METADATA_MEMBER, Error, Location, METADATA_MEMBER, Result, Workspace,
@@ -900,7 +900,7 @@ impl SymbolBudget {
 
     pub(crate) fn preflight_codec_report(
         &self,
-        report: litchi_iwa_protos::chart_style_codec::Report,
+        report: litchi_iwa_codecs::chart::style::Report,
     ) -> SymbolResult<()> {
         self.preflight_allocations(report.allocations())?;
         self.preflight_retained(report.input_bytes())?;
@@ -909,7 +909,7 @@ impl SymbolBudget {
 
     pub(crate) fn charge_codec_report(
         &mut self,
-        report: litchi_iwa_protos::chart_style_codec::Report,
+        report: litchi_iwa_codecs::chart::style::Report,
     ) -> SymbolResult<()> {
         self.source(report.input_bytes())?;
         self.fields(report.fields())?;
@@ -2125,6 +2125,9 @@ pub mod style;
 
 /// The per-series properties of the chart Format panel.
 pub mod property {
+    use litchi_iwa_codecs::chart::style::{
+        self as codec, Archive, Limits as CodecLimits, field, property as rules,
+    };
     use litchi_iwa_common::chart::error_bar::{
         CustomValue, CustomValues, Direction as ErrorBarDirection, FixedValue, Percentage,
         Series as ErrorBarSeries, StandardDeviationCount,
@@ -2140,9 +2143,6 @@ pub mod property {
     };
     use litchi_iwa_common::chart::series_labels::Visibility;
     use litchi_iwa_common::wire;
-    use litchi_iwa_protos::chart_style_codec::{
-        self as codec, Archive, Limits as CodecLimits, field, property as rules,
-    };
 
     use super::{
         Base, BoundedProperty, BoundedStyleProperty, Property, StyleProperty, SymbolBudget,
