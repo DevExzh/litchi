@@ -1,6 +1,6 @@
 //! Workbook bindings for the shared embedded chart editor.
 use super::{
-    Ods,
+    Ods, OdsOwner,
     features::{Data, Feature},
     node::Node,
     odf_error,
@@ -15,7 +15,6 @@ use crate::{
     props::Props,
     transaction::SemanticLimits,
 };
-use litchi_odf_common::{constants, embedded::Source};
 use std::sync::Arc;
 
 // A chart and its axis nodes share the same part and model. Each node
@@ -45,82 +44,31 @@ pub(super) fn inline() -> Error {
         "editing inline charts requires a packaged chart object",
     )
 }
-// Only record locations here. A path lookup should neither inflate nor
-// parse any sibling chart, including a malformed one.
-pub(super) type Inventory = Box<[(String, Option<String>)]>;
-
-fn discover(file: &Ods) -> Result<Inventory> {
-    let mut out = Vec::new();
-    if file.flat_bytes().is_none() && file.content_xml()?.contains(":object") {
-        let mut objects = file
-            .materialized()?
-            .workbook()
-            .map_err(odf_error)?
-            .embedded_objects()
-            .map_err(odf_error)?;
-        // Keep the objects in their original buffer. Only move the two
-        // strings the inventory needs out of each matching object.
-        for object in &mut objects {
-            if object.part != litchi_odf_common::drawing::Part::Content {
-                continue;
-            }
-            let Some(sheet) = object.frame.as_mut().and_then(|f| f.sheet_name.take()) else {
-                continue;
-            };
-            let path = match &mut object.source {
-                Source::PackageSubdocument {
-                    content_path,
-                    manifest_media_type: Some(media),
-                    ..
-                } if matches!(
-                    media.as_str(),
-                    constants::ODF_CHART | constants::ODF_CHART_TEMPLATE
-                ) =>
-                {
-                    Some(std::mem::take(content_path))
-                },
-                Source::InlineXml { xml, .. } if xml.contains(constants::ODF_CHART) => None,
-                _ => continue,
-            };
-            out.push((sheet, path));
-        }
-    }
-    Ok(out.into_boxed_slice())
-}
-
-fn inventory(file: &Ods) -> Result<&Inventory> {
-    file.cache()
-        .charts
-        .get_or_init(|| discover(file))
-        .as_ref()
-        .map_err(Clone::clone)
-}
 
 impl Node<'_> {
     pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
-        let entries = inventory(self.file())?;
-        if entries.is_empty() {
-            return Ok(false);
-        }
-        let sheet = self.sheet()?;
-        Ok(entries.iter().any(|(name, _)| name == &sheet.name))
+        Ok(!paths(self.file(), self.sheet_position())?.is_empty())
     }
 }
 
-pub(super) fn paths(file: &Ods, sheet: u32) -> Result<impl Iterator<Item = Option<&str>>> {
-    let name = &file.worksheets()?[sheet as usize].name;
-    Ok(inventory(file)?
-        .iter()
-        .filter(move |(s, _)| s == name)
-        .map(|(_, p)| p.as_deref()))
+// The chart parts in document order. A lookup opens only the part it
+// selects, so a malformed sibling chart does not matter.
+pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<String>>> {
+    match file.owner() {
+        OdsOwner::Eager { workbook, .. } => workbook.chart_paths(sheet as usize),
+        #[cfg(any(unix, windows))]
+        OdsOwner::Source { spreadsheet, .. } => spreadsheet.chart_paths(sheet as usize),
+        OdsOwner::Flat(_) => Ok(Vec::new()),
+    }
+    .map_err(odf_error)
 }
 
 #[inline(never)]
-fn chart_feature(file: &Ods, index: usize, path: Option<&str>) -> Result<Feature> {
+fn chart_feature(file: &Ods, index: usize, path: Option<String>) -> Result<Feature> {
     let path = path.ok_or_else(inline)?;
     let resource = file
         .materialized()?
-        .resource(path)
+        .resource(&path)
         .map_err(odf_error)?
         .ok_or_else(|| Error::new(Code::CorruptFile, "missing chart part"))?;
     let xml = std::str::from_utf8(resource.as_bytes())
@@ -133,7 +81,7 @@ fn chart_feature(file: &Ods, index: usize, path: Option<&str>) -> Result<Feature
         data: Data::Chart(
             Arc::new(Chart {
                 object: Arc::new(Object {
-                    path: path.to_owned(),
+                    path,
                     xml: xml.to_owned(),
                     model,
                 }),
@@ -247,7 +195,7 @@ pub(super) fn set(
 
 pub(super) fn list(file: &Ods, sheet: u32) -> Result<Vec<Feature>> {
     let mut out = Vec::new();
-    for (index, path) in paths(file, sheet)?.enumerate() {
+    for (index, path) in paths(file, sheet)?.into_iter().enumerate() {
         out.push(chart_feature(file, index, path)?);
     }
     Ok(out)
@@ -261,10 +209,10 @@ pub(super) fn lookup_chart(
     if file.flat_bytes().is_some() {
         return Err(inline());
     }
-    let mut entries = paths(file, sheet)?.enumerate();
+    let mut entries = paths(file, sheet)?.into_iter().enumerate();
     let Some((index, path)) = (match index {
         Some(i) => entries.nth(i),
-        None => entries.last(),
+        None => entries.next_back(),
     }) else {
         return Ok(Lookup::Missing);
     };

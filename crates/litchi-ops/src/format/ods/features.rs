@@ -365,7 +365,7 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
 /// The number of features of `kind` on a worksheet.
 pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
     Ok(match kind {
-        Kind::Chart => super::charts::paths(file, sheet)?.count(),
+        Kind::Chart => super::charts::paths(file, sheet)?.len(),
         Kind::Hyperlink => links(file, sheet)?.len(),
         Kind::Picture | Kind::Shape => {
             let wanted = if kind == Kind::Picture {

@@ -1,6 +1,7 @@
 //! Concise user-facing ODS entry points.
 
 mod cell_locator;
+mod charts;
 mod selective;
 pub(crate) mod source;
 mod source_edit;
