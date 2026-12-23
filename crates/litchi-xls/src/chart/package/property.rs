@@ -49,11 +49,37 @@ pub(crate) fn replacement(
     location: &Location,
     property: Property<'_>,
 ) -> Result<Option<Replacement>> {
-    use Property::*;
     let limits = Limits::default();
     let chart = selected_chart(stream, location, limits)?;
-    let c = &chart.entry.chart;
-    let input = &stream[chart.start..chart.end];
+    let patch = for_chart(
+        &stream[chart.start..chart.end],
+        &chart.entry.chart,
+        &chart.details,
+        property,
+    )?;
+    let Some((range, bytes)) = patch else {
+        return Ok(None);
+    };
+    let range = chart.start + range.start..chart.start + range.end;
+    let len = stream.len() - range.len() + bytes.len();
+    if len > limits.max_workbook_bytes {
+        return Err(Error::Limit {
+            kind: crate::LimitKind::StreamBytes,
+            observed: len as u64,
+            maximum: limits.max_workbook_bytes as u64,
+        });
+    }
+    Ok(Some((range, bytes)))
+}
+
+pub(super) fn for_chart(
+    input: &[u8],
+    c: &crate::chart::model::Chart,
+    details: &crate::chart::ChartDetails,
+    property: Property<'_>,
+) -> Result<Option<Replacement>> {
+    use Property::*;
+    let limits = Limits::default();
     let records = ranges_with(input, limits.max_records_per_chart)?;
     let body = |r: &Range| &input[r.body_start..r.end];
     let word = |at, value: u16| (at..at + 2, value.to_le_bytes().to_vec());
@@ -75,7 +101,7 @@ pub(crate) fn replacement(
             title::replacement(
                 input,
                 &records,
-                chart.details.axis_title(kind),
+                details.axis_title(kind),
                 link,
                 match property {
                     AxisTitle(_, text) => Some(text),
@@ -160,16 +186,7 @@ pub(crate) fn replacement(
             }
         },
     };
-    let range = chart.start + range.start..chart.start + range.end;
-    let len = stream.len() - range.len() + bytes.len();
-    if len > limits.max_workbook_bytes {
-        return Err(Error::Limit {
-            kind: crate::LimitKind::StreamBytes,
-            observed: len as u64,
-            maximum: limits.max_workbook_bytes as u64,
-        });
-    }
-    Ok((stream[range.clone()] != bytes).then_some((range, bytes)))
+    Ok((input[range.clone()] != bytes).then_some((range, bytes)))
 }
 
 // The classic AXS production has ordered AxisLine/LineFormat pairs. Extended

@@ -52,7 +52,25 @@ struct Rules {
 // keys. New shapes and runs have no producer markup to replace.
 const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
 const CLICK: &[&str] = &["link", "tooltip"];
+static PARAGRAPH_OVERRIDES: [&str; 8] = [
+    "level",
+    "marginLeft",
+    "marginRight",
+    "indent",
+    "lineSpacing",
+    "list",
+    "tabs",
+    "lang",
+];
 const REPLACEMENT_RULES: &[Rules] = &[
+    Rules {
+        kinds: &[Kind::Paragraph],
+        rules: &[Rule::Covers(
+            "text",
+            &PARAGRAPH_OVERRIDES,
+            Code::UnsupportedProperty,
+        )],
+    },
     // A group click is a separate operation. Warning mode must never retry
     // it on its own after dropping a requested group frame assignment.
     Rules {
@@ -325,6 +343,15 @@ impl Field<'_> {
     }
 
     fn bytes(&self) -> Result<usize> {
+        if self.key == "tabs" {
+            let count = match self.value {
+                PropValue::List(items) => items.len(),
+                PropValue::Text(text) => text.split(',').count(),
+                PropValue::Null => 0,
+                _ => 1,
+            };
+            return Ok(count.saturating_mul(size_of::<text::Tab>()));
+        }
         self.with_text(|text| {
             Ok(text.map_or(0, |input| {
                 if self.key == "adj" {
@@ -353,6 +380,9 @@ fn companion(field: &Field<'_>, required: &str) -> Result<bool> {
 pub(in crate::format::pptx) struct Request {
     charges: [usize; 5],
     dependents: Vec<(usize, usize)>,
+    // The paragraph mark remains a character target even when the local
+    // paragraph override is filtered out as unchanged.
+    pub(super) include_paragraph_mark: bool,
 }
 
 impl Request {
@@ -394,6 +424,10 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            request.include_paragraph_mark = kind == Kind::Paragraph
+                && fields
+                    .iter()
+                    .any(|field| PARAGRAPH_OVERRIDES.contains(&field.key));
             if kind == Kind::Cell
                 && matches!(operation, Operation::Set)
                 && fields.iter().any(|f| f.key == "text")
@@ -613,6 +647,7 @@ impl Request {
                             | "font.ea"
                             | "font.cs"
                             | "lang"
+                            | "tabs"
                             | "adj"
                             | "gradient"
                             | "lineGradient"
@@ -685,6 +720,7 @@ impl Request {
                                 | "font.ea"
                                 | "font.cs"
                                 | "lang"
+                                | "tabs"
                                 | "adj"
                                 | "gradient"
                                 | "lineGradient"

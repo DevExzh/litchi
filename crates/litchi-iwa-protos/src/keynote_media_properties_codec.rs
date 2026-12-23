@@ -2005,6 +2005,7 @@ fn parse_field(
                     maximum: options.recursion_limit,
                 }));
             }
+            budget.max_depth = budget.max_depth.max(depth + 1);
             let mut cursor = key_end;
             loop {
                 if cursor >= end {
@@ -2928,6 +2929,8 @@ mod tests {
             Some(128)
         );
     }
+
+    mod group_depth;
 
     #[test]
     fn unknown_group_depth_is_bounded_and_preserved() {

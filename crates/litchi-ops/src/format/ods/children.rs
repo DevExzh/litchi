@@ -23,6 +23,11 @@ pub(crate) struct Children<'f> {
 
 enum State<'f> {
     Done,
+    Axes {
+        feature: std::sync::Arc<super::features::Feature>,
+        sheet: u32,
+        next: usize,
+    },
     Sheets {
         next: usize,
         sheets: &'f [Sheet],
@@ -256,6 +261,14 @@ impl<'f> Children<'f> {
                     })),
                 }
             },
+            Item::Feature(f) if f.kind == Kind::Chart && kinds.contains(Kind::Axis) => Self {
+                file,
+                state: State::Axes {
+                    feature: f.clone(),
+                    sheet: parent.sheet_position(),
+                    next: 0,
+                },
+            },
             Item::Range(range) if kinds.contains(Kind::Cell) => {
                 Self::cells_in(parent, range.rect, file)?
             },
@@ -312,6 +325,7 @@ impl<'f> Children<'f> {
                     cells: CellIter::Slice(parent.index()?.row_cells(row.index).iter()),
                 },
             },
+            Item::Feature(f) if f.kind == Kind::Chart => Self::walk(parent, KindSet::ALL, file)?,
             Item::Range(range) => Self::cells_in(parent, range.rect, file)?,
             _ => Self::done(file),
         })
@@ -337,6 +351,15 @@ impl<'f> Children<'f> {
         let file = self.file;
         match &mut self.state {
             State::Done => Ok(None),
+            State::Axes {
+                feature,
+                sheet,
+                next,
+            } => {
+                let result = super::charts::axis(file, *sheet, feature, *next)?;
+                *next += 1;
+                Ok(result)
+            },
             State::Sheets {
                 next,
                 sheets,

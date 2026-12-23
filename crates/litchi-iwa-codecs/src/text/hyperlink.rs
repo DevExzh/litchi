@@ -718,7 +718,7 @@ mod tests {
 
     #[test]
     fn source_production_has_no_generated_codec_operations() {
-        let source = include_str!("hyperlink_codec.rs")
+        let source = include_str!("hyperlink.rs")
             .split_once("#[cfg(test)]")
             .expect("test module marker")
             .0;

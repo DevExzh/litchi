@@ -76,9 +76,16 @@ pub(crate) fn scale_replacement(
 ) -> Result<(usize, [u8; 42])> {
     let limits = Limits::default();
     let chart = selected_chart(stream, location, limits)?;
+    let (at, bytes) = for_chart(&stream[chart.start..chart.end], &chart.entry.chart, change)?;
+    Ok((chart.start + at, bytes))
+}
+
+pub(super) fn for_chart(
+    input: &[u8],
+    chart: &crate::chart::model::Chart,
+    change: ValueAxisChange,
+) -> Result<(usize, [u8; 42])> {
     let mut axes = chart
-        .entry
-        .chart
         .axes
         .iter()
         .filter(|a| a.kind == AxisKind::ValueOrVertical);
@@ -90,8 +97,7 @@ pub(crate) fn scale_replacement(
         return Err(unsupported());
     }
     let (fields, flags) = checked(scale, change)?;
-    let input = &stream[chart.start..chart.end];
-    let records = ranges_with(input, limits.max_records_per_chart)?;
+    let records = ranges_with(input, Limits::default().max_records_per_chart)?;
     let mut start = None;
     let mut depth = 0usize;
     let mut owner = None;
@@ -126,5 +132,5 @@ pub(crate) fn scale_replacement(
         chunk.copy_from_slice(&value.to_le_bytes());
     }
     bytes[40..].copy_from_slice(&flags.to_le_bytes());
-    Ok((chart.start + at, bytes))
+    Ok((at, bytes))
 }

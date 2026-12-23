@@ -159,6 +159,45 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## DOCX shapes and text boxes
+
+You can add a `shape` or `textbox` to `/body`. Use the returned path to edit
+its fill, outline, preset geometry, size or placement. A shape added without
+paint has a black outline. Entering an absolute width or height replaces
+relative sizing on that axis. Choose either an offset or an alignment per
+axis, and either `fill` or `fill.gradient`. As in PPTX, changing the fill
+color replaces the whole paint, so the new color is opaque unless you
+also set `fill.opacity`. Setting the current color alone leaves the shape
+and its opacity unchanged.
+
+You can edit a DrawingML shape in a body paragraph run, including the
+single shape choice Word stores in `mc:AlternateContent`. Set `text` on
+`/body/textbox[N]` to replace its text. Line feeds reuse existing soft
+breaks and paragraph boundaries in order. Extra paragraphs inherit the
+last paragraph's formatting and final run style.
+
+Edits to text, size, position, solid RGB fill and outline colors, outline
+width and alternative text also update the corresponding VML shape when
+possible. Moving or resizing a line, polyline or curve removes the legacy
+shape because its endpoints are stored separately. Other edits without
+a VML equivalent can also remove the shape. Older readers that rely on
+VML may then show nothing in its place.
+
+Standalone VML shapes, groups, nested alternatives, multiple choices,
+and drawings in tables, headers, hyperlinks or tracked insertions remain
+read-only.
+
+Markdown export puts each plain text box in its own block. It accepts
+paragraphs of text, tabs and line breaks. A box containing an equation
+uses the equation exporter, which can omit other text in that box.
+Nested boxes and footnote references in a box are unsupported.
+
+The CLI reports one warning with the number of shapes skipped because
+they have no text. With `--json`, a result with omissions includes
+`warnings` alongside `text` or the saved file details. Without omissions,
+Markdown sent to standard output remains a JSON string. Rust callers can
+use `File::export_markdown_with_warnings` to receive the warning.
+
 ## Paragraph layout in binary Word documents
 
 On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,
@@ -206,12 +245,17 @@ Read `height.rule` to distinguish `exact` from `atLeast`. Setting the
 reported height again keeps that rule. Table alignment, indent and cell
 spacing appear only when the rows agree.
 
-These edits require top-level tables with inline row formatting, as written
-by Word 97, LibreOffice and litchi. Word 2000 and later normally store a
-second copy of the table properties in the DOC Data stream. Litchi refuses
-tables with that copy (`sprmPTableProps`). To edit one, save a copy as Word
-97 DOC in LibreOffice first. Nested tables, vertically merged rows and
-rows too large for inline formatting can also be refused.
+These edits work on top-level tables with row formatting stored inline or
+in the DOC Data stream. When Word includes a compatibility copy, Litchi
+writes the resolved table borders there. Word 97 can show only the nearest
+palette color for borders and fills. Diagonal cell borders are available
+only to readers that use the Data stream.
+
+If a style change would also change row or cell defaults that the
+compatibility copy cannot reproduce, the edit fails without changing the
+document. The same applies if the copies disagree on the cell count or
+either copy cannot hold the edit. Nested tables and vertically merged
+rows can also be refused.
 
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run

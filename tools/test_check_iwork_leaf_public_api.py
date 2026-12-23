@@ -220,6 +220,19 @@ def import_violations(
 
 
 class IworkLeafPublicApiGateTests(unittest.TestCase):
+    def test_rustdoc_json_follows_cargo_target_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for env, expected in (
+                ({}, public_api.ROOT / "target"),
+                ({"CARGO_TARGET_DIR": "artifacts"}, public_api.ROOT / "artifacts"),
+                ({"CARGO_TARGET_DIR": directory}, Path(directory)),
+            ):
+                with self.subTest(env=env):
+                    self.assertEqual(
+                        public_api.rustdoc_json_path("litchi_keynote", env),
+                        expected / "doc" / "litchi_keynote.json",
+                    )
+
     def test_commands_build_each_leaf_without_aggregate_features(self) -> None:
         commands = public_api.rustdoc_commands()
         self.assertEqual(len(commands), 3)

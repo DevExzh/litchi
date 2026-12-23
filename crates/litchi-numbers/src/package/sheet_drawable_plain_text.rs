@@ -93,6 +93,9 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// The sheet selector did not resolve one sheet.
     #[error("sheet selector did not resolve")]
     SheetNotFound,
@@ -132,6 +135,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::SheetNotFound | Self::DrawableNotFound { .. } => RefusalKind::NotFound,
             Self::NoText { .. } => RefusalKind::UnsupportedTarget,
             Self::InvalidSpan | Self::ReservedMarker => RefusalKind::InvalidValue,
@@ -274,7 +278,17 @@ impl Edit<'_> {
     /// [`Refusal::DependentContent`], source, resource and verification
     /// errors; failure never publishes a partial package.
     pub fn commit(self) -> Result<Commit, Error> {
-        commit_edit(self)
+        commit_edit(self, &[])
+    }
+
+    /// Publish a literal replacement with ordered UTF-16 match ranges
+    /// relative to the original selection, preserving styles in the gaps.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match ranges.
+    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+        commit_edit(self, matches)
     }
 }
 
@@ -555,7 +569,7 @@ fn unchanged(edit: Edit<'_>) -> Result<Commit, Error> {
     })
 }
 
-fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
     let source = edit.source;
     let Some((span, replacement)) = edit.operation.clone() else {
         return unchanged(edit);
@@ -583,14 +597,21 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         .as_slice();
     let start = usize::try_from(span.start().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
     let end = usize::try_from(span.end().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         payload,
         start..end,
         &replacement,
         RewriteBehavior::ReplaceSelection,
         RewriteLimits::default(),
+        matches,
     )
-    .map_err(|_error| Error::InvalidSource)?;
+    .map_err(|error| match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
+        _ => Error::InvalidSource,
+    })?;
     let requirements = prepared.execution_requirements();
     let rewritten = prepared
         .execute(StorageRewriteExecutionLimits {
@@ -602,23 +623,20 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
             max_work: requirements.work(),
         })
         .map_err(|_error| Error::InvalidSource)?;
-    if !rewritten.removed_object_references().is_empty()
-        || !rewritten.removed_object_references_by_field().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Refusal::DependentContent.into());
-    }
-    let mut data = Some(rewritten.into_bytes());
+    let (data, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::DependentContent)?;
+    let mut data = Some(data);
     let mut replace = |object: &mut litchi_iwa_core::ArchiveObject,
                        limits: litchi_iwa_core::Limits| {
         object
-            .replace_message_preserving_header(
+            .replace_message_pruning_object_references_preserving_header(
                 target.index,
                 RawMessage {
                     type_: STORAGE_MESSAGE_TYPE,
                     data: data.take().ok_or(Fault::Invalid)?,
                 },
+                &removed,
                 limits,
             )
             .map(drop)
