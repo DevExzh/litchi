@@ -54,6 +54,8 @@ use crate::part_edit::{
 };
 use crate::raw::{Encoder, kind};
 
+mod picture;
+
 family!("drawing");
 snapshot_options!("drawing");
 
