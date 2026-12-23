@@ -75,8 +75,8 @@ fn formats_give_way_to_the_layout_at_the_item_limit() {
         let kept = columns(&json(dump.items()));
         assert_eq!(kept < 80, cells == 4_870, "{kept} columns");
         let rows = json(plain.items());
-        let rows = rows.iter().filter(|i| i.contains("/row[1")).count();
-        assert_eq!(rows > 3_700, heights == 1_880, "{rows} rows");
+        let rows = rows.iter().filter(|i| i.contains("\"height\"")).count();
+        assert_eq!(rows > 3_700, heights == 1_880, "{rows} heights");
         assert_eq!(json(dump.items()), json(plain.items()), "{cells} cells");
         let warnings: Vec<_> = dump.warnings().iter().map(ToString::to_string).collect();
         let expected =
