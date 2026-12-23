@@ -256,6 +256,21 @@ impl crate::workbook::source::SourceBackedWorkbook {
 }
 
 impl SourceWorksheet {
+    /// Inspect the drawing's relationships without loading the drawing or its images.
+    ///
+    /// # Errors
+    /// Returns an error on a source failure or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        let package = &self.owner.package;
+        package.check_execution()?;
+        let sheet = package.part(&self.data.part_uri)?;
+        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
+            return Ok(DrawingLinks::default());
+        };
+        Ok(DrawingLinks::inspect(package.part(&uri)?.rels()))
+    }
+
     /// Parse this worksheet's data-validation collections.
     ///
     /// The first block read of a worksheet scans its part once and retains
