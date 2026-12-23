@@ -39,14 +39,14 @@
 //! # }
 //! ```
 
-use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
 use litchi_spreadsheet_drawing::objects;
 
 use crate::Package;
 use crate::color::Rgb;
 use crate::error::{Result, invalid};
-use crate::part_edit::{Staged, WorksheetLayout, family};
+use crate::part_edit::{Staged, family};
 
 family!("drawing");
 
@@ -54,14 +54,15 @@ type PlotUpdate<'a> = dyn Fn(&[u8]) -> Result<Option<Vec<u8>>> + 'a;
 
 #[cfg(feature = "equation")]
 mod equation;
+mod picture;
 
 pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
     Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
-    MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
-    canonical,
+    MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS,
+    VerticalAlign, canonical,
 };
 
 fn unsupported_drawing() -> Error {
@@ -386,28 +387,7 @@ impl Edit {
     /// The worksheet's drawing part, created (with its relationship and the
     /// worksheet's `drawing` element) when it has none.
     fn drawing(&mut self, sheet: usize) -> Result<PackURI> {
-        let worksheet = self.staged.worksheet(sheet)?;
-        if let Some(drawing) = objects::drawing_of(self.staged.opc().get_part(&worksheet)?.rels())?
-        {
-            return Ok(drawing);
-        }
-        let drawing = self.staged.free_name("/xl/drawings/drawing", ".xml")?;
-        let layout = WorksheetLayout::scan(self.staged.blob(&worksheet)?)?;
-        let opc = self.staged.opc_mut()?;
-        opc.add_part(Box::new(BlobPart::new(
-            drawing.clone(),
-            ct::OFC_DRAWING.to_owned(),
-            objects::EMPTY_DRAWING.as_bytes().to_vec(),
-        )));
-        let id = opc
-            .get_part_mut(&worksheet)?
-            .relate_to(&drawing.relative_ref(worksheet.base_uri()), rt::DRAWING);
-        let xml =
-            layout.insert_relationship_child(opc.get_part(&worksheet)?.blob(), "drawing", &id)?;
-        opc.get_part_mut(&worksheet)?.set_blob(xml);
-        self.staged.touch(&drawing);
-        self.staged.touch(&worksheet);
-        Ok(drawing)
+        self.drawing_for(sheet, false)
     }
 
     // A drawing relationship alone does not prove that the worksheet
@@ -421,11 +401,11 @@ impl Edit {
         let rels = package.get_part(&worksheet)?.rels();
         let link = rels
             .get(&id)
-            .filter(|r| !r.is_external())
+            .filter(|r| !r.is_external() && matches!(r.reltype(), rt::DRAWING | rt::STRICT_DRAWING))
             .ok_or_else(unsupported_drawing)?;
         let drawing = link.target_partname()?;
         if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
-            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
+            || !crate::part_edit::exclusively_owned_drawing(package, &worksheet, &drawing)?
         {
             return Err(unsupported_drawing());
         }
@@ -607,35 +587,6 @@ impl Edit {
         let count = objects::count(&xml, kind, &limits)?;
         self.staged.replace_blob(drawing, xml)?;
         Ok(count)
-    }
-
-    /// Add a picture; returns its index among the worksheet's pictures.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for a missing sheet or a chartsheet, an invalid
-    /// placement, name or content type, a full drawing, or a signed workbook.
-    pub fn add_picture(&mut self, sheet: usize, spec: &PictureSpec) -> Result<usize> {
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        objects::check_picture(spec, &limits)?;
-        let drawing = self.drawing(sheet)?;
-        let id = objects::next_id(self.staged.blob(&drawing)?, &limits)?;
-        let media = self
-            .staged
-            .free_name("/xl/media/image", &format!(".{}", spec.extension))?;
-        let opc = self.staged.opc_mut()?;
-        opc.add_part(Box::new(BlobPart::new(
-            media.clone(),
-            spec.content_type.clone(),
-            spec.image.clone(),
-        )));
-        let relationship_id = opc
-            .get_part_mut(&drawing)?
-            .relate_to(&media.relative_ref(drawing.base_uri()), rt::IMAGE);
-        self.staged.touch(&media);
-        self.staged.touch(&drawing);
-        let fragment = objects::picture_fragment(spec, id, &relationship_id, &limits)?;
-        Ok(self.append(&drawing, &fragment, ElementKind::Picture)? - 1)
     }
 
     /// Add a preset shape; returns its index among the worksheet's shapes.

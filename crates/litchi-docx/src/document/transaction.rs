@@ -11080,8 +11080,14 @@ fn revision_tag_name_replacement_at(
     Ok((local_start, name_end, b"t".to_vec()))
 }
 
+enum ParagraphMarkers {
+    None,
+    Bookmarks,
+    Proofing,
+}
+
 fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, root_name, false)
+    scan_text_owner_with_policy(xml, root_name, ParagraphMarkers::None)
 }
 
 /// Scan a paragraph for a text edit that retains its paragraph-level range
@@ -11089,13 +11095,13 @@ fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwne
 /// use the strict scanner above because they may discard the surrounding
 /// owner and cannot silently broaden their preservation policy.
 fn scan_paragraph_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, b"p", true)
+    scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::Bookmarks)
 }
 
 fn scan_text_owner_with_policy(
     xml: &[u8],
     root_name: &[u8],
-    preserve_paragraph_markers: bool,
+    markers: ParagraphMarkers,
 ) -> std::result::Result<TextOwner, Refusal> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -11261,13 +11267,15 @@ fn scan_text_owner_with_policy(
                         continue;
                     }
                     if is_fragment_word_element(&namespace, &fragment_prefix)
-                        && !(preserve_paragraph_markers
+                        && !(matches!(markers, ParagraphMarkers::Bookmarks)
                             && is_preserved_paragraph_marker(
                                 root_name,
                                 &namespace,
                                 element.name(),
                                 &fragment_prefix,
                             ))
+                        && !(matches!(markers, ParagraphMarkers::Proofing)
+                            && element.local_name().as_ref() == b"proofErr")
                         && !(root_name == b"p"
                             && is_transaction_fragment_word_name(
                                 &namespace,

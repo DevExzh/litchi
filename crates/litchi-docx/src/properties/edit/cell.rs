@@ -144,6 +144,7 @@ pub(crate) enum CellText<'a> {
         paragraph: &'a mut dyn FnMut(&mut Paragraph),
         run: &'a mut dyn FnMut(&mut Run),
         strict: bool,
+        allow_equations: bool,
     },
 }
 
@@ -179,8 +180,14 @@ fn unsupported(node: &Node) -> &'static str {
 
 // Prove coverage before visiting any properties. A nested table owns its
 // own cells. Every other text container must be covered by the walk below.
-fn coverage(tree: &Node) -> Result<bool, &'static str> {
-    let mut has_runs = false;
+#[derive(Default)]
+struct Coverage {
+    runs: bool,
+    equations: bool,
+}
+
+fn coverage(tree: &Node) -> Result<Coverage, &'static str> {
+    let mut covered = Coverage::default();
     for p in &tree.children {
         if p.is("tcPr") || p.is("tbl") || marker(p) {
             continue;
@@ -197,7 +204,9 @@ fn coverage(tree: &Node) -> Result<bool, &'static str> {
                     if node.has_ruby {
                         return Err("edit the cell's ruby text and phonetic guides separately");
                     }
-                    has_runs = true;
+                    covered.runs = true;
+                } else if node.equation {
+                    covered.equations = true;
                 } else if !(marker(node)
                     || (item.is("smartTag") && node.is("smartTagPr"))
                     || (item.is("customXml") && node.is("customXmlPr")))
@@ -207,7 +216,7 @@ fn coverage(tree: &Node) -> Result<bool, &'static str> {
             }
         }
     }
-    Ok(has_runs)
+    Ok(covered)
 }
 
 fn inline_children(node: &Node) -> &[Node] {
@@ -226,17 +235,34 @@ pub(crate) fn cell_text(
     mut mode: CellText<'_>,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
-    let mut use_mark = match coverage(&tree) {
-        Ok(has_runs) => !has_runs,
+    let covered = match coverage(&tree) {
+        Ok(covered) => covered,
         Err(_) if matches!(mode, CellText::Read { .. }) => return Ok(None),
         Err(reason) => return Err(cell_refusal(reason).into()),
     };
+    if covered.equations
+        && matches!(
+            mode,
+            CellText::Write {
+                allow_equations: false,
+                ..
+            }
+        )
+    {
+        return Err(
+            cell_refusal("format the cell's text runs separately from its equation").into(),
+        );
+    }
+    // The paragraph still owns its alignment and direction. A Word run
+    // cannot establish a uniform font or emphasis for the equation.
+    let visit_runs = !covered.equations || matches!(mode, CellText::Write { .. });
+    let mut use_mark = visit_runs && !covered.runs;
     let mut edits = Vec::new();
     let mut staged = xml.len();
     for p in tree.children.iter().filter(|node| node.is("p")) {
         let scope = child_scope(xml, p, inherited)?;
         let mut runs = Vec::new();
-        for item in &p.children {
+        for item in p.children.iter().filter(|_| visit_runs) {
             let inner = if wrapper(item) {
                 child_scope(xml, item, &scope)?
             } else {
@@ -281,6 +307,7 @@ pub(crate) fn cell_text(
                 paragraph,
                 run,
                 strict,
+                ..
             } => {
                 let mut target = current.clone();
                 paragraph(&mut target);

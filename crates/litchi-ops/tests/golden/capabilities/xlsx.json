@@ -4951,14 +4951,14 @@
         },
         "decorative": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "x": {
@@ -5047,15 +5047,39 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",

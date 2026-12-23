@@ -1273,6 +1273,14 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "paragraph" => matches!(
             property,
             "align"
+                | "level"
+                | "indent"
+                | "marginLeft"
+                | "marginRight"
+                | "lineSpacing"
+                | "tabs"
+                | "list"
+                | "lang"
                 | "size"
                 | "text"
                 | "bold"
