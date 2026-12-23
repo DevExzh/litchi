@@ -45,6 +45,49 @@ impl SourceBackedWorksheet {
         })
     }
 
+    pub(super) fn read_table(&self, name: &litchi_opc::PackURI) -> Result<super::Table> {
+        let _ = preflight_package(&self.inner.package)?;
+        let part = self.inner.package.part(name)?;
+        require_content_type(&part, super::XLSB_TABLE_CONTENT_TYPE)?;
+        let data = part.data()?;
+        let table =
+            crate::package::table::parse_table_part(data.as_bytes(), self.inner.raw_limits)?;
+        postflight_package(&self.inner.package)?;
+        Ok(table)
+    }
+
+    // Relationship iteration is unordered. Only a sheet with multiple
+    // tables needs its BrtListPart sequence to resolve positional paths.
+    pub(super) fn read_ordered_tables(
+        &self,
+        tables: &mut Vec<super::Table>,
+        count: usize,
+    ) -> Result<()> {
+        let part = self.inner.package.part(self.physical_partname()?)?;
+        let ids = crate::package::table::parse_table_part_rel_ids(
+            part.data()?.as_bytes(),
+            self.inner.raw_limits,
+        )?;
+        if ids.len() != count {
+            return Err(Error::InvalidRelationship(
+                "worksheet table count differs from its relationships",
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in &ids {
+            if !seen.insert(id) {
+                return Err(Error::InvalidRelationship(
+                    "duplicate worksheet table reference",
+                ));
+            }
+            let rel = part.rels().get(id).ok_or(Error::InvalidRelationship(
+                "BrtListPart relationship on sheet is missing",
+            ))?;
+            tables.push(self.read_table(&rel.target_partname()?)?);
+        }
+        Ok(())
+    }
+
     /// Whether the worksheet has any table relationships. Uses only the
     /// catalog collected at open, without inflating a table or worksheet.
     #[must_use]
