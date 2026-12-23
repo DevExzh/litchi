@@ -70,6 +70,9 @@ pub enum Error {
         /// Unexpected payload length.
         length: usize,
     },
+    /// No unambiguous insertion point among the worksheet extensions.
+    #[error("cannot place sparklines next to the worksheet's extension records")]
+    UnsupportedPlacement,
     /// A typed record payload violated a normative field constraint.
     #[error("invalid {record}: {reason}")]
     Value {

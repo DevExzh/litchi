@@ -2101,6 +2101,9 @@ impl Classify for litchi_xlsb::package::PackageError {
             Self::Common(error) if common_limit(error) => Class::of(Code::LimitExceeded),
             Self::Wire(error) => error.classify(),
             Self::Execution(error) => error.classify(),
+            Self::Sparkline(litchi_xlsb::sparkline::Error::UnsupportedPlacement) => {
+                Class::of(Code::UnsupportedCapability)
+            },
             Self::Sparkline(litchi_xlsb::sparkline::Error::Limit { .. })
             | Self::ExternalLinkLimitExceeded { .. } | Self::Limit { .. } | Self::TextOutput(_) => {
                 Class::of(Code::LimitExceeded)
@@ -3336,7 +3339,8 @@ impl From<litchi_xlsb::package::PackageError> for Error {
         let class = error.classify();
         let message = match &error {
             litchi_xlsb::package::PackageError::Sparkline(
-                litchi_xlsb::sparkline::Error::Limit { .. },
+                litchi_xlsb::sparkline::Error::Limit { .. }
+                | litchi_xlsb::sparkline::Error::UnsupportedPlacement,
             )
             | litchi_xlsb::package::PackageError::ReferencedName { .. }
             | litchi_xlsb::package::PackageError::OpaqueNameReference { .. } => {

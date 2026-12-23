@@ -201,3 +201,45 @@ fn independent_adds_report_the_worksheet_group_limit() {
     assert!(err.message().contains(&limit.to_string()), "{err}");
     assert_eq!(file.query("sparkline").unwrap().count(), limit);
 }
+
+#[test]
+fn add_next_to_excel_extensions_preserves_existing_features() {
+    for (bytes, sheet) in [
+        (
+            include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"
+            )
+            .as_slice(),
+            "/sheet[1]",
+        ),
+        (
+            include_bytes!(
+                "../../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb"
+            )
+            .as_slice(),
+            "/sheet[2]",
+        ),
+        (
+            include_bytes!("../../../../test-data/ooxml/xlsb/62815.xlsb").as_slice(),
+            "/sheet[1]",
+        ),
+    ] {
+        let source = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        let added = source
+            .add(
+                sheet,
+                NewNode::wire("sparkline")
+                    .prop(Key::wire("range"), "A1:C1")
+                    .prop(Key::wire("location"), "XFA900"),
+            )
+            .unwrap();
+        let path = added.path.to_string();
+        let file = reopen(&added.file, false);
+        assert_eq!(prop(&file, &path, "location").unwrap(), "XFA900");
+        let removed = file.remove(path.as_str()).unwrap();
+        assert_eq!(
+            source.query("sparkline").unwrap().count(),
+            removed.query("sparkline").unwrap().count()
+        );
+    }
+}

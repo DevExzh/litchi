@@ -489,10 +489,8 @@ fn layout(source: &[u8], limits: Limits) -> Result<Layout> {
                 && family.is_empty()
                 && end_sheet.is_none() =>
             {
-                // There is no complete worksheet-collection stack in the raw
-                // kernel. A non-family record between BrtEndSheetData and the
-                // first FRT wrapper could open a nested collection, so absent
-                // insertion at that boundary must refuse rather than guess.
+                // A bare collection must immediately follow the cell table.
+                // Wrapped collections have a separate top-level proof.
                 boundary_top_level_proven = false;
             },
             _ => {},
@@ -513,11 +511,8 @@ fn layout(source: &[u8], limits: Limits) -> Result<Layout> {
         ));
     }
     let end_sheet = end_sheet.ok_or_else(|| invalid("worksheet", "BrtEndSheet is missing"))?;
-    let insertion_anchor = match tail_boundary {
-        Some(anchor) if boundary_top_level_proven => Some(anchor),
-        Some(_) => None,
-        None => Some(end_sheet),
-    };
+    // Only an actual insertion needs to inspect the extension order.
+    let insertion_anchor = tail_boundary.is_none().then_some(end_sheet);
     let groups = if let Some(span) = &block {
         let bytes = source
             .get(span.clone())
@@ -570,6 +565,39 @@ fn is_sparkline_family(record: crate::raw::Kind) -> bool {
     )
 }
 
+/// [MS-XLSB] 2.1.7.62 orders the top-level FRTWORKSHEET blocks. An FRT
+/// inside a classic conditional format is not a worksheet extension.
+fn extension_anchor(source: &[u8], limits: Limits) -> Result<usize> {
+    use crate::part_edit::SheetLayout;
+    let raw = crate::raw::Limits::new(limits.record_bytes(), 1);
+    let sheet =
+        SheetLayout::scan_with_limits(source, raw).map_err(|_error| Error::UnsupportedPlacement)?;
+    let mut anchor = None;
+    for unit in sheet.units_of(kind::FRT_BEGIN) {
+        let first = Records::new(&source[unit.span.clone()], raw)
+            .nth(1)
+            .transpose()?;
+        if first.is_some_and(|r| {
+            matches!(
+                r.kind(),
+                kind::BEGIN_COND_FORMATTINGS | kind::BEGIN_D_VALS14
+            )
+        }) {
+            anchor = Some(unit.span.end);
+        } else {
+            anchor = Some(unit.span.start);
+            break;
+        }
+    }
+    let anchor = anchor.ok_or(Error::UnsupportedPlacement)?;
+    if !SheetLayout::is_top_level_boundary(source, raw, anchor)
+        .map_err(|_error| Error::UnsupportedPlacement)?
+    {
+        return Err(Error::UnsupportedPlacement);
+    }
+    Ok(anchor)
+}
+
 fn render(
     source: &[u8],
     block: Option<&Range<usize>>,
@@ -598,12 +626,10 @@ fn render(
     } else if encoded.is_none() {
         return Ok(None);
     } else {
-        let anchor = insertion_anchor.ok_or_else(|| {
-            invalid(
-                "sparkline worksheet render",
-                "the first FRT tail boundary is not provably top-level",
-            )
-        })?;
+        let anchor = match insertion_anchor {
+            Some(anchor) => anchor,
+            None => extension_anchor(source, limits)?,
+        };
         (anchor, anchor)
     };
     if source.get(start..end) == Some(replacement) {
