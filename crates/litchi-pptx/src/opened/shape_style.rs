@@ -78,6 +78,48 @@ fn rank(name: &[u8]) -> u8 {
         .map_or(u8::MAX, |i| i as u8)
 }
 
+// These attributes affect how PowerPoint maps a paint onto its owner.
+// They are independent of the stops and physical distances in the edit.
+fn preserve_mapping(old: &[u8], mut new: Vec<u8>, gradient: bool) -> Result<Vec<u8>> {
+    let mut edits = Splices::new();
+    let mut retain = |source: &[u8], target: &Node, key: &[u8]| -> Result<()> {
+        let value = super::element_attribute(source, key)?;
+        let valid = match (key, value.as_deref()) {
+            (b"algn", Some("tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br")) => true,
+            (b"scaled" | b"rotWithShape", Some(v)) => {
+                litchi_drawingml::lexical::boolean(v).is_some()
+            },
+            (b"scaled", None) => true,
+            _ => false,
+        };
+        if valid {
+            let span = target.span.start..target.open_end;
+            let tag = super::rewrite_start_tag(
+                &new[span.clone()],
+                &[(key, value.as_deref().map(str::as_bytes))],
+                target.empty,
+            )?;
+            edits.replace(span, tag);
+        }
+        Ok(())
+    };
+    let target = root(&new)?;
+    if gradient {
+        retain(old, &target, b"rotWithShape")?;
+        if let Some(from) = child(old, &super::children(old, &root(old)?)?, b"lin")
+            && let Some(to) = child(&new, &super::children(&new, &target)?, b"lin")
+        {
+            retain(&old[from.span.clone()], to, b"scaled")?;
+        }
+    } else {
+        retain(old, &target, b"algn")?;
+    }
+    if !edits.0.is_empty() {
+        new = edits.apply(&new)?;
+    }
+    Ok(new)
+}
+
 impl ShapeStyle {
     fn effects(&self, p: &[u8], strict: bool) -> Result<Vec<ChildChange>> {
         let mut edits = Vec::new();
@@ -149,8 +191,12 @@ impl ShapeStyle {
         let sibling = DrawingSibling::new(xml, kids.first(), strict);
         let mut changes = Vec::new();
         let mut edits = Splices::new();
-        let linear = |g: &LinearGradient, p: &[u8]| {
-            fill::linear_xml(p, &g.0, &g.1, g.2, strict, false).map(String::into_bytes)
+        let linear = |g: &LinearGradient, p: &[u8], owner: &[u8], children: &[Node]| {
+            let bytes = fill::linear_xml(p, &g.0, &g.1, g.2, strict, false)?.into_bytes();
+            match child(owner, children, b"gradFill") {
+                Some(n) => preserve_mapping(&owner[n.span.clone()], bytes, true),
+                None => Ok(bytes),
+            }
         };
         if let Some(value) = &self.gradient
             && !matches!(self.pattern, Some(Some(_)))
@@ -158,7 +204,7 @@ impl ShapeStyle {
         {
             let bytes = value
                 .as_ref()
-                .map(|g| linear(g, sibling.prefix))
+                .map(|g| linear(g, sibling.prefix, xml, &kids))
                 .transpose()?
                 .map(|v| sibling.bind(v))
                 .transpose()?;
@@ -182,17 +228,11 @@ impl ShapeStyle {
             let empty = sibling.bind(super::drawing_format::empty(sibling.prefix, "ln"))?;
             let line = child(xml, &kids, b"ln").map_or(empty.as_slice(), |n| &xml[n.span.clone()]);
             let node = root(line)?;
-            if value.is_some()
-                || child(
-                    line,
-                    &drawing_children(line, &node, Some(&scope))?,
-                    b"gradFill",
-                )
-                .is_some()
-            {
+            let line_kids = drawing_children(line, &node, Some(&scope))?;
+            if value.is_some() || child(line, &line_kids, b"gradFill").is_some() {
                 let bytes = value
                     .as_ref()
-                    .map(|g| linear(g, node.prefix(line)))
+                    .map(|g| linear(g, node.prefix(line), line, &line_kids))
                     .transpose()?;
                 let line = rewrite_scoped_properties(
                     line,
@@ -208,7 +248,7 @@ impl ShapeStyle {
             }
         }
         let list = child(xml, &kids, b"effectLst");
-        let effects = self.effects(list.map_or(sibling.prefix, |n| n.prefix(xml)), strict)?;
+        let mut effects = self.effects(list.map_or(sibling.prefix, |n| n.prefix(xml)), strict)?;
         if !effects.is_empty() {
             if child(xml, &kids, b"effectDag").is_some()
                 || kids.iter().filter(|n| n.local(xml) == b"effectLst").count() > 1
@@ -230,6 +270,15 @@ impl ShapeStyle {
                 ));
             }
             if let Some(node) = list {
+                if let Some(change) = effects.iter_mut().find(|e| e.rank == rank(b"outerShdw"))
+                    && let Some(bytes) = change.bytes.take()
+                {
+                    let old = drawing_children(xml, node, Some(&scope))?;
+                    change.bytes = Some(match child(xml, &old, b"outerShdw") {
+                        Some(n) => preserve_mapping(&xml[n.span.clone()], bytes, false)?,
+                        None => bytes,
+                    });
+                }
                 let bytes = rewrite_scoped_properties(
                     &xml[node.span.clone()],
                     &[],
