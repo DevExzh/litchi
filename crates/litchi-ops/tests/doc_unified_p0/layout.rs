@@ -5,7 +5,7 @@ use super::{
 use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
 use litchi_ops::{BatchMode, Key, Props, batch, create, props};
 
-fn built(mut builder: Builder) -> File {
+pub(super) fn built(mut builder: Builder) -> File {
     let mut bytes = Cursor::new(Vec::new());
     builder.build().unwrap().write_to(&mut bytes).unwrap();
     open_bytes(bytes.into_inner()).unwrap()
@@ -81,7 +81,7 @@ fn deferred_character_formatting_publishes_valid_stream_bounds() {
     }
 }
 
-fn replay(file: &File) -> File {
+pub(super) fn replay(file: &File) -> File {
     let dump = file.dump().unwrap();
     let result = create(litchi_core::FileFormat::Doc)
         .unwrap()

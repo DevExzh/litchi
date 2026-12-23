@@ -3323,7 +3323,7 @@ RunProps = TypedDict(
         "position": Union[int, float, str, Length],
         "rStyle": str,
         "rtl": bool,
-        "shading": str,
+        "shading": Union[str, RGBColor],
         "shadow": bool,
         "size": Union[int, float, str, Length],
         "size.cs": Union[int, float, str, Length],
