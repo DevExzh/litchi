@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .iwa_codecs import WIRE_CRATE
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -4570,7 +4571,7 @@ IWA_NUMBERS_WIRE_CELL_VALUE_IMPORT_STATEMENT = re.compile(
     r"(?ms)^[ \t]*(?:pub(?:\([^()]*\))?[ \t]+)?use\b.*?;"
 )
 IWA_NUMBERS_WIRE_CELL_VALUE_FORBIDDEN_IMPORT = re.compile(
-    r"(?<![A-Za-z0-9_])(?:litchi_iwa_protos|prost|buffa|litchi_numbers|"
+    r"(?<![A-Za-z0-9_])(?:litchi_iwa_codecs|litchi_iwa_protos|prost|buffa|litchi_numbers|"
     r"litchi_pages|litchi_keynote)(?![A-Za-z0-9_])"
 )
 IWA_NUMBERS_WIRE_CELL_VALUE_OWNED_RESULT_TYPES = re.compile(
@@ -4719,7 +4720,7 @@ IWA_NUMBERS_WIRE_TABLE_DATA_LIST_IMPORT_STATEMENT = re.compile(
     r"(?:use|extern[ \t]+crate)\b.*?;"
 )
 IWA_NUMBERS_WIRE_TABLE_DATA_LIST_FORBIDDEN_IMPORT = re.compile(
-    r"(?<![A-Za-z0-9_])(?:litchi_iwa_protos|prost|buffa|"
+    r"(?<![A-Za-z0-9_])(?:litchi_iwa_codecs|litchi_iwa_protos|prost|buffa|"
     r"litchi_numbers|litchi_pages|litchi_keynote|"
     r"litchi_iwa_core)(?![A-Za-z0-9_])"
 )
@@ -18805,9 +18806,6 @@ NUMBERS_TABLE_MERGE_READER_ALLOWED_METHODS = frozenset(
         "table_merges",
     }
 )
-NUMBERS_TABLE_MERGE_READER_PROTO_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9_])litchi_iwa_protos(?![A-Za-z0-9_])"
-)
 NUMBERS_TABLE_MERGE_READER_FORBIDDEN_TYPES = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
     r"FormulaArchive|AstNodeArchive|AstNodeType|MergeRegionMapArchive|"
@@ -19207,10 +19205,10 @@ def audit_numbers_table_merge_reader_source_topology(
 
     # The only physical-protobuf import admitted above the wire reader is the
     # exact borrowed Numbers name codec.  Inspect use statements separately so
-    # a broad/aliased litchi_iwa_protos import cannot hide an owned projection.
+    # a broad or aliased wire crate import cannot hide an owned projection.
     allowed_import_spans: list[tuple[int, int]] = []
     for statement in NUMBERS_TABLE_MERGE_READER_USE_STATEMENT.finditer(code):
-        if not NUMBERS_TABLE_MERGE_READER_PROTO_TOKEN.search(statement.group(0)):
+        if not WIRE_CRATE.search(statement.group(0)):
             continue
         if NUMBERS_TABLE_MERGE_READER_ALLOWED_PROTO_IMPORT.fullmatch(
             statement.group(0).strip()
@@ -19224,12 +19222,12 @@ def audit_numbers_table_merge_reader_source_topology(
         else:
             allowed_import_spans.append(statement.span())
 
-    for match in NUMBERS_TABLE_MERGE_READER_PROTO_TOKEN.finditer(code):
+    for match in WIRE_CRATE.finditer(code):
         if any(start <= match.start() < end for start, end in allowed_import_spans):
             continue
         line_number = code.count("\n", 0, match.start()) + 1
         violations.append(
-            "Numbers table-merge reader contains an unapproved litchi_iwa_protos "
+            f"Numbers table-merge reader contains an unapproved {match.group()} "
             f"path: {relative_reader}:{line_number}"
         )
 
@@ -19489,7 +19487,9 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
                 f"Numbers wire table-merge writer imports a concrete format/protobuf "
                 f"owner: {writer_path}:{line_number}"
             )
-        if "litchi_iwa_protos" in text and not IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_PROTO_IMPORT.fullmatch(text.strip()):
+        if WIRE_CRATE.search(text) and not IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_PROTO_IMPORT.fullmatch(
+            text.strip()
+        ):
             line_number = code.count("\n", 0, statement.start()) + 1
             violations.append(
                 f"Numbers wire table-merge writer may import only the narrow formula "

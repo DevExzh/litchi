@@ -142,6 +142,7 @@ mod review;
 mod section;
 pub(crate) mod setters;
 pub(crate) mod settings;
+mod shape;
 mod smartart;
 mod spec;
 mod story;

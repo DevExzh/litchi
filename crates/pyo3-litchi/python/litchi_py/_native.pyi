@@ -938,6 +938,12 @@ class File:
         """The document properties that are set, or None when the format
         reports none."""
         ...
+    def replace(
+        self, target: TargetArg, find: str, replacement: str, *,
+        match_case: bool = True, whole_word: bool = False,
+    ) -> File:
+        """Replace literal text in a target and return the changed File."""
+        ...
     def set(self, target: TargetArg, props: Props) -> File:
         """Set properties on the element(s) ``target`` names; return the
         changed File. The File this is called on is unchanged.
@@ -1599,6 +1605,17 @@ class File:
         parent: PathArg,
         type: Literal[ElementKind.Table],
         props: Optional[_v.TableProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Textbox],
+        props: Optional[_v.TextboxProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -2693,6 +2710,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Table],
         props: Optional[_v.TableProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Textbox],
+        props: Optional[_v.TextboxProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

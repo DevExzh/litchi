@@ -1,6 +1,8 @@
 //! Scene changes and their checked byte-splice plans.
 
+mod formatting;
 mod table;
+use formatting::{Formats, fresh_style_name};
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -9,7 +11,7 @@ use litchi_core::{Error, Result};
 use litchi_odf_common::drawing::GraphicAttribute;
 
 use super::markup::{Encoded, StartTag, encode, escape_attribute, open_tag, template};
-use super::styles::{StylesInsertion, TextPropertyUpdate};
+use super::styles::TextPropertyUpdate;
 use super::{Object, ObjectKind, Page, Paragraph, RunKind, Scene, Story};
 
 /// Which object list of a page an [`ObjectRef`] indexes.
@@ -233,7 +235,8 @@ pub enum Change {
     SetGraphicProperties {
         /// Object receiving the style.
         object: ObjectRef,
-        /// Local overrides on `style:graphic-properties`.
+        /// Local graphic properties. The text area's writing mode belongs
+        /// to the drawing style's paragraph properties.
         properties: Vec<(GraphicAttribute, String)>,
     },
     /// Append a text box with graphic and paragraph styles.
@@ -534,38 +537,9 @@ struct Planner<'a> {
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
-    formats: Vec<Format>,
+    formats: Formats,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
-}
-
-/// Only owners requesting identical overrides can share an in-place edit.
-struct GraphicEdit<'a> {
-    family: &'static str,
-    properties: &'a [(GraphicAttribute, String)],
-    targets: usize,
-    references: usize,
-    applied: bool,
-}
-
-/// How a formatted node points at its new automatic style.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pointer {
-    /// Rewrite `text:style-name` on this start tag.
-    StartTag,
-    /// Wrap this plain-text range in a new `text:span`.
-    Wrap,
-}
-
-/// The character formatting one node receives in a plan.
-struct Format {
-    /// The start tag (or the wrapped range) of the node.
-    range: Range<usize>,
-    pointer: Pointer,
-    family: &'static str,
-    /// The node's current style.
-    base: Option<String>,
-    properties: TextPropertyUpdate,
 }
 
 /// Plan `changes` against `scene`, the index of `xml`.
@@ -579,7 +553,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         edits: Vec::new(),
         tags: BTreeMap::new(),
         names: Vec::new(),
-        formats: Vec::new(),
+        formats: Formats::default(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
@@ -1336,465 +1310,6 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn set_text_properties(
-        &mut self,
-        story: &StoryRef,
-        index: usize,
-        run: Option<usize>,
-        properties: &TextPropertyUpdate,
-    ) -> Result<()> {
-        properties.validate()?;
-        if run.is_some() && properties.align.is_some() {
-            return Err(unsupported("alignment requires a paragraph"));
-        }
-        if (properties.strike.is_some() || properties.align.is_some())
-            && let Some((row, col)) = story.cell
-        {
-            self.table_cell(&story.object, row, col)?;
-        }
-        let paragraph = self.paragraph(story, index)?;
-        let (range, pointer, family, base) = match run {
-            None => (
-                paragraph.start_tag.clone(),
-                Pointer::StartTag,
-                "paragraph",
-                paragraph.style_name.clone(),
-            ),
-            Some(run) => {
-                let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-                match (selected.kind, &selected.inner_span) {
-                    // A span, or the span that formats a field: derive its style.
-                    (RunKind::Span, _) => (
-                        selected.start_tag.clone(),
-                        Pointer::StartTag,
-                        "text",
-                        selected.style_name.clone(),
-                    ),
-                    (RunKind::Field, _) if selected.field.is_some() => (
-                        selected.start_tag.clone(),
-                        Pointer::StartTag,
-                        "text",
-                        selected.style_name.clone(),
-                    ),
-                    // Plain text and a bare field: a new span wraps them.
-                    (RunKind::Text | RunKind::Field, _) => {
-                        (selected.range.clone(), Pointer::Wrap, "text", None)
-                    },
-                    // A link keeps its own (link character) style: the span
-                    // its content is, or a new one inside it, carries the
-                    // text's formatting.
-                    (RunKind::Link, Some((tag, style))) => {
-                        (tag.clone(), Pointer::StartTag, "text", style.clone())
-                    },
-                    (RunKind::Link, None) => {
-                        if selected.content.is_empty() {
-                            return Err(unsupported(
-                                "an empty ODP hyperlink run has no text to format",
-                            ));
-                        }
-                        (selected.content.clone(), Pointer::Wrap, "text", None)
-                    },
-                }
-            },
-        };
-        if properties.is_empty() {
-            return Ok(());
-        }
-        if let Some(format) = self.formats.iter_mut().find(|format| format.range == range) {
-            format.properties.merge(properties);
-            return Ok(());
-        }
-        self.formats.push(Format {
-            range,
-            pointer,
-            family,
-            base,
-            properties: properties.clone(),
-        });
-        Ok(())
-    }
-
-    /// Derive one automatic style per formatted node, point the node at
-    /// it, and insert the new styles into `office:automatic-styles`.
-    fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
-        let formats = std::mem::take(&mut self.formats);
-        if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
-            return Ok(());
-        }
-        let styles = self.scene.automatic_styles(self.xml)?;
-        let mut definitions = String::new();
-        let mut taken: Vec<String> = Vec::new();
-        if !self.tables.is_empty() {
-            self.table_properties(&styles, &mut definitions, &mut taken, changes)?;
-        }
-        for format in formats {
-            let deleted = format.pointer == Pointer::Wrap
-                && self.edits.iter().any(|(range, fragment)| {
-                    *range == format.range && *fragment == Fragment::Delete
-                });
-            if deleted {
-                continue;
-            }
-            let base = format
-                .base
-                .as_deref()
-                .and_then(|name| styles.get(format.family, name));
-            if base.is_some_and(|style| {
-                style.text.satisfies(&format.properties)
-                    && format
-                        .properties
-                        .align
-                        .is_none_or(|align| style.paragraph_align == Some(align))
-            }) {
-                continue;
-            }
-            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
-            let fo = self.prefix(self.scene.prefixes.fo.as_ref(), "XSL-FO")?;
-            let text = self.text_prefix()?;
-            let name = fresh_style_name(&styles, format.family, &taken);
-            let changes = format.properties.attributes(style, fo);
-            let mut derived = self.derive_style(
-                base,
-                format.family,
-                format.base.as_deref(),
-                &name,
-                &changes,
-                style,
-            )?;
-            if let Some(align) = format.properties.align {
-                let changes = [(format!("{fo}:text-align"), Some(align.as_str().to_owned()))];
-                self.update_properties(
-                    &mut derived,
-                    "paragraph-properties",
-                    &changes,
-                    Some(style),
-                )?;
-            }
-            definitions.push_str(&derived);
-            match format.pointer {
-                Pointer::StartTag => {
-                    self.tag(
-                        &format.range,
-                        format!("{text}:style-name"),
-                        Some(name.clone()),
-                    );
-                },
-                Pointer::Wrap => {
-                    // A text set of the same run in this plan is folded
-                    // into the wrapper; a deleted run needs none.
-                    let staged = self
-                        .edits
-                        .iter()
-                        .position(|(range, _)| *range == format.range);
-                    let inner = match staged {
-                        Some(position) => {
-                            let (_, fragment) = self.edits.remove(position);
-                            fragment.bytes(self.xml).to_owned()
-                        },
-                        None => self.xml[format.range.clone()].to_owned(),
-                    };
-                    let markup = format!(
-                        "<{text}:span {text}:style-name=\"{}\">{inner}</{text}:span>",
-                        escape_attribute(&name)
-                    );
-                    self.push(format.range, Fragment::Markup(markup));
-                },
-            }
-            taken.push(name);
-        }
-        // Edit a style in place only if every reference receives the same
-        // overrides. A reference through a parent or hidden drawing also counts.
-        let mut targets = BTreeMap::new();
-        for change in &self.drawings {
-            if let Change::SetGraphicProperties { object, properties } = change {
-                let shape = self.object(object)?;
-                let family = self.scene.graphic_family(self.xml, shape).ok_or_else(|| {
-                    unsupported("the ODP shape specifies both drawing and presentation styles")
-                })?;
-                if let Some(name) = shape.style_name()
-                    && styles.get(family, name).is_some()
-                {
-                    let edit = targets.entry(name).or_insert(GraphicEdit {
-                        family,
-                        properties,
-                        targets: 0,
-                        references: 0,
-                        applied: false,
-                    });
-                    if edit.family == family && edit.properties == properties.as_slice() {
-                        edit.targets += 1;
-                    }
-                }
-            }
-        }
-        if !targets.is_empty() {
-            super::parts::style_references(self.xml, |name| {
-                if let Some(edit) = targets.get_mut(name) {
-                    edit.references += 1;
-                }
-            })?;
-        }
-        // A multi-target set often applies the same overrides to siblings
-        // sharing a style. Keep their style shared after the edit.
-        let mut previous = None;
-        for drawing in std::mem::take(&mut self.drawings) {
-            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
-            let (object, properties) = match drawing {
-                Change::SetGraphicProperties { object, properties } => {
-                    (Some(self.object(object)?), properties)
-                },
-                Change::InsertStyledTextBox { properties, .. } => (None, properties),
-                _ => unreachable!("only styled drawings are deferred"),
-            };
-            let family = object
-                .map_or(Some("graphic"), |o| self.scene.graphic_family(self.xml, o))
-                .ok_or_else(|| {
-                    unsupported("the ODP shape specifies both drawing and presentation styles")
-                })?;
-            let parent = object.and_then(Object::style_name);
-            let mut graphic = None;
-            let signature = (family, parent, properties.as_slice());
-            if let Some((_, name)) = previous.as_ref().filter(|(key, _)| *key == signature) {
-                graphic = Some(String::clone(name));
-            } else if !properties.is_empty() {
-                if let Some(current) =
-                    object.and_then(|o| self.scene.graphic_properties(self.xml, &styles, o))
-                    && properties
-                        .iter()
-                        .all(|(k, v)| current.get(*k).as_ref() == Some(v))
-                {
-                    continue;
-                }
-                let mut changes = Vec::with_capacity(properties.len());
-                for (key, value) in properties {
-                    let (prefix, local) = self
-                        .scene
-                        .prefixes
-                        .graphic_name(*key)
-                        .ok_or_else(|| unsupported("missing ODP graphic property namespace"))?;
-                    let name = format!("{prefix}:{local}");
-                    if changes.iter().any(|(key, _)| key == &name) {
-                        return Err(invalid("duplicate graphic attribute"));
-                    }
-                    changes.push((name, Some(value.clone())));
-                }
-                let base = parent.and_then(|name| styles.get(family, name));
-                if let Some(base) = base
-                    && let Some(edit) = targets.get_mut(base.name())
-                    && edit.targets == edit.references
-                {
-                    if !edit.applied {
-                        self.edit_graphic_style(base, style, changes)?;
-                        edit.applied = true;
-                    }
-                    continue;
-                }
-                let name = fresh_style_name(&styles, family, &taken);
-                definitions
-                    .push_str(&self.derive_style(base, family, parent, &name, &changes, style)?);
-                taken.push(name.clone());
-                previous = Some((signature, name.clone()));
-                graphic = Some(name);
-            }
-            if let Some(object) = object {
-                let prefixes = &self.scene.prefixes;
-                let prefix = if family == "presentation" {
-                    &prefixes.presentation
-                } else {
-                    &prefixes.draw
-                };
-                if graphic.is_some() {
-                    self.tag(
-                        &object.start_tag,
-                        format!("{}:style-name", self.prefix(prefix.as_ref(), family)?),
-                        graphic,
-                    );
-                }
-            } else if let Change::InsertStyledTextBox {
-                page,
-                text_box,
-                format,
-                z_index,
-                ..
-            } = drawing
-            {
-                let mut paragraph = None;
-                if !format.is_empty() {
-                    format.validate()?;
-                    let fo = self.prefix(self.scene.prefixes.fo.as_ref(), "XSL-FO")?;
-                    let name = fresh_style_name(&styles, "paragraph", &taken);
-                    definitions.push_str(&self.derive_style(
-                        None,
-                        "paragraph",
-                        None,
-                        &name,
-                        &format.attributes(style, fo),
-                        style,
-                    )?);
-                    taken.push(name.clone());
-                    paragraph = Some(name);
-                }
-                self.insert_text_box(
-                    *page,
-                    text_box,
-                    graphic.as_deref(),
-                    paragraph.as_deref(),
-                    *z_index,
-                )?;
-            }
-        }
-        if definitions.is_empty() {
-            return Ok(());
-        }
-        match &self.scene.styles_insertion {
-            StylesInsertion::Before(at) => {
-                self.push(*at..*at, Fragment::Markup(definitions));
-            },
-            StylesInsertion::Expand(range) => {
-                self.expand(range.clone(), &definitions)?;
-            },
-            StylesInsertion::Create(at) => {
-                let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
-                self.push(
-                    *at..*at,
-                    Fragment::Markup(format!(
-                        "<{office}:automatic-styles>{definitions}</{office}:automatic-styles>"
-                    )),
-                );
-            },
-            StylesInsertion::None => {
-                return Err(unsupported(
-                    "this ODP content has no place for automatic styles",
-                ));
-            },
-        }
-        Ok(())
-    }
-
-    fn edit_graphic_style(
-        &mut self,
-        base: &super::AutomaticStyle,
-        style: &str,
-        changes: Vec<(String, Option<String>)>,
-    ) -> Result<()> {
-        if let Some(tag) = self.scene.graphic_tag(self.xml, base) {
-            for (key, value) in changes {
-                self.tag(&tag, key, value);
-            }
-        } else {
-            let markup = properties_tag(style, "graphic-properties", &changes);
-            if base.empty {
-                self.expand(base.range(), &markup)?;
-            } else {
-                let at = base.start_tag.end;
-                self.push(at..at, Fragment::Markup(markup));
-            }
-        }
-        Ok(())
-    }
-
-    /// Update a properties child of a freshly derived style. Only insert a
-    /// missing child when its namespace prefix is supplied.
-    fn update_properties(
-        &self,
-        derived: &mut String,
-        kind: &str,
-        changes: &[(String, Option<String>)],
-        insert: Option<&str>,
-    ) -> Result<()> {
-        if changes.is_empty() {
-            return Ok(());
-        }
-        let body = super::parts::start_tag(derived, 0..derived.len())
-            .ok_or_else(|| missing("derived style"))?
-            .end;
-        if let Some(tag) = self
-            .scene
-            .properties_tag(derived, body..derived.len(), kind)
-        {
-            let raw = &derived[tag.clone()];
-            let replacement = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
-            derived.replace_range(tag, &replacement);
-        } else if let Some(style) = insert {
-            derived.insert_str(body, &properties_tag(style, kind, changes));
-        }
-        Ok(())
-    }
-
-    /// Copy an automatic style or point a new one at a common parent.
-    /// Graphic properties precede paragraph and text properties.
-    fn derive_style(
-        &self,
-        base: Option<&super::AutomaticStyle>,
-        family: &str,
-        parent: Option<&str>,
-        name: &str,
-        changes: &[(String, Option<String>)],
-        style: &str,
-    ) -> Result<String> {
-        let kind = match family {
-            "graphic" | "presentation" => "graphic-properties",
-            "table-cell" => "table-cell-properties",
-            "table-row" => "table-row-properties",
-            "table-column" => "table-column-properties",
-            _ => "text-properties",
-        };
-        let first = kind != "text-properties";
-        let Some(base) = base else {
-            let mut out =
-                format!(r#"<{style}:style {style}:name="{name}" {style}:family="{family}""#);
-            if let Some(parent) = parent {
-                out.push_str(&format!(
-                    r#" {style}:parent-style-name="{}""#,
-                    escape_attribute(parent)
-                ));
-            }
-            out.push('>');
-            out.push_str(&properties_tag(style, kind, changes));
-            out.push_str(&format!("</{style}:style>"));
-            return Ok(out);
-        };
-        let rename = [(format!("{style}:name"), Some(name.to_owned()))];
-        let raw_start = &self.xml[base.start_tag.clone()];
-        let start = StartTag::parse(raw_start)?;
-        if base.empty {
-            let mut out = start.write(&rename, false, first);
-            out.push_str(&properties_tag(style, kind, changes));
-            out.push_str("</");
-            out.push_str(start.name);
-            out.push('>');
-            return Ok(out);
-        }
-        let mut out = start.write(&rename, false, first);
-        let body = base.start_tag.end;
-        let tag = if first {
-            self.scene
-                .properties_tag(self.xml, body..base.range.end, kind)
-        } else {
-            base.text_tag.clone()
-        };
-        match tag {
-            Some(tag) => {
-                let raw = &self.xml[tag.clone()];
-                let rewritten = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
-                out.push_str(&self.xml[body..tag.start]);
-                out.push_str(&rewritten);
-                out.push_str(&self.xml[tag.end..base.range.end]);
-            },
-            None => {
-                let at = if first {
-                    body
-                } else {
-                    base.text_insertion.clamp(body, base.range.end)
-                };
-                out.push_str(&self.xml[body..at]);
-                out.push_str(&properties_tag(style, kind, changes));
-                out.push_str(&self.xml[at..base.range.end]);
-            },
-        }
-        super::markup::compact_style(out)
-    }
-
     /// Replace a self-closing element with its open form holding `content`.
     fn expand(&mut self, element: Range<usize>, content: &str) -> Result<()> {
         let raw = &self.xml[element.clone()];
@@ -2204,23 +1719,6 @@ impl<'a> Planner<'a> {
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())
-    }
-}
-
-/// An automatic style name unused in the content and in this plan.
-fn fresh_style_name(styles: &super::AutomaticStyles, family: &str, taken: &[String]) -> String {
-    let letter = match family {
-        "paragraph" => 'P',
-        "text" => 'T',
-        _ => 'G',
-    };
-    let mut number = styles.as_slice().len() + taken.len() + 1;
-    loop {
-        let candidate = format!("{letter}{number}");
-        if !taken.contains(&candidate) && !styles.has_name(&candidate) {
-            return candidate;
-        }
-        number += 1;
     }
 }
 

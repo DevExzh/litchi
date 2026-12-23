@@ -83,6 +83,23 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
     Ok(part(sheet)?.rels())
 }
 
+impl Worksheet {
+    /// Inspect the drawing's relationships without parsing drawing XML or loading images.
+    ///
+    /// # Errors
+    /// Returns an error for a non-grid sheet or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(relationships(self)?)?
+        else {
+            return Ok(DrawingLinks::default());
+        };
+        Ok(DrawingLinks::inspect(
+            self.owner.package.get_part(&uri)?.rels(),
+        ))
+    }
+}
+
 /// Parse the worksheet's direct auto-filter declaration.
 pub(crate) fn auto_filter(sheet: &Worksheet) -> Result<Option<crate::auto_filter::Definition>> {
     crate::auto_filter::parse_auto_filter(xml(sheet)?)

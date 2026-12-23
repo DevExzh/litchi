@@ -35,7 +35,7 @@ mod source;
 mod write;
 
 pub(crate) use coalesce::Run;
-pub(crate) use write::{add, move_to, remove, set, swap};
+pub(crate) use write::{add, find, move_to, remove, set, swap};
 
 kinds! {
     /// The element kinds of a Keynote presentation.

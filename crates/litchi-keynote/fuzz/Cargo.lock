@@ -405,6 +405,14 @@ name = "litchi-iwa-cache"
 version = "0.1.0"
 
 [[package]]
+name = "litchi-iwa-codecs"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "litchi-iwa-protos",
+]
+
+[[package]]
 name = "litchi-iwa-common"
 version = "0.1.0"
 dependencies = [
@@ -496,6 +504,7 @@ dependencies = [
 name = "litchi-iwa-text-wire"
 version = "0.1.0"
 dependencies = [
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-protos",
  "litchi-iwa-text",

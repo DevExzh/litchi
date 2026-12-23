@@ -184,7 +184,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             app: node.docx.app_props()?,
             defaults: OnceLock::new(),
             theme: super::theme::Read::default(),
-            settings: super::settings::preferences(node.docx)?,
+            settings: super::settings::cache(node.docx)?,
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
@@ -621,7 +621,7 @@ pub(crate) struct DocumentProps<'a> {
     app: Option<litchi_ooxml_common::properties::app::Props>,
     defaults: OnceLock<Option<Box<Defaults>>>,
     theme: super::theme::Read,
-    settings: Option<Box<litchi_docx::document::Preferences>>,
+    settings: super::settings::Cache,
 }
 
 impl<'a> DocumentProps<'a> {
@@ -630,7 +630,7 @@ impl<'a> DocumentProps<'a> {
             .or_else(|| extended(self.app.as_ref()?, index))
             .or_else(|| default_value(self, index))
             .or_else(|| self.theme.value(self.docx, index))
-            .or_else(|| super::settings::value(self.settings.as_deref()?, index))
+            .or_else(|| super::settings::value(self.docx, &self.settings, index))
     }
 }
 

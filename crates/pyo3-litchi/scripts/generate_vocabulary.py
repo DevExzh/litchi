@@ -134,12 +134,18 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:
+                        # DOC keeps its text-typed lineRule key for compatibility
+                        # and accepts exactly the published DOCX literals.
+                        if pair == ("doc", "paragraph") and name == "lineRule":
+                            continue
                         if pair in (("docx", "cell"), ("pptx", "run"), ("rtf", "run"), ("rtf", "paragraph")):
                             specific = registry.format_props.setdefault(pair, {})
                             specific.setdefault(name, PropertyType()).add(spec)
                             if name == ("border.all" if kind == "cell" else "highlight"):
                                 continue
-                        if schema["format"] in ("odt", "odm", "oth") and kind in ("paragraph", "run", "style"):
+                        if (
+                            schema["format"] in ("odt", "odm", "oth", "odp") and kind in ("paragraph", "run")
+                        ) or (schema["format"] in ("odt", "odm", "oth") and kind == "style"):
                             odf = registry.odf_text.setdefault(kind, {})
                             odf.setdefault(name, PropertyType()).add(spec)
                             # Keep the published literals for named highlights and underline styles.
@@ -237,7 +243,8 @@ def render_vocabulary(registry: Registry) -> str:
             f"{fmt.capitalize()}{props_name(kind)}", specific, f"ElementKind.{member_name(kind)} in {fmt.upper()}"
         ))
     for kind, props in sorted(registry.odf_text.items()):
-        definitions.append((f"Odf{props_name(kind)}", props, f"ElementKind.{member_name(kind)} in ODT, ODM and OTH"))
+        formats = "ODT, ODM, OTH and ODP" if kind == "paragraph" else "ODT, ODM and OTH"
+        definitions.append((f"Odf{props_name(kind)}", props, f"ElementKind.{member_name(kind)} in {formats}"))
     for name, props, description in definitions:
         if props:
             lines.append(f"{name} = TypedDict(")
