@@ -130,10 +130,13 @@ pub(crate) fn try_set_dimensions(
             },
         }
         let native = edit.commit().map_err(|err| {
+            // A protected or indivisible record can also block the fields
+            // left after warning mode has removed autofit.
             if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
                 && let Some((key, _)) = props
                     .iter()
-                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case("autofit"))
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name))
+                    .or_else(|| props.iter().next())
             {
                 return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
             }
@@ -468,7 +471,12 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
         return Err(
             Error::new(Code::InvalidArgument, "choose either width or autofit")
                 .with_format(FileFormat::Xlsx)
-                .with_property_wire("autofit"),
+                .with_property_wire(
+                    props
+                        .iter()
+                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name))
+                        .map_or(AUTOFIT.spec.name, |(k, _)| k.as_str()),
+                ),
         );
     }
     Ok(assignments)

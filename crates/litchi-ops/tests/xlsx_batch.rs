@@ -44,6 +44,25 @@ fn compare(source: &File, commands: &[BatchItem<'_>], options: &Options) {
 }
 
 #[test]
+fn protected_column_warns_for_each_blocked_assignment() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1", props! {Key::wire("protect") => true})
+        .unwrap();
+    let request = set(
+        "/Sheet1/col[A]".into(),
+        props! {Key::wire("Hidden") => true, Key::wire("autoFit") => true},
+    );
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let commit = book.apply_with(&request, &options).unwrap();
+    let warnings = &commit.value().warnings;
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].property_wire(), Some("autoFit"));
+    assert_eq!(warnings[1].property_wire(), Some("Hidden"));
+    assert!(!commit.value().changed);
+}
+
+#[test]
 fn mixed_rows_and_values_share_one_worksheet_history() {
     let file = create(FileFormat::Xlsx).unwrap();
     let commands: Vec<_> = (1..=128)

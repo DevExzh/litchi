@@ -2569,10 +2569,18 @@ fn apply_validation(
     use xlsx::data_validation::{
         ListSource, Sqref, ValidationErrorStyle, ValidationOperator, ValidationType,
     };
-    let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
-    if admitted
+    let dropdown = props
         .iter()
-        .any(|entry| entry.0 == ValidationKey::ShowDropDown)
+        .find(|(key, _)| key.as_str().eq_ignore_ascii_case("showDropDown"));
+    let admitted = admit(&features::VALIDATION_TABLE, operation, props).map_err(|err| {
+        if let Some((key, _)) = dropdown
+            && err.property_wire() == Some("showDropDown")
+        {
+            return err.with_property_wire(key.as_str());
+        }
+        err
+    })?;
+    if let Some((key, _)) = dropdown
         && admitted
             .iter()
             .any(|entry| entry.0 == ValidationKey::InCellDropdown)
@@ -2581,7 +2589,7 @@ fn apply_validation(
             Code::InvalidArgument,
             "assign the validation dropdown only once",
         )
-        .with_property_wire("showDropDown"));
+        .with_property_wire(key.as_str()));
     }
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
