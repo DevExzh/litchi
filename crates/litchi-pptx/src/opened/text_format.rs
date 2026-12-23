@@ -729,20 +729,8 @@ fn stage_admitted_text_edits(
     // run, however its binding reads. A shape's children are still read by
     // name, and a cell's row and column are still positions.
     let mut checked = std::collections::HashSet::new();
-    // The scene records when a shape inherits only the root bindings.
-    // Reuse those bindings even when each preceding sibling declares its
-    // own prefixes. Walking the XML prefix for each edit is quadratic.
-    let mut root_scope = None;
-    let mut scope_at = |shape: crate::shape::Shape<'_>, offset| {
-        if !shape.common().inherits_root_namespaces() || edits.len() == 1 {
-            return crate::table::shape::navigation_scope(xml, offset);
-        }
-        if let Some(scope) = &root_scope {
-            return Ok(NamespaceResolver::clone(scope));
-        }
-        let scope = crate::table::shape::navigation_scope(xml, offset)?;
-        root_scope = Some(scope.clone());
-        Ok(scope)
+    let scope_at = |shape: crate::shape::Shape<'_>| {
+        crate::table::shape::navigation_scope(xml, shape.common().namespace_offset())
     };
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
@@ -778,7 +766,7 @@ fn stage_admitted_text_edits(
         let range = shape.common().span()?.range(xml.len())?;
         match selection {
             None => {
-                let scope = scope_at(shape, range.start)?;
+                let scope = scope_at(shape)?;
                 let fragment = &xml[range];
                 shape_children(fragment, &root(fragment)?, &scope)?;
             },
@@ -959,7 +947,7 @@ fn stage_admitted_text_edits(
                 match local {
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
-                            let inherited = scope_at(shape, elements[slot].1.start)?;
+                            let inherited = scope_at(shape)?;
                             let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
@@ -1005,7 +993,7 @@ fn stage_admitted_text_edits(
                         {
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
-                        let scope = scope_at(shape, elements[slot].1.start)?;
+                        let scope = scope_at(shape)?;
                         rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
@@ -1014,7 +1002,7 @@ fn stage_admitted_text_edits(
         let element = &elements[slot].2;
         if replacement != *element {
             if edit.properties.text.is_none() {
-                let scope = scope_at(shape, elements[slot].1.start)?;
+                let scope = scope_at(shape)?;
                 if same_property_element(element, &replacement, Some(&scope))? {
                     continue;
                 }

@@ -424,13 +424,9 @@ impl<'a> Common<'a> {
     /// reached, or the re-declared copy cannot be reserved.
     pub fn self_contained_xml(self) -> Result<Cow<'a, [u8]>> {
         let range = self.record.span.range(self.xml.len())?;
-        let length = range.len();
-        Ok(litchi_ooxml_common::mce::self_contained_fragment(
-            self.xml,
-            range.start,
-            length,
-            &shape_mce_limits(self.limits),
-        )?)
+        let limits = shape_mce_limits(self.limits);
+        let scope = InScopeNamespaces::at_offset(self.xml, self.namespace_offset(), &limits)?;
+        Ok(scope.make_self_contained(&self.xml[range], &limits)?)
     }
 
     /// Decoded producer name from `cNvPr`.
@@ -487,8 +483,16 @@ impl<'a> Common<'a> {
         self.record.parent.map(|index| index as usize)
     }
 
-    pub(crate) const fn inherits_root_namespaces(self) -> bool {
-        self.record.inherits_root_namespaces
+    // A shape inheriting only the document root's bindings shares the
+    // first root shape's scope. Stop there, before any sibling declarations.
+    pub(crate) fn namespace_offset(self) -> usize {
+        if self.record.inherits_root_namespaces
+            && let Some(first) = self.records.first()
+            && first.inherits_root_namespaces
+        {
+            return first.span.start as usize;
+        }
+        self.record.span.start as usize
     }
 
     pub(crate) const fn non_visual_span(self) -> Option<Span> {
