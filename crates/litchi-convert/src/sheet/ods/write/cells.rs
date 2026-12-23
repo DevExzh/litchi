@@ -174,7 +174,7 @@ impl Cells<'_> {
             Value::Text(id) => {
                 if let Some(rich) = self.book.strings.get(*id as usize) {
                     out.push_str(r#" o:value-type="string""#);
-                    if !rich.text.chars().all(crate::shared::odf::xml::is_xml_char) {
+                    if !rich.text.chars().all(is_xml_char) {
                         rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
                     }
                     // Calc normalizes carriage returns in paragraph text.

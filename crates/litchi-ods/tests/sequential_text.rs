@@ -48,7 +48,11 @@ fn write_owned(document: &Workbook, options: TextOutputOptions<'_>) -> (Vec<u8>,
 
 #[test]
 fn owned_sink_matches_text_for_rows_repetition_tabs_and_empty_boundaries() {
-    let first_cells = format!("{}{}", cell("  left &amp; right  "), cell("尾"));
+    let first_cells = format!(
+        "{}{}",
+        cell(r#"<text:s text:c="2"/>left &amp; right<text:s text:c="2"/>"#),
+        cell("尾")
+    );
     let first_row = row(&first_cells);
     let repeated_cell = r#"<table:table-cell office:value-type="string" table:number-columns-repeated="2"><text:p>same</text:p></table:table-cell>"#;
     let body = format!(
