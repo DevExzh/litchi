@@ -39,6 +39,12 @@ litchi_odf_common::odf_keyword_enum! {
         AsianName => "style:font-name-asian",
         Complex => "style:font-family-complex",
         ComplexName => "style:font-name-complex",
+        AsianWeight => "style:font-weight-asian",
+        ComplexWeight => "style:font-weight-complex",
+        AsianStyle => "style:font-style-asian",
+        ComplexStyle => "style:font-style-complex",
+        AsianSize => "style:font-size-asian",
+        ComplexSize => "style:font-size-complex",
     }
 }
 
@@ -126,7 +132,8 @@ impl TextAttribute {
                     || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
             },
             Asian | Complex => valid_font(value),
-            AsianName | ComplexName | LanguageTag => false,
+            AsianName | ComplexName | LanguageTag | AsianWeight | ComplexWeight | AsianStyle
+            | ComplexStyle | AsianSize | ComplexSize => false,
         }
     }
 }
@@ -292,21 +299,82 @@ impl TextProperties {
         }
     }
 
+    /// Whether every script affected by the edit agrees, including any
+    /// font-face reference that would override a family in Impress.
+    #[must_use]
+    pub fn scripts_agree(&self, edit: &TextPropertyUpdate) -> bool {
+        self.check_scripts(edit, false)
+    }
+
+    /// Whether a run sets any conflicting script attribute of its own.
+    #[must_use]
+    pub fn overrides_scripts(&self, edit: &TextPropertyUpdate) -> bool {
+        !self.check_scripts(edit, true)
+    }
+
+    fn check_scripts(&self, edit: &TextPropertyUpdate, inherit_missing: bool) -> bool {
+        use TextAttribute::*;
+        let face = |family: Option<&str>, name: Option<&str>, want: &str| {
+            (inherit_missing || family.is_some() || name.is_some())
+                && family.is_none_or(|s| s.trim_matches(['\'', '"']) == want)
+                && name.is_none_or(|s| s == want)
+        };
+        let pair = |keys: [TextAttribute; 2], want: &str| {
+            keys.into_iter()
+                .all(|k| self.attribute(k).map_or(inherit_missing, |s| s == want))
+        };
+        edit.font
+            .as_deref()
+            .is_none_or(|want| face(self.font_family.as_deref(), self.font_name.as_deref(), want))
+            && edit.attributes.iter().all(|(key, value)| match key {
+                Asian | Complex => face(
+                    self.attribute(*key),
+                    key.overridden_reference().and_then(|k| self.attribute(k)),
+                    value,
+                ),
+                _ => true,
+            })
+            && edit.bold.is_none_or(|b| {
+                pair(
+                    [AsianWeight, ComplexWeight],
+                    if b { "bold" } else { "normal" },
+                )
+            })
+            && edit.italic.is_none_or(|b| {
+                pair(
+                    [AsianStyle, ComplexStyle],
+                    if b { "italic" } else { "normal" },
+                )
+            })
+            && edit.size.is_none_or(|size| {
+                [AsianSize, ComplexSize].into_iter().all(|k| {
+                    self.attribute(k).map_or(inherit_missing, |s| {
+                        s.parse::<LengthOrPercent>().ok() == Some(LengthOrPercent::Length(size))
+                    })
+                })
+            })
+    }
+
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        edit.attributes.iter().all(|(key, value)| {
-            self.attribute(*key) == Some(value.as_str())
-                && (*key != TextAttribute::Language
-                    || self.attribute(TextAttribute::Script).is_none()
-                    || edit
-                        .attributes
-                        .iter()
-                        .any(|(k, _)| *k == TextAttribute::Script))
-                && key
-                    .overridden_reference()
-                    .and_then(|k| self.attribute(k))
-                    .is_none()
-        }) && edit.strike.is_none_or(|v| self.strike == Some(v))
+        self.scripts_agree(edit)
+            && edit.attributes.iter().all(|(key, value)| {
+                if matches!(key, TextAttribute::Asian | TextAttribute::Complex) {
+                    return true;
+                }
+                self.attribute(*key) == Some(value.as_str())
+                    && (*key != TextAttribute::Language
+                        || self.attribute(TextAttribute::Script).is_none()
+                        || edit
+                            .attributes
+                            .iter()
+                            .any(|(k, _)| *k == TextAttribute::Script))
+                    && key
+                        .overridden_reference()
+                        .and_then(|k| self.attribute(k))
+                        .is_none()
+            })
+            && edit.strike.is_none_or(|v| self.strike == Some(v))
             && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
@@ -318,10 +386,6 @@ impl TextProperties {
                 .size
                 .is_none_or(|size| self.size() == Some(LengthOrPercent::Length(size)))
             && edit.color.is_none_or(|color| self.color() == Some(color))
-            && edit
-                .font
-                .as_deref()
-                .is_none_or(|font| self.font_name.is_none() && self.font() == Some(font))
     }
 }
 

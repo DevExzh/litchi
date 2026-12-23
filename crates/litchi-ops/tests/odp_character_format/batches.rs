@@ -215,10 +215,17 @@ fn general_font_covers_all_scripts_and_respects_explicit_faces() {
         ] {
             assert_eq!(prop(&edited, FIRST, key).as_deref(), Some(want));
         }
-        let same = edited
+        let unified = edited
             .set(BOX, props! {Key::wire("font") => "DejaVu Sans"})
             .unwrap();
-        assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+        assert_eq!(
+            prop(&unified, FIRST, "font.ea").as_deref(),
+            Some("DejaVu Sans")
+        );
+        let same = unified
+            .set(BOX, props! {Key::wire("font")=>"DejaVu Sans"})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), unified.to_bytes().unwrap());
     }
     let edited = file
         .set(FIRST, props! {Key::wire("font") => "Noto Serif"})

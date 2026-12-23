@@ -308,9 +308,22 @@ pub(super) fn admit(
         )
         .with_format(FileFormat::Odp));
     }
+    // The general font shortcut spans all scripts. A script-specific
+    // font in the same call takes precedence regardless of input order.
+    if all_scripts && let Some(font) = &values.format.font {
+        use litchi_odp::scene::TextAttribute::{Asian, Complex};
+        for attr in [Asian, Complex] {
+            if !values.format.attributes.iter().any(|(key, _)| *key == attr) {
+                values.format.attributes.push((attr, font.clone()));
+            }
+        }
+    }
     if let Some(node) = target
         && same_style
         && !values.format.is_empty()
+        && current
+            .as_ref()
+            .is_some_and(|p| p.scripts_agree(&values.format))
         && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
     {
         values.reads_style = true;
@@ -326,16 +339,6 @@ pub(super) fn admit(
                 .attributes
                 .retain(|(key, _)| *key == litchi_odp::scene::TextAttribute::WritingMode);
             values.format.attributes = requested.attributes;
-        }
-    }
-    // The general font shortcut spans all scripts. A script-specific
-    // font in the same call takes precedence regardless of input order.
-    if all_scripts && let Some(font) = &values.format.font {
-        use litchi_odp::scene::TextAttribute::{Asian, Complex};
-        for attr in [Asian, Complex] {
-            if !values.format.attributes.iter().any(|(key, _)| *key == attr) {
-                values.format.attributes.push((attr, font.clone()));
-            }
         }
     }
     Ok(values)

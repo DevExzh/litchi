@@ -297,7 +297,10 @@ impl AutomaticStyles {
         update: &TextPropertyUpdate,
     ) -> bool {
         self.nested(common, run).any(|inner| {
-            update.strike.is_some() && inner.strike.is_some() && inner.strike != update.strike
+            inner.overrides_scripts(update)
+                || update.strike.is_some()
+                    && inner.strike.is_some()
+                    && inner.strike != update.strike
                 || update.bold.is_some()
                     && inner.font_weight.is_some()
                     && inner.bold() != update.bold
