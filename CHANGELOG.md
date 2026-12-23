@@ -811,7 +811,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- DOCX and PPTX edits can be saved again if the source file is truncated or overwritten, even during a failed write.
+- DOCX and PPTX edits survive truncation or replacement of the source file. If a write fails, you can discard the partial output and save again.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
