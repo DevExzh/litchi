@@ -84,11 +84,17 @@ impl<'a> Compiler<'a> {
             let selection = self.parse_structured_reference()?;
             return self.compile_resident_table_reference(&identifier, selection);
         }
-        if self.consume("(") {
-            let function = builtin_function_by_name(&identifier).ok_or(
-                Error::UnsupportedFeature("XLSB formula function is not in the supported Ftab set"),
-            )?;
-            return Ok(CompileExpr::Function(function));
+        if self.peek_char() == Some('(') {
+            if let Some(function) = builtin_function_by_name(&identifier) {
+                self.offset += 1;
+                return Ok(CompileExpr::Function(function));
+            }
+            if self.offset == sheet_range_checkpoint {
+                return Err(Error::UnsupportedFeature(
+                    "XLSB formula function is not in the supported Ftab set",
+                ));
+            }
+            // A space can join a reference to a parenthesized intersection operand.
         }
         if identifier.eq_ignore_ascii_case("TRUE") {
             return Ok(CompileExpr::Bool(true));

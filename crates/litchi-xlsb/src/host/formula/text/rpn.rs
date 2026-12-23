@@ -21,6 +21,7 @@ impl Compiler<'_> {
         let mut groups = Vec::<Group>::new();
         let mut ends = Vec::new();
         let mut needs_operand = true;
+        let mut reference = None;
         loop {
             // Each pending operator or open group must emit at least one byte.
             if rgce.len() + operators.len() + groups.len() > MAX_CELL_FORMULA_BYTES {
@@ -52,6 +53,15 @@ impl Compiler<'_> {
                     _ => match self.parse_primary()? {
                         CompileExpr::Function(function) => Some(function),
                         atom => {
+                            reference = matches!(
+                                atom,
+                                CompileExpr::Ref(_)
+                                    | CompileExpr::Area(..)
+                                    | CompileExpr::Ref3d(..)
+                                    | CompileExpr::Area3d(..)
+                                    | CompileExpr::Name(_)
+                            )
+                            .then_some(rgce.len());
                             Self::emit(&atom, &mut rgce, &mut rgcb, encoding)?;
                             needs_operand = false;
                             continue;
@@ -80,7 +90,19 @@ impl Compiler<'_> {
                 Some(b'/') => (4, ptg::PTG_DIV, 1),
                 Some(b'^') => (5, ptg::PTG_POWER, 1),
                 Some(b'%') => (6, ptg::PTG_PERCENT, 1),
+                // Only a comma at the call's own level separates arguments.
+                Some(b',')
+                    if !needs_operand && groups.last().is_none_or(|g| g.function.is_none()) =>
+                {
+                    (8, ptg::PTG_UNION, 1)
+                },
                 Some(b',' | b')') => (0, 0, 1),
+                Some(_)
+                    if reference.is_some()
+                        && self.input[..self.offset].ends_with(char::is_whitespace) =>
+                {
+                    (9, ptg::PTG_ISECT, 0)
+                },
                 None => (0, 0, 0),
                 _ => return Err(self.error("expected operator")),
             };
@@ -94,11 +116,19 @@ impl Compiler<'_> {
                 if strength < precedence {
                     break;
                 }
+                if matches!(pending, ptg::PTG_UNION | ptg::PTG_ISECT) {
+                    require_reference(&mut rgce, reference)?;
+                } else {
+                    reference = None;
+                }
                 rgce.push(pending);
                 operators.pop();
             }
             self.offset += width;
             if precedence != 0 {
+                if matches!(token, ptg::PTG_UNION | ptg::PTG_ISECT) {
+                    require_reference(&mut rgce, reference)?;
+                }
                 operators.push((precedence, token));
                 needs_operand = token != ptg::PTG_PERCENT;
                 continue;
@@ -122,6 +152,7 @@ impl Compiler<'_> {
                     continue;
                 }
                 Self::emit_call(function, &ends[group.arguments..], &mut rgce)?;
+                reference = None;
                 ends.truncate(group.arguments);
             } else if !needs_operand {
                 rgce.push(ptg::PTG_PAREN);
@@ -135,5 +166,28 @@ impl Compiler<'_> {
             needs_operand = false;
         }
         Ok(ParsedFormula { rgce, rgcb })
+    }
+}
+
+// PtgUnion and PtgIsect take reference-class operands. Converting the class
+// keeps the token id and all row, column and sheet bits intact.
+fn require_reference(tokens: &mut [u8], position: Option<usize>) -> Result<()> {
+    let index = position.ok_or(Error::InvalidFormula("expected a reference operand"))?;
+    tokens[index] = (tokens[index] & 0x1f) | 0x20;
+    Ok(())
+}
+
+#[test]
+fn reference_classes_and_precedence() {
+    let formula = Compiler::compile("SUM((A1,B1 C1),D1)").unwrap();
+    let bytes = formula.rgce;
+    assert_eq!([bytes[0], bytes[7], bytes[14]], [ptg::PTG_REF; 3]);
+    assert_eq!(
+        &bytes[21..25],
+        &[ptg::PTG_ISECT, ptg::PTG_UNION, ptg::PTG_PAREN, 0x44]
+    );
+    assert_eq!(&bytes[31..], &[0x42, 2, 4, 0]);
+    for invalid in ["1 2", "(1,A1)", "A1,2", "A1,,B1", "SUM(A1+,B1)"] {
+        assert!(Compiler::compile(invalid).is_err(), "{invalid}");
     }
 }
