@@ -60,6 +60,9 @@ pub(super) fn picture_property(
         .map_err(|_| bad())
     };
     match key {
+        PictureKey::Shadow | PictureKey::Glow | PictureKey::Reflection | PictureKey::SoftEdge => {
+            super::super::effects::set(format, name, arg.text().as_deref())?;
+        },
         PictureKey::Decorative => format.decorative = Some(arg.flag()),
         PictureKey::Hyperlink => {
             format.hyperlink = Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {

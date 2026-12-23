@@ -7,6 +7,78 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
+fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
+    let error = authored(err);
+    if error.code() == Code::UnsupportedProperty
+        && let Some(fx) = format.effects.as_ref()
+    {
+        let name = if fx.shadow.is_some() {
+            "shadow"
+        } else if fx.glow.is_some() {
+            "glow"
+        } else if fx.reflection.is_some() {
+            "reflection"
+        } else {
+            "softEdge"
+        };
+        return error.with_property_wire(name);
+    }
+    error
+}
+
+fn shape_format<'a>(
+    props: &'a Props<'_>,
+    op: Operation,
+    limits: &SemanticLimits,
+) -> Result<(PictureFormat, Option<Props<'a>>)> {
+    let mut format = PictureFormat::default();
+    let special = |k: &str| {
+        features::SHAPE_TABLE.lookup(k).is_some_and(|(_, entry)| {
+            matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(
+                    ShapeKey::Shadow
+                        | ShapeKey::Glow
+                        | ShapeKey::Reflection
+                        | ShapeKey::SoftEdge
+                        | ShapeKey::GradientFill
+                        | ShapeKey::Hyperlink
+                )
+            )
+        })
+    };
+    if !props.iter().any(|(k, _)| special(k.as_str())) {
+        return Ok((format, None));
+    }
+    appearance::check_staged(props, 0, limits, FileFormat::Xlsx)?;
+    let mut rest = Props::with_capacity(props.len());
+    let mut assignments = Props::new();
+    for (k, v) in props.iter() {
+        let target = if special(k.as_str()) {
+            &mut assignments
+        } else {
+            &mut rest
+        };
+        target.push(k.reborrow(), v.reborrow());
+    }
+    for (k, name, arg) in admit(&features::SHAPE_TABLE, op, &assignments)? {
+        if k == ShapeKey::Hyperlink {
+            picture::picture_property(&mut format, PictureKey::Hyperlink, name, &arg)?;
+        } else {
+            super::super::effects::set(&mut format, name, arg.text().as_deref())?;
+        }
+    }
+    if format
+        .effects
+        .as_ref()
+        .is_some_and(|e| matches!(e.gradient, Some(Some(_))))
+        && rest.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
+    {
+        return Err(error(Code::InvalidArgument, "choose one shape fill"));
+    }
+    Ok((format, Some(rest)))
+}
+
 impl Xlsx {
     pub(super) fn drawing_count(&self, sheet: usize, kind: Kind) -> Result<usize> {
         Ok(self.features_of(sheet, kind)?.len())
@@ -144,7 +216,18 @@ impl Xlsx {
                 ShapeKey::FlipBoth => (spec.flip_h, spec.flip_v) = (arg.flag(), arg.flag()),
                 ShapeKey::Margin => spec.margin = Some(margin(name_key, &text())?),
                 ShapeKey::Alt => spec.description = arg.text(),
-                ShapeKey::Hyperlink | ShapeKey::Pending => {},
+                ShapeKey::Hyperlink
+                | ShapeKey::Shadow
+                | ShapeKey::Glow
+                | ShapeKey::Reflection
+                | ShapeKey::SoftEdge
+                | ShapeKey::GradientFill => {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "the drawing property needs an object edit",
+                    )
+                    .with_property_wire(name_key));
+                },
             }
         }
         if !geometry.is_empty() {
@@ -173,11 +256,16 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let spec = self.shape_spec(parent, props, None)?;
+        let (format, rest) = shape_format(props, Operation::Add, limits)?;
+        let spec = self.shape_spec(parent, rest.as_ref().unwrap_or(props), None)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
+        if format != PictureFormat::default() {
+            edit.format_shape(parent.sheet, index, &format)
+                .map_err(authored)?;
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();
@@ -208,9 +296,14 @@ impl Xlsx {
         let remaining = element
             .hyperlink
             .as_deref()
-            .filter(|_| picture)
             .and_then(|link| picture::without_unchanged_link(props, link));
         let props = remaining.as_ref().unwrap_or(props);
+        let (shape, rest) = if picture {
+            (PictureFormat::default(), None)
+        } else {
+            shape_format(props, Operation::Set, limits)?
+        };
+        let props = rest.as_ref().unwrap_or(props);
         let style = if picture {
             appearance::take(
                 props,
@@ -241,6 +334,10 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             ))?;
             edit.set_appearance(sheet, id, &style).map_err(authored)?;
+            if shape != PictureFormat::default() {
+                edit.format_shape(sheet, feature.index as usize, &shape)
+                    .map_err(|e| format_error(e, &shape))?;
+            }
             let commit = edit.commit()?;
             let changed = commit.diagnostics().changed();
             let charge = commit.patch().retained_bytes();
@@ -266,11 +363,19 @@ impl Xlsx {
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         // A `src`-only set leaves the anchor alone: no anchor rewrite.
+        if shape != PictureFormat::default() {
+            edit.format_shape(sheet, feature.index as usize, &shape)
+                .map_err(|e| format_error(e, &shape))?;
+        }
         if format != PictureFormat::default() {
             edit.format_picture(sheet, feature.index as usize, &format)
-                .map_err(authored)?;
+                .map_err(|e| format_error(e, &format))?;
         }
-        if (image.is_none() && format == PictureFormat::default()) || change != Change::default() {
+        if (image.is_none()
+            && format == PictureFormat::default()
+            && shape == PictureFormat::default())
+            || change != Change::default()
+        {
             edit.set(sheet, kind, feature.index as usize, &change)
                 .map_err(authored)?;
         }
