@@ -1885,12 +1885,14 @@ impl SheetLayout {
         self.units.iter().filter(move |unit| unit.kind == kind)
     }
 
-    /// The offset a new unit of `rank` is inserted at: before the first
-    /// top-level unit of a higher known rank, else before `BrtEndSheet`.
+    /// Insert before the first higher-ranked unit. In [MS-XLSB] 2.1.7.62
+    /// the only alternate block immediately before BrtEndSheet is the
+    /// sheet's ACUID. Earlier ACUID blocks can belong to hyperlinks.
     pub(crate) fn insertion(&self, rank: Rank) -> usize {
         self.units
             .iter()
             .find(|unit| unit.rank.is_some_and(|other| other > rank))
+            .or_else(|| self.units.last().filter(|unit| unit.kind == kind::AC_BEGIN))
             .map_or(self.end_sheet, |unit| unit.span.start)
     }
 }

@@ -70,6 +70,7 @@ pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;
+mod setup;
 pub(crate) mod source;
 mod spec;
 mod views;
@@ -80,6 +81,7 @@ pub(crate) use features::FEATURE_ELEMENTS;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
+pub(crate) use setup::TABLE as LAYOUT_TABLE;
 #[cfg(feature = "xlsx")]
 pub(crate) use spec::print;
 pub(crate) use spec::{CELL_WRITE_TABLE, COLUMN_ALIASES, SPEC, WORKBOOK_TABLE};

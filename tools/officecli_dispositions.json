@@ -90,7 +90,7 @@
     {"id": "xlsb-workbook-flags", "keys": ["delta:xlsb:workbook.workbook.*"], "disposition": "deferred", "reason": "The date system and calculation settings are editable. Other workbook flags need separate mappings for compatibility, privacy, object visibility and protection."},
     {"id": "xlsb-cell-properties", "keys": ["delta:xlsb:cell.*"], "disposition": "deferred", "reason": "Cell writes include pattern fills, diagonal borders, script and locking. Remaining gaps need additional binary records or related parts."},
     {"id": "xlsb-run-properties", "keys": ["delta:xlsb:run.*"], "disposition": "deferred", "reason": "Existing rich-text runs accept text and font changes. Inserting runs needs rich-string construction and new character boundaries."},
-    {"id": "xlsb-sheet-properties", "keys": ["delta:xlsb:sheet.*"], "disposition": "deferred", "reason": "Print areas and repeated rows and columns are editable. Passwords and sorting need protection or sheet data changes."},
+    {"id": "xlsb-sheet-properties", "keys": ["delta:xlsb:sheet.password", "delta:xlsb:sheet.sort"], "disposition": "deferred", "reason": "Print areas and repeated rows and columns are editable. Passwords and sorting need protection or sheet data changes."},
     {"id": "xlsb-workbook-properties", "keys": ["delta:xlsb:workbook.*"], "disposition": "deferred", "reason": "Workbook metadata is writable at the root. Remaining properties need binary workbook settings or theme edits."},
     {"id": "xlsb-family", "keys": ["delta:xlsb:*"], "disposition": "deferred", "reason": "XLSB is outside the v1 boundary"},
     {"id": "xls-parity", "keys": ["delta:xls:sort"], "disposition": "deferred", "reason": "XLS has no unified sort operation"},
