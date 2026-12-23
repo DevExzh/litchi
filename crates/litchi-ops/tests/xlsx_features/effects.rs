@@ -227,3 +227,172 @@ fn excel_gradient_angle_is_not_a_color_stop() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn office_mapping_survives_equal_and_changed_values() {
+    let book = workbook()
+        .add("/Sheet1", NewNode::wire("shape"))
+        .unwrap()
+        .file;
+    let office = r#"<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:prstClr val="red"/></a:gs><a:gs pos="100000"><a:schemeClr val="accent1"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill><a:effectLst><a:outerShdw blurRad="63500" algn="ctr" sx="100000" sy="100000" rotWithShape="0"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw></a:effectLst>"#;
+    let f = drawing(&book, |s| {
+        s.replace("</xdr:spPr>", &format!("{office}</xdr:spPr>"))
+    });
+    for eager in [false, true] {
+        let f = reopen(&f, eager);
+        let before = f.to_bytes().unwrap();
+        for (key, expected) in [
+            ("shadow", "#000000-5-0-0-40"),
+            ("gradientFill", "linear;FF0000;accent1;90"),
+        ] {
+            assert_eq!(prop(&f, SHAPE, key).as_deref(), Some(expected));
+            assert_eq!(
+                f.set(SHAPE, props! {Key::wire(key)=>expected})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+        let edited=f.edit(|e|e.set(SHAPE,props!{Key::wire("shadow")=>"red-4-45-3-40",Key::wire("gradientFill")=>"red-blue"})).unwrap();
+        drawing(edited.file(), |s| {
+            for attr in [r#"algn="ctr""#, r#"scaled="0""#, r#"rotWithShape="1""#] {
+                assert!(s.contains(attr), "{attr}");
+            }
+            s.to_owned()
+        });
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let solid = f.set(SHAPE, props! {Key::wire("fill")=>"00FF00"}).unwrap();
+        assert_eq!(prop(&solid, SHAPE, "gradientFill"), None);
+        assert_eq!(prop(&solid, SHAPE, "fill").as_deref(), Some("#00FF00"));
+    }
+}
+
+#[test]
+fn inherited_effects_return_only_when_the_edit_empties_the_list() {
+    let file = workbook()
+        .add("/Sheet1", NewNode::wire("shape"))
+        .unwrap()
+        .file;
+    let styled = drawing(&file, |s| {
+        s.replace("</xdr:spPr>",r#"</xdr:spPr><xdr:style><a:effectRef idx="1"><a:schemeClr val="accent1"/></a:effectRef></xdr:style>"#)
+    });
+    let changed = styled
+        .set(
+            SHAPE,
+            props! {Key::wire("glow")=>"true",Key::wire("shadow")=>"000000:4:45"},
+        )
+        .unwrap();
+    let cleared = changed
+        .set(
+            SHAPE,
+            props! {Key::wire("shadow")=>"false",Key::wire("glow")=>Null},
+        )
+        .unwrap();
+    drawing(&cleared, |s| {
+        assert!(s.contains("effectRef") && !s.contains("effectLst"));
+        s.to_owned()
+    });
+    let empty = drawing(&file, |s| {
+        s.replace("</xdr:spPr>", "<a:effectLst/></xdr:spPr>")
+    });
+    assert_eq!(
+        empty
+            .set(SHAPE, props! {Key::wire("glow")=>"false"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        empty.to_bytes().unwrap()
+    );
+    let removed = file.remove(SHAPE).unwrap();
+    for eager in [true, false] {
+        assert!(
+            reopen(&removed, eager)
+                .dump()
+                .unwrap()
+                .warnings()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn foreign_shadow_does_not_inherit_the_previous_anchors_namespace() {
+    let mut file = workbook();
+    for _ in 0..2 {
+        file = file.add("/Sheet1", NewNode::wire("shape")).unwrap().file;
+    }
+    let file = drawing(&file, |s| {
+        s.replacen(
+            "<xdr:spPr>",
+            r#"<xdr:spPr xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            1,
+        )
+        .replace("<xdr:spPr>", r#"<xdr:spPr xmlns:d="urn:foreign">"#)
+        .replace(
+            "</xdr:spPr>",
+            "<d:effectLst><d:softEdge rad='12700'/></d:effectLst></xdr:spPr>",
+        )
+    });
+    assert_eq!(prop(&file, SHAPE, "softEdge").as_deref(), Some("1pt"));
+    assert_eq!(prop(&file, "/Sheet1/shape[2]", "softEdge"), None);
+}
+
+#[test]
+fn state_refusals_identify_the_markup_owner_and_retry_the_other_keys() {
+    use litchi_ops::{
+        BatchItem, Code, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = workbook()
+        .add("/Sheet1", NewNode::wire("shape"))
+        .unwrap()
+        .file
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap()
+        .file;
+    let foreign = r#"<a:effectLst><a:glow rad="5" xmlns:v="urn:extra" v:data="keep"><a:srgbClr val="000000"/></a:glow></a:effectLst>"#;
+    let branches = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:other"><mc:Choice Requires="v"><a:effectLst/></mc:Choice><mc:Fallback><a:effectLst/></mc:Fallback></mc:AlternateContent>"#;
+    for (markup, key, value) in [
+        (foreign, "gLoW", "true"),
+        (branches, "GlOw", "true"),
+        (branches, "HyperLink", LINK),
+        ("<a:effectLst/><a:effectLst/>", "GradientFill", "red-blue"),
+    ] {
+        let f = drawing(&file, |xml| {
+            xml.replace("</xdr:spPr>", &format!("{markup}</xdr:spPr>"))
+        });
+        for path in [SHAPE, PICTURE] {
+            if key == "GradientFill" && path == PICTURE {
+                continue;
+            }
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire([(key, value), ("alt", "applied")]));
+            let err = f.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            let out = f
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(out.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(out.file(), path, "alt").as_deref(), Some("applied"));
+            drawing(out.file(), |xml| {
+                assert!(xml.contains(markup));
+                xml.to_owned()
+            });
+        }
+    }
+}

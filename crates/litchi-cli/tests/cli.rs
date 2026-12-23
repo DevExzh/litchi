@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 mod docx_shapes;
 #[path = "cli/ppt_chart.rs"]
 mod ppt_chart;
+#[path = "cli/xlsx_effects.rs"]
+mod xlsx_effects;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
