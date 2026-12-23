@@ -210,3 +210,27 @@ fn stored_numbering_settings_need_their_enabling_controls() {
         assert_eq!(get(&file, SECOND, "lineNumberCountBy"), "3");
     }
 }
+
+#[test]
+fn an_implicit_following_section_cannot_inherit_an_edit() {
+    let bytes = br"{\rtf1\ansi\sectd\pard A1\par A2\par\sect\pard B1\par B2\par}";
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    for (key, value) in [
+        ("lineNumbers", "continuous"),
+        ("lineNumberCountBy", "4"),
+        ("lineNumberDistance", "180"),
+        ("pageStart", "1"),
+        ("pageNumFmt", "upperRoman"),
+        ("direction", "rtl"),
+        ("paperSrc.first", "2"),
+        ("paperSrc.other", "3"),
+    ] {
+        let error = file.set(FIRST, wire_props! {key=>value}).unwrap_err();
+        assert_eq!(
+            error.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{key}"
+        );
+    }
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

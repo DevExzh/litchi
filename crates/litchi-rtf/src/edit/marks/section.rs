@@ -257,15 +257,36 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
 /// `\sectd`, else opens the region's first paragraph.
 pub(super) fn section_splices(
     source: &Source<'_>,
-    region: &[usize],
+    region: &Region,
     values: &[SectionValue],
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
+    // A break with no retained definition inherits the preceding controls.
+    // It has no independent entry for the readback check to compare.
+    if region.inherited_by_next
+        && values.iter().any(|v| {
+            matches!(
+                v,
+                SectionValue::PageStart(_)
+                    | SectionValue::PageFormat(_)
+                    | SectionValue::Direction(_)
+                    | SectionValue::LineRestart(_)
+                    | SectionValue::LineCount(_)
+                    | SectionValue::LineDistance(_)
+                    | SectionValue::FirstTray(_)
+                    | SectionValue::OtherTray(_)
+            )
+        })
+    {
+        return Err(Error::unsupported_source(
+            "the next RTF section inherits this setting and needs its own section definition",
+        ));
+    }
     let bytes = source.bytes();
     let mut controls = Vec::new();
     let mut anchor = None;
     let mut first_pard = None;
-    for &i in region {
+    for &i in &region.controls {
         let span = source
             .spans
             .get(i)
@@ -355,8 +376,14 @@ fn write_controls(
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Region {
+    controls: Vec<usize>,
+    inherited_by_next: bool,
+}
+
 /// Group root control tokens by retained section once per transaction.
-pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Vec<usize>>, Error> {
+pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Region>, Error> {
     let breaks = section_breaks(source);
     let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
     if breaks.len() != boundaries.len() {
@@ -364,13 +391,19 @@ pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Vec<
             "section source boundaries do not match the main story",
         ));
     }
-    let mut result = vec![Vec::new(); package.sections().len()];
-    let mut section = Some(0);
+    let mut result = vec![Region::default(); package.sections().len()];
+    let mut section = Some(0usize);
     let mut depth = 0usize;
     let mut next = 0;
     for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
         if breaks.get(next) == Some(span) {
-            section = boundaries.get(next).and_then(|b| b.next_section);
+            let following = boundaries.get(next).and_then(|b| b.next_section);
+            if following.is_none()
+                && let Some(region) = section.and_then(|i| result.get_mut(i))
+            {
+                region.inherited_by_next = true;
+            }
+            section = following;
             next += 1;
             continue;
         }
@@ -378,8 +411,8 @@ pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Vec<
             Token::OpenBrace => depth += 1,
             Token::CloseBrace => depth = depth.saturating_sub(1),
             Token::Control(_) if depth == 1 => {
-                if let Some(controls) = section.and_then(|n| result.get_mut(n)) {
-                    controls.push(i);
+                if let Some(region) = section.and_then(|n| result.get_mut(n)) {
+                    region.controls.push(i);
                 }
             },
             _ => {},

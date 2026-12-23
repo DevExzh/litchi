@@ -763,7 +763,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let arena = Bump::new();
     let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
-    let mut regions: Option<Vec<Vec<usize>>> = None;
+    let mut regions: Option<Vec<section::Region>> = None;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     for mark in marks {
         match mark {
