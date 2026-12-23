@@ -10905,9 +10905,9 @@ pub mod style {
     /// Declared by doc, docx.
     pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
 
-    /// `shading` (color), scoped to the `style` element.
+    /// `shading` (string), scoped to the `style` element.
     /// Declared by docx.
-    pub const SHADING: PropKey<Color> = PropKey::new("shading");
+    pub const SHADING: PropKey<Text> = PropKey::new("shading");
 
     /// `size` (font-size), scoped to the `style` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
