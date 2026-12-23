@@ -605,9 +605,7 @@ enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
-            Self::Import if file.format() != Some(litchi_core::FileFormat::Numbers) => {
-                Self::ReadOnly
-            },
+            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
             verb => verb,
         }
     }
