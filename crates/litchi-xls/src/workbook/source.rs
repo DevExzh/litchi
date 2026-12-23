@@ -2643,7 +2643,34 @@ impl SourceBackedWorksheet {
         F: FnMut(SourceBackedCell) -> Result<()>,
     {
         let owner = self.effective_owner()?;
-        let result = visit_worksheet_cells(&owner, self.sheet_index, None, visitor);
+        let result =
+            visit_worksheet_cells(&owner, self.sheet_index, None, Default::default(), visitor);
+        self.finish_projection(result)
+    }
+
+    /// Reports the same cells as [`visit_cells`](Self::visit_cells) for a
+    /// caller that uses their values but not the text of their formulas.
+    ///
+    /// [`SourceBackedCell::formula`] is unchanged.
+    /// [`SourceBackedCell::display_formula`] keeps the redundant parentheses
+    /// of the native spelling, which saves building a second text for every
+    /// formula.
+    ///
+    /// # Errors
+    ///
+    /// As [`visit_cells`](Self::visit_cells).
+    pub fn visit_cell_values<F>(&self, visitor: F) -> Result<()>
+    where
+        F: FnMut(SourceBackedCell) -> Result<()>,
+    {
+        let owner = self.effective_owner()?;
+        let result = visit_worksheet_cells(
+            &owner,
+            self.sheet_index,
+            None,
+            crate::formula::StreamRenderer::native_only(),
+            visitor,
+        );
         self.finish_projection(result)
     }
 
@@ -2665,7 +2692,13 @@ impl SourceBackedWorksheet {
         F: FnMut(SourceBackedCell) -> Result<()>,
     {
         let owner = self.effective_owner()?;
-        let result = visit_worksheet_cells(&owner, self.sheet_index, Some(execution), visitor);
+        let result = visit_worksheet_cells(
+            &owner,
+            self.sheet_index,
+            Some(execution),
+            Default::default(),
+            visitor,
+        );
         self.finish_projection(result)
     }
 
@@ -5355,6 +5388,7 @@ fn visit_worksheet_cells<F>(
     owner: &Arc<SourceInner>,
     sheet_index: usize,
     execution: Option<&ExecutionContext>,
+    formulas: crate::formula::StreamRenderer,
     visitor: F,
 ) -> Result<()>
 where
@@ -5364,10 +5398,7 @@ where
         context.check().map_err(SourceBackedError::from)?;
     }
     owner.ensure_current()?;
-    let mut sink = VisitCells {
-        visitor,
-        formulas: Default::default(),
-    };
+    let mut sink = VisitCells { visitor, formulas };
     scan_worksheet(owner, sheet_index, execution, &mut sink)
 }
 

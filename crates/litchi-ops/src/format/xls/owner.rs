@@ -87,6 +87,7 @@ impl<'f> SheetHandle<'f> {
 
     pub(super) fn grid(&self) -> Result<Grid> {
         self.cells(
+            true,
             |cell| CellData {
                 formula: cell.is_formula(),
                 formula_text: cell.display_formula().map(Arc::from),
@@ -113,6 +114,7 @@ impl<'f> SheetHandle<'f> {
     /// their cached values. An empty cell still establishes a stored row.
     pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
         self.cells(
+            false,
             litchi_xls::SourceBackedCell::into_value,
             |cell| cell.value().clone(),
             |_, _| {},
@@ -127,8 +129,10 @@ impl<'f> SheetHandle<'f> {
         Ok(cells.chunk_by(|((a, _), _), ((b, _), _)| a == b).count())
     }
 
+    /// `formula_text` tells whether `source_cell` reads the formula's text.
     fn cells<T>(
         &self,
+        formula_text: bool,
         source_cell: impl Fn(litchi_xls::SourceBackedCell) -> T,
         eager_cell: impl Fn(&litchi_xls::Cell) -> T,
         resolve: impl FnOnce(&litchi_xls::Worksheet, &mut [Positioned<T>]),
@@ -146,11 +150,16 @@ impl<'f> SheetHandle<'f> {
                 .worksheet_by_index(position)?
                 .ok_or_else(|| missing_sheet(position))?;
             let mut fallback = false;
-            worksheet.visit_cells(|cell| {
+            let visit = |cell: litchi_xls::SourceBackedCell| {
                 fallback |= cell.is_formula() && cell.formula().is_none();
                 cells.push(((cell.row(), cell.column()), source_cell(cell)));
                 Ok(())
-            })?;
+            };
+            if formula_text {
+                worksheet.visit_cells(visit)?;
+            } else {
+                worksheet.visit_cell_values(visit)?;
+            }
             // Retain the eager fallback and its validation errors even
             // when a projection has no use for the rendered formula.
             if fallback {
