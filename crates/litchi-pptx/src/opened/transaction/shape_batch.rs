@@ -1,5 +1,5 @@
 //! One splice for consecutive appends or independent direct removals.
-use super::{Edit, invalid, next_shape_id, text_shape_fragment};
+use super::{Edit, invalid, named_text_shape_fragment, next_shape_id};
 use crate::Result;
 use crate::opened::{Limits, removal_proof, xml};
 use crate::shape::{Scene, Shape};
@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 #[doc(hidden)]
 pub struct ShapeAddition<'a> {
     pub preset: Option<litchi_drawingml::geom::Preset>,
+    pub name: Option<&'a str>,
     pub text: &'a str,
     pub bounds: (i64, i64, i64, i64),
 }
@@ -48,14 +49,28 @@ impl ShapeBatch<'_> {
                         .checked_add(u32::try_from(index).map_err(|_| invalid("too many shapes"))?)
                         .ok_or_else(|| invalid("shape ID overflow"))?;
                     let len = bytes.len().saturating_add(fragments.len());
-                    super::text_box_output_bound(len, item.text.len(), maximum)?;
-                    fragments.push_str(&text_shape_fragment(
+                    if item.name.is_some_and(|n| {
+                        n.is_empty()
+                            || n.len() > super::picture::MAX_DESCRIPTION_BYTES
+                            || !n.chars().all(super::is_xml_char)
+                    }) {
+                        return Err(invalid("invalid shape name"));
+                    }
+                    super::text_box_output_bound(
+                        len,
+                        item.text
+                            .len()
+                            .saturating_add(item.name.map_or(0, str::len)),
+                        maximum,
+                    )?;
+                    fragments.push_str(&named_text_shape_fragment(
                         item.preset,
                         item.text,
                         item.bounds,
                         id,
                         conformance,
                         Limits::default(),
+                        item.name,
                     )?);
                 }
                 let result = xml::append_shape_with_limit(bytes, fragments.as_bytes(), maximum)?;
@@ -67,7 +82,11 @@ impl ShapeBatch<'_> {
                     || appended
                         .enumerate()
                         .filter(|(i, s)| {
-                            matches!(s, Shape::Auto(_)) && s.id() == first.checked_add(*i as u32)
+                            matches!(s, Shape::Auto(_))
+                                && s.id() == first.checked_add(*i as u32)
+                                && items.get(*i).is_some_and(|item| {
+                                    item.name.is_none() || item.name == s.name()
+                                })
                         })
                         .count()
                         != items.len()

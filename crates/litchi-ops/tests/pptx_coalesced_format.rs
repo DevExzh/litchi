@@ -251,9 +251,16 @@ fn structural_runs_keep_paths_sequential_bytes_and_exact_undo() {
         item
     };
     let removes = vec![remove(2), remove(1), remove(1)];
+    let mut named = adds.clone();
+    for add in &mut named {
+        add.props
+            .as_mut()
+            .unwrap()
+            .push(litchi_ops::Key::wire("name"), "A & B");
+    }
     for eager in [false, true] {
         let file = open(&bytes, eager);
-        for items in [&adds, &removes] {
+        for items in [&adds, &named, &removes] {
             let batch = file.batch(items, BatchMode::Atomic).unwrap();
             let sequential = file.batch(items, BatchMode::BestEffort).unwrap();
             assert_eq!(batch.diagnostics().commits(), 1, "eager {eager}");

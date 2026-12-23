@@ -41,9 +41,19 @@ impl Pptx {
         }
         self.check_source_for_write().ok()?;
         let source = self.editable_owner().ok()?;
+        // As for one add, a custom name selects the eager editor.
+        let promoted;
+        let owner = if matches!(ops.first()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
+        {
+            promoted = super::Editable::Eager(
+                crate::format::pptx::smartart::eager(&source, self.0.ooxml_limits).ok()?,
+            );
+            &promoted
+        } else {
+            &source
+        };
         let mut edit =
-            new_native_edit_with_snapshot_budget(self, &source, limits.max_snapshot_bytes())
-                .ok()?;
+            new_native_edit_with_snapshot_budget(self, owner, limits.max_snapshot_bytes()).ok()?;
         let mut paths = Vec::new();
         let mut operations = ops.len();
         let mut charge = 0usize;
@@ -55,7 +65,7 @@ impl Pptx {
                 match op {
                     BatchOp::Add { node, .. } => {
                         let add = Addition::parse(node, limits).ok()?;
-                        if add.name.is_some()
+                        if (add.name.is_some() && matches!(edit, NativeEdit::Source(_)))
                             || add
                                 .click
                                 .for_add(self.slides_in_catalog().ok()?)
@@ -65,6 +75,7 @@ impl Pptx {
                             return None;
                         }
                         charge = charge
+                            .checked_add(add.name.as_ref().map_or(0, String::len))?
                             .checked_add(add.format.charge())?
                             .checked_add(add.text.as_ref().map_or(0, String::len))?;
                         if charge > limits.max_staged_bytes() {
@@ -85,7 +96,9 @@ impl Pptx {
             }
             let mut shapes = Vec::new();
             for a in &mut additions {
+                operations += usize::from(a.name.is_some());
                 shapes.push(ShapeAddition {
+                    name: a.name.as_deref(),
                     preset: a.format.take_geometry(),
                     text: a.text.as_deref().unwrap_or(""),
                     bounds: a.bounds,
