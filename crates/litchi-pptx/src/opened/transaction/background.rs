@@ -153,6 +153,7 @@ impl Edit {
             None
         };
         let mut changed = false;
+        let mut removed = Vec::new();
         for part in parts {
             let owner = candidate.get_part_mut(part)?;
             crate::parts::validate_content_type(owner, ty)?;
@@ -177,11 +178,32 @@ impl Edit {
                 limit,
             )?;
             if next != owner.blob() {
+                // Retire only image references removed by this splice. An
+                // image may also be in a shape, or on a different slide.
+                if change.paint.is_some()
+                    && memchr::memmem::find(owner.blob(), b"blipFill").is_some()
+                {
+                    use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
+                    let before = super::shape_relationship_ids(owner.blob(), owner.rels())?;
+                    let after = super::shape_relationship_ids(&next, owner.rels())?;
+                    for id in before.difference(&after) {
+                        if owner
+                            .rels()
+                            .get(id)
+                            .is_some_and(|r| matches!(r.reltype(), IMAGE | STRICT_IMAGE))
+                            && let Some(rel) = owner.rels_mut().remove(id)
+                            && !rel.is_external()
+                        {
+                            removed.push(rel.target_partname()?);
+                        }
+                    }
+                }
                 owner.set_blob(next);
                 changed = true;
             }
         }
         if changed {
+            super::remove_unreferenced_dependencies(&mut candidate, removed)?;
             self.working = candidate;
         }
         Ok(changed)

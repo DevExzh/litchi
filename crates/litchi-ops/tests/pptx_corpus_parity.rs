@@ -552,3 +552,60 @@ fn unsupported_slide_keys_on_shapes_keep_the_supported_edit() {
         }
     }
 }
+
+#[test]
+fn background_image_lives_until_its_last_reference() {
+    use litchi_ops::Key;
+
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    for _ in 0..2 {
+        deck = deck
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("layout"), "Blank")
+                    .prop(Key::wire("background"), GREEN_PIXEL),
+            )
+            .unwrap()
+            .file;
+    }
+    let count = |file: &File, position: usize| {
+        let bytes = file.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let part = package
+            .get_part(
+                &litchi_opc::PackURI::new(format!("/ppt/slides/slide{position}.xml")).unwrap(),
+            )
+            .unwrap();
+        (
+            part.rels()
+                .iter()
+                .filter(|rel| rel.reltype().ends_with("/image"))
+                .count(),
+            package
+                .iter_parts()
+                .filter(|p| p.partname().as_str().starts_with("/ppt/media/"))
+                .count(),
+        )
+    };
+    assert_eq!(count(&deck, 1), (1, 1));
+    let deck = deck
+        .set("/slide[1]", props! {Key::wire("background")=>"ABCDEF"})
+        .unwrap();
+    assert_eq!(count(&deck, 1), (0, 1));
+    assert_eq!(count(&deck, 2), (1, 1));
+    let removed = deck
+        .edit(|e| e.set("/slide[2]", props! {Key::wire("background")=>"none"}))
+        .unwrap();
+    assert_eq!(count(removed.file(), 2), (0, 0));
+    assert_eq!(
+        removed
+            .patch()
+            .inverse()
+            .apply(removed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        deck.to_bytes().unwrap()
+    );
+}
