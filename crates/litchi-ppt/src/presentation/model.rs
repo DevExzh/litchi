@@ -1086,6 +1086,11 @@ impl Presentation {
     /// The exact bytes of the live record `persist_id` maps to.
     pub(crate) fn persisted_record_bytes(&self, persist_id: u32) -> Result<&[u8]> {
         self.check_source()?;
+        self.record_bytes_in_snapshot(persist_id)
+    }
+
+    /// Borrow from the immutable document stream inside a source-checked read.
+    pub(crate) fn record_bytes_in_snapshot(&self, persist_id: u32) -> Result<&[u8]> {
         let offset = self
             .inner
             .persist_mapping

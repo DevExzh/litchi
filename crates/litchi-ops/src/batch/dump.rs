@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+mod presentation;
+use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
 
@@ -144,7 +146,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders, shapes and notes.
+    /// placeholders and shapes.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -373,27 +375,6 @@ impl Out {
         ));
     }
 
-    /// Reports once per document that `key` depends on the source tables.
-    fn skip_rtf_table_entry(&mut self, key: &'static str) {
-        if self
-            .warnings
-            .iter()
-            .any(|warning| warning.property_wire() == Some(key))
-        {
-            return;
-        }
-        self.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump skipped {key}: a new RTF document has no matching font or color table entry"
-                ),
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Rtf),
-        );
-    }
-
     /// The node's readable properties that `command` can write to its
     /// element, in property-table order, minus `exclude`.
     fn props(
@@ -448,7 +429,6 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
-        let mut table_entries: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && element == ElementKind::Cell
@@ -514,15 +494,6 @@ impl Out {
                 );
                 continue;
             }
-            // RTF selects fonts and colours from tables that a new document
-            // does not share, so the replay could not resolve them. The
-            // automatic values are the defaults of a new run.
-            if self.format == FileFormat::Rtf && matches!(key, "font" | "color" | "highlight") {
-                if !matches!(prop.to_string().as_str(), "auto" | "none") {
-                    table_entries.push(key);
-                }
-                continue;
-            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -542,6 +513,14 @@ impl Out {
                     let scheme_colour = self.format == FileFormat::Pptx
                         && matches!(property.ty, crate::value::ValueType::Color(_))
                         && !text.starts_with('#');
+                    #[cfg(feature = "rtf")]
+                    if self.format == FileFormat::Rtf
+                        && key == "font"
+                        && !litchi_rtf::edit::RunTables::can_append_font(&text)
+                    {
+                        dropped.push(key);
+                        continue;
+                    }
                     if scheme_colour || property.ty.coerce(&text).is_err() {
                         dropped.push(key);
                         continue;
@@ -565,9 +544,6 @@ impl Out {
                 }
             }
             props.push(crate::Key::wire(key), value);
-        }
-        for key in table_entries {
-            self.skip_rtf_table_entry(key);
         }
         for key in dropped {
             self.warnings.push(
@@ -846,7 +822,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
-    if out.format == FileFormat::Doc {
+    if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
             "text",
@@ -1754,9 +1730,9 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
     if let Some(node) = sheet.as_ods()
-        && node.dump_omits_layout()?
+        && let Some(skipped) = node.omitted_sheet_properties()?
     {
-        out.skip_sheet_format(index, "ODS row and column layout");
+        out.skip_sheet_format(index, skipped);
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
@@ -1907,219 +1883,4 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, props);
     }
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Presentations: slides by layout name, placeholders, shapes and notes.
-
-fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
-    // The replay target's layouts and the placeholders each instantiates.
-    let blank = crate::create(format)?;
-    let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
-    let mut slides = 0_usize;
-    for child in children(root) {
-        let child = child?;
-        if child.kind() != ElementKind::Slide {
-            // Masters, layouts and the theme come with the created deck.
-            continue;
-        }
-        slides += 1;
-        let layout = child
-            .view()
-            .format()?
-            .find(|prop| prop.key() == "layout")
-            .map(|prop| prop.to_string())
-            .unwrap_or_default();
-        let placeholders = match layouts.iter().find(|(name, _)| *name == layout) {
-            Some((_, placeholders)) => Some(placeholders.clone()),
-            None => {
-                let probe = blank.add(
-                    "/",
-                    crate::NewNode::wire("slide").with_props(
-                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
-                    )?,
-                );
-                match probe {
-                    Ok(added) => {
-                        let slide = added.file.get(&added.path)?;
-                        let mut types = Vec::new();
-                        for shape in children(&slide) {
-                            let shape = shape?;
-                            if matches!(shape.kind(), ElementKind::Title | ElementKind::Placeholder)
-                            {
-                                types.push(placeholder_type(&shape)?.unwrap_or_default());
-                            }
-                        }
-                        layouts.push((layout.clone(), types.clone()));
-                        Some(types)
-                    },
-                    Err(_) => None,
-                }
-            },
-        };
-        let Some(mut placeholders) = placeholders.map(|types| {
-            types
-                .into_iter()
-                .map(|kind| (kind, false))
-                .collect::<Vec<(String, bool)>>()
-        }) else {
-            out.skip(&child);
-            slides -= 1;
-            continue;
-        };
-        let mut props = out.props(
-            &child,
-            ElementKind::Slide,
-            Command::Add,
-            &["layout", "name", "hidden"],
-        )?;
-        props.push(crate::Key::wire("layout"), layout);
-        out.add("/", ElementKind::Slide, props);
-        let path = format!("/slide[{slides}]");
-        let mut slide_props = out.props(
-            &child,
-            ElementKind::Slide,
-            Command::Set,
-            &["layout", "notes", "transition"],
-        )?;
-        if slide_props.get(crate::Key::wire("name")).is_none() {
-            // `add` names a new slide; an unnamed source slide gets the
-            // empty name, which reads back the same way on every replay.
-            slide_props.push(crate::Key::wire("name"), "");
-        }
-        out.set(&path, slide_props);
-        let mut added = Vec::new();
-        for shape in children(&child) {
-            let shape = shape?;
-            match shape.kind() {
-                ElementKind::Title | ElementKind::Placeholder => {
-                    let kind = placeholder_type(&shape)?.unwrap_or_default();
-                    let slot = placeholders
-                        .iter()
-                        .position(|(existing, used)| !*used && *existing == kind);
-                    let Some(slot) = slot else {
-                        out.skip(&shape);
-                        continue;
-                    };
-                    placeholders[slot].1 = true;
-                    // A placeholder is restored with one text replacement.
-                    // Keep only properties supported alongside that text.
-                    let mut props = out.props(
-                        &shape,
-                        ElementKind::Placeholder,
-                        Command::Set,
-                        &[
-                            "text",
-                            "name",
-                            "alt",
-                            "font.ea",
-                            "font.cs",
-                            "cap",
-                            "highlight",
-                            "spacing",
-                            "flipH",
-                            "flipV",
-                            "rotation",
-                            "lineSpacing",
-                            "spaceBefore",
-                            "spaceAfter",
-                            "indent",
-                            "marginLeft",
-                            "marginRight",
-                            "direction",
-                            "list",
-                            "line",
-                            "lineWidth",
-                            "lang",
-                            "kern",
-                            "valign",
-                            "textDirection",
-                            "wrap",
-                            "columns",
-                            "margin",
-                            "autoFit",
-                            "fontScale",
-                            "lnSpcReduction",
-                            "lineDash",
-                            "lineCap",
-                            "lineJoin",
-                            "miterLimit",
-                            "cmpd",
-                            "lineAlign",
-                            "headEnd",
-                            "tailEnd",
-                        ],
-                    )?;
-                    // A placeholder inherits its transform from the layout;
-                    // the PPTX writer sets geometry only on a complete local
-                    // transform.
-                    const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
-                    if props
-                        .iter()
-                        .any(|(key, _)| GEOMETRY.contains(&key.as_str()))
-                    {
-                        props = props
-                            .iter()
-                            .filter(|(key, _)| !GEOMETRY.contains(&key.as_str()))
-                            .map(|(key, value)| (key.clone(), value.clone()))
-                            .collect();
-                        out.warnings.push(Error::new(
-                            Code::UnsupportedProperty,
-                            format!(
-                                "dump dropped the geometry of the {} at {}: a placeholder's geometry is not writable",
-                                shape.kind(),
-                                shape.positional_path()
-                            ),
-                        ).with_property_wire("x"));
-                    }
-                    let text = text(&shape)?;
-                    if !text.is_empty() {
-                        props.push(crate::Key::wire("text"), text);
-                    }
-                    out.set(&format!("{path}/shape[{}]", slot + 1), props);
-                },
-                ElementKind::Shape => added.push(shape),
-                ElementKind::Notes => {
-                    let text = text(&shape)?;
-                    if !text.is_empty() {
-                        out.set(
-                            &format!("{path}/notes"),
-                            Props::new().with(crate::Key::wire("text"), text),
-                        );
-                    }
-                },
-                _ => out.skip(&shape),
-            }
-        }
-        // The created slide's placeholders the source slide lacks.
-        for (slot, (_, used)) in placeholders.iter().enumerate().rev() {
-            if !used {
-                out.remove(&format!("{path}/shape[{}]", slot + 1));
-            }
-        }
-        let mut count = placeholders.iter().filter(|(_, used)| *used).count();
-        for shape in added {
-            let props = out.props(&shape, ElementKind::Shape, Command::Add, &["text"])?;
-            out.add(&path, ElementKind::Shape, props);
-            count += 1;
-            // Text goes through `set`, whose `\n` separates paragraphs.
-            let text = text(&shape)?;
-            if !text.is_empty() {
-                out.set(
-                    &format!("{path}/shape[{count}]"),
-                    Props::new().with(crate::Key::wire("text"), text),
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// A placeholder's `phType`, `None` for other shapes.
-fn placeholder_type(node: &Node<'_>) -> Result<Option<String>> {
-    Ok(node
-        .view()
-        .format()?
-        .find(|prop| prop.key() == "phType")
-        .map(|prop| prop.to_string()))
 }

@@ -1,6 +1,15 @@
 //! Native PPT property round trips on producer-authored files.
 #![cfg(feature = "ppt")]
 
+#[path = "ppt_property_roundtrip/master_background.rs"]
+mod master_background;
+
+#[path = "ppt_property_roundtrip/connectors.rs"]
+mod connectors;
+
+#[path = "ppt_property_roundtrip/picture_identity.rs"]
+mod picture_identity;
+
 use litchi_core::FileFormat;
 use litchi_ops::{Code, File, props::wire_entries};
 use std::collections::BTreeMap;
@@ -1111,70 +1120,6 @@ fn paragraph_ordinals_include_leading_blanks_and_preserve_native_neighbors() {
     assert_eq!(text(&edited, &first), "Edit");
     assert_eq!(text(&edited, &second), "Second");
     assert_eq!(text(&edited, &format!("{RECT}/paragraph[1]")), "");
-}
-
-#[test]
-fn attached_connector_refuses_layout_changes_but_keeps_line_formatting() {
-    // Keep the slide extent fixed. Trade the background shape's optional
-    // property table for a solver binding the first line to the other two.
-    let mut bytes = open(CONNECTORS).to_bytes().unwrap();
-    let bg = [
-        15, 0, 4, 240, 72, 0, 0, 0, 18, 0, 10, 240, 8, 0, 0, 0, 1, 8, 0, 0,
-    ];
-    let i = bytes.windows(bg.len()).position(|w| w == bg).unwrap();
-    bytes[i + 4] = 16;
-    let solver: [u32; 14] = [
-        0xf005002f, 48, 0xf0120001, 24, 1, 2051, 2052, 2050, 0, 1, 0xf0140000, 8, 2, 2051,
-    ];
-    for (word, field) in solver.iter().zip(bytes[i + 24..i + 80].chunks_exact_mut(4)) {
-        field.copy_from_slice(&word.to_le_bytes());
-    }
-    let f = litchi_ops::open_bytes(bytes.clone()).unwrap();
-    let p = "/slide[1]/connector[1]";
-    let before = props(&f, p);
-    for request in [
-        &[
-            "x=22pt",
-            "y=66pt",
-            "width=120pt",
-            "height=40pt",
-            "rotation=0",
-        ][..],
-        &["rotation=30"],
-        &["flipV=true"],
-        &["flipH=true"],
-        &["color=#DE1012", "x=100pt"],
-    ] {
-        let err = f.set(p, wire_entries(request)).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability, "{request:?} {err}");
-        assert_eq!(f.to_bytes().unwrap(), bytes);
-    }
-    same(&f, p, &[&format!("x={}", before["x"])]);
-    let changed = set(&f, p, &["color=#DE1012", "lineWidth=5pt"]);
-    assert_eq!(props(&changed, p)["color"], "#DE1012");
-    assert_eq!(props(&changed, p)["x"], before["x"]);
-    let free = set(&open(CONNECTORS), p, &["x=22pt"]);
-    assert_eq!(props(&free, p)["x"], "22pt");
-
-    // A solver entry can outlive one or both connections. Shape ID zero
-    // leaves the corresponding endpoint free, regardless of its site ID.
-    for (start, end) in [(0u32, 2052u32), (2051, 0), (0, 0)] {
-        bytes[i + 44..i + 48].copy_from_slice(&start.to_le_bytes());
-        bytes[i + 48..i + 52].copy_from_slice(&end.to_le_bytes());
-        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
-        if start == 0 && end == 0 {
-            let changed = set(
-                &file,
-                p,
-                &["x=22pt", "y=66pt", "width=120pt", "height=40pt"],
-            );
-            assert_eq!(props(&changed, p)["x"], "22pt");
-        } else {
-            let err = file.set(p, wire_entries(&["x=22pt"][..])).unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedCapability);
-            assert_eq!(file.to_bytes().unwrap(), bytes);
-        }
-    }
 }
 
 #[test]

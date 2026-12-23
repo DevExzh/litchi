@@ -51,7 +51,7 @@ use super::spec::{
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_PROPS, SLIDE_PROPS, SLIDE_SIZE,
+    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_PROPS, SLIDE_SIZE,
     SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
@@ -892,6 +892,15 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// Borrow the text body already read while projecting this shape's format.
+    pub(crate) fn cached_shape_paragraphs(&self) -> Option<&[Paragraph]> {
+        let Item::Tree(tree) = &self.item else {
+            return None;
+        };
+        let body = tree.body.get()?.as_ref().ok()?.as_ref()?;
+        Some(&body.paragraphs)
+    }
+
     /// The leaf paragraph of a paragraph node, or the paragraph a run or line
     /// break sits in.
     #[must_use]
@@ -1343,29 +1352,9 @@ impl<'f> Node<'f> {
                         .map(|item| &*item.link),
                     key == ShapeKey::Tooltip,
                 ),
-                Some(
-                    ShapeKey::LineDash
-                    | ShapeKey::LineCap
-                    | ShapeKey::LineJoin
-                    | ShapeKey::MiterLimit
-                    | ShapeKey::Compound
-                    | ShapeKey::LineAlign
-                    | ShapeKey::HeadEnd
-                    | ShapeKey::TailEnd
-                    | ShapeKey::Fill
-                    | ShapeKey::Line
-                    | ShapeKey::LineWidth
-                    | ShapeKey::Geometry
-                    | ShapeKey::Adjustments
-                    | ShapeKey::BodyAnchor
-                    | ShapeKey::BodyDirection
-                    | ShapeKey::Wrap
-                    | ShapeKey::Columns
-                    | ShapeKey::Insets
-                    | ShapeKey::AutoFit
-                    | ShapeKey::FontScale
-                    | ShapeKey::LineReduction,
-                ) => visual::Visual::of_shape(tree.handle.view())?.value(SHAPE_PROPS[index].name),
+                Some(key @ visual::drawing_keys!()) => {
+                    visual::Visual::of_shape(tree.handle.view())?.shape_value(key)
+                },
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
@@ -1501,7 +1490,7 @@ impl<'f> Node<'f> {
                     let mut props = TreeProps::read(tree, true)?;
                     props.visual = visual::Visual::of_shape(tree.handle.view())?;
                     props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
-                    (SHAPE_PROPS, PropKind::Shape(Box::new(props)))
+                    (SHAPE_READ_PROPS, PropKind::Shape(Box::new(props)))
                 },
                 Kind::Picture | Kind::Group => {
                     let mut props = TreeProps::read(tree, false)?;
@@ -1914,27 +1903,7 @@ impl Needs {
 
     fn shape(tree: &TreeItem, key: ShapeKey) -> Self {
         match key {
-            ShapeKey::LineDash
-            | ShapeKey::LineCap
-            | ShapeKey::LineJoin
-            | ShapeKey::MiterLimit
-            | ShapeKey::Compound
-            | ShapeKey::LineAlign
-            | ShapeKey::HeadEnd
-            | ShapeKey::TailEnd
-            | ShapeKey::Fill
-            | ShapeKey::Line
-            | ShapeKey::LineWidth
-            | ShapeKey::Geometry
-            | ShapeKey::Adjustments
-            | ShapeKey::BodyAnchor
-            | ShapeKey::BodyDirection
-            | ShapeKey::Wrap
-            | ShapeKey::Columns
-            | ShapeKey::Insets
-            | ShapeKey::AutoFit
-            | ShapeKey::FontScale
-            | ShapeKey::LineReduction => Self::NONE,
+            visual::drawing_keys!() => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
             | ShapeKey::PhIndex
@@ -2138,27 +2107,7 @@ impl<'a> TreeProps<'a> {
     fn shape(&self, key: ShapeKey) -> Option<Value<'a>> {
         let tree = self.tree;
         match key {
-            ShapeKey::LineDash
-            | ShapeKey::LineCap
-            | ShapeKey::LineJoin
-            | ShapeKey::MiterLimit
-            | ShapeKey::Compound
-            | ShapeKey::LineAlign
-            | ShapeKey::HeadEnd
-            | ShapeKey::TailEnd
-            | ShapeKey::Fill
-            | ShapeKey::Line
-            | ShapeKey::LineWidth
-            | ShapeKey::Geometry
-            | ShapeKey::Adjustments
-            | ShapeKey::BodyAnchor
-            | ShapeKey::BodyDirection
-            | ShapeKey::Wrap
-            | ShapeKey::Columns
-            | ShapeKey::Insets
-            | ShapeKey::AutoFit
-            | ShapeKey::FontScale
-            | ShapeKey::LineReduction => self.visual.value(SHAPE_PROPS[key as usize].name),
+            visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
             ShapeKey::PhIndex | ShapeKey::Id => None,
@@ -2456,6 +2405,13 @@ fn slide_size(width: i64, height: i64) -> Option<&'static str> {
 }
 
 impl<'a> Props<'a> {
+    pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
+        match &mut self.kind {
+            PropKind::Shape(props) => props.visual.prepare_dump(placeholder),
+            _ => false,
+        }
+    }
+
     /// The value of the property at `index` of the node's table, if set.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {

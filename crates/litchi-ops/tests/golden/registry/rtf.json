@@ -246,14 +246,39 @@
         },
         "outlineLvl": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "widowControl": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hangingIndent": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceBeforeAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceAfterAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         },
         "font": {
@@ -388,6 +413,37 @@
         "charSpacing": {
           "type": "length",
           "unit": "emu",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "shadow": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "emboss": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "noproof": {
+          "type": "bool",
           "add": true,
           "set": false,
           "get": false
@@ -565,6 +621,50 @@
         "highlight": {
           "type": "color",
           "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "emboss": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "noproof": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true

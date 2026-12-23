@@ -95,7 +95,7 @@ pub(crate) fn extra_alias(key: &str) -> Option<usize> {
         .map(|(_, field)| super::SERIES_AND_AXIS.len() + *field as usize)
 }
 
-fn paint(c: Color) -> Option<Paint> {
+pub(crate) fn paint(c: Color) -> Option<Paint> {
     if !c.transforms().is_empty() {
         return None;
     }
@@ -106,7 +106,7 @@ fn paint(c: Color) -> Option<Paint> {
     }
 }
 
-fn color(text: &str) -> Option<Paint> {
+pub(in crate::format) fn color(text: &str) -> Option<Paint> {
     paint(Color::parse(text.trim(), ColorContext::Drawing).ok()?)
 }
 
@@ -148,7 +148,7 @@ fn font(text: &str) -> Option<Font> {
     (font != Font::default() && parts.next().is_none()).then_some(font)
 }
 
-fn fill(text: &str, gradient: bool) -> Option<Fill> {
+pub(crate) fn fill(text: &str, gradient: bool) -> Option<Fill> {
     if !gradient {
         if text.eq_ignore_ascii_case("none") {
             return Some(Fill::None);
@@ -430,7 +430,7 @@ pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>
     Ok(())
 }
 
-pub(super) fn color_name(c: Paint) -> String {
+pub(in crate::format) fn color_name(c: Paint) -> String {
     match c {
         Paint::Rgb(c) => format!("#{c}"),
         Paint::Scheme(s) => s.token().to_owned(),

@@ -380,6 +380,7 @@ fn requested(key: &str) -> &'static str {
         "spaceBefore" => "4pt",
         "spacing" => "2.5",
         "style" => "medium2-accent2",
+        "tabs" => "720, 1440:right",
         "tailEnd" => "diamond",
         "textDirection" => "vertical90",
         "valign" => "bottom",
@@ -478,6 +479,10 @@ fn check_readback(file: &File, path: &str, key: &str) {
     }
 }
 
+#[path = "pptx_property_roundtrip/paragraph.rs"]
+mod paragraph;
+#[path = "pptx_property_roundtrip/shape_effects.rs"]
+mod shape_effects;
 #[path = "pptx_property_roundtrip/spelling.rs"]
 mod spelling;
 
@@ -517,7 +522,7 @@ fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'sta
         (
             "ooxml/pptx/shapes.pptx",
             "/slide[1]/shape[1]/paragraph[1]",
-            "align",
+            "align level marginLeft marginRight indent lineSpacing tabs list lang",
         ),
         (
             "ooxml/pptx/shapes.pptx",
@@ -843,9 +848,7 @@ fn signed_zero_preserves_unsigned_read_errors_and_reapplies_on_borders() {
                 Some(expected),
                 "{key} on {zero}"
             );
-            if key != "level" {
-                assert_reapply(&bytes, path, key);
-            }
+            assert_reapply(&bytes, path, key);
         }
     }
 }
@@ -1917,16 +1920,9 @@ fn paragraph_script_fonts_are_read_only_or_unavailable() {
         for key in [
             "font.latin",
             "font.ea",
-            "lang",
-            "level",
-            "list",
             "direction",
-            "marginLeft",
-            "marginRight",
-            "indent",
             "spaceBefore",
             "spaceAfter",
-            "lineSpacing",
         ] {
             for text in ["", "Replacement"] {
                 let err = file

@@ -1,5 +1,6 @@
 //! Rich text formatting on shapes, paragraphs, runs and table cells, staged
 //! through the native `set_text_properties` edits of both PPTX owners.
+mod paragraph;
 use super::{Commit, Editable, Pptx, Proof, allocation, bound, error, validate_text};
 use crate::format::pptx::Nav;
 use crate::format::pptx::node::Item;
@@ -15,15 +16,14 @@ use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
 use litchi_drawingml::geometry::{Formula, Guide, Limits as GeometryLimits, validate_adjustments};
 use litchi_drawingml::text::{
-    Alignment, Anchor, AutoNumber, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
-    body::Spacing,
+    Alignment, Anchor, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
 };
 use litchi_pptx::opened::{
     CellFill, CellMargin, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
 };
-use litchi_pptx::opened::{
-    CharacterFormat, DrawingFormat, ListStyle, ParagraphFormat, TextFrameFormat,
-};
+use litchi_pptx::opened::{CharacterFormat, DrawingFormat, ParagraphFormat, TextFrameFormat};
+pub(super) use paragraph::Tab;
+use paragraph::{line_spacing, list_style, tab_stops};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -84,8 +84,11 @@ pub(in crate::format::pptx) struct TextValues {
     language: Option<Option<String>>,
     character: CharacterFormat<'static>,
     paragraph: ParagraphFormat,
+    paragraph_language: Option<Option<String>>,
+    tabs: Option<Box<[Tab]>>,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
+    style: Option<Box<super::super::style::Assignments>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -215,12 +218,15 @@ impl TextValues {
     }
 
     fn has_extended_format(&self) -> bool {
-        self.adjustments.is_some()
+        self.style.is_some()
+            || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
             || self.paragraph != ParagraphFormat::default()
+            || self.paragraph_language.is_some()
+            || self.tabs.is_some()
             || self.character() != CharacterFormat::default()
     }
 
@@ -341,7 +347,10 @@ impl TextValues {
             .saturating_add(text(&self.east_asian))
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
+            .saturating_add(text(&self.paragraph_language))
+            .saturating_add(self.tabs.as_deref().map_or(0, size_of_val))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
+            .saturating_add(self.style.as_ref().map_or(0, |s| s.bytes))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
     }
@@ -354,6 +363,15 @@ impl TextValues {
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)
             .with_paragraph_format(self.paragraph);
+        if let Some(lang) = &self.paragraph_language {
+            properties = properties.with_paragraph_language(lang.as_deref());
+        }
+        if let Some(tabs) = &self.tabs {
+            properties = properties.with_tab_stops(tabs);
+        }
+        if let Some(style) = &self.style {
+            properties = properties.with_shape_style(&style.value);
+        }
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
         }
@@ -421,6 +439,9 @@ impl TextValues {
             TextSetter::FontEa => self.east_asian.is_some(),
             TextSetter::FontCs => self.complex_script.is_some(),
             TextSetter::Lang => self.language.is_some(),
+            TextSetter::ParagraphLang => self.paragraph_language.is_some(),
+            TextSetter::Tabs => self.tabs.is_some(),
+            TextSetter::Level => self.paragraph.level.is_some(),
             TextSetter::Spacing => self.character.spacing.is_some(),
             TextSetter::Kern => self.character.kerning.is_some(),
             TextSetter::Cap => self.character.caps.is_some(),
@@ -430,7 +451,9 @@ impl TextValues {
             TextSetter::MarginLeft => self.paragraph.margin_left.is_some(),
             TextSetter::MarginRight => self.paragraph.margin_right.is_some(),
             TextSetter::Direction => self.paragraph.rtl.is_some(),
-            TextSetter::LineSpacing => self.paragraph.line_spacing.is_some(),
+            TextSetter::LineSpacing | TextSetter::ParagraphSpacing => {
+                self.paragraph.line_spacing.is_some()
+            },
             TextSetter::SpaceBefore => self.paragraph.space_before.is_some(),
             TextSetter::SpaceAfter => self.paragraph.space_after.is_some(),
             TextSetter::List => self.paragraph.list.is_some(),
@@ -442,6 +465,7 @@ impl TextValues {
             TextSetter::AutoFit => self.frame.autofit.is_some(),
             TextSetter::FontScale => self.frame.font_scale.is_some(),
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
+            TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
             TextSetter::Drawing(key) => key.assigned(&self.drawing),
             TextSetter::Align => self.align.is_some(),
             TextSetter::Fill => self.fill.is_some(),
@@ -630,7 +654,8 @@ impl TextValues {
             | TextSetter::FontLatin
             | TextSetter::FontEa
             | TextSetter::FontCs
-            | TextSetter::Lang => {
+            | TextSetter::Lang
+            | TextSetter::ParagraphLang => {
                 let face = match value {
                     Some(Scalar::Text(face)) => Some(owned(face)?),
                     None => None,
@@ -643,6 +668,7 @@ impl TextValues {
                     },
                     TextSetter::FontEa => self.east_asian = Some(face),
                     TextSetter::FontCs => self.complex_script = Some(face),
+                    TextSetter::ParagraphLang => self.paragraph_language = Some(face),
                     _ => self.language = Some(face),
                 }
                 for script in [&self.latin, &self.east_asian, &self.complex_script]
@@ -695,6 +721,16 @@ impl TextValues {
                     _ => unreachable!("registry value type"),
                 });
             },
+            TextSetter::Level => {
+                self.paragraph.level = Some(match value {
+                    Some(Scalar::Int(level)) => {
+                        Some(u8::try_from(level).map_err(|_| invalid_format())?)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Tabs => self.tabs = Some(tab_stops(value)?),
             TextSetter::Indent => {
                 self.paragraph.indent = Some(match value {
                     Some(Scalar::Length(length)) => {
@@ -729,9 +765,9 @@ impl TextValues {
                     _ => unreachable!("registry value type"),
                 });
             },
-            TextSetter::LineSpacing => {
+            TextSetter::LineSpacing | TextSetter::ParagraphSpacing => {
                 self.paragraph.line_spacing = Some(match value {
-                    Some(Scalar::Text(s)) => Some(line_spacing(s)?),
+                    Some(Scalar::Text(s)) => Some(line_spacing(s.trim(), setter)?),
                     None => None,
                     _ => unreachable!("registry value type"),
                 });
@@ -850,6 +886,7 @@ impl TextValues {
                     _ => unreachable!("text frame registry type"),
                 });
             },
+            TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
             TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
             TextSetter::ShapeFill => {
                 self.shape_fill = Some(match value {
@@ -952,55 +989,6 @@ fn baseline(value: &str) -> Result<i32> {
         "false" | "none" => Ok(0),
         s => percent_input(s, i32::MIN, i32::MAX),
     }
-}
-
-fn line_spacing(value: &str) -> Result<Spacing> {
-    let value = value.trim();
-    if let Some(points) = value.strip_suffix("pt") {
-        return Ok(Spacing::Points(scaled(
-            litchi_drawingml::lexical::number(points).map_err(|_| invalid_format())?,
-            100.0,
-            0,
-            158_400,
-        )? as u32));
-    }
-    if value.ends_with('%') {
-        return Ok(Spacing::Percent(percent_input(value, 0, 13_200_000)? as u32));
-    }
-    let amount = value.strip_suffix('x').unwrap_or(value);
-    Ok(Spacing::Percent(scaled(
-        litchi_drawingml::lexical::number(amount).map_err(|_| invalid_format())?,
-        100_000.0,
-        0,
-        13_200_000,
-    )? as u32))
-}
-
-fn list_style(value: &str) -> Result<ListStyle> {
-    Ok(match value {
-        "none" => ListStyle::None,
-        "bullet" => ListStyle::Character('•'),
-        "dash" => ListStyle::Character('–'),
-        "arrow" => ListStyle::Character('►'),
-        "check" => ListStyle::Character('✓'),
-        "star" => ListStyle::Character('★'),
-        "numbered" => ListStyle::Numbered(AutoNumber::ArabicPeriod),
-        "alpha" | "alphaLc" => ListStyle::Numbered(AutoNumber::AlphaLowerPeriod),
-        "alphaUc" => ListStyle::Numbered(AutoNumber::AlphaUpperPeriod),
-        "roman" | "romanLc" => ListStyle::Numbered(AutoNumber::RomanLowerPeriod),
-        "romanUc" => ListStyle::Numbered(AutoNumber::RomanUpperPeriod),
-        other => match other.parse::<AutoNumber>() {
-            Ok(scheme) => ListStyle::Numbered(scheme),
-            Err(_) => {
-                let mut chars = other.chars();
-                let first = chars.next().ok_or_else(invalid_format)?;
-                if chars.next().is_some() {
-                    return Err(invalid_format());
-                }
-                ListStyle::Character(first)
-            },
-        },
-    })
 }
 
 /// A shape fill: `none`, or a colour in the drawing vocabulary that the
@@ -1219,6 +1207,7 @@ impl Pptx {
         kind: TextKind,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        include_paragraph_mark: bool,
     ) -> Result<Commit> {
         let values = match kind {
             TextKind::Paragraph => admit(&PARAGRAPH_WRITE_TABLE, props, limits)?,
@@ -1387,7 +1376,10 @@ impl Pptx {
             ));
         }
         targets.sort_by_key(|(notes, slide, _)| (*notes, *slide));
-        let properties = values.properties();
+        let mut properties = values.properties();
+        if include_paragraph_mark {
+            properties = properties.with_empty_paragraph_mark();
+        }
         let mut groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         let mut notes_groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         for (notes, slide, target) in &targets {

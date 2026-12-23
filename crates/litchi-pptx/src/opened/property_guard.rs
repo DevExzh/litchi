@@ -20,6 +20,9 @@ pub(super) enum Namespace {
 }
 
 use Namespace::{Drawing, Presentation};
+#[path = "property_guard/shape.rs"]
+mod shape;
+use shape::edited_slot;
 
 /// Resolve each node under its own declarations, including default bindings
 /// and undeclarations, in the lexical scope inherited from the document.
@@ -920,6 +923,7 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
                 | b"headEnd"
                 | b"tailEnd"
         ),
+        b"tabLst" => name == b"tab",
         b"custDash" => name == b"ds",
         b"buBlip" => name == b"blip",
         // Ordinary gradient and pattern paint. Their extension lists stay
@@ -928,7 +932,8 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
         b"gsLst" => name == b"gs",
         b"path" => name == b"fillToRect",
         b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
-        b"solidFill" | b"highlight" | b"gs" | b"fgClr" | b"bgClr" => color(name),
+        b"glow" | b"innerShdw" | b"outerShdw" | b"solidFill" | b"highlight" | b"gs" | b"fgClr"
+        | b"bgClr" => color(name),
         b"lnSpc" | b"spcBef" | b"spcAft" => matches!(name, b"spcPct" | b"spcPts"),
         b"prstGeom" => name == b"avLst",
         b"avLst" => name == b"gd",
@@ -952,6 +957,8 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         },
         b"buAutoNum" => matches!(key, b"type" | b"startAt"),
         b"buChar" => key == b"char",
+        b"tab" => matches!(key, b"pos" | b"algn"),
+        b"defRPr" => key == b"lang",
         b"prstDash" | b"spcPts" | b"spcPct" | b"srgbClr" | b"schemeClr" | b"prstClr" => {
             key == b"val"
         },
@@ -975,11 +982,11 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"font" => matches!(key, b"script" | b"typeface"),
         b"comp" | b"gamma" | b"gray" | b"inv" | b"invGamma" => false,
         n if litchi_drawingml::color::is_transform_name(n) => key == b"val",
-        _ => false,
+        _ => shape::effect_attribute(name, key),
     }
 }
 
-fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
+pub(super) fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
     let mut reader = Reader::from_reader(&xml[node.span.start..node.open_end]);
     match reader.read_event()? {
         Event::Start(t) | Event::Empty(t) => Ok(t),
@@ -996,8 +1003,16 @@ pub(super) fn change(
     new: Option<&[u8]>,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<()> {
+    // Tab stops and default run properties are checked only when explicitly
+    // assigned. A list edit does not consume either slot.
+    fn assigned_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]> {
+        match (parent, name) {
+            (b"pPr", b"tabLst" | b"defRPr") => Some(name),
+            _ => edited_slot(parent, name),
+        }
+    }
     let previous = old
-        .map(|n| slot(parent, n.local(xml), Drawing).ok_or_else(ambiguous))
+        .map(|n| assigned_slot(parent, n.local(xml)).ok_or_else(ambiguous))
         .transpose()?;
     if let Some(new) = new {
         // A generated value without a declaration resolves its name in the
@@ -1036,7 +1051,7 @@ pub(super) fn change(
                 (value.local(new), visible)
             },
         };
-        let next = slot(parent, local, Drawing).ok_or_else(ambiguous)?;
+        let next = assigned_slot(parent, local).ok_or_else(ambiguous)?;
         if previous.is_some_and(|p| p != next) {
             return Err(ambiguous());
         }

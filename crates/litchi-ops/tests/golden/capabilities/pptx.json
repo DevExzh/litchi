@@ -1202,6 +1202,66 @@
           "set": true,
           "get": true
         },
+        "opacity": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineGradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pattern": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "innerShadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "glow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "softEdge": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "reflection": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,
@@ -1727,6 +1787,66 @@
             "oval",
             "arrow"
           ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gradient": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineGradient": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pattern": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "innerShadow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "glow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "softEdge": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "reflection": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true
@@ -4453,26 +4573,26 @@
         },
         "level": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -4487,8 +4607,8 @@
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
@@ -4511,8 +4631,20 @@
         },
         "list": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "text": {
@@ -6667,14 +6799,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the slide's notes live in another part; read /slide[N]/notes"
-    },
-    {
-      "subject": "property",
-      "element": "shape",
-      "key": "opacity",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the shape does not project fill opacity"
     },
     {
       "subject": "property",

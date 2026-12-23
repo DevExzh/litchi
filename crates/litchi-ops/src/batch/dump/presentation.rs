@@ -1,0 +1,318 @@
+//! Replay presentations slide by slide, restoring placeholders and shapes.
+use super::{
+    Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, text,
+};
+
+#[derive(Default)]
+struct Omissions {
+    paint: bool,
+    paragraphs: bool,
+}
+
+pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
+    // The replay target's layouts and the placeholders each instantiates.
+    let blank = crate::create(format)?;
+    let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
+    let mut slides = 0_usize;
+    for child in children(root) {
+        let child = child?;
+        if child.kind() != ElementKind::Slide {
+            // Masters, layouts and the theme come with the created deck.
+            continue;
+        }
+        slides += 1;
+        let layout = child
+            .view()
+            .format()?
+            .find(|prop| prop.key() == "layout")
+            .map(|prop| prop.to_string())
+            .unwrap_or_default();
+        let placeholders = match layouts.iter().find(|(name, _)| *name == layout) {
+            Some((_, placeholders)) => Some(placeholders.clone()),
+            None => {
+                let probe = blank.add(
+                    "/",
+                    crate::NewNode::wire("slide").with_props(
+                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
+                    )?,
+                );
+                match probe {
+                    Ok(added) => {
+                        let slide = added.file.get(&added.path)?;
+                        let mut types = Vec::new();
+                        for shape in children(&slide) {
+                            let shape = shape?;
+                            if matches!(shape.kind(), ElementKind::Title | ElementKind::Placeholder)
+                            {
+                                types.push(placeholder_type(&shape)?.unwrap_or_default());
+                            }
+                        }
+                        layouts.push((layout.clone(), types.clone()));
+                        Some(types)
+                    },
+                    Err(_) => None,
+                }
+            },
+        };
+        let Some(mut placeholders) = placeholders.map(|types| {
+            types
+                .into_iter()
+                .map(|kind| (kind, false))
+                .collect::<Vec<(String, bool)>>()
+        }) else {
+            out.skip(&child);
+            slides -= 1;
+            continue;
+        };
+        let mut props = out.props(
+            &child,
+            ElementKind::Slide,
+            Command::Add,
+            &["layout", "name", "hidden"],
+        )?;
+        props.push(crate::Key::wire("layout"), layout);
+        out.add("/", ElementKind::Slide, props);
+        let path = format!("/slide[{slides}]");
+        let mut slide_props = out.props(
+            &child,
+            ElementKind::Slide,
+            Command::Set,
+            &["layout", "notes", "transition"],
+        )?;
+        if slide_props.get(crate::Key::wire("name")).is_none() {
+            // `add` names a new slide; an unnamed source slide gets the
+            // empty name, which reads back the same way on every replay.
+            slide_props.push(crate::Key::wire("name"), "");
+        }
+        out.set(&path, slide_props);
+        let mut omitted = Omissions::default();
+        let mut added = Vec::new();
+        for shape in children(&child) {
+            let shape = shape?;
+            match shape.kind() {
+                ElementKind::Title | ElementKind::Placeholder => {
+                    let kind = placeholder_type(&shape)?.unwrap_or_default();
+                    let slot = placeholders
+                        .iter()
+                        .position(|(existing, used)| !*used && *existing == kind);
+                    let Some(slot) = slot else {
+                        out.skip(&shape);
+                        continue;
+                    };
+                    placeholders[slot].1 = true;
+                    // A placeholder is restored with one text replacement.
+                    // Keep only properties supported alongside that text.
+                    let mut props = shape_props(
+                        out,
+                        &mut omitted,
+                        &shape,
+                        ElementKind::Placeholder,
+                        Command::Set,
+                        &[
+                            "text",
+                            "name",
+                            "alt",
+                            "font.ea",
+                            "font.cs",
+                            "cap",
+                            "highlight",
+                            "spacing",
+                            "flipH",
+                            "flipV",
+                            "rotation",
+                            "lineSpacing",
+                            "spaceBefore",
+                            "spaceAfter",
+                            "indent",
+                            "marginLeft",
+                            "marginRight",
+                            "direction",
+                            "list",
+                            "line",
+                            "lineWidth",
+                            "lang",
+                            "kern",
+                            "valign",
+                            "textDirection",
+                            "wrap",
+                            "columns",
+                            "margin",
+                            "autoFit",
+                            "fontScale",
+                            "lnSpcReduction",
+                            "lineDash",
+                            "lineCap",
+                            "lineJoin",
+                            "miterLimit",
+                            "cmpd",
+                            "lineAlign",
+                            "headEnd",
+                            "tailEnd",
+                        ],
+                    )?;
+                    // A placeholder inherits its transform from the layout;
+                    // the PPTX writer sets geometry only on a complete local
+                    // transform.
+                    const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
+                    if props
+                        .iter()
+                        .any(|(key, _)| GEOMETRY.contains(&key.as_str()))
+                    {
+                        props = props
+                            .iter()
+                            .filter(|(key, _)| !GEOMETRY.contains(&key.as_str()))
+                            .map(|(key, value)| (key.clone(), value.clone()))
+                            .collect();
+                        out.warnings.push(Error::new(
+                            Code::UnsupportedProperty,
+                            format!(
+                                "dump dropped the geometry of the {} at {}: a placeholder's geometry is not writable",
+                                shape.kind(),
+                                shape.positional_path()
+                            ),
+                        ).with_property_wire("x"));
+                    }
+                    let text = text(&shape)?;
+                    if !text.is_empty() {
+                        props.push(crate::Key::wire("text"), text);
+                    }
+                    out.set(&format!("{path}/shape[{}]", slot + 1), props);
+                },
+                ElementKind::Shape => added.push(shape),
+                _ => out.skip(&shape),
+            }
+        }
+        // The created slide's placeholders the source slide lacks.
+        for (slot, (_, used)) in placeholders.iter().enumerate().rev() {
+            if !used {
+                out.remove(&format!("{path}/shape[{}]", slot + 1));
+            }
+        }
+        let mut count = placeholders.iter().filter(|(_, used)| *used).count();
+        for shape in added {
+            let props = shape_props(
+                out,
+                &mut omitted,
+                &shape,
+                ElementKind::Shape,
+                Command::Add,
+                &["text"],
+            )?;
+            out.add(&path, ElementKind::Shape, props);
+            count += 1;
+            // Text goes through `set`, whose `\n` separates paragraphs.
+            let text = text(&shape)?;
+            if !text.is_empty() {
+                out.set(
+                    &format!("{path}/shape[{count}]"),
+                    Props::new().with(crate::Key::wire("text"), text),
+                );
+            }
+        }
+        if omitted.paint {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump omitted shape paint or effects on {path} that cannot be replayed"
+                    ),
+                )
+                .with_format(FileFormat::Pptx),
+            );
+        }
+        if omitted.paragraphs {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump cannot preserve individual paragraph formatting on {}",
+                        child.positional_path()
+                    ),
+                )
+                .with_format(FileFormat::Pptx),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A placeholder's `phType`, `None` for other shapes.
+fn placeholder_type(node: &Node<'_>) -> Result<Option<String>> {
+    Ok(node
+        .view()
+        .format()?
+        .find(|prop| prop.key() == "phType")
+        .map(|prop| prop.to_string()))
+}
+
+// Each kind of omission is reported at most once per slide.
+fn shape_props(
+    out: &mut Out,
+    _omitted: &mut Omissions,
+    node: &Node<'_>,
+    kind: ElementKind,
+    command: Command,
+    exclude: &[&str],
+) -> Result<Props<'static>> {
+    let format = node.view().format()?;
+    #[cfg(feature = "pptx")]
+    let format = format.for_pptx_dump(kind, &mut _omitted.paint);
+    let props = out.props_from(node, kind, command, exclude, Some(format))?;
+    #[cfg(feature = "pptx")]
+    if !_omitted.paragraphs
+        && let Some(paragraphs) = node
+            .as_pptx()
+            .and_then(|shape| shape.cached_shape_paragraphs())
+    {
+        _omitted.paragraphs = loses_paragraph_formatting(paragraphs, &props);
+    }
+    Ok(props)
+}
+
+// Replay broadcasts the first paragraph's shape properties to the whole
+// body. A placeholder text replacement carries fewer of those properties.
+#[cfg(feature = "pptx")]
+fn loses_paragraph_formatting(
+    paragraphs: &[litchi_drawingml::text::body::Paragraph],
+    emitted: &Props<'_>,
+) -> bool {
+    use litchi_drawingml::text::body::{Bullet, ParagraphProperties};
+    let Some((first, rest)) = paragraphs.split_first() else {
+        return false;
+    };
+    let first = &first.properties;
+    let local = |p: &ParagraphProperties| {
+        p.level.is_some()
+            || p.tab_stops.is_some()
+            || p.default_run.as_ref().is_some_and(|r| r.language.is_some())
+    };
+    let missing = |name| emitted.get(crate::Key::wire(name)).is_none();
+    local(first)
+        || (first.bullet.is_some() && missing("list"))
+        // A shape can carry the numbering scheme, but not a custom start.
+        || matches!(first.bullet, Some(Bullet::AutoNumber { start_at: Some(2..), .. }))
+        || (first.margin_left.is_some() && missing("marginLeft"))
+        || (first.margin_right.is_some() && missing("marginRight"))
+        || (first.indent.is_some() && missing("indent"))
+        || (first.line_spacing.is_some() && missing("lineSpacing"))
+        || (first.alignment.is_some() && missing("align"))
+        || (first.space_before.is_some() && missing("spaceBefore"))
+        || (first.space_after.is_some() && missing("spaceAfter"))
+        || (first.right_to_left.is_some() && missing("direction"))
+        || rest.iter().any(|paragraph| {
+            let p = &paragraph.properties;
+            local(p)
+                || p.bullet != first.bullet
+                || p.margin_left != first.margin_left
+                || p.margin_right != first.margin_right
+                || p.indent != first.indent
+                || p.line_spacing != first.line_spacing
+                || p.alignment != first.alignment
+                || p.space_before != first.space_before
+                || p.space_after != first.space_after
+                || p.right_to_left != first.right_to_left
+        })
+}
+
+#[cfg(all(test, feature = "pptx"))]
+mod tests;

@@ -1,6 +1,8 @@
 //! Paragraph overrides shared by shape, paragraph and cell text edits.
 
-use litchi_drawingml::text::{Alignment, AutoNumber, body::Spacing};
+use litchi_drawingml::text::{AutoNumber, body::Spacing};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use std::fmt::Write as _;
 
 use super::{
     ChildChange, Result, alignment_token, bool_value, invalid, qualified, rewrite_properties,
@@ -107,6 +109,79 @@ impl ParagraphFormat {
     }
 }
 
+impl<'a> super::TextProperties<'a> {
+    /// Apply character assignments to the mark of a paragraph without runs.
+    #[must_use]
+    pub const fn with_empty_paragraph_mark(mut self) -> Self {
+        self.include_paragraph_mark = true;
+        self
+    }
+
+    pub(super) fn mark_properties(&self) -> Option<Self> {
+        if self.include_paragraph_mark {
+            return Some(*self);
+        }
+        // Preserve the existing run-only behavior for callers that did not
+        // opt in to formatting the mark.
+        (self.character != super::CharacterFormat::default()).then(|| Self {
+            strict: self.strict,
+            character: self.character,
+            ..Self::default()
+        })
+    }
+
+    /// Apply local paragraph formatting to every addressed paragraph.
+    #[must_use]
+    pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {
+        self.paragraph = value;
+        self
+    }
+    /// Set the paragraph's default language (`a:defRPr@lang`) or remove its override.
+    #[must_use]
+    pub const fn with_paragraph_language(mut self, value: Option<&'a str>) -> Self {
+        self.paragraph_language = Some(value);
+        self
+    }
+
+    /// Replace custom stops with up to 32 distinct positions in ascending EMU order.
+    /// An empty slice removes the local tab list.
+    #[must_use]
+    pub const fn with_tab_stops(
+        mut self,
+        stops: &'a [(i32, litchi_drawingml::text::TabAlignment)],
+    ) -> Self {
+        self.tabs = Some(stops);
+        self
+    }
+
+    /// Set or remove `a:pPr@algn` on every addressed paragraph.
+    #[must_use]
+    pub const fn with_align(mut self, value: Option<litchi_drawingml::text::Alignment>) -> Self {
+        self.align = Some(value);
+        self
+    }
+
+    pub(super) fn validate_paragraph(&self) -> Result<()> {
+        self.paragraph.validate()?;
+        if self
+            .tabs
+            .is_some_and(|tabs| tabs.len() > 32 || tabs.windows(2).any(|w| w[0].0 >= w[1].0))
+        {
+            return Err(super::invalid_property_value(
+                "expected at most 32 tab stops in strictly increasing order",
+            ));
+        }
+        if self.paragraph_language.is_some() {
+            super::CharacterFormat {
+                language: self.paragraph_language,
+                ..Default::default()
+            }
+            .validate()?;
+        }
+        Ok(())
+    }
+}
+
 fn rank(local: &[u8]) -> u8 {
     match local {
         b"lnSpc" => 0,
@@ -134,25 +209,28 @@ fn spacing_xml(prefix: &str, name: &str, value: Spacing, strict: bool) -> Result
 pub(super) fn rewrite(
     element: &[u8],
     prefix: &[u8],
-    align: Option<Option<Alignment>>,
-    format: &ParagraphFormat,
-    strict: bool,
+    properties: &super::TextProperties<'_>,
     scope: Option<&quick_xml::name::NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let prefix = qualified(prefix, "");
     let prefix = std::str::from_utf8(&prefix).map_err(|_| invalid("invalid paragraph prefix"))?;
-    let numeric = [
+    let format = &properties.paragraph;
+    let mut numeric = [
         (b"lvl".as_slice(), format.level.map(|v| v.map(i32::from))),
         (b"indent", format.indent),
         (b"marL", format.margin_left),
         (b"marR", format.margin_right),
     ];
+    if !properties.broadcast {
+        // CT_TextParagraphProperties declares marL, marR, lvl, then indent.
+        numeric.rotate_left(2);
+    }
     let numbers = numeric.map(|(name, v)| (name, v.map(|v| v.map(|n| n.to_string()))));
     let mut attrs: Vec<_> = numbers
         .iter()
         .filter_map(|(name, v)| v.as_ref().map(|v| (*name, v.as_deref().map(str::as_bytes))))
         .collect();
-    if let Some(align) = align {
+    if let Some(align) = properties.align {
         attrs.push((b"algn", align.map(alignment_token)));
     }
     if let Some(rtl) = format.rtl {
@@ -171,14 +249,61 @@ pub(super) fn rewrite(
             changes.push(ChildChange {
                 rank: rank(name.as_bytes()),
                 bytes: value
-                    .map(|v| spacing_xml(prefix, name, v, strict))
+                    .map(|v| spacing_xml(prefix, name, v, properties.strict))
                     .transpose()?,
             });
         }
     }
+    if let Some(stops) = properties.tabs {
+        let bytes = if stops.is_empty() {
+            None
+        } else {
+            let mut xml = format!("<{prefix}tabLst>");
+            for (pos, align) in stops {
+                write!(
+                    xml,
+                    r#"<{prefix}tab pos="{pos}" algn="{}"/>"#,
+                    align.token()
+                )
+                .expect("writing to a String");
+            }
+            write!(xml, "</{prefix}tabLst>").expect("writing to a String");
+            Some(xml.into_bytes())
+        };
+        changes.push(ChildChange {
+            rank: rank(b"tabLst"),
+            bytes,
+        });
+    }
+    let kids = if properties.paragraph_language.is_some() || format.list.is_some() {
+        super::drawing_children(element, &super::root(element)?, scope)?
+    } else {
+        Vec::new()
+    };
+    if let Some(language) = properties.paragraph_language {
+        let current = super::child(element, &kids, b"defRPr");
+        if current.is_some() || language.is_some() {
+            let empty = format!("<{prefix}defRPr/>");
+            let before = current.map_or(empty.as_bytes(), |n| &element[n.span.clone()]);
+            let lang = language.map(super::escape_attribute);
+            let after = rewrite_properties(before, &[(b"lang", lang.as_deref())], &[], |_| 0)?;
+            let remove = if language.is_none() && after != before {
+                let node = super::root(&after)?;
+                after[node.content()].trim_ascii().is_empty()
+                    && super::guard::tag(&after, &node)?
+                        .checked_attributes()
+                        .next()
+                        .is_none()
+            } else {
+                false
+            };
+            changes.push(ChildChange {
+                rank: rank(b"defRPr"),
+                bytes: (!remove).then_some(after),
+            });
+        }
+    }
     if let Some(list) = format.list {
-        let node = super::root(element)?;
-        let kids = super::drawing_children(element, &node, scope)?;
         let attr = |child: &[u8], key: &[u8]| -> Result<Option<String>> {
             match super::child(element, &kids, child) {
                 Some(n) => super::element_attribute(&element[n.span.clone()], key),
@@ -254,6 +379,7 @@ pub(super) fn rewrite(
 
 #[cfg(test)]
 mod tests {
+    use super::super::TextProperties;
     use super::*;
     #[test]
     fn reading_and_reapplying_a_symbol_keeps_its_typeface() {
@@ -263,7 +389,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            rewrite(source, b"x", None, &format, false, None).unwrap(),
+            rewrite(
+                source,
+                b"x",
+                &TextProperties::default().with_paragraph_format(format),
+                None
+            )
+            .unwrap(),
             source
         );
         let clear = ParagraphFormat {
@@ -272,8 +404,49 @@ mod tests {
         };
         let font = br#"<x:pPr><x:buFont typeface="Wingdings"/></x:pPr>"#;
         assert_eq!(
-            rewrite(font, b"x", None, &clear, false, None).unwrap(),
+            rewrite(
+                font,
+                b"x",
+                &TextProperties::default().with_paragraph_format(clear),
+                None
+            )
+            .unwrap(),
             font
+        );
+    }
+    #[test]
+    fn character_bullets_and_numbering_replace_a_symbol_font() {
+        let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
+        let format = ParagraphFormat {
+            list: Some(Some(ListStyle::Character('\u{2022}'))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten = rewrite(
+            ppr,
+            b"a",
+            &TextProperties::default().with_paragraph_format(format),
+            None,
+        )
+        .unwrap();
+        let text = std::str::from_utf8(&rewritten).unwrap();
+        assert_eq!(
+            text,
+            "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
+        );
+        let numbered = ParagraphFormat {
+            list: Some(Some(ListStyle::Numbered(AutoNumber::ArabicPeriod))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten = rewrite(
+            ppr,
+            b"a",
+            &TextProperties::default().with_paragraph_format(numbered),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            std::str::from_utf8(&rewritten).unwrap(),
+            r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#
         );
     }
 }

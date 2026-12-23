@@ -7,7 +7,7 @@ use super::{
 };
 use crate::Result;
 use crate::node::{Value as NodeValue, spec::PropSpec};
-use crate::value::{Length, LengthSpec, ValueType};
+use crate::value::{Length, ValueType};
 use litchi_docx::{
     drawing,
     revision::{Revision, RevisionType},
@@ -31,26 +31,7 @@ crate::registry::registry! {
         },
     }
 }
-pub(super) const SHAPE_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("geometry", ValueType::Text),
-    PropSpec::new("width", ValueType::Length(LengthSpec::EXTENT)),
-    PropSpec::new("height", ValueType::Length(LengthSpec::EXTENT)),
-    PropSpec::new("floating", ValueType::Bool),
-    PropSpec::new("wrap", ValueType::Text),
-    PropSpec::new("hPosition", ValueType::Length(super::spec::SIGNED_POINTS)),
-    PropSpec::new("vPosition", ValueType::Length(super::spec::SIGNED_POINTS)),
-    PropSpec::new("anchor.x", ValueType::Length(super::spec::SIGNED_POINTS)),
-    PropSpec::new("anchor.y", ValueType::Length(super::spec::SIGNED_POINTS)),
-    PropSpec::new("hRelative", ValueType::Text),
-    PropSpec::new("vRelative", ValueType::Text),
-    PropSpec::new("hAlign", ValueType::Text),
-    PropSpec::new("vAlign", ValueType::Text),
-    PropSpec::new("behindText", ValueType::Bool),
-    PropSpec::new("behindDoc", ValueType::Bool),
-    PropSpec::new("relativeHeight", ValueType::Int),
-];
+pub(super) use super::shape::SHAPE_PROPS;
 pub(super) const OLE_PROPS: &[PropSpec] = &[
     PropSpec::new("objectType", ValueType::Text),
     PropSpec::new("display", ValueType::Text),

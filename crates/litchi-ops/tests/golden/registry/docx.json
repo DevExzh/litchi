@@ -10743,8 +10743,8 @@
       "element": "textbox",
       "parent": "body",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -10761,11 +10761,184 @@
           "set": false,
           "get": true
         },
+        "alt": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "geometry": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "wrap": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "anchor.x": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "anchor.y": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "hRelative": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "vRelative": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "hAlign": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "vAlign": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fill.gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fill.opacity": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.width": {
+          "type": "length",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "rotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "inset.left": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "inset.top": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "inset.right": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "inset.bottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "textDirection": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "textAnchor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "autoFit": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "shadow": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -10781,8 +10954,8 @@
       "element": "shape",
       "parent": "paragraph",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -10801,28 +10974,28 @@
         },
         "alt": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "geometry": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "floating": {
@@ -10833,8 +11006,8 @@
         },
         "wrap": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hPosition": {
@@ -10854,39 +11027,39 @@
         "anchor.x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "anchor.y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hRelative": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vRelative": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hAlign": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vAlign": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "behindText": {
@@ -10906,6 +11079,57 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fill.gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fill.opacity": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.width": {
+          "type": "length",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "line.style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "rotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
