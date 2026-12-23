@@ -55,8 +55,8 @@ pub(super) fn check_clear(
             .iter()
             .any(|(name, _)| {
                 name.as_deref().is_none_or(|n| {
-                    !(local == "cnfStyle" && n == b"val")
-                        && !allowed.iter().any(|k| k.as_bytes() == n)
+                    !(allowed.iter().any(|k| k.as_bytes() == n)
+                        || local == "cnfStyle" && n == b"val")
                 })
             })
     {
