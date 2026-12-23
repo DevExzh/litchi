@@ -232,24 +232,7 @@ pub(crate) static ALIGNMENT: Tokens = Tokens::new(
     &[],
 );
 
-/// Every DOC underline style the native reader distinguishes, under the
-/// OOXML `ST_Underline` spelling. Writes cover KUL values 0 through 4.
-pub(crate) static UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "none",
-        "single",
-        "double",
-        "dotted",
-        "dash",
-        "wave",
-        "thick",
-        "words",
-        "dotDash",
-        "dotDotDash",
-    ],
-    &[],
-);
+pub(crate) use crate::format::word::UNDERLINE;
 
 /// Header and footer story kinds.
 pub(crate) static STORY_TYPE: Tokens = Tokens::new("type", &["default", "even", "first"], &[]);
@@ -1365,18 +1348,5 @@ pub(crate) const fn alignment_name(
     }
 }
 
-pub(crate) const fn underline_name(style: litchi_doc::parts::chp::UnderlineStyle) -> &'static str {
-    use litchi_doc::parts::chp::UnderlineStyle as U;
-    match style {
-        U::None => "none",
-        U::Single => "single",
-        U::Double => "double",
-        U::Dotted => "dotted",
-        U::Dashed => "dash",
-        U::Wavy => "wave",
-        U::Thick => "thick",
-        U::WordsOnly => "words",
-        U::DashDot => "dotDash",
-        U::DashDotDot => "dotDotDash",
-    }
-}
+mod run;
+pub(crate) use run::{underline_name, underline_style};

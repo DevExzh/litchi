@@ -381,21 +381,11 @@ impl CharacterProperties {
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.underline = match val {
-                        0 => UnderlineStyle::None,
-                        1 => UnderlineStyle::Single,
-                        2 => UnderlineStyle::WordsOnly,
-                        3 => UnderlineStyle::Double,
-                        4 => UnderlineStyle::Dotted,
-                        5 => UnderlineStyle::Thick, // Hidden - POI maps to Thick
-                        6 => UnderlineStyle::Dashed,
-                        7 => UnderlineStyle::DashDot,
+                    chp.underline = UnderlineStyle::from_wire(val).unwrap_or(match val {
+                        5 => UnderlineStyle::Thick,
                         8 => UnderlineStyle::DashDotDot,
-                        9 => UnderlineStyle::Wavy,
-                        10 => UnderlineStyle::Thick,
-                        11 => UnderlineStyle::Thick, // DottedHeavy - map to Thick
                         _ => UnderlineStyle::Single,
-                    };
+                    });
                 }
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)

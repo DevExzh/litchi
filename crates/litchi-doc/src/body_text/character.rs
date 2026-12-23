@@ -54,7 +54,7 @@ pub enum CharacterValue<'a> {
     Fill([u8; 3]),
     /// Extra space between characters in signed twips.
     Spacing(i16),
-    /// Underlining pattern (sprmCKul, codes 0 through 4).
+    /// Underlining pattern (sprmCKul).
     Underline(UnderlineStyle),
     /// Return to the baseline (sprmCIss).
     Baseline,
@@ -347,9 +347,6 @@ impl Edit {
                 fragment.extend_from_slice(&twips.to_le_bytes());
             },
             CharacterValue::Underline(style) => {
-                if style.wire_code() > 4 {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
                 fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
                 fragment.push(style.wire_code());
             },

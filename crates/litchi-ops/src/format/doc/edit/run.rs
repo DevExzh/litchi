@@ -347,29 +347,8 @@ pub(super) fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<For
 }
 
 pub(super) fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
-    value
-        .with_coerced(ValueType::Token(&spec::UNDERLINE), |value| match value {
-            Some(Scalar::Token("none")) => Ok(UnderlineStyle::None),
-            Some(Scalar::Token("single")) => Ok(UnderlineStyle::Single),
-            Some(Scalar::Token("double")) => Ok(UnderlineStyle::Double),
-            Some(Scalar::Token("dotted")) => Ok(UnderlineStyle::Dotted),
-            Some(Scalar::Token("words")) => Ok(UnderlineStyle::WordsOnly),
-            Some(Scalar::Token(_)) => Err(Error::new(
-                Code::UnsupportedCapability,
-                "DOC supports writing none, single, words, double and dotted underlines",
-            )
-            .with_property_wire("underline")
-            .with_format(FileFormat::Doc)),
-            _ => Err(invalid(
-                "DOC underline requires an underline token",
-                "underline",
-            )),
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("underline")
-                .with_format(FileFormat::Doc)
-        })
+    let name = marks_write::token(value, ValueType::Token(&spec::UNDERLINE), "underline")?;
+    spec::underline_style(name).ok_or_else(|| invalid("unknown DOC underline", "underline"))
 }
 
 pub(super) fn size(value: &PropValue<'_>) -> Result<u16> {
