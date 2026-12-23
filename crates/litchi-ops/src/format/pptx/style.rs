@@ -50,7 +50,7 @@ fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
+pub(super) fn gradient(text: &str, background: bool) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -87,9 +87,9 @@ pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
         } else {
             stop
         };
-        // A stop has no independent opacity in this vocabulary. A bare
-        // eight-digit token would otherwise be interpreted as ARGB.
-        if super::background::rgba(name).is_some() {
+        // Backgrounds use trailing alpha, which a bare DrawingML ARGB
+        // stop could silently reinterpret. Shapes accept opaque ARGB.
+        if background && super::background::rgba(name).is_some() {
             return None;
         }
         colors.push(color(name)?);
@@ -151,7 +151,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t)?),
+                    Some(t) => Some(gradient(t, false)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);

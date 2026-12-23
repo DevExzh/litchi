@@ -70,7 +70,7 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
     } else {
         text
     };
-    let (colors, positions, angle) = super::style::gradient(text)?;
+    let (colors, positions, angle) = super::style::gradient(text, true)?;
     let last = colors.len() - 1;
     let mut stops = Vec::with_capacity(colors.len());
     for (i, c) in colors.into_iter().enumerate() {
