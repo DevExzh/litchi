@@ -341,13 +341,16 @@ fn span_tag(
 fn split_markup(markup: String) -> Result<Vec<u8>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(&markup);
+    let offset = |n| {
+        usize::try_from(n).map_err(|_| super::invalid_error("ODS XML position overflows usize"))
+    };
     let mut depth = 0;
     let mut in_cell = false;
     let mut paragraph = None;
     let mut copied = 0;
     let mut out = Vec::new();
     loop {
-        let at = reader.buffer_position() as usize;
+        let at = offset(reader.buffer_position())?;
         match reader
             .read_event()
             .map_err(|_| super::invalid_error("invalid ODS split markup"))?
@@ -385,7 +388,7 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
                         });
                     }
                 }
-                copied = reader.buffer_position() as usize;
+                copied = offset(reader.buffer_position())?;
             },
             Event::Eof => break,
             _ => {},
