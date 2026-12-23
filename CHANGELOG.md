@@ -823,6 +823,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
+- The library keeps DOCX and PPTX edits if the source file is overwritten, even after signature removal. CLI edits of DOCX and PPTX files check for source changes before replacing the destination.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.

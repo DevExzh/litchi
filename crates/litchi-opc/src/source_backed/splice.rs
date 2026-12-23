@@ -3456,7 +3456,7 @@ mod tests {
             source,
             version: SourceVersion::new(0x5350_4c43_455f_5445, 0),
             length,
-            monitor_reads: Arc::new(crate::source_backed::MonitoredReadDepth::new(0)),
+            monitor_reads: Arc::new(crate::source_backed::SourceReads::default()),
             lineage: SourceLineage(Arc::new(())),
             context: None,
             input_reservation_failures: None,

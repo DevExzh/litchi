@@ -52,9 +52,25 @@ fn main() -> litchi::Result<()> {
 ```
 
 `save()` on a file that was opened from bytes, or created in memory, fails
-with `file_required`; use `save_as` or `to_bytes` instead. A source-backed
-file that changed on disk after it was opened fails with `io_error` rather
-than mixing old and new content.
+with `file_required`. Use `save_as` or `to_bytes` instead.
+
+### When the source file changes
+
+An unedited, source-backed handle reports `io_error` if it detects a change
+to the file it still reads. After a DOCX, PPTX or XLSX edit, the new handle
+can save its own snapshot even if another program has changed the file.
+**Saving back to the original path replaces the other program's changes.**
+Save to a different path to keep both versions. If a stream fails, discard
+its partial output and save the edited snapshot again.
+
+When an edit needs to retain a DOCX or PPTX opened from a path, the library
+keeps a full copy of the input. Files up to 64 KiB stay in memory. Larger
+files use a private file in the system temporary directory (`TMPDIR` on
+Unix), with an in-memory fallback if temporary storage fails. The copy
+can contain confidential data. Allow space for the whole file and remember
+that a temporary directory on tmpfs uses memory. The copy lasts until the
+last handle sharing it is dropped. Keeping the original handle or an undo
+patch can also keep the original file open alongside the copy.
 
 For an edited XLSX snapshot that needs more than the default per-part XML
 attribute audit ceiling, use `SaveOptions::xlsx_xml_attribute_limit` with a trusted, ordinary
