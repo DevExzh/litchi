@@ -16,9 +16,9 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::chart::data::{self as chart_data_codec, DecodeOptions, LabelList};
 use litchi_iwa_common::chart::data::{ChartData, DataError};
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::chart_data_codec::{self, DecodeOptions, LabelList};
 use thiserror::Error as ThisError;
 
 use super::Package;

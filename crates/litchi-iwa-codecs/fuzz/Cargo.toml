@@ -35,6 +35,62 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "chart_data_codec"
+path = "fuzz_targets/chart_data_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chart_grid_creation_codec"
+path = "fuzz_targets/chart_grid_creation_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chart_metadata_codec"
+path = "fuzz_targets/chart_metadata_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_axis_title_codec"
+path = "fuzz_targets/keynote_chart_axis_title_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_axis_value_settings_codec"
+path = "fuzz_targets/keynote_chart_axis_value_settings_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_caption"
+path = "fuzz_targets/keynote_chart_caption.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_legend_codec"
+path = "fuzz_targets/keynote_chart_legend_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_title_codec"
+path = "fuzz_targets/keynote_chart_title_codec.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1
