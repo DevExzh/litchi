@@ -244,7 +244,7 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                 _ => {
                     return Err(Error::new(
                         Code::UnsupportedCapability,
-                        "ODF does not support accounting underlines",
+                        "underline is single, double or none",
                     ));
                 },
             };
@@ -260,7 +260,12 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
             match scalar {
                 Some(Scalar::Length(l)) if l > Length::ZERO => Some(format!("{}pt", l.points())),
                 None => None,
-                _ => return Err(Error::new(Code::InvalidValue, "run size must be positive")),
+                _ => {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "size needs a positive font size in points",
+                    ));
+                },
             },
         ),
         K::Color => (
@@ -271,7 +276,10 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                 },
                 None => None,
                 _ => {
-                    return Err(Error::new(Code::InvalidValue, "expected opaque RGB"));
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "color needs an opaque RGB color",
+                    ));
                 },
             },
         ),
