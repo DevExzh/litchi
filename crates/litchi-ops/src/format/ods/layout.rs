@@ -1,5 +1,7 @@
 //! Worksheet layout properties, shared by navigation and edits.
 
+mod outline;
+
 use std::borrow::Cow;
 
 use super::{Ods, OdsOwner, feature_write, features, settings, write};
@@ -7,7 +9,7 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::spec as workbook;
 use crate::node::{Value, spec::PropSpec};
 use crate::props::{PropValue, Props};
-use crate::registry::{Access, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
 use crate::value::{ColorContext, Length, Scalar, Tokens, ValueType};
 use litchi_core::FileFormat;
 use litchi_ods::advanced::sheet_features::{
@@ -29,10 +31,13 @@ enum Key {
     Optimal,
     DefaultStyle,
     Grid,
+    Outline,
+    Collapsed,
+    Band(bool, bool),
 }
 use Key::{
-    DefaultStyle, Direction, Freeze, Grid, Hidden, Name, Optimal, Print, Protect, Size, TabColor,
-    Zoom,
+    Band, Collapsed, DefaultStyle, Direction, Freeze, Grid, Hidden, Name, Optimal, Outline, Print,
+    Protect, Size, TabColor, Zoom,
 };
 
 const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
@@ -44,6 +49,7 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
         },
         constraint: match key {
             Name | DefaultStyle => Constraint::NotEmpty,
+            Outline => Constraint::Int { min: 0, max: 7 },
             Zoom => Constraint::Int { min: 10, max: 400 },
             Size => Constraint::Length {
                 min: Length::from_emu(1),
@@ -51,11 +57,14 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
             },
             _ => Constraint::None,
         },
-        clear: matches!(key, DefaultStyle | TabColor),
+        clear: matches!(
+            key,
+            DefaultStyle | TabColor | Outline | Collapsed | Band(..)
+        ),
     }
 }
 static DIRECTION: Tokens = Tokens::new("direction", &["rtl", "ltr"], &[]);
-static SHEET: Table<Key, 11, 0> = Table::new(
+static SHEET: Table<Key, 15, 0> = Table::new(
     [
         entry("name", ValueType::Text, Name),
         entry("zoom", ValueType::Int, Zoom),
@@ -72,6 +81,10 @@ static SHEET: Table<Key, 11, 0> = Table::new(
         entry("direction", ValueType::Token(&DIRECTION), Direction),
         entry("protect", ValueType::Bool, Protect),
         entry("printArea", ValueType::Text, Print),
+        entry("printTitleRows", ValueType::Text, Band(true, false)),
+        entry("printTitleCols", ValueType::Text, Band(false, false)),
+        entry("rowGroups", ValueType::Text, Band(true, true)),
+        entry("colGroups", ValueType::Text, Band(false, true)),
     ],
     [],
 );
@@ -83,7 +96,7 @@ pub(super) fn is_sheet_key(key: &str) -> bool {
         .is_some_and(|(_, entry)| entry.readable().access.set)
 }
 
-const fn line(size: &'static str, add: bool) -> Table<Key, 4, 0> {
+const fn line(size: &'static str, add: bool) -> Table<Key, 7, 1> {
     const fn prop(name: &'static str, ty: ValueType, key: Key, add: bool) -> Entry<Key> {
         let mut e = entry(name, ty, key);
         if !add {
@@ -91,18 +104,26 @@ const fn line(size: &'static str, add: bool) -> Table<Key, 4, 0> {
         }
         e
     }
+    let mut outline = entry("outline", ValueType::Int, Outline);
+    outline.spec.access.get = false;
     Table::new(
         [
             prop(size, workbook::ROW_PROPS[0].ty, Size, add),
             prop("hidden", ValueType::Bool, Hidden, add),
             prop("autofit", ValueType::Bool, Optimal, add),
             prop("style", ValueType::Text, DefaultStyle, add),
+            entry("outlineLevel", ValueType::Int, Outline),
+            entry("collapsed", ValueType::Bool, Collapsed),
+            outline,
         ],
-        [],
+        [Alias {
+            name: "group",
+            entry: 6,
+        }],
     )
 }
-static ROW: Table<Key, 4, 0> = line("height", true);
-static COLUMN: Table<Key, 4, 0> = line("width", false);
+static ROW: Table<Key, 7, 1> = line("height", true);
+static COLUMN: Table<Key, 7, 1> = line("width", false);
 pub(super) static SHEET_PROPS: &[PropSpec] = &SHEET.readable();
 pub(super) static ROW_PROPS: &[PropSpec] = &ROW.readable();
 pub(super) static COLUMN_PROPS: &[PropSpec] = &COLUMN.readable();
@@ -157,8 +178,23 @@ impl Ods {
             }
         }
         let layout = self.layout_index()?;
+        if let Target::Row(at) | Target::Column(at) = target
+            && index >= 4
+        {
+            let (level, collapsed) = layout.outline(s, matches!(target, Target::Row(_)), at)?;
+            return match index {
+                4 => Some(Value::from(level)),
+                5 => Some(Value::Bool(collapsed)),
+                _ => None,
+            };
+        }
         let (name, hidden, default) = match target {
             Target::Sheet => {
+                if matches!(index, 11..=14) {
+                    let rows = matches!(index, 11 | 13);
+                    let groups = index >= 13;
+                    return outline::value(layout.bands(s, rows)?, rows, groups);
+                }
                 let style = self.layout_style(target, data.style_name.as_deref());
                 return Some(match index {
                     5 => features::color(style?.tab_color.as_deref()?)?,
@@ -203,6 +239,9 @@ pub(super) struct Changes {
     pub(super) name: Option<String>,
     layout: Layout,
     view: sf::ViewChange,
+    bands: [Option<sf::layout::Bands>; 2],
+    level: Option<u32>,
+    collapsed: Option<bool>,
 }
 
 impl Changes {
@@ -211,12 +250,13 @@ impl Changes {
         target: Target,
         props: &Props<'_>,
         op: Operation,
+        sheet: usize,
     ) -> Result<Self> {
         let mut changes = Self::default();
-        let edit = &mut changes.layout;
+        let mut seen = [false; SHEET_PROPS.len()];
         for (key, value) in props.iter() {
             let name = key.as_str();
-            let (_, entry) = match target {
+            let (slot, entry) = match target {
                 Target::Sheet => SHEET.resolve(name),
                 Target::Row(_) => ROW.resolve(name),
                 Target::Column(_) => COLUMN.resolve(name),
@@ -225,6 +265,17 @@ impl Changes {
                 e.with_format(FileFormat::Ods)
                     .with_property_wire(name.to_owned())
             })?;
+            let slot = if matches!(entry.access, Access::Set(Outline)) {
+                4
+            } else {
+                slot
+            };
+            if std::mem::replace(&mut seen[slot], true) {
+                return Err(
+                    Error::new(Code::InvalidArgument, "duplicate ODS layout assignment")
+                        .with_property_wire(entry.spec.name),
+                );
+            }
             let value = match (entry.spec.name, value.as_text()) {
                 ("style" | "tabColor", Some("")) => &PropValue::Null,
                 ("tabColor", Some(s)) if s.eq_ignore_ascii_case("none") => &PropValue::Null,
@@ -232,7 +283,18 @@ impl Changes {
             };
             entry
                 .prepare(op, value, |k, v| {
+                    let edit = &mut changes.layout;
                     match (k, v) {
+                        (Outline, Some(Scalar::Int(n))) => changes.level = Some(n as u32),
+                        (Outline, None) => changes.level = Some(0),
+                        (Collapsed, Some(Scalar::Bool(b))) => changes.collapsed = Some(b),
+                        (Collapsed, None) => changes.collapsed = Some(false),
+                        (Band(rows, groups), Some(Scalar::Text(s))) => {
+                            changes.set_bands(file, sheet, rows, groups, s)?
+                        },
+                        (Band(rows, groups), None) => {
+                            changes.set_bands(file, sheet, rows, groups, "")?
+                        },
                         (Name, Some(Scalar::Text(s))) => changes.name = Some(s.to_owned()),
                         (Hidden, Some(Scalar::Bool(b))) => edit.hidden = Some(b),
                         (TabColor, Some(Scalar::Color(c))) => {
@@ -294,6 +356,9 @@ impl Changes {
             )
             .with_format(FileFormat::Ods));
         }
+        if matches!(op, Operation::Set) {
+            changes.resolve_bands(file, sheet, target)?;
+        }
         Ok(changes)
     }
 
@@ -334,6 +399,12 @@ impl Changes {
                     },
                 )
             })?;
+        }
+        for (i, bands) in self.bands.iter().enumerate() {
+            if let Some(bands) = bands {
+                edit.set_sheet_bands(sheet, i == 1, bands)
+                    .map_err(feature_write::native)?;
+            }
         }
         if self.view != sf::ViewChange::default() {
             edit.set_sheet_view(sheet, &self.view)

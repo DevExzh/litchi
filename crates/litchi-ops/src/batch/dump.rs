@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "ods")]
+mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -1575,6 +1577,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
+    #[cfg(feature = "ods")]
+    let mut bands = ods::Layout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1603,6 +1607,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.emit(out, node, sheets)?;
+        }
+        #[cfg(feature = "ods")]
+        if let Some(node) = child.as_ods() {
+            bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
@@ -1660,6 +1668,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
     }
+    #[cfg(feature = "ods")]
+    bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;

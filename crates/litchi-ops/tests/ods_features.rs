@@ -946,3 +946,6 @@ fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
 
 #[path = "ods_features/charts.rs"]
 mod charts;
+
+#[path = "ods_features/outline.rs"]
+mod outline;

@@ -611,7 +611,7 @@ fn set_sheet(
         },
         "an ODS layout edit requires one sheet, row or column",
     )?;
-    let changes = Changes::parse(file, target, props, Operation::Set)?;
+    let changes = Changes::parse(file, target, props, Operation::Set, position as usize)?;
     if target == LayoutTarget::Sheet {
         changes.check_visibility(file, position as usize)?;
     }
@@ -1194,7 +1194,7 @@ fn add_sheet(
             "ODS sheets live directly under the workbook",
         ));
     }
-    let mut changes = Changes::parse(file, LayoutTarget::Sheet, node.props(), Operation::Add)?;
+    let mut changes = Changes::parse(file, LayoutTarget::Sheet, node.props(), Operation::Add, 0)?;
     let name = changes.name.take();
     let count = file.worksheet_count()?;
     let name = match name {
@@ -1304,7 +1304,13 @@ fn add_row(
             None => row_end(file, sheet)?,
         },
     };
-    let changes = Changes::parse(file, LayoutTarget::Row(at), node.props(), Operation::Add)?;
+    let changes = Changes::parse(
+        file,
+        LayoutTarget::Row(at),
+        node.props(),
+        Operation::Add,
+        sheet as usize,
+    )?;
     let name = sheet_name(file, sheet)?;
     let mut edit = file.leaf_edit()?;
     edit.edit_logical_rows(
