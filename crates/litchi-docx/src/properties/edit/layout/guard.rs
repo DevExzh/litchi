@@ -238,6 +238,7 @@ pub(super) fn resolve(
     let layout = &update.layout;
     let extended = cell_format
         || update.cell_width.is_some()
+        || update.clear_cell_width
         || update.has_table_properties()
         || update.text_direction.is_some();
     let [Table(first), ..] = path.steps() else {
@@ -424,16 +425,22 @@ pub(super) fn resolve(
                     _ => {
                         let attrs: &[&[u8]] = match name {
                             b"bidiVisual" if update.bidi_visual.is_some() => &[b"val"],
-                            b"tblLook" if update.look != Default::default() => &[
-                                b"val",
-                                b"firstRow",
-                                b"lastRow",
-                                b"firstColumn",
-                                b"lastColumn",
-                                b"noHBand",
-                                b"noVBand",
-                            ],
-                            b"tcW" if update.cell_width.is_some() => &[b"w", b"type"],
+                            b"tblLook"
+                                if update.clear_look || update.look != Default::default() =>
+                            {
+                                &[
+                                    b"val",
+                                    b"firstRow",
+                                    b"lastRow",
+                                    b"firstColumn",
+                                    b"lastColumn",
+                                    b"noHBand",
+                                    b"noVBand",
+                                ]
+                            },
+                            b"tcW" if update.cell_width.is_some() || update.clear_cell_width => {
+                                &[b"w", b"type"]
+                            },
                             b"tblW" if update.width.is_some() => &[b"w", b"type"],
                             b"tblCellSpacing" if update.cell_spacing.is_some() => &[b"w", b"type"],
                             b"tblInd" if update.indent.is_some() => &[b"w", b"type"],

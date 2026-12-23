@@ -124,13 +124,7 @@ fn reject_overlapping_properties_in_both_orders() {
         (TABLE_PATH, ("tblLook", "0000"), ("firstRow", "true")),
         (TABLE_PATH, ("firstColumn", "true"), ("firstCol", "true")),
         (TABLE_PATH, ("padding", "1"), ("padding.left", "1")),
-        (TABLE_PATH, ("ALIGN", "right"), ("align", "center")),
         (TABLE_PATH, ("direction", "rtl"), ("direction", "rtl")),
-        (
-            "/body/tbl[1]/tr[1]",
-            ("height", "400"),
-            ("height.exact", "400"),
-        ),
         (
             "/body/tbl[1]/tr[1]/tc[1]",
             ("width", "400"),
@@ -139,18 +133,8 @@ fn reject_overlapping_properties_in_both_orders() {
     ] {
         for [x, y] in [[a, b], [b, a]] {
             let result = file.set(path, props! {Key::wire(x.0)=>x.1,Key::wire(y.0)=>y.1});
-            let repeated =
-                x.0.eq_ignore_ascii_case(y.0) || matches!(x.0, "firstCol" | "firstColumn");
             let error = result.unwrap_err();
-            assert_eq!(
-                error.code(),
-                if repeated {
-                    Code::InvalidValue
-                } else {
-                    Code::UnsupportedProperty
-                },
-                "{x:?} {y:?}"
-            );
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{x:?} {y:?}");
             assert_eq!(error.property_wire(), Some(y.0));
         }
     }
@@ -174,7 +158,7 @@ fn omitted_columns_must_fit_the_grid_and_move_together() {
     let cell = "/body/tbl[1]/tr[2]/tc[2]";
     assert!(file.get("/body/tbl[1]/tr[2]/tc[3]").is_err());
     assert!(file.set(row, props! {Key::wire("gridBefore")=>1}).is_err());
-    for bad in ["01A", "1111111111111", ""] {
+    for bad in ["01A", "1111111111111"] {
         assert!(file.set(cell, props! {Key::wire("cnfStyle")=>bad}).is_err());
     }
     let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
@@ -413,4 +397,116 @@ fn a_duplicate_region_does_not_hide_an_independent_dimension_or_merge() {
         main_document_xml(result.file()).matches(duplicate).count(),
         2
     );
+}
+
+#[test]
+fn table_wire_values_and_clears_round_trip() {
+    let cmds = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"data":"A,B;C,D","direction":true,"padding":"5pt","tblLook":"0x04A0"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]","props":{"cnfStyle":"01","cellSpacing":"2pt","gridBefore":"0","wBefore":"auto","wAfter":"20dxa","gridAfter":"0"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"vmerge":"restart","cnfStyle":"1"}},
+        {"command":"set","path":"/body/tbl[1]/tr[2]/tc[1]","props":{"vmerge":true}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"hmerge":"restart"}}
+    ]"#,
+    );
+    let row = "/body/tbl[1]/tr[1]";
+    let start = "/body/tbl[1]/tr[1]/tc[1]";
+    let next = "/body/tbl[1]/tr[2]/tc[1]";
+    let clear = items(
+        r#"[
+        {"command":"set","path":"/body/tbl[1]","props":{"direction":"false","tblLook":""}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"hmerge":""}},
+        {"command":"set","path":"/body/tbl[1]/tr[2]/tc[1]","props":{"vmerge":"none"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"vmerge":"clear","cnfStyle":"","width":""}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]","props":{"cnfStyle":"","cellSpacing":"","gridBefore":"","wBefore":"","gridAfter":"","wAfter":""}}
+    ]"#,
+    );
+    for eager in [false, true] {
+        let saved = open(eager)
+            .batch(&cmds, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        for (path, key, want) in [
+            (TABLE_PATH, "direction", "rtl"),
+            (TABLE_PATH, "padding.top", "100"),
+            (TABLE_PATH, "tblLook", "04A0"),
+            (row, "cellSpacing", "40"),
+            (next, "vmerge", "continue"),
+        ] {
+            assert_eq!(layout_value(&saved, path, key).as_deref(), Some(want));
+        }
+        let commit = saved.batch(&clear, BatchMode::Atomic).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        for (path, key) in [
+            (TABLE_PATH, "tblLook"),
+            (TABLE_PATH, "direction"),
+            (row, "cellSpacing"),
+            (row, "gridBefore"),
+            (row, "wBefore"),
+            (row, "wAfter"),
+            (row, "gridAfter"),
+            (row, "cnfStyle"),
+            (start, "width"),
+            (start, "cnfStyle"),
+            (start, "vmerge"),
+            (next, "vmerge"),
+            (super::CELL_PATH, "hmerge"),
+        ] {
+            assert_eq!(layout_value(&reopened, path, key), None, "{path} {key}");
+        }
+        assert_eq!(
+            reopened
+                .batch(&clear, BatchMode::Atomic)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn existing_table_properties_keep_last_assignment() {
+    let cmds = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"data":"X,Y"}},
+        {"command":"set","path":"/body/tbl[1]","props":{"ALIGN":"right","align":"center","padding.left":2,"padding.left":10}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]","props":{"height.exact":"1cm","height":"1cm","Header":false,"header":true}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"fill":"FF0000","Fill":"00FF00"}}
+    ]"#,
+    );
+    let file = open(false)
+        .batch(&cmds, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert_eq!(
+        layout_value(&file, TABLE_PATH, "align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        layout_value(&file, TABLE_PATH, "padding.left").as_deref(),
+        Some("10")
+    );
+    assert_eq!(
+        layout_value(&file, "/body/tbl[1]/tr[1]", "height.rule"),
+        None
+    );
+    assert_eq!(
+        layout_value(&file, "/body/tbl[1]/tr[1]", "header").as_deref(),
+        Some("true")
+    );
+    assert!(main_document_xml(&file).contains(r#"w:fill="00FF00""#));
 }

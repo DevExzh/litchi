@@ -1916,6 +1916,9 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
+                if container.is("trPr") || container.is("tcPr") {
+                    row::check_clear(context, node, change.local)?;
+                }
                 if let Err(error) = removable(node, change.holds) {
                     if container.is("tcBorders") {
                         return Err(cell_refusal("remove the nested markup from the cell border before clearing or replacing it").into());

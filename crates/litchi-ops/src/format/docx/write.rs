@@ -1847,9 +1847,14 @@ fn admit_table<'a, const N: usize, const A: usize>(
         let (_, entry) = table
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
-        let entry = *entry;
+        let mut entry = *entry;
+        let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
+            super::setters::table::input(&mut entry, value)
+        } else {
+            value.reborrow()
+        };
         entry
-            .prepare(Operation::Set, value, |setter, value| {
+            .prepare(Operation::Set, &value, |setter, value| {
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
@@ -1885,7 +1890,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
             .map_err(|error| property_error(error, key))?;
         assignments.push(Assignment {
             key: key.reborrow(),
-            value: value.reborrow(),
+            value,
             entry,
         });
     }

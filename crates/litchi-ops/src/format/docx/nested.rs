@@ -753,8 +753,10 @@ pub(super) fn new_table(
         let (_, entry) = TABLE_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, value);
         entry
-            .prepare(Operation::Add, value, |setter, value| {
+            .prepare(Operation::Add, &normalized, |setter, value| {
                 let text = match value {
                     Some(crate::value::Scalar::Text(text) | crate::value::Scalar::Token(text)) => {
                         text.to_owned()
@@ -1134,14 +1136,15 @@ fn new_cell<'a>(
     format: &mut Props<'a>,
 ) -> Result<litchi_docx::document::NewCell> {
     use super::setters::Setter;
-    super::write::check_structure(Kind::Cell, props)?;
     let mut cell = litchi_docx::document::NewCell::new();
     for (key, input) in props.iter() {
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, input);
         entry
-            .prepare(Operation::Add, input, |setter, value| {
+            .prepare(Operation::Add, &normalized, |setter, value| {
                 if !matches!(
                     setter,
                     Setter::CellText | Setter::TableLayout(LayoutKey::CellWidth)
@@ -1159,6 +1162,7 @@ fn new_cell<'a>(
                 let current = std::mem::take(&mut cell);
                 cell = match setter {
                     Setter::CellText => current.with_text(text),
+                    Setter::TableLayout(LayoutKey::CellWidth) if value.is_none() => current,
                     Setter::TableLayout(LayoutKey::CellWidth) => {
                         current.with_width(cell_width(&text)?)
                     },
@@ -1234,8 +1238,10 @@ fn row_cells(props: &Props<'_>, row: &mut litchi_docx::properties::Row) -> Resul
         let (_, entry) = ROW_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, value);
         entry
-            .prepare(Operation::Add, value, |setter, value| {
+            .prepare(Operation::Add, &normalized, |setter, value| {
                 if setter != super::setters::Setter::RowColumns {
                     return setter.apply_row(row, value);
                 }

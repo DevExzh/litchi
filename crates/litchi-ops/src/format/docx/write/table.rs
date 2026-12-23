@@ -1,5 +1,5 @@
 //! Validate assignments against the same registry indices on add and set.
-use super::super::spec::{CELL_PROPS, ROW_PROPS, TABLE_PROPS, index_of};
+use super::super::spec::{CELL_PROPS, TABLE_PROPS, index_of};
 use super::{
     Assignment, CELL_REGISTRY, Code, Error, Kind, Operation, Props, ROW_REGISTRY, Result, Setter,
     TABLE_REGISTRY,
@@ -26,9 +26,6 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
-            (Kind::Row, "height" | "height.exact" | "height.atLeast") => {
-                1 << const { index_of(ROW_PROPS, "height") }
-            },
             (Kind::Cell, "colspan") => {
                 1 << const { index_of(CELL_PROPS, "width") }
                     | 1 << const { index_of(CELL_PROPS, "vmerge") }
@@ -36,15 +33,37 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             (Kind::Cell, "hmerge" | "vmerge") => 1 << const { index_of(CELL_PROPS, "vmerge") },
             _ => 0,
         };
-        if seen & mask != 0 {
-            return Err(Error::new(Code::InvalidValue, "repeated table property")
-                .with_property_wire(key.as_str().to_owned()));
+        // Existing setters accept repeated keys in wire order. Only a
+        // newly writable property can introduce a new conflict.
+        if seen & mask != 0
+            && !matches!(
+                (kind, entry.spec.name),
+                (
+                    Kind::Table,
+                    "direction"
+                        | "tblLook"
+                        | "padding"
+                        | "firstRow"
+                        | "lastRow"
+                        | "firstCol"
+                        | "lastCol"
+                        | "bandedRows"
+                        | "bandedCols"
+                ) | (
+                    Kind::Row,
+                    "gridBefore" | "gridAfter" | "wBefore" | "wAfter" | "cellSpacing" | "cnfStyle"
+                ) | (Kind::Cell, "cnfStyle" | "hmerge" | "vmerge" | "width")
+            )
+        {
+            continue;
         }
         if claimed & (mask | overlaps) != 0 {
             // A syntactically invalid value must fail even when it also
             // overlaps another assignment in a warning-mode command.
+            let mut entry = *entry;
+            let input = super::super::setters::table::input(&mut entry, input);
             entry
-                .prepare(Operation::Set, input, |setter, value| match setter {
+                .prepare(Operation::Set, &input, |setter, value| match setter {
                     Setter::TableLayout(k) => k.apply(&mut TablePropertyUpdate::default(), value),
                     _ if kind == Kind::Row => setter.apply_row(&mut Default::default(), value),
                     _ if kind == Kind::Cell => setter.apply_cell(&mut Default::default(), value),
@@ -220,7 +239,9 @@ pub(in super::super) fn apply_layout(
             };
             let Some((_, entry)) = found else { continue };
             let mut probe = TablePropertyUpdate::default();
-            let layout = entry.prepare(operation, input, |setter, value| {
+            let mut entry = *entry;
+            let input = super::super::setters::table::input(&mut entry, input);
+            let layout = entry.prepare(operation, &input, |setter, value| {
                 let Setter::TableLayout(k) = setter else {
                     return Ok(false);
                 };

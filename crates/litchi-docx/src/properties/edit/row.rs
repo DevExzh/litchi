@@ -35,3 +35,37 @@ pub(super) fn dimensions(
     }
     Ok(())
 }
+
+// Clearing a scalar removes the whole element. Refuse to discard children
+// or attributes that the row and cell property readers do not own.
+pub(super) fn check_clear(
+    context: &super::Context<'_>,
+    node: &super::Node,
+    local: &'static str,
+) -> Result<(), super::SpliceError> {
+    let allowed: &[&str] = match local {
+        "vMerge" | "hMerge" | "gridBefore" | "gridAfter" => &["val"],
+        "wBefore" | "wAfter" | "tblCellSpacing" => &["w", "type"],
+        "cnfStyle" => &crate::properties::conditional::FLAGS,
+        _ => return Ok(()),
+    };
+    let content = &context.xml[node.tag_end..node.end];
+    if (!node.empty && !content.trim_ascii_start().starts_with(b"</"))
+        || super::element_attributes(context, node.start)?
+            .iter()
+            .any(|(name, _)| {
+                name.as_deref().is_none_or(|n| {
+                    !(local == "cnfStyle" && n == b"val")
+                        && !allowed.iter().any(|k| k.as_bytes() == n)
+                })
+            })
+    {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            local,
+            "clearing this property would remove unrecognized XML",
+        )
+        .into());
+    }
+    Ok(())
+}

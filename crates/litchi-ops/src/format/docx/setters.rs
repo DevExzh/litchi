@@ -6,6 +6,7 @@
 //! registry has already admitted.
 
 pub(crate) mod character;
+pub(super) mod table;
 use character::Character;
 use litchi_docx::color::Theme;
 use litchi_docx::paragraph::{LineSpacingRule, RunUnderline, RunUnderlineColor};
@@ -63,9 +64,17 @@ impl LayoutKey {
             },
             Self::Direction => update.bidi_visual = Some(token()? == "rtl"),
             Self::Look => {
-                let raw = string()?;
-                if raw.len() != 4 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(invalid("tblLook requires four hexadecimal digits"));
+                if value.is_none() {
+                    update.clear_look = true;
+                    return Ok(());
+                }
+                let raw = string()?.trim();
+                let raw = raw
+                    .strip_prefix("0x")
+                    .or_else(|| raw.strip_prefix("0X"))
+                    .unwrap_or(raw);
+                if !(1..=4).contains(&raw.len()) || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid("tblLook requires one to four hexadecimal digits"));
                 }
                 update.look.value = Some(u16::from_str_radix(raw, 16).map_err(|_| bad())?);
             },
@@ -82,7 +91,10 @@ impl LayoutKey {
                 };
                 *slot = Some(on ^ (index >= 4));
             },
-            Self::CellWidth => update.cell_width = Some(super::nested::cell_width(string()?)?),
+            Self::CellWidth => {
+                update.clear_cell_width = value.is_none();
+                update.cell_width = text(value)?.map(super::nested::cell_width).transpose()?;
+            },
             Self::Top => layout.top = Some(direct::Twips(number()?)),
             Self::Bottom => layout.bottom = Some(direct::Twips(number()?)),
             Self::Left => layout.left = Some(direct::Twips(number()?)),
@@ -122,10 +134,13 @@ impl LayoutKey {
     }
 }
 
-fn conditional_style(input: Option<Scalar<'_>>) -> Result<direct::ConditionalStyle> {
+fn conditional_style(input: Option<Scalar<'_>>) -> Result<Option<direct::ConditionalStyle>> {
     text(input)?
-        .and_then(direct::ConditionalStyle::from_bits)
-        .ok_or_else(|| invalid("cnfStyle requires one to twelve binary digits"))
+        .map(|s| {
+            direct::ConditionalStyle::from_bits(s)
+                .ok_or_else(|| invalid("cnfStyle requires one to twelve binary digits"))
+        })
+        .transpose()
 }
 
 fn table_twips(text: &str) -> Option<i64> {
@@ -919,7 +934,7 @@ impl Setter {
     ) -> Result<()> {
         match self {
             Self::ConditionalStyle => {
-                cell.conditional_style = Some(conditional_style(value)?);
+                cell.conditional_style = conditional_style(value)?;
                 Ok(())
             },
             Self::CellNoWrap => set_bool(&mut cell.no_wrap, value),
@@ -931,11 +946,11 @@ impl Setter {
                 } else {
                     &mut cell.vertical_merge
                 };
-                *slot = Some(
-                    token(value)?
-                        .and_then(direct::Merge::from_xml)
-                        .ok_or_else(|| invalid("invalid merge marker"))?,
-                );
+                *slot = token(value)?
+                    .map(|s| {
+                        direct::Merge::from_xml(s).ok_or_else(|| invalid("invalid merge marker"))
+                    })
+                    .transpose()?;
                 Ok(())
             },
             Self::CellSpan => {
@@ -1274,7 +1289,9 @@ impl Setter {
                             twips(length)?
                         };
                         let rule = rule.or_else(|| {
-                            row.height.filter(|h| h.value == value).and_then(|h| h.rule)
+                            row.height
+                                .filter(|h| text.ends_with("dxa") && h.value == value)
+                                .and_then(|h| h.rule)
                         });
                         Ok::<_, Error>(direct::Height::new(value, rule))
                     })
@@ -1296,22 +1313,23 @@ impl Setter {
                 } else {
                     &mut row.grid_after
                 };
-                *slot = Some(
-                    text(value)?
-                        .and_then(|n| n.parse().ok())
-                        .ok_or_else(|| invalid("expected a nonnegative grid count"))?,
-                );
+                *slot = text(value)?
+                    .map(|n| {
+                        n.parse()
+                            .map_err(|_| invalid("expected a nonnegative grid count"))
+                    })
+                    .transpose()?;
                 Ok(())
             },
             Self::RowCellSpacing => {
-                let Some(Scalar::Int(n)) = value else {
-                    return Err(invalid("expected row spacing in twips"));
-                };
-                row.cell_spacing = Some(direct::Width::Twips(direct::Twips(n)));
+                row.cell_spacing = value
+                    .map(int)
+                    .transpose()?
+                    .map(|n| direct::Width::Twips(direct::Twips(n)));
                 Ok(())
             },
             Self::ConditionalStyle => {
-                row.conditional_style = Some(conditional_style(value)?);
+                row.conditional_style = conditional_style(value)?;
                 Ok(())
             },
             Self::RowHeader => {

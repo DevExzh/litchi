@@ -1,5 +1,4 @@
-//! Insert or update selected scalar layout properties. There are no clear,
-//! replace-content or whole-container plans on this path.
+//! Splice selected scalar layout properties while retaining the surrounding XML.
 
 mod guard;
 mod look;
@@ -88,6 +87,10 @@ pub struct TablePropertyUpdate {
     pub description: Option<String>,
     /// Preferred width of one cell, independent of the table grid.
     pub cell_width: Option<Width>,
+    /// Remove the preferred cell width.
+    pub clear_cell_width: bool,
+    /// Remove the direct table look.
+    pub clear_look: bool,
     /// Set right-to-left visual order or clear it for left-to-right.
     pub bidi_visual: Option<bool>,
     /// Conditional formatting. Supply a complete mask or individual flags.
@@ -253,6 +256,7 @@ impl TablePropertyUpdate {
             || self.caption.is_some()
             || self.description.is_some()
             || self.bidi_visual.is_some()
+            || self.clear_look
             || self.look != TableLook::default()
     }
 
@@ -289,6 +293,14 @@ impl TablePropertyUpdate {
                 "Strict margins cannot use the Transitional left and right elements",
             )
         };
+        if self.clear_cell_width && self.cell_width.is_some()
+            || self.clear_look && self.look != TableLook::default()
+        {
+            return Err(refused(
+                Refusal::InvalidPropertyValue,
+                "cannot clear and set the same property",
+            ));
+        }
         let mut changes = Vec::new();
         let output = if target.cell {
             if self.has_table_properties()
@@ -310,6 +322,13 @@ impl TablePropertyUpdate {
                 Some(Width::Twips(Twips(..0)) | Width::Percent(..0))
             ) {
                 return Err(unsupported("cell width cannot be negative"));
+            }
+            if self.clear_cell_width && expected.width.take().is_some() {
+                changes.push(Change {
+                    local: "tcW",
+                    plan: None,
+                    holds: Some(&[]),
+                });
             }
             target.assign(
                 &mut changes,
@@ -377,6 +396,7 @@ impl TablePropertyUpdate {
             if layout.vertical_align.is_some()
                 || self.text_direction.is_some()
                 || self.cell_width.is_some()
+                || self.clear_cell_width
             {
                 return Err(refused(
                     Refusal::UnmodelledProperty,
@@ -475,6 +495,13 @@ impl TablePropertyUpdate {
                     strict,
                 )
                 .map_err(invalid_margins)?;
+            if self.clear_look && expected.look.take().is_some() {
+                changes.push(Change {
+                    local: "tblLook",
+                    plan: None,
+                    holds: Some(&[]),
+                });
+            }
             look::apply(self.look, &mut expected.look, &mut changes, strict)
                 .map_err(|reason| refused(reason, "invalid table look for this document"))?;
             for (local, slot, requested) in [
