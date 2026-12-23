@@ -8,6 +8,7 @@ pub struct ParagraphLayouts {
     edit: Edit<'static>,
     pending: Option<Box<body_text::Layouts>>,
     direct: Option<Box<body_text::Layouts>>,
+    first: bool,
 }
 
 impl ParagraphLayouts {
@@ -17,6 +18,7 @@ impl ParagraphLayouts {
             edit,
             pending: None,
             direct: None,
+            first: true,
         }
     }
 
@@ -38,7 +40,11 @@ impl ParagraphLayouts {
         if self.pending.is_none() && !values.iter().any(body_text::ParagraphValue::decoration) {
             let before = self.edit.changes()?.len();
             let inner = self.edit.inner_mut()?;
-            if self.direct.is_none() && before == 0 {
+            // A single set also uses this path. Start retaining the page
+            // and paragraph indexes only when a second assignment arrives.
+            if self.first {
+                self.first = false;
+            } else if self.direct.is_none() {
                 self.direct = body_text::Layouts::new(inner).ok().map(Box::new);
             }
             if let Some(direct) = &mut self.direct {
