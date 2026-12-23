@@ -1706,7 +1706,7 @@ impl Presentation {
         Ok(store)
     }
 
-    fn pictures_bytes(&self) -> Result<Option<&[u8]>> {
+    pub(super) fn pictures_bytes(&self) -> Result<Option<&[u8]>> {
         if let Some(data) = self.inner.pictures_data.as_deref() {
             return Ok(Some(data));
         }

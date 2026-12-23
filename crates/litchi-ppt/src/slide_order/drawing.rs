@@ -87,6 +87,7 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod pictures;
 
 impl Transaction {
     pub(crate) fn set_drawing(

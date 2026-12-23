@@ -1,0 +1,293 @@
+//! Replace picture-frame BLIPs without changing any other consumers of a slot.
+use std::collections::{BTreeMap, HashMap};
+
+use litchi_odraw::image::{self, builder::BlipBuilder};
+
+use super::{
+    Error, PackageError, Position, Result, Target, Transaction, invalid, unsupported, wire,
+};
+use crate::slide_order::{
+    blank::{find_nested, replace_nested},
+    build_picture_fbse, picture_stream, read_payload_u32,
+    records::{Owner, Rewrite},
+};
+use crate::{Presentation, RecordType, shapes::PictureFrameKind};
+
+const GROUP: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
+const STORE: &[u16] = &[RecordType::PPDrawingGroup as u16, 0xf000, 0xf001];
+
+fn missing() -> Error {
+    unsupported("expected an unambiguous embedded PPT picture frame and picture store")
+}
+
+// Count live simple fBid properties. Some producers set cRef to one even
+// when several frames share the same picture. Superseded slides from
+// incremental saves must not keep a slot alive.
+fn references(reader: &Presentation, slots: usize) -> Result<Vec<u32>> {
+    let mut counts = vec![0u32; slots + 1];
+    let mut stack = Vec::new();
+    for (_, &offset) in reader.inner.persist_mapping.iter() {
+        let page = reader
+            .document_stream()
+            .get(offset as usize..)
+            .ok_or_else(missing)?;
+        if matches!(
+            RecordType::from(wire::record_type(page)?),
+            RecordType::Slide
+                | RecordType::Notes
+                | RecordType::MainMaster
+                | RecordType::Handout
+                | RecordType::Document
+        ) {
+            for child in wire::children(page)? {
+                let child = child?;
+                if matches!(
+                    RecordType::from(wire::record_type(child)?),
+                    RecordType::PPDrawingGroup | RecordType::PPDrawing
+                ) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    while let Some(parent) = stack.pop() {
+        for child in wire::children(parent)? {
+            let child = child?;
+            if matches!(wire::record_type(child)?, 0xf00b | 0xf121 | 0xf122) {
+                let n = usize::from(wire::record_instance(child)?);
+                for field in child[8..].get(..6 * n).ok_or_else(missing)?.chunks_exact(6) {
+                    if field[1] & 0xc0 == 0x40
+                        && let Some(count) = counts.get_mut(read_payload_u32(field, 2)? as usize)
+                    {
+                        *count = count.checked_add(1).ok_or_else(missing)?;
+                    }
+                }
+            } else if wire::record_version(child)? == 15 && wire::record_type(child)? != 0xf001 {
+                stack.push(child);
+            }
+        }
+    }
+    Ok(counts)
+}
+
+fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result<()> {
+    let start = out.len();
+    out.extend_from_slice(shape);
+    let mut at = start + 8;
+    let mut found = false;
+    for child in wire::children(shape)? {
+        let child = child?;
+        let ty = wire::record_type(child)?;
+        if matches!(ty, 0xf00b | 0xf121 | 0xf122) {
+            let n = usize::from(wire::record_instance(child)?);
+            for (i, field) in child[8..]
+                .get(..6 * n)
+                .ok_or_else(missing)?
+                .chunks_exact(6)
+                .enumerate()
+            {
+                let key = u16::from_le_bytes([field[0], field[1]]);
+                let value = read_payload_u32(field, 2)?;
+                match key & 0x3fff {
+                    0x104 => {
+                        if found || ty != 0xf00b || key != 0x4104 || value != previous {
+                            return Err(missing());
+                        }
+                        found = true;
+                        let slot = at + 10 + 6 * i;
+                        out[slot..slot + 4].copy_from_slice(&next.to_le_bytes());
+                    },
+                    0x106 if value & 12 != 0 => return Err(unsupported("the picture is linked")),
+                    0x10f if value != 0 => {
+                        return Err(unsupported("the picture has a separate print image"));
+                    },
+                    _ => {},
+                }
+            }
+        }
+        at += child.len();
+    }
+    if !found {
+        return Err(missing());
+    }
+    wire::finish_drawing_edit(shape, out, start)?;
+    Ok(())
+}
+
+// Rebuild the patriarch group once, even when the command addresses
+// every picture on a slide.
+fn replace_frames(before: &[u8], mut selected: HashMap<u32, (u32, u32)>) -> Result<Vec<u8>> {
+    let group = find_nested(before, GROUP)?.ok_or_else(missing)?;
+    let mut output = Vec::with_capacity(group.len());
+    for child in wire::children(group)? {
+        let child = child?;
+        if wire::record_type(child)? == 0xf004
+            && let Some(id) = wire::shape_id_of(child)?
+            && let Some((old, next)) = selected.remove(&id)
+        {
+            if old == next {
+                output.extend_from_slice(child);
+            } else {
+                retarget(child, old, next, &mut output)?;
+            }
+        } else {
+            output.extend_from_slice(child);
+        }
+    }
+    if !selected.is_empty() {
+        return Err(missing());
+    }
+    replace_nested(before, GROUP, &output)
+}
+
+fn append_bitmap(pictures: &mut Vec<u8>, slots: usize, data: &[u8]) -> Result<Vec<u8>> {
+    let kind = crate::writer::blip::detect(data)
+        .filter(|kind| !kind.is_meta())
+        .ok_or_else(|| invalid("PPT needs a PNG, JPEG, BMP or TIFF picture"))?;
+    if slots == 4095 {
+        return Err(PackageError::ResourceLimit("the PPT picture store is full".into()).into());
+    }
+    let offset = u32::try_from(pictures.len()).map_err(|_| missing())?;
+    let image = BlipBuilder::bitmap(kind, data).map_err(|_| missing())?;
+    image
+        .write(pictures, Default::default())
+        .map_err(|_| missing())?;
+    build_picture_fbse(&pictures[offset as usize..], offset)
+}
+
+impl Transaction {
+    pub(crate) fn set_picture_sources(&mut self, sources: &[(Target, &[u8])]) -> Result<()> {
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let reader = self.working_presentation()?;
+        let document = self.working.document.bytes();
+        let store = find_nested(document, STORE)?.ok_or_else(missing)?;
+        let slots = image::Store::parse(store, Default::default()).map_err(PackageError::from)?;
+        let blocks = slots
+            .iter()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(PackageError::from)?;
+        let mut entries: Vec<_> = wire::children(store)?
+            .map(|r| r.map(<[u8]>::to_vec))
+            .collect::<crate::package::Result<_>>()?;
+        let mut counts = references(&reader, entries.len())?;
+        let original = picture_stream(&self.working)?;
+        if original.is_empty() {
+            return Err(missing());
+        }
+        let context =
+            image::Context::new().with_delay(image::Delay::new(&original, Default::default()));
+        let mut pictures = original.clone();
+        let mut added = HashMap::new();
+        let mut changed = Vec::new();
+        let mut pages = BTreeMap::<usize, Vec<_>>::new();
+        let positions: HashMap<_, _> = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.persist_id(), i))
+            .collect();
+        let slides = self.document.slides()?;
+        for &(target, data) in sources {
+            let persist = slides
+                .get(target.slide().get())
+                .ok_or_else(missing)?
+                .persist_id();
+            let position = positions.get(&persist).ok_or_else(missing)?;
+            pages
+                .entry(*position)
+                .or_default()
+                .push((target.shape().get(), data));
+        }
+        for (position, targets) in pages {
+            let slide = reader.slide_at(position)?.ok_or_else(missing)?;
+            let shapes = slide.shapes()?;
+            let mut selected = HashMap::new();
+            for (index, data) in targets {
+                let shape = shapes.get(index).ok_or_else(missing)?;
+                let picture = shape
+                    .as_picture()
+                    .filter(|p| p.frame_kind() == PictureFrameKind::Picture)
+                    .ok_or_else(missing)?;
+                let old = usize::from(picture.blip_id().ok_or_else(missing)?.get());
+                let Some(image::Block::Entry(entry)) = blocks.get(old - 1) else {
+                    return Err(missing());
+                };
+                let blip = entry
+                    .resolve(context)
+                    .map_err(PackageError::from)?
+                    .ok_or_else(missing)?;
+                if selected.contains_key(&shape.id()) {
+                    return Err(invalid("a picture was assigned more than once"));
+                }
+                if blip.data() == data {
+                    selected.insert(shape.id(), (old as u32, old as u32));
+                    continue;
+                }
+                if !matches!(
+                    entry.storage().map_err(PackageError::from)?,
+                    image::Storage::Delay(_)
+                ) {
+                    return Err(missing());
+                }
+                let next = if let Some(&next) = added.get(data) {
+                    next
+                } else {
+                    entries.push(append_bitmap(&mut pictures, entries.len(), data)?);
+                    counts.push(0);
+                    added.insert(data, entries.len());
+                    entries.len()
+                };
+                counts[old] = counts[old].checked_sub(1).ok_or_else(missing)?;
+                counts[next] += 1;
+                // [MS-ODRAW] 2.2.32 reserves a slot with cRef zero.
+                // Leave the original BLIP available to previous user edits.
+                entries[old - 1][32..36].copy_from_slice(&counts[old].to_le_bytes());
+                entries[next - 1][32..36].copy_from_slice(&counts[next].to_le_bytes());
+                selected.insert(shape.id(), (old as u32, next as u32));
+            }
+            if selected.values().all(|(old, next)| old == next) {
+                continue;
+            }
+            if shapes
+                .iter()
+                .filter(|s| selected.contains_key(&s.id()))
+                .count()
+                != selected.len()
+            {
+                return Err(missing());
+            }
+            let before = reader
+                .record_bytes_in_snapshot(self.working.document.slides()[position].persist_id())?;
+            let after = replace_frames(before, selected)?;
+            changed.push(Rewrite {
+                owner: Owner::Slide(Position::new(position)),
+                before: before.into(),
+                after: after.into(),
+            });
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let mut after = replace_nested(document, STORE, &entries.concat())?;
+        let offset = store.as_ptr() as usize - document.as_ptr() as usize;
+        after[offset..offset + 2]
+            .copy_from_slice(&(((entries.len() as u16) << 4) | 15).to_le_bytes());
+        changed.push(Rewrite {
+            owner: Owner::Document,
+            before: document.into(),
+            after: after.into(),
+        });
+        changed.push(Rewrite {
+            owner: Owner::Pictures,
+            before: original.into(),
+            after: pictures.into(),
+        });
+        self.publish_pages(changed)?;
+        self.live_document_changed = true;
+        Ok(())
+    }
+}
