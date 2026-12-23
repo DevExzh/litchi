@@ -14,7 +14,7 @@
 use super::workbook::validate_commit_context;
 use super::{Groups, Limits, worksheet};
 use crate::package::Package;
-use crate::package::error::{Error, Result};
+use crate::package::error::Result;
 use crate::part_edit::{Staged, family};
 
 family!("sparkline");
