@@ -135,7 +135,9 @@ pub(super) fn unsupported(
         ControlWord::ParagraphNoLineNumbering(_) => Some("line numbering"),
         ControlWord::LowAnsiCharacter(_)
         | ControlWord::HighAnsiCharacter(_)
-        | ControlWord::DoubleByteCharacter(_) => Some("character type"),
+        | ControlWord::DoubleByteCharacter(_) => {
+            Some(r"separate fonts per script (\loch, \hich, \dbch)")
+        },
         ControlWord::Unknown(name, _) => Some(match *name {
             "qd" | "qt" | "qk" | "qnatural" => "paragraph alignment",
             "collapsed" => "collapsed outline",

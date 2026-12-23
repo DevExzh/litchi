@@ -406,8 +406,11 @@ fn word_quote_style_sets_paired_emphasis_without_overwriting_script_fonts() {
         output
     );
     let err = file.set(P, props! {Key::wire("style")=>"1"}).unwrap_err();
-    assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
-    assert!(err.message().contains("character type"));
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert!(
+        err.message()
+            .contains(r"separate fonts per script (\loch, \hich, \dbch)")
+    );
 }
 
 #[test]
