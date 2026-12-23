@@ -55,6 +55,9 @@ pub(crate) struct Span {
 /// The content cells of one worksheet in row-major order.
 #[derive(Debug, Default)]
 pub(crate) struct SheetIndex {
+    /// Physical positions of the cells holding character spans. The
+    /// source-backed layout check runs once, even for row-by-row views.
+    rich: Box<[(u32, u32)]>,
     cells: Vec<Entry>,
     /// Each content row with the offset of its first cell in `cells`.
     rows: Vec<(u32, u32)>,
@@ -118,6 +121,16 @@ impl SheetIndex {
         columns.dedup();
         index.columns = columns;
         Ok(index)
+    }
+
+    /// Whether `entry` holds character spans. Building the run index of the
+    /// workbook is costly, so plain cells must not ask for it.
+    pub(super) fn is_rich(&self, entry: &Entry) -> bool {
+        !self.rich.is_empty()
+            && self
+                .rich
+                .binary_search(&(entry.physical_row, entry.physical_cell))
+                .is_ok()
     }
 
     /// Every content cell, row-major.
@@ -280,6 +293,7 @@ impl RowEnds {
 /// The read caches of one snapshot.
 #[derive(Default)]
 pub(crate) struct Cache {
+    pub(super) runs: OnceLock<Result<Box<litchi_ods::advanced::sheet_features::runs::Index>>>,
     pub(super) layout: OnceLock<Option<litchi_ods::advanced::sheet_features::layout::Styles>>,
     pub(super) first_style: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) cell_formats: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
@@ -318,7 +332,12 @@ impl Cache {
     }
 
     /// The content index of the worksheet at `position` of `sheets`.
-    pub(crate) fn sheet<'c>(&'c self, sheets: &[Sheet], position: usize) -> Result<&'c SheetIndex> {
+    pub(crate) fn sheet<'c>(
+        &'c self,
+        file: &super::Ods,
+        sheets: &[Sheet],
+        position: usize,
+    ) -> Result<&'c SheetIndex> {
         let slots = self.sheets.get_or_init(|| {
             (0..sheets.len())
                 .map(|_| OnceLock::new())
@@ -332,9 +351,13 @@ impl Cache {
             )
             .with_format(FileFormat::Ods));
         };
-        slot.get_or_init(|| SheetIndex::build(sheet))
-            .as_ref()
-            .map_err(Clone::clone)
+        slot.get_or_init(|| {
+            let mut index = SheetIndex::build(sheet)?;
+            index.rich = file.rich_cells(position as u32).into();
+            Ok(index)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
     }
 
     /// The worksheet features of the sheet at `position` of `count`
