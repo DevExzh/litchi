@@ -27,9 +27,7 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("truncated DOC header"))?;
         if pieces.first().is_none_or(|&(fc, _)| (fc as usize) < header)
             || pieces.windows(2).any(|w| w[0].1 > w[1].0)
-            || self.cp_tables.iter().any(|table| {
-                table.index == super::PLCFSED && table.cps.iter().any(|&cp| start < cp && cp < end)
-            })
+            || self.crosses_section(start, end)
         {
             return Ok(None);
         }
@@ -42,6 +40,23 @@ impl RevisionEditor {
             last,
             pieces,
         }))
+    }
+
+    fn crosses_section(&self, start: u32, end: u32) -> bool {
+        self.cp_tables.iter().any(|table| {
+            table.index == super::PLCFSED && table.cps.iter().any(|&cp| start < cp && cp < end)
+        })
+    }
+
+    /// Range-specific checks after a previous assignment proved that the
+    /// document's pieces and CHPX gaps are safe for run formatting.
+    pub(crate) fn can_format_next_run(&self, start: u32, end: u32) -> Result<bool> {
+        Ok(start < end
+            && end <= self.main_ccp
+            && super::containing_piece(&self.pieces, start).is_some_and(|piece| end <= piece.end)
+            && !self.crosses_section(start, end)
+            && self.has_uniform_character_format(start, end)?
+            && !self.has_special_character_format(start, end)?)
     }
 
     pub(crate) fn can_format_run(&self, start: u32, end: u32) -> Result<bool> {
