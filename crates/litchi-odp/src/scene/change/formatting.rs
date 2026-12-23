@@ -504,87 +504,33 @@ impl Planner<'_> {
         (properties, paragraph): (&[Property], &[Property]),
         style: &str,
     ) -> Result<String> {
-        let kind = match family {
-            "graphic" | "presentation" => "graphic-properties",
-            "table-cell" => "table-cell-properties",
-            "table-row" => "table-row-properties",
-            "table-column" => "table-column-properties",
-            _ => "text-properties",
-        };
-        let graphic = kind != "text-properties";
-        let ordered = |paragraph, other| {
-            if graphic {
-                [other, paragraph]
-            } else {
-                [paragraph, other]
+        use litchi_odf_common::drawing::style::{StyleSource, copy_style};
+        let base = base.map(|base| {
+            let kind = match family {
+                "graphic" | "presentation" => Some("graphic-properties"),
+                "table-cell" => Some("table-cell-properties"),
+                "table-row" => Some("table-row-properties"),
+                "table-column" => Some("table-column-properties"),
+                _ => None,
+            };
+            StyleSource {
+                xml: self.xml,
+                start_tag: base.start_tag.clone(),
+                end: base.range.end,
+                empty: base.empty,
+                paragraph_tag: base.paragraph_tag.clone(),
+                property_tag: match kind {
+                    Some(kind) if !base.empty => self.scene.properties_tag(
+                        self.xml,
+                        base.start_tag.end..base.range.end,
+                        kind,
+                    ),
+                    _ => base.text_tag.clone(),
+                },
+                text_insertion: base.text_insertion,
             }
-        };
-        let groups = ordered(("paragraph-properties", paragraph), (kind, properties));
-        let append = |out: &mut String| {
-            for (kind, attrs) in groups {
-                if !attrs.is_empty() {
-                    out.push_str(&properties_tag(style, kind, attrs));
-                }
-            }
-        };
-        let Some(base) = base else {
-            let mut out =
-                format!(r#"<{style}:style {style}:name="{name}" {style}:family="{family}""#);
-            if let Some(parent) = parent {
-                out.push_str(&format!(
-                    r#" {style}:parent-style-name="{}""#,
-                    escape_attribute(parent)
-                ));
-            }
-            out.push('>');
-            append(&mut out);
-            out.push_str(&format!("</{style}:style>"));
-            return Ok(out);
-        };
-        let rename = [(format!("{style}:name"), Some(name.to_owned()))];
-        let raw_start = &self.xml[base.start_tag.clone()];
-        let start = StartTag::parse(raw_start)?;
-        if base.empty {
-            let mut out = start.write(&rename, false, true);
-            append(&mut out);
-            out.push_str("</");
-            out.push_str(start.name);
-            out.push('>');
-            return Ok(out);
-        }
-        let mut out = start.write(&rename, false, true);
-        let mut cursor = base.start_tag.end;
-        let tag = if graphic {
-            self.scene
-                .properties_tag(self.xml, cursor..base.range.end, kind)
-        } else {
-            base.text_tag.clone()
-        };
-        let mut tags = [base.paragraph_tag.clone(), tag];
-        if graphic {
-            tags.reverse();
-        }
-        for (i, ((kind, attrs), tag)) in groups.into_iter().zip(tags).enumerate() {
-            let at = if i == 0 { cursor } else { base.text_insertion };
-            if attrs.is_empty() {
-                continue;
-            }
-            let tag = tag.unwrap_or(at..at);
-            out.push_str(
-                self.xml
-                    .get(cursor..tag.start)
-                    .ok_or_else(|| invalid("invalid ODP style child order"))?,
-            );
-            if tag.is_empty() {
-                out.push_str(&properties_tag(style, kind, attrs));
-            } else {
-                let raw = &self.xml[tag.clone()];
-                out.push_str(&StartTag::parse(raw)?.write(attrs, raw.ends_with("/>"), false));
-            }
-            cursor = tag.end;
-        }
-        out.push_str(&self.xml[cursor..base.range.end]);
-        crate::scene::markup::compact_style(out)
+        });
+        copy_style(base, family, parent, name, (properties, paragraph), style)
     }
 }
 
