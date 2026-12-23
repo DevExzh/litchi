@@ -240,7 +240,7 @@ fn run_text_bounds_reject_before_publication_and_compound_cost_is_one_target() {
 }
 
 #[test]
-fn invalid_values_and_read_only_resources_do_not_publish_partial_text() {
+fn invalid_values_and_malformed_resources_do_not_publish_partial_text() {
     let source = open_bytes(INPUT).unwrap();
     let error = source
         .set(
@@ -257,10 +257,10 @@ fn invalid_values_and_read_only_resources_do_not_publish_partial_text() {
             .with(litchi_ops::Key::wire("size"), "12.25pt"),
         Props::new()
             .with(litchi_ops::Key::wire("text"), "new")
-            .with(litchi_ops::Key::wire("font"), "Other"),
+            .with(litchi_ops::Key::wire("font"), "Other;bad"),
         Props::new()
             .with(litchi_ops::Key::wire("text"), "new")
-            .with(litchi_ops::Key::wire("color"), "#008800"),
+            .with(litchi_ops::Key::wire("color"), "#xyz"),
     ] {
         assert!(source.set("/body/p[1]/r[2]", props).is_err());
     }

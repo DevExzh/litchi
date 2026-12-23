@@ -437,7 +437,14 @@ impl<'f> Node<'f> {
                     paragraph,
                 },
             ),
-            Item::Run(run) => (spec::RUN_PROPS, Props::Run { doc: self.doc, run }),
+            Item::Run(run) => (
+                spec::RUN_PROPS,
+                Props::Run {
+                    doc: self.doc,
+                    text: run.text(),
+                    format: run.format(),
+                },
+            ),
             Item::StoryParagraph { value, .. } => {
                 (spec::PARAGRAPH_PROPS, Props::StoryParagraph(value))
             },
@@ -537,7 +544,8 @@ pub(crate) enum Props<'a> {
     },
     Run {
         doc: &'a Rtf,
-        run: litchi_rtf::text::Run<'a>,
+        text: &'a str,
+        format: litchi_rtf::text::Format<'a>,
     },
     StoryParagraph(&'a HeaderFooterParagraph<'a>),
     Table(&'a Table<'a>),
@@ -613,44 +621,58 @@ impl<'a> Props<'a> {
                         .outline_level()
                         .map(|level| Value::Int(i64::from(level))),
                     14 => Some(Value::Bool(format.widow_control())),
+                    15 => layout
+                        .first_line_indent()
+                        .checked_neg()
+                        .filter(|n| *n > 0)
+                        .map(|n| Value::Length(Length::from_twips(n))),
+                    16 => Some(Value::Bool(layout.automatic_before())),
+                    17 => Some(Value::Bool(layout.automatic_after())),
+                    18 => Some(Value::Bool(layout.contextual_spacing())),
                     _ => None,
                 }
             },
-            Self::Run { doc, run } => {
-                let format = run.format();
-                match index {
-                    0 => Some(Value::Text(Cow::Borrowed(run.text()))),
-                    1 => format
-                        .font()
-                        .map(|font| Value::Text(Cow::Borrowed(font.name()))),
-                    2 => Some(Value::Length(Length::from_half_points(i32::from(
-                        format.size().get(),
-                    )))),
-                    3 => Some(Value::Bool(format.bold())),
-                    4 => Some(Value::Bool(format.italic())),
-                    5 => paint(format.foreground()?),
-                    6 => Some(Value::Token(super::underline_name(format.underline()))),
-                    7 => Some(Value::Bool(format.strike())),
-                    8 => Some(Value::Bool(format.double_strike())),
-                    9 => Some(Value::Bool(format.hidden())),
-                    10 => Some(Value::Bool(format.all_caps())),
-                    11 => Some(Value::Bool(format.small_caps())),
-                    12 => Some(Value::Bool(format.outline())),
-                    13 => format.character_style().and_then(|id| {
-                        super::stories::style_name(doc, litchi_rtf::style::Kind::Character, id)
-                            .map(|name| Value::Text(Cow::Borrowed(name)))
-                    }),
-                    14 => Some(Value::Bool(
-                        format.baseline() == litchi_rtf::text::Baseline::Superscript,
-                    )),
-                    15 => Some(Value::Bool(
-                        format.baseline() == litchi_rtf::text::Baseline::Subscript,
-                    )),
-                    16 => Some(script(format)),
-                    17 => Some(spacing(format)),
-                    18 => paint(format.highlight()?),
-                    _ => None,
-                }
+            Self::Run { doc, text, format } => match index {
+                0 => Some(Value::Text(Cow::Borrowed(text))),
+                1 => format
+                    .font()
+                    .map(|font| Value::Text(Cow::Borrowed(font.name()))),
+                2 => Some(Value::Length(Length::from_half_points(i32::from(
+                    format.size().get(),
+                )))),
+                3 => Some(Value::Bool(format.bold())),
+                4 => Some(Value::Bool(format.italic())),
+                5 => paint(format.foreground()?),
+                6 => Some(Value::Token(super::underline_name(format.underline()))),
+                7 => Some(Value::Bool(format.strike())),
+                8 => Some(Value::Bool(format.double_strike())),
+                9 => Some(Value::Bool(format.hidden())),
+                10 => Some(Value::Bool(format.all_caps())),
+                11 => Some(Value::Bool(format.small_caps())),
+                12 => Some(Value::Bool(format.outline())),
+                13 => format.character_style().and_then(|id| {
+                    super::stories::style_name(doc, litchi_rtf::style::Kind::Character, id)
+                        .map(|name| Value::Text(Cow::Borrowed(name)))
+                }),
+                14 => Some(Value::Bool(
+                    format.baseline() == litchi_rtf::text::Baseline::Superscript,
+                )),
+                15 => Some(Value::Bool(
+                    format.baseline() == litchi_rtf::text::Baseline::Subscript,
+                )),
+                16 => Some(script(format)),
+                17 => Some(spacing(format)),
+                18 => paint(format.highlight()?),
+                19 => paint(format.underline_paint()?),
+                20 => paint(format.shading_background()?),
+                21 => Some(Value::Bool(format.shadow())),
+                22 => Some(Value::Bool(format.emboss())),
+                23 => Some(Value::Bool(format.imprint())),
+                24 => Some(Value::Bool(format.no_proof())),
+                25 => Some(Value::Bool(
+                    format.direction()? == litchi_rtf::TextDirection::RightToLeft,
+                )),
+                _ => None,
             },
             Self::StoryParagraph(paragraph) => match index {
                 0 => Some(Value::Text(Cow::Borrowed(paragraph.text.as_ref()))),

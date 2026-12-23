@@ -287,13 +287,13 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
         .unwrap();
     assert_eq!(property(&half_point, "/body/p[1]/r[2]", "size"), "12.5pt");
     for props in [
-        props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("font")=>"replacement"}
+        props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("font")=>"bad;name"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("font")=>"New font"}
+        props! {litchi_ops::Key::wire("font")=>"bad\nname"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("color")=>"#008800"}
+        props! {litchi_ops::Key::wire("font.eaTheme")=>"majorEastAsia"}
             .into_iter()
             .collect::<Props<'_>>(),
         props! {litchi_ops::Key::wire("align")=>"center"}
@@ -752,3 +752,237 @@ fn equal_values_preserve_each_slot_across_a_selection_and_in_styles() {
         bytes
     );
 }
+
+#[test]
+fn table_additions_preserve_indices_unknown_groups_and_legacy_bytes() {
+    use litchi_ops::Key;
+    let path = "/body/p[1]/r[1]";
+    let values = props! {Key::wire("font")=>"雪 {文} 🚀", Key::wire("color")=>"#123456", Key::wire("highlight")=>"#123456"};
+    let original = b"{\\rtf1\\ansi\\ansicpg1252\\uc0\\deff0{\\*\\vendor keep \\{\\} \xe9}\\pard Caf\xe9{\\i fin}\\par}";
+    let source = open_bytes(original).unwrap();
+    let commit = source.edit(|edit| edit.set(path, values.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(raw.starts_with(r"{\rtf1\ansi\ansicpg1252\uc0\deff0{\fonttbl"));
+    assert_eq!(raw.matches(r"\red18\green52\blue86;").count(), 1);
+    let vendor = b"{\\*\\vendor keep \\{\\} \xe9}";
+    assert!(bytes.windows(vendor.len()).any(|w| w == vendor));
+    let file = open_bytes(&bytes[..]).unwrap();
+    assert_eq!(property(&file, path, "font"), "雪 {文} 🚀");
+    assert_eq!(property(&file, path, "highlight"), "#123456");
+    assert_eq!(property(&file, "/body/p[1]/r[2]", "color"), "auto");
+    assert_eq!(file.set(path, values).unwrap().to_bytes().unwrap(), bytes);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn append_to_sparse_tables_and_reuse_across_operations() {
+    use litchi_ops::{Key, NewNode};
+    let source = br"{\rtf1{\fonttbl{\f9 Arial;}}{\colortbl\red12;}\f9\cf0 One{\i Two}\par}";
+    let values = props! {Key::wire("font")=>"Aptos",Key::wire("color")=>"auto",Key::wire("highlight")=>"#000000"};
+    let file = open_bytes(source)
+        .unwrap()
+        .set(query("r"), values.clone())
+        .unwrap();
+    let added = file
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "Added")
+                .with_props(values)
+                .unwrap(),
+        )
+        .unwrap();
+    let raw = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+    assert!(raw.contains(r"{\f9 Arial;}{\f10\fnil\uc1 Aptos;}"));
+    assert!(raw.contains(r"{\colortbl\red12;\uc1;\red0\green0\blue0;}"));
+    assert_eq!(raw.matches("Aptos;").count(), 1);
+    assert_eq!(added.file.query(query("r[font=Aptos]")).unwrap().count(), 3);
+}
+
+#[test]
+fn character_colors_and_effects_are_scoped_and_reversible() {
+    use litchi_ops::Key;
+    let original = br"{\rtf1\ansi\pard Before{\i Target}After\par}";
+    let file = open_bytes(original).unwrap();
+    let path = "/body/p[1]/r[2]";
+    let props = props! {
+        Key::wire("underline")=>"single",Key::wire("underline.color")=>"#123456",
+        Key::wire("fill")=>"#123456",Key::wire("shadow")=>true,Key::wire("rtl")=>true,
+        Key::wire("noproof")=>true,Key::wire("emboss")=>true
+    };
+    let commit = file.edit(|e| e.set(path, props.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let reopened = open_bytes(&bytes[..]).unwrap();
+    for key in ["shadow", "rtl", "noproof", "emboss"] {
+        assert_eq!(property(&reopened, path, key), "true");
+    }
+    for key in ["underline.color", "fill"] {
+        assert_eq!(property(&reopened, path, key), "#123456");
+    }
+    assert_eq!(property(&reopened, "/body/p[1]/r[3]", "shadow"), "false");
+    assert_eq!(
+        reopened.set(path, props).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    let changed = reopened
+        .set(
+            path,
+            props! {Key::wire("emboss")=>false,Key::wire("imprint")=>true},
+        )
+        .unwrap();
+    assert_eq!(property(&changed, path, "imprint"), "true");
+    for key in [
+        "textOutline",
+        "textFill",
+        "w14shadow",
+        "w14glow",
+        "w14reflection",
+        "font.csTheme",
+    ] {
+        let err = changed
+            .set(path, props! {Key::wire(key)=>"unsupported"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn paragraph_pagination_indent_and_spacing_survive_reopen() {
+    use litchi_ops::Key;
+    let original = br"{\rtf1\ansi\pard One\par\pard Two\par}";
+    let file = open_bytes(original).unwrap();
+    let path = "/body/p[1]";
+    let props = props! {Key::wire("widowControl")=>true,Key::wire("outlineLvl")=>2_i64,
+    Key::wire("spaceBeforeAuto")=>true,Key::wire("spaceAfterAuto")=>true,
+    Key::wire("contextualSpacing")=>true,Key::wire("hangingIndent")=>"12pt"};
+    let commit = file.edit(|e| e.set(path, props.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let result = open_bytes(&bytes[..]).unwrap();
+    for key in [
+        "widowControl",
+        "spaceBeforeAuto",
+        "spaceAfterAuto",
+        "contextualSpacing",
+    ] {
+        assert_eq!(property(&result, path, key), "true");
+        assert_eq!(property(&result, "/body/p[2]", key), "false");
+    }
+    assert_eq!(property(&result, path, "outlineLvl"), "2");
+    assert_eq!(property(&result, path, "hangingIndent"), "12pt");
+    assert_eq!(result.set(path, props).unwrap().to_bytes().unwrap(), bytes);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    let clear=result.set(path,props!{Key::wire("widowControl")=>false, Key::wire("spaceBeforeAuto")=>false,Key::wire("contextualSpacing")=>false}).unwrap();
+    assert_eq!(property(&clear, path, "widowControl"), "false");
+    assert!(
+        clear
+            .set(path, props! {Key::wire("outlineLvl")=>10_i64})
+            .is_err()
+    );
+}
+
+#[test]
+fn batch_builds_independent_runs_and_reuses_the_new_palette() {
+    let mut raw = String::from(r"{\rtf1{\fonttbl{\f3 Georgia;}}{\colortbl;\red18\green52\blue86;}");
+    for _ in 0..40 {
+        raw.push_str(r"\pard\fi-240\widctlpar{\f3\cf1\highlight1 A}{\f3\ul\ulc1\chcbpat1 B}\par");
+    }
+    raw.push('}');
+    let source = open_bytes(raw.as_bytes()).unwrap();
+    let dump = source.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+    let result = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(result.file().dump().unwrap().items(), dump.items());
+    let raw = String::from_utf8(result.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(raw.matches("Georgia;").count(), 1);
+    assert_eq!(raw.matches(r"\red18\green52\blue86;").count(), 1);
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn ordinary_add_batches_keep_run_inheritance() {
+    use litchi_ops::{batch, create};
+    let items = batch::from_bytes(br##"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"First","highlight":"#123456","size":"12pt","bold":false,"italic":false,"underline":"none","vertAlign":"baseline","charSpacing":"0pt"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Next","size":"12pt","bold":false,"italic":false,"underline":"none","vertAlign":"baseline","charSpacing":"0pt"}}
+    ]"##, &batch::SourceLimits::default()).unwrap();
+    let blank = create(litchi_core::FileFormat::Rtf).unwrap();
+    let ordinary = blank.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(
+        property(ordinary.file(), "/body/p[1]/r[2]", "highlight"),
+        "#123456"
+    );
+}
+
+#[test]
+fn only_final_assignments_reserve_resource_slots() {
+    use litchi_ops::Key;
+    let raw =
+        br"{\rtf1{\fonttbl{\f0 Arial;}}{\colortbl;\red1;}\f0\cf0\highlight1\ulc1\chcbpat1 Text}";
+    let file = open_bytes(raw).unwrap();
+    let mut changes = Props::new();
+    for name in ["highlight", "underline.color", "fill", "color"] {
+        changes.push(Key::wire(name), "#998877");
+        changes.push(
+            Key::wire(name.to_ascii_uppercase()),
+            if name == "color" { "auto" } else { "#010000" },
+        );
+    }
+    changes.push(Key::wire("font"), "Temporary");
+    changes.push(Key::wire("FONT"), "Arial");
+    assert_eq!(
+        file.set("/body/p[1]/r[1]", changes)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        raw
+    );
+}
+
+#[path = "rtf_unified_run_format/resources.rs"]
+mod resources;
+
+#[path = "rtf_unified_run_format/replay.rs"]
+mod replay;
+
+#[path = "rtf_unified_run_format/paragraph.rs"]
+mod paragraph;

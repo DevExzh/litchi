@@ -377,27 +377,6 @@ impl Out {
         ));
     }
 
-    /// Reports once per document that `key` depends on the source tables.
-    fn skip_rtf_table_entry(&mut self, key: &'static str) {
-        if self
-            .warnings
-            .iter()
-            .any(|warning| warning.property_wire() == Some(key))
-        {
-            return;
-        }
-        self.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump skipped {key}: a new RTF document has no matching font or color table entry"
-                ),
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Rtf),
-        );
-    }
-
     /// The node's readable properties that `command` can write to its
     /// element, in property-table order, minus `exclude`.
     fn props(
@@ -452,7 +431,6 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
-        let mut table_entries: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && element == ElementKind::Cell
@@ -518,15 +496,6 @@ impl Out {
                 );
                 continue;
             }
-            // RTF selects fonts and colours from tables that a new document
-            // does not share, so the replay could not resolve them. The
-            // automatic values are the defaults of a new run.
-            if self.format == FileFormat::Rtf && matches!(key, "font" | "color" | "highlight") {
-                if !matches!(prop.to_string().as_str(), "auto" | "none") {
-                    table_entries.push(key);
-                }
-                continue;
-            }
             #[cfg(feature = "odt")]
             if self.format == FileFormat::Odt
                 && !crate::format::odt::write::replayable(key, prop.value())
@@ -561,6 +530,14 @@ impl Out {
                     let scheme_colour = self.format == FileFormat::Pptx
                         && matches!(property.ty, crate::value::ValueType::Color(_))
                         && !text.starts_with('#');
+                    #[cfg(feature = "rtf")]
+                    if self.format == FileFormat::Rtf
+                        && key == "font"
+                        && !litchi_rtf::edit::RunTables::can_append_font(&text)
+                    {
+                        dropped.push(key);
+                        continue;
+                    }
                     if scheme_colour || property.ty.coerce(&text).is_err() {
                         dropped.push(key);
                         continue;
@@ -584,9 +561,6 @@ impl Out {
                 }
             }
             props.push(crate::Key::wire(key), value);
-        }
-        for key in table_entries {
-            self.skip_rtf_table_entry(key);
         }
         for key in dropped {
             self.warnings.push(
@@ -885,7 +859,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
-    if out.format == FileFormat::Doc {
+    if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
             "text",
