@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add and edit DrawingML shapes and text boxes directly in body paragraphs. Drawings Word wraps in alternate content, VML shapes, groups and drawings in tables, headers, hyperlinks or tracked insertions cannot yet be edited. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
+- XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
@@ -38,6 +40,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can set the outline level, left and right margins, first-line or hanging indent, line spacing, tab stops, list style and default language of new and existing paragraphs. Dump warns once per slide when replay would lose individual paragraph formatting.
 - PPTX users can edit shape and outline opacity and linear gradients, pattern fills, inner and outer shadows, glow, soft edges and reflections.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
@@ -793,6 +796,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
 - WMF text rendering accounts for internal leading in positive font heights.
@@ -801,6 +805,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
+- DOCX cells accept formatting after closed fields and alignment or direction changes beside equations. Replacing a carriage return between proofing marks keeps the run formatting, and new drawings receive unique IDs.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
 - DOCX Markdown keeps unnumbered paragraph styles and literal labels, supplies decimal numbers for undefined list levels and renders Heading 7–9 as level-six headings.

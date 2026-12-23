@@ -79,7 +79,8 @@ impl Dump {
 
     /// Elements and properties omitted from the batch. Each sheet gets one
     /// warning for omitted XLSB or ODS row and column layout and one for
-    /// omitted XLSX or XLSB charts.
+    /// omitted XLSX or XLSB charts. XLSX also warns once per sheet whose
+    /// drawing refers to images, including picture fills and fallbacks.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -148,7 +149,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders, shapes and notes.
+    /// placeholders and shapes.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other

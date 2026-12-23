@@ -1311,6 +1311,8 @@ fn capabilities_match_live_paths_queries_and_views() {
     }
 }
 
+mod settings;
+
 #[path = "breadth_tests.rs"]
 mod breadth;
 

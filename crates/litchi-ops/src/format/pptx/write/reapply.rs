@@ -49,7 +49,11 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     };
     // Paragraph properties are owned by paragraphs and their property
     // blocks; run properties also by runs and their property blocks.
-    let owners: &[&[u8]] = if crate::format::pptx::spec::RUN_WRITE_TABLE
+    let owners: &[&[u8]] = if matches!(node.item(), Item::Paragraph(_)) && spec.name == "lang" {
+        &[b"p", b"pPr", b"defRPr"]
+    } else if spec.name == "tabs" {
+        &[b"p", b"pPr", b"tabLst", b"tab"]
+    } else if crate::format::pptx::spec::RUN_WRITE_TABLE
         .resolve(spec.name)
         .is_ok()
     {
@@ -87,6 +91,26 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     let Some(current) = current else {
         return false;
     };
+    // Compare the reported order before the tab setter sorts new stops.
+    if spec.name == "tabs"
+        && let crate::node::Value::List(stops) = &current
+        && let crate::PropValue::Text(input) = wanted
+    {
+        fn parts(stop: &str) -> (&str, Option<&str>) {
+            match stop.split_once(':') {
+                Some((pos, align)) => (pos.trim(), Some(align.trim())),
+                None => (stop.trim(), None),
+            }
+        }
+        return if stops.is_empty() {
+            input.trim().is_empty()
+        } else {
+            input
+                .split(',')
+                .map(parts)
+                .eq(stops.iter().map(|s| parts(s)))
+        };
+    }
     let requested = wanted.to_string();
     let same = current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested

@@ -157,7 +157,7 @@ pub(crate) fn picture_spans(xml: &[u8]) -> Result<SmallVec<[PictureSpan; 4]>> {
 }
 
 /// The value of the start tag's attribute named exactly `key`.
-fn find_attribute(tag: &str, key: &str) -> Option<(Range<usize>, char)> {
+pub(crate) fn find_attribute(tag: &str, key: &str) -> Option<(Range<usize>, char)> {
     let bytes = tag.as_bytes();
     let mut at = tag.find(|c: char| c.is_whitespace() || c == '/' || c == '>')?;
     loop {
