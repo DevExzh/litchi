@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB worksheets can replace embedded pictures without moving them and set rows and columns to repeat on every printed page.
 - XLSB users can edit pattern fills, diagonal borders, cell locks, hyperlink labels, subscript, superscript and rich-text runs. As in XLSX, `fill` now reads and recolors the foreground of a patterned cell. `fill=null` clears the foreground but keeps the pattern. Use `fillPattern=none` to remove it.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
