@@ -2,6 +2,20 @@
 use super::{Edit, Position, Result};
 
 impl Edit {
+    /// Apply linear gradients to distinct top-level shapes on one slide.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous shapes, targets with explicit shade stops
+    /// and changes to signed presentations.
+    pub fn set_gradients(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::LinearGradient)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
+    }
+
     /// Replace embedded pictures on top-level slide frames in one edit.
     /// Each source is a PNG, JPEG, BMP or TIFF file in memory.
     ///
