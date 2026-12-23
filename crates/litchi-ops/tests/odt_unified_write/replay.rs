@@ -240,3 +240,33 @@ fn hyperlink_url_follows_scoped_xlink_declarations() {
         .unwrap();
     check(replay.file());
 }
+
+#[test]
+fn a_batch_can_restore_the_source_url() {
+    let flat = document(
+        "",
+        r#"<text:p><text:a xmlns:q="http://www.w3.org/1999/xlink" q:href='http://a/'>link</text:a></text:p>"#,
+    );
+    let path = "/body/p[1]/hyperlink[1]";
+    let set = |url: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([("url", url)]));
+        item
+    };
+    let package = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(flat.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for file in [&flat, package.file()] {
+        let items = [set("http://a/"), set("http://b/"), set("http://a/")];
+        for commands in [&items[..], &items[1..]] {
+            let commit = file.batch(commands, BatchMode::Atomic).unwrap();
+            assert_eq!(
+                prop(commit.file(), path, "url").as_deref(),
+                Some("http://a/")
+            );
+            assert_eq!(file.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
+        }
+    }
+}

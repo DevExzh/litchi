@@ -597,6 +597,10 @@ impl BodyEdits {
             && value.is_some()
             && target.attribute(attribute).as_deref() == value.as_deref()
         {
+            // A later assignment can undo an earlier one in this edit.
+            if let Some(edit) = self.nodes.get_mut(&id.0) {
+                edit.attributes.retain(|(n, k, _)| *n != ns || *k != local);
+            }
             return Ok(());
         }
         validate_attribute(body, attribute, value.as_deref())?;
