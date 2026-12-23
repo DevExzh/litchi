@@ -1,5 +1,6 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
+mod compatibility;
 mod external;
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
@@ -84,6 +85,7 @@ fn put(body: &mut Vec<u8>, code: u16, key: &[u8], value: &[u8]) -> Result<()> {
         }
         if (code == op::SPRM_T_ISTD && (s.opcode >> 10) & 7 == 5)
             || (code == op::SPRM_T_CELL_PADDING_DEFAULT && s.opcode == op::SPRM_T_CELL_PADDING)
+            || (code == op::SPRM_T_DEF_TABLE_SHD80 && s.opcode == op::SPRM_T_DEF_TABLE_SHD)
         {
             insert.get_or_insert(next.len());
         }
@@ -485,7 +487,7 @@ fn format_copy(
         let mut defs = records
             .iter()
             .filter(|s| matches!(s.opcode, op::SPRM_T_DEF_TABLE | op::SPRM_T_INSERT));
-        let def = defs.next().ok_or(COMPLEX)?;
+        let def = defs.next().ok_or_else(|| storage.layout_error())?;
         if defs.next().is_some() || (def.opcode == op::SPRM_T_INSERT && storage != Storage::Data) {
             return Err(COMPLEX);
         }
@@ -514,7 +516,7 @@ fn format_copy(
         ),
         None => parser.parse_tap(bytes),
     };
-    let mut tap = parse(&body).map_err(Error::Invalid)?;
+    let mut tap = parse(&body).map_err(|error| storage.parse_error(error))?;
     if tap
         .cell_properties
         .iter()
@@ -526,7 +528,7 @@ fn format_copy(
         || expected == 0
         || column.is_some_and(|c| usize::from(c) >= expected)
     {
-        return Err(COMPLEX);
+        return Err(storage.layout_error());
     }
     let cell = column.unwrap_or(0);
     let pending = changes(&body, &tap, column, resolved, values)?;
@@ -547,6 +549,8 @@ fn format_copy(
             _ => [0; 2],
         };
         match (column, value) {
+            // Word materializes these in the compatibility definition.
+            (_, V::Style(_) | V::Border(..)) if storage == Storage::Compatibility => continue,
             (Some(i), &V::Fill(rgb)) => {
                 if i >= 22
                     || records_of(&body)?.iter().any(|s| {
@@ -730,11 +734,7 @@ impl Edit {
         for row in rows {
             let end = row.cp_range().ok_or(COMPLEX)?.end();
             let mark = end.checked_sub(1).ok_or(COMPLEX)?;
-            let before = self
-                .editor
-                .row_mark_properties(mark)
-                .map_err(Error::Invalid)?
-                .ok_or(COMPLEX)?;
+            let before = external::row_mark(&self.editor, mark)?;
             let cells = row.cells_slice();
             if cells.iter().any(|c| {
                 c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()

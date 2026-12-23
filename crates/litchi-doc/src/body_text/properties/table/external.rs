@@ -6,8 +6,50 @@ use super::{
 };
 use crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY;
 
-const EXTERNAL: Error = Error::Refused(Refusal::ExternalTableProperties);
+pub(super) const EXTERNAL: Error = Error::Refused(Refusal::ExternalTableProperties);
 const PRC_SIZE: std::ops::RangeInclusive<usize> = 10..=crate::writer::fkp::MAX_PRC_DATA_GRPPRL;
+
+impl Storage {
+    pub(super) fn layout_error(self) -> Error {
+        match self {
+            Self::Inline => COMPLEX,
+            Self::Data | Self::Compatibility => EXTERNAL,
+        }
+    }
+
+    pub(super) fn parse_error(self, error: crate::package::Error) -> Error {
+        match self {
+            Self::Inline => Error::Invalid(error),
+            Self::Data | Self::Compatibility => EXTERNAL,
+        }
+    }
+}
+
+pub(super) fn row_mark(
+    editor: &crate::tracked_revision::RevisionEditor,
+    mark: u32,
+) -> Result<&[u8]> {
+    if let Some(body) = editor.row_mark_properties(mark).map_err(Error::Invalid)? {
+        return Ok(body);
+    }
+    // An unreadable PrcData can end the projected row at the last cell.
+    // Inspect the following delimiter for diagnostics only.
+    if let Some(next) = editor
+        .row_mark_properties(mark + 1)
+        .map_err(Error::Invalid)?
+    {
+        let body = papx_body_without(next.get(2..).ok_or(COMPLEX)?, &[])?;
+        if records_of(&body)?.iter().any(|s| {
+            matches!(
+                s.opcode,
+                op::SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY | op::SPRM_P_HUGE_PAPX
+            )
+        }) {
+            return Err(EXTERNAL);
+        }
+    }
+    Err(COMPLEX)
+}
 
 fn referenced(data: &[u8], offset: Option<u32>) -> Result<Vec<u8>> {
     let bytes = data
@@ -20,7 +62,9 @@ fn referenced(data: &[u8], offset: Option<u32>) -> Result<Vec<u8>> {
     if !PRC_SIZE.contains(&size) {
         return Err(EXTERNAL);
     }
-    Ok(rest.get(..size).ok_or(EXTERNAL)?.to_vec())
+    let body = rest.get(..size).ok_or(EXTERNAL)?;
+    records_of(body).map_err(|_error| EXTERNAL)?;
+    Ok(body.to_vec())
 }
 
 // Never edit a referenced list in place. Other row marks, including marks
@@ -155,6 +199,8 @@ impl RowProperties {
         }
         // The modern view is the one reported by get. A no-op must not
         // normalize a different representation of the same value in Word 97.
+        let style_change = self.compatibility.is_some()
+            && super::compatibility::style_change(&self.primary, values, sheet)?;
         let mut formatted = format_copy(
             self.primary,
             column,
@@ -180,6 +226,14 @@ impl RowProperties {
                 sheet,
                 None,
                 Storage::Compatibility,
+            )?;
+            super::compatibility::update(
+                &mut inline,
+                &formatted,
+                column,
+                values,
+                sheet,
+                style_change,
             )?;
             inline[at..at + 4].copy_from_slice(&data.append(&formatted)?);
             formatted = inline;
