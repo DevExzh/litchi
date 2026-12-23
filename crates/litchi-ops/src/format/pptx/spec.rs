@@ -1518,7 +1518,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             TREE,
             SHAPE_IDS,
             &["/slide[N]/group[@id=ID]", "/slide[N]/group[N]"],
-            LINKED_FRAME_PROPS,
+            GROUP_CAPABILITY_PROPS,
         ),
         element(
             Connector,
@@ -3021,8 +3021,13 @@ static CONNECTOR_PRESETS: Tokens = Tokens::new(
     ],
 );
 
+static SIDES: Tokens = Tokens::new(
+    "connection side",
+    &["top", "left", "bottom", "right", "center"],
+    &[],
+);
 pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
-    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 16];
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 18];
     let mut i = 0;
     while i < FRAME_PROPS.len() {
         out[i] = FRAME_PROPS[i];
@@ -3054,6 +3059,8 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
     out[i + 6] = write_only("to", ValueType::Text);
     out[i + 7] = write_only("fromIdx", ValueType::Int);
     out[i + 8] = write_only("toIdx", ValueType::Int);
+    out[i + 9] = write_only("fromSide", ValueType::Token(&SIDES));
+    out[i + 10] = write_only("toSide", ValueType::Token(&SIDES));
     out
 };
 
@@ -3276,7 +3283,16 @@ pub(super) const GROUP_WRITE_TABLE: crate::registry::Table<
     { LINKED_FRAME_PROPS.len() },
     0,
 > = crate::registry::Table::new(group_write_entries(), []);
-pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
+pub(crate) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &{
+    let base = GROUP_WRITE_TABLE.readable();
+    let mut props = [write_only("keepAspect", ValueType::Bool); LINKED_FRAME_PROPS.len() + 1];
+    let mut i = 0;
+    while i < base.len() {
+        props[i] = base[i];
+        i += 1;
+    }
+    props
+};
 pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
     SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
 pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.props;

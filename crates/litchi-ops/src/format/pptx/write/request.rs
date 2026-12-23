@@ -293,8 +293,19 @@ const RULES: &[Rules] = &[
         ],
     },
     Rules {
+        kinds: &[Kind::Group],
+        rules: &[
+            Rule::Retain("keepAspect", "width"),
+            Rule::Retain("keepAspect", "height"),
+        ],
+    },
+    Rules {
         kinds: &[Kind::Connector],
-        rules: &[Rule::Compound("color", &["lineWidth", "lineDash"])],
+        rules: &[
+            Rule::Compound("color", &["lineWidth", "lineDash"]),
+            Rule::Covers("fromSide", &["fromIdx"], Code::InvalidArgument),
+            Rule::Covers("toSide", &["toIdx"], Code::InvalidArgument),
+        ],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Connector],
@@ -321,6 +332,15 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
 }
 
 fn canonical(kind: Kind, key: &str) -> &str {
+    if kind == Kind::Connector
+        && let Some(p) = kind
+            .spec()
+            .props
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(key))
+    {
+        return p.name;
+    }
     if super::super::stacking::supported(kind) && super::super::stacking::key(key) {
         return "zorder";
     }
@@ -470,6 +490,25 @@ impl Request {
                     Code::InvalidValue,
                     "background already specifies an alpha channel",
                 ));
+            }
+            // Explicit bounds and reflections override the frame inferred
+            // from connector ends, even if they match the old frame.
+            if kind == Kind::Connector
+                && let Some(driver) = fields.iter().position(|f| {
+                    matches!(
+                        f.key,
+                        "from" | "to" | "fromIdx" | "toIdx" | "fromSide" | "toSide"
+                    )
+                })
+            {
+                for (i, field) in fields.iter().enumerate() {
+                    if matches!(
+                        field.key,
+                        "x" | "y" | "width" | "height" | "flipH" | "flipV"
+                    ) {
+                        request.dependents.push((driver, i));
+                    }
+                }
             }
             request.include_paragraph_mark = kind == Kind::Paragraph
                 && fields

@@ -5223,6 +5223,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "keepAspect": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -5489,6 +5495,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -5498,6 +5505,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -5518,6 +5526,32 @@
             "min": 0,
             "max": 4294967295
           },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
           "add": true,
           "set": true,
           "get": false

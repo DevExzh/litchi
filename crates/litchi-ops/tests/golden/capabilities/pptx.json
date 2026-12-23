@@ -4180,6 +4180,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "keepAspect": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4412,6 +4418,32 @@
         },
         "toIdx": {
           "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
           "add": true,
           "set": true,
           "get": false

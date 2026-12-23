@@ -1386,6 +1386,22 @@ impl Edit {
         shape: litchi_core::Position,
         sites: [Option<(u32, u32)>; 2],
     ) -> Result<bool> {
+        self.edit_connector_connections(slide, shape, sites.map(|site| site.map(Some)))
+    }
+
+    /// Update each connector end independently. An omitted change preserves
+    /// that end, `Some(None)` detaches it, and a pair supplies the target ID
+    /// and the zero-based connection site.
+    ///
+    /// # Errors
+    /// Returns an error for an ambiguous or missing target, a self-connection,
+    /// or a connector without editable nonvisual properties.
+    pub fn edit_connector_connections(
+        &mut self,
+        slide: usize,
+        shape: litchi_core::Position,
+        sites: [Option<Option<(u32, u32)>>; 2],
+    ) -> Result<bool> {
         let selected = self.resolve_slide(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
@@ -1394,7 +1410,7 @@ impl Edit {
         if scene.is_rewritten() || !matches!(target, crate::shape::Shape::Connector(_)) {
             return Err(invalid("expected an editable connector"));
         }
-        for &(id, _) in sites.iter().flatten() {
+        for &(id, _) in sites.iter().flatten().flatten() {
             if target.id() == Some(id) || scene.iter().filter(|s| s.id() == Some(id)).count() != 1 {
                 return Err(invalid(
                     "a connection must identify one other drawing on the slide",

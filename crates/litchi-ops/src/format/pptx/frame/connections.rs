@@ -8,12 +8,17 @@ use litchi_pptx::shape::appearance::{Appearance, Attribute};
 pub(super) struct Connections {
     pub(super) targets: [Option<String>; 2],
     pub(super) indices: [Option<u32>; 2],
+    pub(super) sides: [Option<&'static str>; 2],
+    pub(super) clear: [bool; 2],
 }
 
 #[derive(Default)]
 pub(super) struct Endpoints {
     pub(super) sites: [Option<(u32, u32)>; 2],
-    pub(super) targets: [Option<Handle>; 2],
+    targets: [Option<Handle>; 2],
+    clear: [bool; 2],
+    retained: [Option<u32>; 2],
+    connector: Option<Handle>,
 }
 
 impl Connections {
@@ -24,7 +29,11 @@ impl Connections {
         connector: Option<Position>,
     ) -> Result<Endpoints> {
         let mut endpoints = Endpoints::default();
-        if self.targets.iter().all(Option::is_none) && self.indices == [None; 2] {
+        if self.targets.iter().all(Option::is_none)
+            && self.indices == [None; 2]
+            && self.sides == [None; 2]
+            && self.clear == [false; 2]
+        {
             return Ok(endpoints);
         }
         let scene = file
@@ -44,6 +53,7 @@ impl Connections {
                     _ => {},
                 }
             }
+            endpoints.connector = Some(handle);
         }
         let mut ids = current.map(|end| end.map(|site| site.0));
         let mut retargeted = None;
@@ -55,6 +65,14 @@ impl Connections {
                 )
                 .with_property_wire(["from", "to"][i])
             };
+            if self.clear[i] {
+                if self.sides[i].is_some() || self.indices[i].is_some() {
+                    return Err(invalid());
+                }
+                endpoints.clear[i] = previous.is_some();
+                ids[i] = None;
+                continue;
+            }
             let reference = self.targets[i].as_deref();
             let number = reference.and_then(|s| s.trim().parse::<u32>().ok());
             let id = match (reference, number) {
@@ -101,14 +119,20 @@ impl Connections {
                     endpoints.targets[i] = Some(handle);
                     id
                 },
-                (None, _) if self.indices[i].is_some() => {
+                (None, _) if self.indices[i].is_some() || self.sides[i].is_some() => {
                     previous
                         .ok_or_else(|| {
                             error(
                                 Code::InvalidValue,
                                 "the connector end is not attached to a drawing",
                             )
-                            .with_property_wire(["fromIdx", "toIdx"][i])
+                            .with_property_wire(
+                                if self.sides[i].is_some() {
+                                    ["fromSide", "toSide"][i]
+                                } else {
+                                    ["fromIdx", "toIdx"][i]
+                                },
+                            )
                         })?
                         .0
                 },
@@ -146,14 +170,63 @@ impl Connections {
             )
             .with_property_wire(["from", "to"][i]));
         }
+        if endpoints.sites != [None; 2] || self.sides != [None; 2] {
+            for (i, &target_id) in ids.iter().enumerate() {
+                if endpoints.targets[i].is_none()
+                    && let Some(id) = target_id
+                {
+                    endpoints.targets[i] = scene.roots().find(|h| h.view().id() == Some(id));
+                }
+                if let Some((id, idx)) = current[i]
+                    && ids[i] == Some(id)
+                {
+                    endpoints.retained[i] = Some(idx);
+                }
+                if self.sides[i].is_some() {
+                    endpoints.sites[i] = ids[i].map(|id| (id, 0));
+                }
+            }
+        }
         Ok(endpoints)
     }
 }
 
 impl Endpoints {
+    pub(super) fn retarget(
+        &mut self,
+        input: &Connections,
+        drawing: &mut DrawingFormat,
+    ) -> Result<Option<(i64, i64, i64, i64)>> {
+        let Some(connector) = &self.connector else {
+            return Ok(None);
+        };
+        if self.sites == [None; 2] {
+            return Ok(None);
+        }
+        // An end can point at a grouped or damaged drawing without local
+        // bounds. Preserve the existing frame when only IDs can be updated.
+        if connector.parent().is_some()
+            || connector.view().bounds().is_none()
+            || self
+                .targets
+                .iter()
+                .any(|h| h.as_ref().is_none_or(|t| target_bounds(t, "from").is_err()))
+        {
+            if let Some(i) = input.sides.iter().position(Option::is_some) {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "positioning a side needs two attached drawings with bounds",
+                )
+                .with_property_wire(["fromSide", "toSide"][i]));
+            }
+            return Ok(None);
+        }
+        self.position(input, drawing).map(Some)
+    }
+
     pub(super) fn position(
         &mut self,
-        indices: [Option<u32>; 2],
+        input: &Connections,
         drawing: &mut DrawingFormat,
     ) -> Result<(i64, i64, i64, i64)> {
         let [Some(start), Some(end)] = &self.targets else {
@@ -169,15 +242,28 @@ impl Endpoints {
         };
         let a = target_bounds(start, "from")?;
         let b = target_bounds(end, "to")?;
-        let (x1, y1, from) = connection_point(start, a, b, indices[0]);
-        let (x2, y2, to) = connection_point(end, b, a, indices[1]);
+        let point = |handle: &Handle, b, other, i: usize| {
+            connection_point(
+                handle,
+                b,
+                other,
+                input.indices[i].or(self.retained[i]),
+                input.sides[i],
+            )
+        };
+        let (x1, y1, from) = point(start, a, b, 0);
+        let (x2, y2, to) = point(end, b, a, 1);
         self.sites[0] = self.sites[0].map(|(id, _)| (id, from));
         self.sites[1] = self.sites[1].map(|(id, _)| (id, to));
-        if x2 < x1 {
-            drawing.flip_h.get_or_insert(true);
+        let current = self
+            .connector
+            .as_ref()
+            .and_then(|h| h.view().transform().ok().flatten());
+        if x2 < x1 || current.as_ref().is_some_and(|t| t.flip_horizontal()) {
+            drawing.flip_h.get_or_insert(x2 < x1);
         }
-        if y2 < y1 {
-            drawing.flip_v.get_or_insert(true);
+        if y2 < y1 || current.as_ref().is_some_and(|t| t.flip_vertical()) {
+            drawing.flip_v.get_or_insert(y2 < y1);
         }
         Ok((x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()))
     }
@@ -188,8 +274,15 @@ impl Endpoints {
         slide: usize,
         shape: Position,
     ) -> Result<()> {
-        if self.sites != [None; 2] {
-            edit.set_connector_connections(slide, shape, self.sites)?;
+        if self.sites != [None; 2] || self.clear != [false; 2] {
+            let changes = std::array::from_fn(|i| {
+                if self.clear[i] {
+                    Some(None)
+                } else {
+                    self.sites[i].map(Some)
+                }
+            });
+            edit.edit_connector_connections(slide, shape, changes)?;
         }
         Ok(())
     }
@@ -283,19 +376,23 @@ fn connection_point(
     b: Bounds,
     other: Bounds,
     index: Option<u32>,
+    side: Option<&str>,
 ) -> (i64, i64, u32) {
     let x = b.x() + b.width() / 2;
     let y = b.y() + b.height() / 2;
     let dx = other.x() + other.width() / 2 - x;
     let dy = other.y() + other.height() / 2 - y;
-    if dx == 0 && dy == 0 && index.is_none() {
-        return (x, y, 0);
-    }
-    let facing = if dx.abs() >= dy.abs() {
-        (dx.signum(), 0)
-    } else {
-        (0, dy.signum())
+    let facing = match side {
+        Some("top") => (0, -1),
+        Some("bottom") => (0, 1),
+        Some("left") => (-1, 0),
+        Some("right") => (1, 0),
+        Some("center") => return (x, y, 0),
+        _ if dx == 0 && dy == 0 && index.is_none() => return (x, y, 0),
+        _ if dx.abs() >= dy.abs() => (dx.signum(), 0),
+        _ => (0, dy.signum()),
     };
+    let index = if side.is_some() { None } else { index };
     if let Some(point) = preset_site(handle, b, index, facing) {
         return point;
     }

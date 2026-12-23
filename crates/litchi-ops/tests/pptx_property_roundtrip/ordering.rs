@@ -152,3 +152,87 @@ fn drawing_order_is_local_to_a_group() {
         assert_eq!(value(&moved, child, "id").as_deref(), Some("5"));
     }
 }
+
+#[test]
+fn named_sides_follow_preset_sites_and_clearing_detaches_only_one_end() {
+    let bytes = fixture(CONNECTIONS);
+    for file in owners(&bytes) {
+        let file = file
+            .set(SECOND, props! {Key::wire("geometry")=>"ellipse"})
+            .unwrap();
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("fromSide"), "bottom")
+                    .prop(Key::wire("from"), SHAPE)
+                    .prop(Key::wire("to"), SECOND)
+                    .prop(Key::wire("toSide"), "left")
+                    .prop(Key::wire("zorder"), "back"),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), CONNECTOR);
+        let drawn = added.file;
+        assert_eq!(value(&drawn, CONNECTOR, "startIdx").as_deref(), Some("2"));
+        assert_eq!(value(&drawn, CONNECTOR, "endIdx").as_deref(), Some("2"));
+        assert_eq!(value(&drawn, CONNECTOR, "y").as_deref(), Some("3080551emu"));
+        let retarget = drawn
+            .set(
+                CONNECTOR,
+                Props::from_wire([
+                    ("from", "9"),
+                    ("to", "8"),
+                    ("fromSide", "right"),
+                    ("toSide", "top"),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(
+            value(&retarget, CONNECTOR, "y").as_deref(),
+            Some("2095130emu")
+        );
+        for (key, want) in [
+            ("startShape", "9"),
+            ("startIdx", "6"),
+            ("endShape", "8"),
+            ("endIdx", "0"),
+            ("flipH", "true"),
+        ] {
+            assert_eq!(
+                value(&retarget, CONNECTOR, key).as_deref(),
+                Some(want),
+                "{key}"
+            );
+        }
+        let again = retarget
+            .set(
+                CONNECTOR,
+                Props::from_wire([
+                    ("toSide", "top"),
+                    ("fromSide", "right"),
+                    ("to", "8"),
+                    ("from", "9"),
+                ]),
+            )
+            .unwrap();
+        assert!(again.to_bytes().unwrap() == retarget.to_bytes().unwrap());
+        for keys in [
+            [("toIdx", "0"), ("toSide", "top")],
+            [("toSide", "top"), ("toIdx", "0")],
+        ] {
+            assert!(retarget.set(CONNECTOR, Props::from_wire(keys)).is_err());
+        }
+        let cleared = retarget
+            .set(
+                CONNECTOR,
+                props! {Key::wire("from")=>litchi_ops::PropValue::Null},
+            )
+            .unwrap();
+        assert_eq!(value(&cleared, CONNECTOR, "startShape"), None);
+        assert_eq!(value(&cleared, CONNECTOR, "endShape").as_deref(), Some("8"));
+        assert_eq!(
+            value(&cleared, "/slide[1]/connector[2]", "startShape").as_deref(),
+            Some("8")
+        );
+    }
+}

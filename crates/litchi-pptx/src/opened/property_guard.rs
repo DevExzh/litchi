@@ -1224,7 +1224,7 @@ impl<'a> Path<'a> {
 pub(crate) fn connector(
     xml: &[u8],
     span: Range<usize>,
-    sites: [Option<(u32, u32)>; 2],
+    sites: [Option<Option<(u32, u32)>>; 2],
     dml: &str,
 ) -> Result<Vec<u8>> {
     fn rank(local: &[u8]) -> u8 {
@@ -1250,7 +1250,16 @@ pub(crate) fn connector(
     let connections = resolve(props, &root(props)?, Some(&scope), Drawing)?;
     let mut changes = Vec::new();
     for (name, site) in ["stCxn", "endCxn"].into_iter().zip(sites) {
-        let Some((id, idx)) = site else { continue };
+        let Some(site) = site else { continue };
+        let Some((id, idx)) = site else {
+            if super::child(props, &connections, name.as_bytes()).is_some() {
+                changes.push(super::ChildChange {
+                    rank: rank(name.as_bytes()),
+                    bytes: None,
+                });
+            }
+            continue;
+        };
         let bytes = if let Some(old) = super::child(props, &connections, name.as_bytes()) {
             super::rewrite_properties(
                 &props[old.span.clone()],

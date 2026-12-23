@@ -29,9 +29,11 @@ enum Field {
     Name,
     Alt,
     Axis(usize),
+    KeepAspect,
     Preset,
     Endpoint(usize),
     Site(usize),
+    Side(usize),
     Drawing(DrawingKey),
 }
 
@@ -57,6 +59,8 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         Field::Name
     } else if eq(key, "alt") && !matches!(kind, Kind::Picture) {
         Field::Alt
+    } else if matches!(kind, Kind::Group) && eq(key, "keepAspect") {
+        Field::KeepAspect
     } else if bounds && eq(key, "x") {
         Field::Axis(0)
     } else if bounds && eq(key, "y") {
@@ -77,6 +81,8 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         Field::Endpoint(eq(key, "to") as usize)
     } else if matches!(kind, Kind::Connector) && (eq(key, "fromIdx") || eq(key, "toIdx")) {
         Field::Site(eq(key, "toIdx") as usize)
+    } else if matches!(kind, Kind::Connector) && (eq(key, "fromSide") || eq(key, "toSide")) {
+        Field::Side(eq(key, "toSide") as usize)
     } else if matches!(kind, Kind::Connector) {
         Field::Drawing(if eq(key, "color") {
             DrawingKey::Line
@@ -122,7 +128,7 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
             ),
             _ => Constraint::None,
         },
-        clear: matches!(field, Field::Alt),
+        clear: matches!(field, Field::Alt | Field::Endpoint(_)),
     })
 }
 
@@ -185,6 +191,7 @@ struct FrameValues {
     name: Option<String>,
     alt: Option<Option<String>>,
     axes: [Option<i64>; 4],
+    keep_aspect: Option<bool>,
     drawing: DrawingFormat,
     preset: Option<Preset>,
     connections: Connections,
@@ -198,13 +205,20 @@ impl FrameValues {
         limits: &SemanticLimits,
     ) -> Result<()> {
         match (field, value) {
+            (Field::Endpoint(i), None) => self.connections.clear[i] = true,
             (Field::Endpoint(i), Some(Scalar::Text(v))) => {
-                self.connections.targets[i] = Some(identity(v, limits)?)
+                if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear") {
+                    self.connections.clear[i] = true;
+                } else {
+                    self.connections.targets[i] = Some(identity(v, limits)?)
+                }
             },
+            (Field::Side(i), Some(Scalar::Token(v))) => self.connections.sides[i] = Some(v),
             (Field::Site(i), Some(Scalar::Int(v))) => self.connections.indices[i] = Some(v as u32),
             (Field::Name, Some(Scalar::Text(v))) => self.name = Some(identity(v, limits)?),
             (Field::Alt, Some(Scalar::Text(v))) => self.alt = Some(Some(identity(v, limits)?)),
             (Field::Alt, None) => self.alt = Some(None),
+            (Field::KeepAspect, Some(Scalar::Bool(flag))) => self.keep_aspect = Some(flag),
             (Field::Axis(i), Some(Scalar::Length(v))) => self.axes[i] = Some(v.emu()),
             (Field::Drawing(k), v) => k.stage(&mut self.drawing, v)?,
             (Field::Preset, Some(Scalar::Token(v))) => {
@@ -253,8 +267,10 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let field = Kind::Connector
                 .spec()
-                .prop(key.as_str())
-                .and_then(|(_, p)| entry(Kind::Connector, *p))
+                .props
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+                .and_then(|p| entry(Kind::Connector, *p))
                 .ok_or_else(|| {
                     error(Code::UnsupportedProperty, "unsupported connector property")
                         .with_property_wire(key.as_str().to_owned())
@@ -265,6 +281,7 @@ impl Pptx {
             name,
             alt,
             axes,
+            keep_aspect: _,
             mut drawing,
             preset,
             connections,
@@ -272,8 +289,10 @@ impl Pptx {
         drawing.validate()?;
         let slide = slide.position as usize;
         let mut endpoints = connections.resolve(self, slide, None)?;
-        let defaults = if axes.contains(&None) && endpoints.sites != [None; 2] {
-            endpoints.position(connections.indices, &mut drawing)?
+        let defaults = if (axes.contains(&None) && endpoints.sites != [None; 2])
+            || connections.sides != [None; 2]
+        {
+            endpoints.position(&connections, &mut drawing)?
         } else {
             (0, 0, 914_400, 0)
         };
@@ -398,6 +417,7 @@ impl Pptx {
             name,
             alt,
             axes,
+            keep_aspect,
             drawing,
             preset,
             connections,
@@ -439,11 +459,40 @@ impl Pptx {
                 || drawing.flip_h.is_some()
                 || drawing.flip_v.is_some());
         let mut ancestors = std::collections::HashSet::new();
-        let geometry = |handle: &Handle| {
+        if keep_aspect.is_some() && axes[2..] == [None, None] {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "keepAspect requires width or height",
+            )
+            .with_property_wire("keepAspect"));
+        }
+        let geometry = |handle: &Handle| -> Result<_> {
             let b = handle.view().bounds().ok_or_else(|| {
                 error(Code::UnsupportedCapability, "the frame has no local bounds")
             })?;
-            super::node::local_geometry(handle, (b.x(), b.y(), b.width(), b.height()), &axes)
+            let mut local =
+                super::node::local_geometry(handle, (b.x(), b.y(), b.width(), b.height()), &axes)?;
+            if keep_aspect == Some(true) {
+                // Use each group's original transform, including when one
+                // of two explicit dimensions equals its current value.
+                let scale = |size: i64, old: i64, new: i64| {
+                    let result = (i128::from(size) * i128::from(new) + i128::from(old) / 2)
+                        .checked_div(i128::from(old));
+                    result
+                        .and_then(|v| i64::try_from(v).ok())
+                        .filter(|v| *v > 0)
+                        .ok_or_else(|| {
+                            error(Code::InvalidValue, "the group has no usable aspect ratio")
+                                .with_property_wire("keepAspect")
+                        })
+                };
+                match (axes[2], axes[3]) {
+                    (Some(_), None) => local.3 = scale(b.height(), b.width(), local.2)?,
+                    (None, Some(_)) => local.2 = scale(b.width(), b.height(), local.3)?,
+                    _ => {},
+                }
+            }
+            Ok(local)
         };
         let mut collect = |node: super::Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
@@ -564,9 +613,19 @@ impl Pptx {
             base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
         let count = targets.len();
         for (slide, shape, local) in targets {
-            connections
-                .resolve(file, slide, Some(shape))?
-                .attach(&mut native, slide, shape)?;
+            let mut drawing = drawing;
+            let mut endpoints = connections.resolve(file, slide, Some(shape))?;
+            let mut local = local;
+            if let Some(bounds) = endpoints.retarget(&connections, &mut drawing)? {
+                let [x, y, w, h] = axes;
+                local = Some((
+                    x.unwrap_or(bounds.0),
+                    y.unwrap_or(bounds.1),
+                    w.unwrap_or(bounds.2),
+                    h.unwrap_or(bounds.3),
+                ));
+            }
+            endpoints.attach(&mut native, slide, shape)?;
             if let Some(name) = &name {
                 native
                     .set_shape_name(slide, shape.get(), name)
