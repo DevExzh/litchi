@@ -15,7 +15,7 @@ use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{Tokens, ValueType};
 pub(crate) use workbook::{
     CELL_PROPS as SHARED_CELL_PROPS, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey,
-    SheetKey, WORKBOOK_PROPS as SHARED_WORKBOOK_PROPS, WorkbookKey,
+    SheetKey, WorkbookKey,
 };
 
 static DIRECTION: Tokens = Tokens::new("sheet direction", &["ltr", "rtl"], &[]);
@@ -573,47 +573,9 @@ const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
 
 pub(crate) static SHEET_CAPABILITY_PROPS: &[PropSpec] = &sheet_capability_array();
 
-/// The source-backed owner does not project the workbook window's active tab.
-pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
-    SHARED_WORKBOOK_PROPS[0],
-    SHARED_WORKBOOK_PROPS[1],
-    SHARED_WORKBOOK_PROPS[2],
-    SHARED_WORKBOOK_PROPS[3],
-    SHARED_WORKBOOK_PROPS[4],
-    SHARED_WORKBOOK_PROPS[5],
-    SHARED_WORKBOOK_PROPS[6],
-    SHARED_WORKBOOK_PROPS[7],
-    SHARED_WORKBOOK_PROPS[8],
-    SHARED_WORKBOOK_PROPS[9],
-    SHARED_WORKBOOK_PROPS[10],
-];
-
-const fn workbook_entry(key: WorkbookKey) -> Entry<WorkbookKey> {
-    Entry {
-        spec: WORKBOOK_PROPS[key as usize],
-        access: Access::Set(key),
-        constraint: Constraint::None,
-        clear: !matches!(key, WorkbookKey::Date1904),
-    }
-}
-
-pub(super) static WORKBOOK_WRITE_TABLE: Table<WorkbookKey, 9, 0> = Table::new(
-    [
-        workbook_entry(WorkbookKey::Title),
-        workbook_entry(WorkbookKey::Author),
-        workbook_entry(WorkbookKey::Subject),
-        workbook_entry(WorkbookKey::Keywords),
-        workbook_entry(WorkbookKey::Description),
-        workbook_entry(WorkbookKey::Category),
-        workbook_entry(WorkbookKey::LastModifiedBy),
-        workbook_entry(WorkbookKey::RevisionNumber),
-        workbook_entry(WorkbookKey::Date1904),
-    ],
-    [],
-);
-
-static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
-    merged(WORKBOOK_PROPS, &WORKBOOK_WRITE_TABLE.readable());
+pub(crate) use super::feature_write::workbook::{
+    PROPS as WORKBOOK_PROPS, TABLE as WORKBOOK_WRITE_TABLE,
+};
 
 /// Row and column layout read through the eager reader's `Row` and `ColInfo`
 /// projection (a source-backed workbook materializes it on first use).
@@ -681,7 +643,7 @@ static NAME_CAPABILITIES: [PropSpec; 5] = merged(NAMED_RANGE_PROPS, &NAME_TABLE.
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
-        "workbook" => Some(&WORKBOOK_CAPABILITIES),
+        "workbook" => Some(WORKBOOK_PROPS),
         "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
@@ -714,12 +676,6 @@ const fn property_gap(
     }
 }
 
-static ACTIVE_TAB_GAP: GapSpec = property_gap(
-    "workbook",
-    "activeTab",
-    "not supported yet",
-    "the legacy XLS Package read bridge does not project the workbook window selection",
-);
 static EVALUATED_GAP: GapSpec = property_gap(
     "cell",
     "evaluated",
@@ -874,7 +830,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "not supported yet",
             reason: "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected",
         },
-        ACTIVE_TAB_GAP,
         EVALUATED_GAP,
         ARRAY_FORMULA_GAP,
         ARRAY_REF_GAP,

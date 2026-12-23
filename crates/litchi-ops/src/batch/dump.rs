@@ -1551,14 +1551,21 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
-        // The date system and OLE document properties use separate transactions.
+        // Select the active tab after creating and hiding sheets, before
+        // applying protection. OLE metadata uses a separate transaction.
+        let mut settings = Props::new();
         let mut metadata = Props::new();
         // Stage each property as replay would. The reader tolerates values
         // outside the writer's limits, and earlier text can change the code page.
         let mut target = litchi_ole_common::property_set::SummaryProperties::new();
         for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
-            if key.as_str() == "workbook.date1904" {
-                out.set("/", Props::new().with(key, value));
+            if key.as_str().starts_with("workbook.")
+                || key.as_str().starts_with("calc.")
+                || key.as_str() == "activeTab"
+            {
+                if !crate::format::xls::default_setting(key.as_str(), &value) {
+                    settings.push(key, value);
+                }
                 continue;
             }
             let assignment = Props::new().with(key.clone(), value);
@@ -1578,6 +1585,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 );
             }
         }
+        out.set("/", settings);
         out.set("/", metadata);
         // Visibility edits require every worksheet to be unprotected.
         // Apply sheet protection only after all tabs have their final state.

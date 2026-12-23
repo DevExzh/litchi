@@ -223,11 +223,26 @@ pub(crate) fn set_with_limits<'p, 'v>(
 
     // `/metadata` names the document properties unless the call carries a
     // sheet property: a worksheet named `metadata` stays renamable there.
+    let root = target
+        .path()
+        .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty());
+    if root
+        && props.iter().any(|(k, _)| {
+            k.as_str()
+                .eq_ignore_ascii_case("workbook.dateCompatibility")
+                || k.as_str().eq_ignore_ascii_case("datecompatibility")
+        })
+    {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "BIFF8 has no date compatibility switch independent of the date system",
+        )
+        .with_property_wire("workbook.dateCompatibility")
+        .with_format(FileFormat::Xls));
+    }
     let result = if crate::format::ole_metadata::is_target(&target) && !is_sheet_property(&props) {
         file.set_metadata(&props, limits)
-    } else if target
-        .path()
-        .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty())
+    } else if root
         && props.iter().any(|(key, _)| {
             super::spec::WORKBOOK_WRITE_TABLE
                 .lookup(key.as_str())
