@@ -28,6 +28,28 @@ fn protected(format: FileFormat, mime: &str, entry: &str) {
             constants::get_extension_from_mime_type(mime).unwrap()
         ),
     );
+    #[cfg(feature = "odf-encryption")]
+    if entry == "encrypted-package" {
+        let owner =
+            litchi_odf_common::OwnedPackage::from_bytes_with_password(bytes.clone(), "pw").unwrap();
+        for error in [
+            owner.package().err().unwrap(),
+            #[cfg(any(unix, windows))]
+            litchi_odf_common::SourceBackedPackage::from_path_with_password(temporary.path(), "pw")
+                .err()
+                .unwrap(),
+        ] {
+            let litchi_core::Error::Refused(reason) = error else {
+                panic!("expected a typed package refusal, got {error}");
+            };
+            assert_eq!(
+                reason.kind(),
+                litchi_core::edit::RefusalKind::UnsupportedOperation
+            );
+            assert!(reason.reason().contains(entry));
+            assert!(!reason.reason().contains("password"));
+        }
+    }
     for result in [
         crate::open_bytes(bytes),
         #[cfg(any(unix, windows))]

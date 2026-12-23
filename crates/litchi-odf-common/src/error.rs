@@ -17,6 +17,13 @@ use crate::limits::{LimitKind, RawXmlLimitKind, SourceLimitKind};
 
 pub(crate) const ENCRYPTED_PACKAGE: &str = "encrypted-package";
 
+pub(crate) const UNSUPPORTED_ENCRYPTED_PACKAGE: litchi_core::edit::Refusal =
+    litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::UnsupportedOperation,
+        "ODF open",
+        "decryption of a single encrypted-package member is not supported",
+    );
+
 pub(crate) fn password_required(entry: &str) -> litchi_core::edit::Refusal {
     // Name standard members only. A refusal must not contain an authored path.
     let reason = match entry {

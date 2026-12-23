@@ -670,7 +670,7 @@ impl SourceBackedPackage {
         let mut manifest = prefer_current(
             source.as_ref(),
             source_version,
-            super::manifest::Manifest::for_package(&manifest_xml),
+            super::manifest::Manifest::for_package(&manifest_xml, password.is_some()),
         )?;
         adopt_manifest_root_fallback(&mut manifest, &mimetype, &mut tolerance);
         let mime_result = if manifest.mimetype == mimetype {
@@ -2009,7 +2009,11 @@ impl OwnedPackage {
         let meta = match self.meta.get() {
             Some(meta) => Arc::clone(meta),
             None => {
-                let meta = Arc::new(Package::read_meta(&archive, self.limits)?);
+                let meta = Arc::new(Package::read_meta(
+                    &archive,
+                    self.limits,
+                    password.is_some(),
+                )?);
                 Arc::clone(self.meta.get_or_init(|| meta))
             },
         };
@@ -2235,7 +2239,7 @@ impl<'data> Package<'data> {
         password: Option<&'data str>,
         limits: SourceLimits,
     ) -> Result<Self> {
-        let meta = Self::read_meta(&archive, limits)?;
+        let meta = Self::read_meta(&archive, limits, password.is_some())?;
         Ok(Self::from_meta(archive, password, &meta))
     }
 
@@ -2253,7 +2257,11 @@ impl<'data> Package<'data> {
         }
     }
 
-    fn read_meta(archive: &Archive<'data>, limits: SourceLimits) -> Result<PackageMeta> {
+    fn read_meta(
+        archive: &Archive<'data>,
+        limits: SourceLimits,
+        has_password: bool,
+    ) -> Result<PackageMeta> {
         // Read MIME type from mimetype file
         let mimetype = archive
             .read_string_with_limit(
@@ -2274,6 +2282,7 @@ impl<'data> Package<'data> {
         let mut manifest = super::manifest::Manifest::for_package(
             &archive
                 .read_manifest_xml_bounded(limits.max_manifest_bytes(), "ODF manifest bytes")?,
+            has_password,
         )?;
         // An absent or empty manifest root media type falls back to the
         // `mimetype` member. The owning

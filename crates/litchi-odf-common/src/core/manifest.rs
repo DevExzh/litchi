@@ -386,7 +386,7 @@ impl Manifest {
     }
 
     // Standalone manifest inspection can still decode encryption descriptors.
-    pub(super) fn for_package(xml: &str) -> Result<Self> {
+    pub(super) fn for_package(xml: &str, has_password: bool) -> Result<Self> {
         let observer = TypedManifestObserver {
             #[cfg(not(feature = "encryption"))]
             opening_package: true,
@@ -400,9 +400,11 @@ impl Manifest {
             .is_some_and(|e| e.encryption.is_some())
             && !manifest.has_path(crate::constants::ODF_CONTENT)
         {
-            return Err(Error::Refused(crate::error::password_required(
-                crate::error::ENCRYPTED_PACKAGE,
-            )));
+            return Err(Error::Refused(if has_password {
+                crate::error::UNSUPPORTED_ENCRYPTED_PACKAGE
+            } else {
+                crate::error::password_required(crate::error::ENCRYPTED_PACKAGE)
+            }));
         }
         Ok(manifest)
     }
