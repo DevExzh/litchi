@@ -477,3 +477,25 @@ fn setting_the_displayed_formula_keeps_the_cache_and_original_record() {
         assert_eq!(property(&range, "/Data/A4", "formula"), Some(formula));
     }
 }
+
+#[test]
+fn zero_depth_sheet_counts_distinct_rows_including_uncalculated_formulas() {
+    let bytes = litchi_ops::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .set(
+            "/Sheet1/C3:D5",
+            props! {litchi_ops::Key::wire("formula") => "(A1+B1)*2"},
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let sheet = owner.get("/Sheet1").unwrap();
+        let view = sheet.view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(0));
+        assert_eq!(view.child_count().unwrap(), Some(3));
+        assert_eq!(view.children().count(), 0);
+        assert_eq!(sheet.children().count(), 3);
+        assert_eq!(view.child_count().unwrap(), Some(3));
+    }
+}

@@ -119,6 +119,14 @@ impl<'f> SheetHandle<'f> {
         )
     }
 
+    /// A depth-zero view needs only the number of stored rows. The
+    /// value projection already orders coordinates and validates the
+    /// formula fallback, without retaining a formula string per cell.
+    pub(super) fn stored_row_count(&self) -> Result<usize> {
+        let cells = self.text_cells()?;
+        Ok(cells.chunk_by(|((a, _), _), ((b, _), _)| a == b).count())
+    }
+
     fn cells<T>(
         &self,
         source_cell: impl Fn(litchi_xls::SourceBackedCell) -> T,

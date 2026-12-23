@@ -953,6 +953,13 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
                 Item::Cell(_) => 0,
                 Item::Range(_) => Children::count(self, options)?,
+                Item::Sheet(sheet)
+                    if options.depth == 0
+                        && sheet.grid.get().is_none()
+                        && sheet.handle.is_grid() =>
+                {
+                    sheet.handle.stored_row_count()?
+                },
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
             };
             Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))
