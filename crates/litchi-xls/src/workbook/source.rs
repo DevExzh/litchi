@@ -4525,15 +4525,12 @@ where
                 resolve_shared_string(scan.owner, *sst_index, scan.execution, strings)?,
                 None,
             ),
-            CellRecord::Formula { .. } => {
-                let cell = Cell::from_record_with_formula_context(
-                    record,
-                    None,
-                    None,
-                    Some(scan.formatting),
-                );
-                (cell.value().clone(), cell.rendered_formula().cloned())
-            },
+            // A streamed formula needs its value and both spellings only
+            // once. Decode the borrowed tokens without building a lazy Cell.
+            CellRecord::Formula { formula, .. } => (
+                value_from_record(record, Some(scan.formatting)).expect("a formula has a value"),
+                crate::formula::render_cell(formula, None),
+            ),
             _ => (
                 value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),
                 None,
