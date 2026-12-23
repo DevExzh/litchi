@@ -316,7 +316,7 @@ pub(super) fn with_geometry(
     payload: &[u8],
     frame: crate::drawable::Geometry,
 ) -> Result<Vec<u8>, Error> {
-    use litchi_iwa_protos::shape_properties_codec as codec;
+    use litchi_iwa_codecs::drawable::shape_properties as codec;
     let current = geometry(payload)?;
     let mut write = codec::GeometryWrite::preserve();
     if current.and_then(|current| current.position) != frame.position {
@@ -517,7 +517,7 @@ impl Commit {
 /// The frame a chart payload's `TSD.DrawableArchive` stores.
 pub(super) fn geometry(payload: &[u8]) -> Result<Option<crate::drawable::Geometry>, Error> {
     use crate::drawable::{Geometry, GeometryFlags, Point, Size};
-    use litchi_iwa_protos::shape_properties_codec as codec;
+    use litchi_iwa_codecs::drawable::shape_properties as codec;
     let view = litchi_iwa_common::wire::WireView::parse(payload, WireLimits::DEFAULT)
         .map_err(|_error| Error::InvalidSource)?;
     let mut drawable = None;

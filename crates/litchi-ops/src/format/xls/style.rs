@@ -247,6 +247,7 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
         CellKey::ShrinkToFit => alignment.shrinks_to_fit().then_some(Value::Bool(true)),
         CellKey::Locked => (!effective.locked()).then_some(Value::Bool(false)),
         CellKey::FormulaHidden => effective.hidden().then_some(Value::Bool(true)),
+        CellKey::QuotePrefix => format.quote_prefix().then_some(Value::Bool(true)),
         CellKey::NumFmtId => {
             let id = format.number_format_id();
             (id != 0).then_some(Value::Int(i64::from(id)))
@@ -270,6 +271,8 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
         | CellKey::CachedValue
         | CellKey::Empty
         | CellKey::Link
+        | CellKey::Merge
+        | CellKey::MergeAnchor
         | CellKey::Tooltip
         | CellKey::Display => None,
     }

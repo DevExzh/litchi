@@ -16,6 +16,10 @@
 //! same rules over a [`Workspace`] under a residual [`Limits`] profile and
 //! return the source-derived mutation scope.
 
+use litchi_iwa_codecs::chart::style::{
+    self as codec, Archive, Limits as CodecLimits, Properties, property as rules,
+};
+use litchi_iwa_codecs::drawable::shape_style::native as stored;
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
 use litchi_iwa_common::chart::series::{
     FillFamily, Stroke, StrokeFamily, SymbolFill, SymbolFillFamily, SymbolOutlineFamily,
@@ -24,10 +28,6 @@ use litchi_iwa_common::shape::fill::Fill;
 use litchi_iwa_common::shape::shadow::{
     Angle as ShadowAngle, Appearance, BlurRadius, Drop, Offset, Opacity, Shadow,
 };
-use litchi_iwa_protos::chart_style_codec::{
-    self as codec, Archive, Limits as CodecLimits, Properties, property as rules,
-};
-use litchi_iwa_protos::shape_style_codec::native as stored;
 
 use super::{
     Limits, Refusal, Report, SERIES_STYLE_MESSAGE_TYPE, SymbolBudget, SymbolError, SymbolResult,

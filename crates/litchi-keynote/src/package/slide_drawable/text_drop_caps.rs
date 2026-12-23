@@ -113,13 +113,14 @@ fn presets(workspace: &Workspace<'_>) -> Result<Vec<u64>, Error> {
     for message_type in litchi_iwa_text_wire::paragraph_style::named::THEME_MESSAGE_TYPES {
         for (_, payload) in messages(workspace, message_type) {
             let length = payload.len().max(1);
-            let options = litchi_iwa_protos::theme_codec::DecodeOptions::new(
+            let options = litchi_iwa_codecs::theme::archive::DecodeOptions::new(
                 length,
                 length.saturating_mul(4),
                 length.saturating_mul(16),
                 64,
             );
-            let Ok(theme) = litchi_iwa_protos::theme_codec::decode_theme_archive(&payload, options)
+            let Ok(theme) =
+                litchi_iwa_codecs::theme::archive::decode_theme_archive(&payload, options)
             else {
                 continue;
             };

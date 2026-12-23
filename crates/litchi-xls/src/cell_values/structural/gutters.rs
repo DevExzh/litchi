@@ -8,7 +8,7 @@ use litchi_core::binary;
 /// [MS-XLS] 2.4.134 Guts stores zero for no outline or the maximum
 /// level plus one. Recompute from the final rows and split column spans
 /// so lowering the last maximum works as well as raising it.
-pub(super) fn sync_guts(sheet: &mut Vec<u8>) -> Result<()> {
+pub(crate) fn sync_guts(sheet: &mut Vec<u8>) -> Result<()> {
     const GUTS: u16 = 0x0080;
     let mut rows = 0;
     let mut columns = 0;
