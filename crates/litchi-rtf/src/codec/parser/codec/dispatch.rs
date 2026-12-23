@@ -1459,6 +1459,7 @@ impl Parser<'_> {
                         state.destination == Destination::DocumentBody && !body_anchor
                     });
                     let picture_index = self.pictures.len();
+                    let token = self.pos;
                     // Mark as picture destination and extract
                     if let Some(state) = self.states.last_mut() {
                         state.destination = Destination::Picture;
@@ -1470,8 +1471,12 @@ impl Parser<'_> {
                     if body_anchor && self.pictures.len() == picture_index + 1 {
                         self.body_story_events
                             .push(ParsedBodyStoryEvent::DirectPicture(picture_index));
-                        self.text_provenance
-                            .push_picture(picture_index, self.body_text_len);
+                        self.text_provenance.push_picture(
+                            picture_index,
+                            self.body_text_len,
+                            token,
+                            None,
+                        );
                     }
                     self.skip_until_close_brace()?;
                     self.states.pop();

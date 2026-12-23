@@ -26,6 +26,7 @@ pub use read::{
     decode_chart_legend_visibility_with_report,
 };
 
+#[path = "rewrite_limits.rs"]
 mod limits;
 use limits::{
     check_decode_report_limits, check_execution_limits, check_option_execution_limits,
@@ -570,7 +571,7 @@ pub enum WireResourceLimit {
     Nesting { observed: u32, maximum: u32 },
 }
 
-/// Failure from strict preflight or the private Buffa projection.
+/// Failure from strict preflight or the hidden Buffa projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

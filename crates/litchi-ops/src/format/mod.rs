@@ -102,6 +102,7 @@ pub(crate) enum LegacyOpen<T> {
     feature = "xlsb",
     feature = "xls",
     feature = "ods",
+    feature = "rtf",
     feature = "keynote"
 ))]
 fn picture_bytes(

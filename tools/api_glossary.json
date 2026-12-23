@@ -26466,11 +26466,6 @@
       "features": [],
       "banned_names": [
         {
-          "name": "encode_checked",
-          "scope": "litchi_iwa_protos::keynote_theme_codec",
-          "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
-        },
-        {
           "name": "PreparedDataStoreControlCellSpecTableReferenceRewrite",
           "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
           "replacement": "use PreparedDataStoreControlCellSpecTableRewrite"
@@ -26509,6 +26504,11 @@
       "default_features": true,
       "features": [],
       "banned_names": [
+        {
+          "name": "encode_checked",
+          "scope": "litchi_iwa_codecs::keynote::theme",
+          "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
+        },
         {
           "name": "encode_checked",
           "scope": "litchi_iwa_codecs::theme::archive",
