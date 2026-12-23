@@ -124,3 +124,158 @@ fn warning_mode_skips_unknown_and_read_only_keys_in_either_order() {
         }
     }
 }
+
+fn warned(
+    input: &[u8],
+    path: &'static str,
+    props: Props<'static>,
+    skipped: &[&str],
+    kept: Props<'static>,
+) {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Code, ItemResult};
+    let file = open_bytes(input.to_vec()).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    let strict = file.apply(&item).unwrap_err();
+    assert_eq!(strict.code(), Code::UnsupportedProperty, "{strict:?}");
+    assert_eq!(strict.property_wire(), Some(skipped[0]));
+    assert_eq!(file.to_bytes().unwrap(), input);
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let expected = file.set(path, kept).unwrap().to_bytes().unwrap();
+    let applied = file.apply_with(&item, &options).unwrap();
+    let check = |warnings: &[litchi_ops::Error], index| {
+        assert_eq!(warnings.len(), skipped.len());
+        for (warning, name) in warnings.iter().zip(skipped) {
+            assert_eq!(warning.code(), Code::UnsupportedProperty);
+            assert_eq!(warning.property_wire(), Some(*name));
+            assert_eq!(warning.item(), Some(index));
+        }
+    };
+    check(&applied.value().warnings, 0);
+    assert_eq!(applied.file().to_bytes().unwrap(), expected);
+    let neighbor = if path.starts_with("/section") {
+        set("/section[1]", "pageNumFmt", "lowerRoman")
+    } else {
+        set("/body/p[1]/picture[1]", "alt", "first")
+    };
+    let expected = applied
+        .file()
+        .apply(&neighbor)
+        .unwrap()
+        .file()
+        .to_bytes()
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file
+            .batch_with([&neighbor, &item], &options.mode(mode))
+            .unwrap();
+        let ItemResult::Applied(result) = &commit.value()[1] else {
+            panic!("supported keys must apply")
+        };
+        check(&result.warnings, 1);
+        assert_eq!(commit.file().to_bytes().unwrap(), expected);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+    }
+}
+
+#[test]
+fn crop_warnings_keep_the_other_axis_and_the_caller_spelling() {
+    use litchi_ops::wire_props;
+    let input = br"{\rtf1\ansi\pard A{\pict\pngblip 00}B{\pict\pngblip\picwgoal6000 00}\par}";
+    let target = "/body/p[1]/picture[2]";
+    let props = |p: [(_, _); 3]| p.into_iter().collect();
+    warned(
+        input,
+        target,
+        props(wire_props! {"cropLeft"=>10,"CrOpTop"=>5,"alt"=>"saved"}),
+        &["CrOpTop"],
+        wire_props! {"cropLeft"=>10,"alt"=>"saved"}
+            .into_iter()
+            .collect(),
+    );
+    warned(
+        input,
+        target,
+        props(wire_props! {"width"=>"2in","cropRIGHT"=>"99.999","alt"=>"saved"}),
+        &["cropRIGHT"],
+        wire_props! {"width"=>"2in","alt"=>"saved"}
+            .into_iter()
+            .collect(),
+    );
+    for (first, last) in [("Crop", "cropLEFT"), ("cropLEFT", "Crop")] {
+        warned(
+            input,
+            target,
+            props(wire_props! {first=>10,last=>5,"height"=>"1in"}),
+            &[last],
+            wire_props! {first=>10,"height"=>"1in"}
+                .into_iter()
+                .collect(),
+        );
+    }
+}
+
+#[test]
+fn inherited_settings_warn_before_a_section_batch_is_published() {
+    use litchi_ops::wire_props;
+    let input =
+        br"{\rtf1\ansi\sectd\pard A\par\sect\sectd\pard B\par\sect\sbknone\pgnucrm\pard C\par}";
+    warned(input, "/section[2]", wire_props! {"pageNumStart"=>7,"LiNeNumbers"=>"page","BIDI"=>true,"pageNumFmt"=>"upperLetter"}.into_iter().collect(),
+        &["pageNumStart","LiNeNumbers","BIDI"], wire_props! {"pageNumFmt"=>"upperLetter"}.into_iter().collect());
+    let implicit = br"{\rtf1\ansi\sectd\pard A\par\sect\sectd\pard B\par\sect C\par}";
+    for (key, value) in [
+        ("pageStart", "7"),
+        ("direction", "rtl"),
+        ("lineNumbers", "page"),
+    ] {
+        warned(
+            implicit,
+            "/section[2]",
+            wire_props! {key=>value,"pageWidth"=>"9in"}
+                .into_iter()
+                .collect(),
+            &[key],
+            wire_props! {"pageWidth"=>"9in"}.into_iter().collect(),
+        );
+    }
+}
+
+#[test]
+fn invalid_values_are_never_skipped_as_unsupported() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Code, ItemResult};
+    let input = br"{\rtf1\ansi\sectd\pard A{\pict\pngblip 00}\par\sect B\par}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (path, key, value) in [
+        ("/section[1]", "pageStart", "xx"),
+        ("/section[1]", "pageStart", "-2"),
+        ("/body/p[1]/picture[1]", "crop", "xx"),
+        ("/body/p[1]/picture[1]", "cropLeft", "101"),
+    ] {
+        let item = set(path, key, value);
+        let err = file.apply_with(&item, &options).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue, "{err}");
+        assert_eq!(err.property_wire(), Some(key));
+        assert_eq!(
+            file.batch_with([&item], &options).unwrap_err().code(),
+            Code::InvalidValue
+        );
+        let best = file
+            .batch_with([&item], &options.mode(BatchMode::BestEffort))
+            .unwrap();
+        assert!(matches!(&best.value()[0], ItemResult::Failed(e) if e.code()==Code::InvalidValue));
+        assert_eq!(best.file().to_bytes().unwrap(), input);
+    }
+}
