@@ -39,6 +39,8 @@ mod replay_cost;
 mod sheet;
 #[cfg(feature = "xls")]
 mod xls;
+#[cfg(feature = "xls")]
+mod xls_pictures;
 
 /// A document as OfficeCLI v2 batch items.
 ///
@@ -1842,8 +1844,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
             _ => 0,
         };
-        xls::workbook(out, root, sheet_settings, source)?;
+        let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source)?;
         layout.finish(out, source);
+        if let File::Xls(book) = file {
+            xls_pictures::emit(out, book, sheets, source, trailing, metadata);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

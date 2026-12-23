@@ -87,6 +87,7 @@ impl Ns {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Prefixes {
     bound: [Option<Box<str>>; 12],
+    pub(super) tags: litchi_odf_common::drawing::style::StyleTags,
 }
 
 impl Prefixes {
@@ -107,7 +108,11 @@ impl Prefixes {
                         for (name, value) in attributes(&xml[start..end]) {
                             if let Some(prefix) = name.strip_prefix("xmlns:") {
                                 let value = unescape(value);
-                                if let Some(ns) = Ns::ALL.iter().find(|ns| ns.uri() == value) {
+                                if let Some(ns) = Ns::ALL.iter().find(|ns| ns.uri() == value)
+                                    && (!matches!(ns, Ns::Style | Ns::Draw | Ns::Fo)
+                                        || prefixes.bound[ns.slot()].is_none()
+                                        || prefix == ns.conventional())
+                                {
                                     prefixes.bound[ns.slot()] = Some(prefix.into());
                                 }
                             }
@@ -119,6 +124,28 @@ impl Prefixes {
             }
         }
         prefixes
+    }
+
+    pub(super) fn styles(xml: &str) -> Self {
+        let mut p = Self::of_root(xml);
+        p.tags = litchi_odf_common::drawing::style::StyleTags::read(
+            xml,
+            [
+                p.prefix(Ns::Style),
+                p.prefix(Ns::Draw),
+                p.prefix(Ns::Fo),
+                "presentation",
+            ],
+        );
+        p
+    }
+
+    pub(super) fn style_name<'a>(&self, start: u32, raw: &'a [u8]) -> Option<(Ns, &'a [u8])> {
+        let name = self
+            .tags
+            .get(start as usize)
+            .map_or(raw, |tag| tag_name(tag).as_bytes());
+        Some((self.resolve(name)?.0, tag_name_local(raw)))
     }
 
     /// The prefix bound to `ns`, or its conventional spelling.

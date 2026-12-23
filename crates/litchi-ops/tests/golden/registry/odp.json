@@ -199,7 +199,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -225,6 +225,48 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "notes": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "background": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "transition": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceTime": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -283,6 +325,12 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "link": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "shapeType": {
@@ -689,6 +737,12 @@
           "set": false,
           "get": true
         },
+        "link": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "shapeType": {
           "type": "string",
           "add": false,
@@ -1082,7 +1136,7 @@
         "alt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "source": {
@@ -1131,6 +1185,22 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "link": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "add": false,
+          "set": true,
           "get": true
         }
       },

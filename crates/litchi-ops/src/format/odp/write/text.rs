@@ -94,7 +94,8 @@ pub(super) fn format_story(
 fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdate) -> bool {
     let differs =
         |set: Option<bool>, held: Option<bool>| set.zip(held).is_some_and(|(a, b)| a != b);
-    format.attributes.iter().any(|(key, _)| own.specifies(*key))
+    own.overrides_scripts(format)
+        || format.attributes.iter().any(|(key, _)| own.specifies(*key))
         || differs(format.bold, own.bold())
         || differs(format.italic, own.italic())
         || differs(format.underline, own.underline())
