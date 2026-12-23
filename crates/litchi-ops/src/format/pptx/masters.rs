@@ -141,7 +141,9 @@ impl Pptx {
                     native.set_master_name(Position::new(*master), name)?;
                 }
                 if let Some(bg) = &properties.background {
-                    native.set_master_background(Position::new(*master), None, bg)?;
+                    native
+                        .set_master_background(Position::new(*master), None, bg)
+                        .map_err(|e| super::background::edit_error(bg, e))?;
                 }
             },
             Change::LayoutName {
@@ -153,11 +155,13 @@ impl Pptx {
                     native.set_layout_name(Position::new(*master), Position::new(*layout), name)?;
                 }
                 if let Some(bg) = &properties.background {
-                    native.set_master_background(
-                        Position::new(*master),
-                        Some(Position::new(*layout)),
-                        bg,
-                    )?;
+                    native
+                        .set_master_background(
+                            Position::new(*master),
+                            Some(Position::new(*layout)),
+                            bg,
+                        )
+                        .map_err(|e| super::background::edit_error(bg, e))?;
                 }
             },
             Change::MasterText {

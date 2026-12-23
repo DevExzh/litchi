@@ -273,7 +273,8 @@ advancing by click. The transition and its timing share the slide path.
 Set a new effect and its timing together if you want to change both.
 A timing change updates the transition's compatibility fallback too.
 Litchi refuses timing changes when a transition contains a sound or
-extension data it cannot preserve.
+extension data it cannot preserve. With `--unsupported warn`, a skipped
+timing or background setting still allows other edits such as a rename.
 
 Set `background` on a slide, `/slidelayout[1]` or `/slidemaster[1]`.
 Use a color such as `#4466AA`, `#4466AA80` or `accent1`, a linear gradient
@@ -283,10 +284,12 @@ inherit again. Reads report the local paint. An explicit empty fill reads
 as `noFill`, and an embedded picture reads as `image`. A slide dump skips
 either with a warning.
 
-Solid colors use `RRGGBBAA` for eight-digit values. Use opaque colors
-for gradient stops on backgrounds and shapes. For linear backgrounds,
-the suffix `;scaled=0` keeps the angle independent of the slide's aspect
-ratio. The placeholder color `phClr` cannot supply a slide background.
+Solid backgrounds use `RRGGBBAA` for eight-digit values. Use six hex
+digits or a theme color for background gradient stops. Shape gradients
+also accept opaque `AARRGGBB` stops such as `FFFF0000` for red.
+For linear backgrounds, the suffix `;scaled=0` keeps the angle independent
+of the slide's aspect ratio. The placeholder color `phClr` cannot supply a
+slide background.
 
 Set `background.alpha` from 0 to 100 percent on a solid or image fill.
 Use either an eight-digit color or a separate alpha setting. For an image,

@@ -158,3 +158,6 @@ fn alternate_transitions_keep_their_effects_and_share_advance_settings() {
         assert!(!xml.contains("advTm="));
     }
 }
+
+#[path = "background/warnings.rs"]
+mod warnings;

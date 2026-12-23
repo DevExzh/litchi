@@ -1,7 +1,7 @@
 //! The direct paint of a slide, layout or master.
 use crate::format::chart::formatting;
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::Scalar;
+use crate::value::{ColorContext, Scalar};
 use crate::{Code, Error, Result};
 use litchi_drawingml::chart::edit::formatting::Color;
 use litchi_pptx::backgrounds::{BackgroundColor, GradientStop, PictureStyle, SlideBackground};
@@ -44,7 +44,32 @@ fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBack
             PictureStyle::Stretch,
         ));
     }
-    paint(text).ok_or_else(invalid)
+    paint(text).ok_or_else(|| {
+        let value = text.strip_prefix("gradient:").unwrap_or(text);
+        if value.starts_with("radial:") || value.starts_with("path:") {
+            Error::new(
+                Code::UnsupportedProperty,
+                "only linear background gradients are supported",
+            )
+        } else if transformed(value)
+            || value
+                .split([';', ',', '-'])
+                .take(259)
+                .any(|stop| transformed(stop.split_once('@').map_or(stop, |(color, _)| color)))
+        {
+            Error::new(
+                Code::UnsupportedProperty,
+                "background color transforms are not editable",
+            )
+        } else {
+            invalid()
+        }
+    })
+}
+
+fn transformed(text: &str) -> bool {
+    crate::value::Color::parse(text.trim(), ColorContext::Drawing)
+        .is_ok_and(|c| !c.transforms().is_empty())
 }
 
 pub(super) fn paint(text: &str) -> Option<SlideBackground> {
@@ -85,6 +110,24 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
 
 use litchi_pptx::opened::BackgroundEdit;
 
+/// Placement requires a picture. Drop incompatible placement before
+/// opacity, which can still be applied to a solid fill on retry.
+pub(super) fn edit_error(edit: &BackgroundEdit, source: litchi_pptx::Error) -> Error {
+    let err = super::write::native_error(source);
+    if err.code() != Code::UnsupportedProperty {
+        return err;
+    }
+    err.with_property_wire(if edit.mode.is_some() {
+        "background.mode"
+    } else if edit.scale.is_some() {
+        "background.scale"
+    } else if edit.alpha.is_some() {
+        "background.alpha"
+    } else {
+        "background"
+    })
+}
+
 pub(super) fn assign(
     edit: &mut Option<BackgroundEdit>,
     key: &str,
@@ -98,6 +141,11 @@ pub(super) fn assign(
                 PictureStyle::Stretch
             } else if mode.eq_ignore_ascii_case("tile") {
                 PictureStyle::Tile
+            } else if mode.eq_ignore_ascii_case("center") {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "centered background pictures are not supported",
+                ));
             } else {
                 return Err(Error::new(Code::InvalidValue, "expected stretch or tile")
                     .with_property_wire("background.mode"));

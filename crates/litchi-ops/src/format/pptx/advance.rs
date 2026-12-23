@@ -27,6 +27,24 @@ impl Advance {
         self.after.is_some() || self.click.is_some()
     }
 
+    /// A direct effect replacement retains the native transition refusal.
+    /// For timing alone, warning mode can leave the whole effect untouched.
+    pub(super) fn edit_error(&self, source: litchi_pptx::Error, replacing: bool) -> crate::Error {
+        if !replacing
+            && let Some(r) = source.refusal()
+            && r.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
+        {
+            let key = if self.after.is_some() {
+                "advanceTime"
+            } else {
+                "advanceClick"
+            };
+            return super::structure::error(crate::Code::UnsupportedProperty, r.reason())
+                .with_property_wire(key);
+        }
+        super::write::native_error(source)
+    }
+
     pub(super) fn apply(&self, current: Option<Transition>) -> Option<Transition> {
         if current.is_none() && self.after.flatten().is_none() && self.click.is_none() {
             return None;

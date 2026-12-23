@@ -215,6 +215,7 @@ impl Pptx {
         };
         let owner = promoted.as_ref().unwrap_or(&source);
         let native_limit = native_snapshot_budget(limits);
+        let transition_error = |e| advance.edit_error(e, transition.is_some());
         let (target, proof, changed) = match owner {
             Editable::Source(package) => {
                 let mut edit = package
@@ -225,7 +226,8 @@ impl Pptx {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
                     if let Some(value) = value {
-                        edit.set_slide_transition(*position, value.as_ref())?;
+                        edit.set_slide_transition(*position, value.as_ref())
+                            .map_err(transition_error)?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -241,7 +243,8 @@ impl Pptx {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
                     if let Some(value) = value {
-                        edit.set_slide_transition(*position, value.as_ref())?;
+                        edit.set_slide_transition(*position, value.as_ref())
+                            .map_err(transition_error)?;
                     }
                     if let Some(layout) = &layout {
                         edit.set_slide_layout(*position, layout)?;
@@ -249,7 +252,8 @@ impl Pptx {
                 }
                 if let Some(bg) = &background {
                     let positions = targets.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
-                    edit.set_slide_backgrounds(&positions, bg)?;
+                    edit.set_slide_backgrounds(&positions, bg)
+                        .map_err(|e| super::super::background::edit_error(bg, e))?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
