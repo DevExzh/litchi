@@ -8,6 +8,7 @@ use litchi_docx::document::{NewParagraph, NewRun, ParagraphAppends};
 use super::structure::{new_paragraph, new_run, paragraph_path, run_path};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxOwner};
+pub(crate) mod cell;
 use crate::{NewNode, PathArg, Placement, Result};
 
 pub(crate) struct Run {
