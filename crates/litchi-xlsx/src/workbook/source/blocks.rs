@@ -256,6 +256,14 @@ impl crate::workbook::source::SourceBackedWorkbook {
 }
 
 impl SourceWorksheet {
+    /// Check for classic and extended data bars without loading styles.
+    pub fn data_bar_markup(&self) -> Result<crate::workbook::worksheet::DataBarMarkup> {
+        self.finish_result(
+            self.blocks()
+                .map(|b| crate::workbook::worksheet::DataBarMarkup::probe(b.xml())),
+        )
+    }
+
     /// Inspect the drawing's relationships without loading the drawing or its images.
     ///
     /// # Errors

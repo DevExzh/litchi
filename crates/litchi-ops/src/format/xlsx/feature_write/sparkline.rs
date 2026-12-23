@@ -1,13 +1,10 @@
 //! One node per member. Only location and dataRange belong to that member.
 
 use super::{
-    Arg, Code, Commit, Nav, Operation, Path, Predicate, Props, Result, SemanticLimits, TargetArg,
-    Xlsx, admit, authored, error, feature_path, invalid, part_edit_options,
+    Code, Commit, Nav, Operation, Path, Predicate, Props, Result, SemanticLimits, TargetArg, Xlsx,
+    authored, error, feature_path, invalid, part_edit_options,
 };
-use crate::format::workbook::objects::{
-    sparkline::{TABLE, parse_kind},
-    sparkline_type,
-};
+use crate::format::workbook::objects::{sparkline, sparkline_type};
 use crate::node::Value;
 use crate::value::{Base, Color, ThemeSlot};
 use litchi_xlsx::sheet::sparklines::{self, Change, EmptyCells, Group, Target};
@@ -63,85 +60,72 @@ pub(crate) fn value(g: &Group, member: usize, i: usize) -> Option<Value<'_>> {
 }
 
 fn change(operation: Operation, props: &Props<'_>) -> Result<Change> {
-    let mut c = Change::default();
-    if matches!(operation, Operation::Add) {
-        c.series_color = Some(Some(sparklines::Color::new("FF4472C4".into())));
+    let c = sparkline::change(litchi_core::FileFormat::Xlsx, operation, props)?;
+    let [
+        markers,
+        high,
+        low,
+        first,
+        last,
+        negative,
+        display_x_axis,
+        right_to_left,
+        date_axis,
+    ] = c.flags;
+    let [
+        series_color,
+        negative_color,
+        markers_color,
+        first_color,
+        last_color,
+        high_color,
+        low_color,
+    ] = c.colors.map(|slot| slot.map(|color| color.map(xml_color)));
+    Ok(Change {
+        location: c.location,
+        data_range: c.data_range,
+        kind: c.kind,
+        line_weight: c.line_weight,
+        empty_cells: c.empty_cells,
+        markers,
+        high,
+        low,
+        first,
+        last,
+        negative,
+        display_x_axis,
+        right_to_left,
+        date_axis,
+        series_color: series_color.or_else(|| {
+            matches!(operation, Operation::Add)
+                .then(|| Some(sparklines::Color::new("FF4472C4".into())))
+        }),
+        negative_color,
+        markers_color,
+        first_color,
+        last_color,
+        high_color,
+        low_color,
+    })
+}
+
+fn xml_color(v: Color) -> sparklines::Color {
+    let mut color = sparklines::Color::new(String::new());
+    match v.base() {
+        Base::Rgb(rgb) => {
+            color.rgb = format!(
+                "{:02X}{:02X}{:02X}{:02X}",
+                rgb.alpha(),
+                rgb.red(),
+                rgb.green(),
+                rgb.blue()
+            )
+        },
+        Base::Theme(slot) => color.theme = Some(slot.index()),
+        _ => unreachable!("only RGB and theme colors are admitted"),
     }
-    for (i, key, arg) in admit(&TABLE, operation, props)? {
-        let clear = matches!(arg, Arg::Null);
-        match i {
-            0 => {
-                c.location = Some(
-                    litchi_sheet::Cell::from_a1(&arg.text().unwrap_or_default())
-                        .map_err(|_| invalid(key, "expected one destination cell"))?,
-                )
-            },
-            1 => {
-                c.kind = Some(
-                    arg.text()
-                        .map(|s| {
-                            parse_kind(&s)
-                                .ok_or_else(|| invalid(key, "expected line, column or winloss"))
-                        })
-                        .transpose()?,
-                )
-            },
-            2 => c.data_range = arg.text(),
-            3 => c.line_weight = Some(if clear { None } else { Some(arg.number(key)?) }),
-            4 => {
-                c.empty_cells = Some(arg.text().map(|mode| match mode.as_str() {
-                    "gap" => EmptyCells::Gap,
-                    "span" => EmptyCells::Span,
-                    _ => EmptyCells::Zero,
-                }))
-            },
-            5..=13 => {
-                *[
-                    &mut c.markers,
-                    &mut c.high,
-                    &mut c.low,
-                    &mut c.first,
-                    &mut c.last,
-                    &mut c.negative,
-                    &mut c.display_x_axis,
-                    &mut c.right_to_left,
-                    &mut c.date_axis,
-                ][usize::from(i - 5)] = Some((!clear).then_some(arg.flag()))
-            },
-            _ => {
-                let color = if let Arg::Color(v) = arg {
-                    let mut color = sparklines::Color::new(String::new());
-                    match v.base() {
-                        Base::Rgb(rgb) => {
-                            color.rgb = format!(
-                                "{:02X}{:02X}{:02X}{:02X}",
-                                rgb.alpha(),
-                                rgb.red(),
-                                rgb.green(),
-                                rgb.blue()
-                            )
-                        },
-                        Base::Theme(slot) => color.theme = Some(slot.index()),
-                        _ => return Err(invalid(key, "expected an RGB or theme color")),
-                    }
-                    color.tint = v.spreadsheet_tint().filter(|t| *t != 0.0);
-                    Some(color)
-                } else {
-                    None
-                };
-                *[
-                    &mut c.series_color,
-                    &mut c.negative_color,
-                    &mut c.markers_color,
-                    &mut c.first_color,
-                    &mut c.last_color,
-                    &mut c.high_color,
-                    &mut c.low_color,
-                ][usize::from(i - 14)] = Some(color);
-            },
-        }
-    }
-    Ok(c)
+    color.tint = v.spreadsheet_tint().filter(|t| *t != 0.0);
+    color
 }
 
 impl Xlsx {

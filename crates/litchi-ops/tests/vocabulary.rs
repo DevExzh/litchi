@@ -670,6 +670,9 @@ fn scoped_ident(element: &str, name: &str) -> String {
     } else if element == "cell" && matches!(name, "bold" | "italic" | "size" | "color") {
         // Spreadsheet BOLD, ITALIC and SIZE name font.*. COLOR names border.all.color.
         format!("TEXT_{}", screaming(last))
+    } else if element == "paragraph" && name == "rtl" {
+        // Paragraph RTL already denotes markRPr.rtl. The bare key seeds the initial run.
+        "RUN_RTL".to_owned()
     } else if element == "cell" && name.starts_with("padding.") {
         format!("PADDING_{}", screaming(last))
     } else if element == "chart"

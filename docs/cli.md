@@ -261,3 +261,7 @@ output carries only results.
 | 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).
+
+## Acknowledgements
+
+This software is based in part on the work of the Independent JPEG Group.

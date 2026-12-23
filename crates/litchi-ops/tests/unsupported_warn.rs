@@ -330,7 +330,7 @@ fn warn_adds_the_element_without_the_refused_properties() {
     item.props = Some(
         Props::new()
             .with(litchi_ops::Key::wire("text"), "Hello")
-            .with(litchi_ops::Key::wire("em"), "dot"),
+            .with(litchi_ops::Key::wire("textOutline"), "1pt"),
     );
     assert_eq!(
         file.apply(&item).unwrap_err().code(),
@@ -346,7 +346,10 @@ fn warn_adds_the_element_without_the_refused_properties() {
             .as_deref(),
         Some("/body/p[1]")
     );
-    assert_eq!(commit.value().warnings[0].property_wire(), Some("em"));
+    assert_eq!(
+        commit.value().warnings[0].property_wire(),
+        Some("textOutline")
+    );
     let text = commit
         .file()
         .get("/body/p[1]")

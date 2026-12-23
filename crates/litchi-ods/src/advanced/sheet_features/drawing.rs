@@ -1,0 +1,474 @@
+//! Direct formatting of spreadsheet drawings and their text.
+
+mod references;
+use references::References;
+
+use super::{
+    DRAW, DrawingKind, FO, Features, OFFICE, STYLE, Span, Splice, TEXT, append_automatic_styles,
+    attribute, bind, content, drawing_spans, invalid, invalid_error, is_element, read_spans, scan,
+    splice_sheet, tag_parts,
+};
+use litchi_core::Result;
+use litchi_odf_common::drawing::style::{StartTag, StyleSource, copy_style, set_script_property};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
+
+litchi_odf_common::odf_keyword_enum! {
+    /// Attributes used by the drawing editor, in ODF spelling.
+    pub enum Attr("drawing attribute") {
+        Vertical => "draw:textarea-vertical-align",
+        Padding => "fo:padding",
+        Left => "fo:padding-left",
+        Top => "fo:padding-top",
+        Right => "fo:padding-right",
+        Bottom => "fo:padding-bottom",
+        Shadow => "draw:shadow",
+        ShadowColor => "draw:shadow-color",
+        Opacity => "draw:image-opacity",
+        Align => "fo:text-align",
+        Bold => "fo:font-weight",
+        Italic => "fo:font-style",
+        Underline => "style:text-underline-style",
+        UnderlineType => "style:text-underline-type",
+        Font => "fo:font-family",
+        FontName => "style:font-name",
+        Color => "fo:color",
+        Size => "fo:font-size",
+    }
+}
+
+// Reporting one value for a whole drawing requires agreement across
+// all three scripts. A missing variant can inherit a different value.
+static SCRIPT_PROPERTIES: &[(Attr, &str, &str)] = &[
+    (
+        Attr::Bold,
+        "style:font-weight-asian",
+        "style:font-weight-complex",
+    ),
+    (
+        Attr::Italic,
+        "style:font-style-asian",
+        "style:font-style-complex",
+    ),
+    (
+        Attr::Size,
+        "style:font-size-asian",
+        "style:font-size-complex",
+    ),
+];
+
+impl Attr {
+    fn group(self) -> usize {
+        use Attr::*;
+        match self {
+            Bold | Italic | Underline | UnderlineType | Font | FontName | Color | Size => 2,
+            Align => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// A drawing's explicit formatting in ODF spelling.
+pub type Format = Vec<(Attr, String)>;
+
+const GROUPS: [&str; 3] = [
+    "graphic-properties",
+    "paragraph-properties",
+    "text-properties",
+];
+
+fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
+    let end = spans[i].end;
+    spans[i + 1..]
+        .iter()
+        .take_while(move |s| s.start < end)
+        .enumerate()
+        .map(move |(j, s)| (i + 1 + j, s))
+}
+
+pub(super) fn direct(spans: &[Span], i: usize, ns: &str, local: &str) -> Vec<usize> {
+    descendants(spans, i)
+        .filter_map(|(j, s)| (s.parent == Some(i) && is_element(s, ns, local)).then_some(j))
+        .collect()
+}
+
+struct Styles<'a> {
+    xml: &'a str,
+    spans: &'a [Span],
+    by_name: BTreeMap<String, usize>,
+}
+
+impl<'a> Styles<'a> {
+    fn new(xml: &'a str, spans: &'a [Span]) -> Self {
+        let mut by_name = BTreeMap::new();
+        for (i, s) in spans.iter().enumerate() {
+            if is_element(s, STYLE, "style")
+                && s.parent
+                    .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
+                && let Some(family) = attribute(xml, s, b"style:family").ok().flatten()
+                && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
+            {
+                by_name.insert(format!("{family}:{name}"), i);
+            } else if is_element(s, STYLE, "font-face")
+                && s.parent
+                    .is_some_and(|p| is_element(&spans[p], OFFICE, "font-face-decls"))
+                && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
+            {
+                by_name.insert(format!("face:{name}"), i);
+            }
+        }
+        Self {
+            xml,
+            spans,
+            by_name,
+        }
+    }
+
+    fn source(&self, i: usize, graphic: bool) -> StyleSource<'a> {
+        let base = &self.spans[i];
+        let mut source = StyleSource {
+            xml: self.xml,
+            start_tag: base.start..base.tag_end,
+            end: base.end,
+            empty: self.xml[..base.tag_end].ends_with("/>"),
+            paragraph_tag: None,
+            property_tag: None,
+            text_insertion: base.tag_end,
+        };
+        for (_, s) in descendants(self.spans, i).filter(|(_, s)| s.parent == Some(i)) {
+            if is_element(s, STYLE, GROUPS[1]) {
+                source.paragraph_tag = Some(s.start..s.tag_end);
+                source.text_insertion = s.end;
+            } else if is_element(s, STYLE, GROUPS[if graphic { 0 } else { 2 }]) {
+                source.property_tag = Some(s.start..s.tag_end);
+            }
+        }
+        source
+    }
+
+    fn overlay(&self, i: usize, key: &[u8], family: &str, result: &mut Format) -> Result<()> {
+        let Some(name) = attribute(self.xml, &self.spans[i], key)? else {
+            return Ok(());
+        };
+        let Some(&at) = self.by_name.get(&format!("{family}:{name}")) else {
+            return Ok(());
+        };
+        for (_, s) in descendants(self.spans, at).filter(|(_, s)| s.parent == Some(at)) {
+            if s.namespace.as_deref() != Some(STYLE) || !GROUPS.contains(&s.local.as_str()) {
+                continue;
+            }
+            let attrs = tag_parts(&self.xml[s.start..s.tag_end])?.1;
+            for (key, value) in &attrs {
+                if let Some(a) = Attr::parse(key)
+                    && GROUPS[a.group()] == s.local
+                    && a != Attr::FontName
+                {
+                    result.retain(|(k, _)| *k != a);
+                    result.push((a, value.clone()));
+                }
+            }
+            if s.local == "text-properties" {
+                let get = |name: &str| {
+                    attrs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.as_str())
+                };
+                if matches!(get("style:use-window-font-color"), Some("true" | "1")) {
+                    result.retain(|(k, _)| *k != Attr::Color);
+                }
+                // References take precedence over fo:font-family regardless of attribute order.
+                if let Some(name) = get("style:font-name") {
+                    result.retain(|(k, _)| *k != Attr::Font);
+                    if let Some(&face) = self.by_name.get(&format!("face:{name}"))
+                        && let Some(family) =
+                            attribute(self.xml, &self.spans[face], b"svg:font-family")?
+                    {
+                        result.push((Attr::Font, family));
+                    }
+                }
+                for &(attr, asian, complex) in SCRIPT_PROPERTIES {
+                    let western = get(attr.as_str());
+                    if western != get(asian) || western != get(complex) {
+                        result.retain(|(k, _)| *k != attr);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&self, i: usize) -> Result<Format> {
+        let mut base = Vec::new();
+        self.overlay(i, b"draw:style-name", "graphic", &mut base)?;
+        self.overlay(i, b"draw:text-style-name", "paragraph", &mut base)?;
+        let mut common: Option<Format> = None;
+        for (p, _) in descendants(self.spans, i).filter(|(_, s)| is_element(s, TEXT, "p")) {
+            let mut style = base.clone();
+            self.overlay(p, b"text:style-name", "paragraph", &mut style)?;
+            // A paragraph containing only styled spans has no characters
+            // that take their formatting directly from the paragraph.
+            let mut cursor = self.spans[p].tag_end;
+            let mut only_spans = true;
+            for (j, s) in descendants(self.spans, p) {
+                if is_element(s, TEXT, "span") || is_element(s, TEXT, "a") {
+                    if s.parent == Some(p) {
+                        only_spans &= self.xml[cursor..s.start].trim().is_empty();
+                        cursor = s.end;
+                    }
+                    let mut run = style.clone();
+                    self.overlay(j, b"text:style-name", "text", &mut run)?;
+                    intersect(&mut common, run);
+                }
+            }
+            if cursor == self.spans[p].tag_end
+                || !only_spans
+                || !self.xml[cursor..self.spans[p].close_start]
+                    .trim()
+                    .is_empty()
+            {
+                intersect(&mut common, style);
+            }
+        }
+        Ok(common.unwrap_or(base))
+    }
+}
+
+// Underline style and type describe one value. Keeping just a common
+// "solid" style on mixed single and double text would report a false no-op.
+fn intersect(common: &mut Option<Format>, run: Format) {
+    if let Some(held) = common {
+        let underline =
+            |pair: &&(Attr, String)| matches!(pair.0, Attr::Underline | Attr::UnderlineType);
+        let mixed = held
+            .iter()
+            .filter(underline)
+            .ne(run.iter().filter(underline));
+        held.retain(|pair| (!mixed || !underline(&pair)) && run.contains(pair));
+    } else {
+        *common = Some(run);
+    }
+}
+
+/// Read features plus one format per drawing in the same order.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
+    let spans = scan(xml)?;
+    let mut positions = Vec::new();
+    let features = read_spans(xml, &spans, sheet, &mut positions)?;
+    let mut formats = Vec::with_capacity(positions.len());
+    if !positions.is_empty() {
+        let styles = Styles::new(xml, &spans);
+        for i in positions {
+            formats.push(styles.read(i).unwrap_or_default());
+        }
+    }
+    Ok((features, formats))
+}
+
+struct Editor<'a> {
+    styles: Styles<'a>,
+    used: BTreeSet<String>,
+    references: References,
+    serial: usize,
+    markup: String,
+    edits: Vec<Splice>,
+    limit: usize,
+}
+
+type Property = (String, Option<String>);
+
+impl Editor<'_> {
+    fn derive(
+        &mut self,
+        base: Option<&str>,
+        family: &str,
+        attrs: &[Property],
+        paragraph: &[Property],
+    ) -> Result<String> {
+        let source = base
+            .and_then(|n| self.styles.by_name.get(&format!("{family}:{n}")))
+            .map(|&i| self.styles.source(i, family == "graphic"));
+        let parent = if source.is_some() { None } else { base };
+        let name = loop {
+            self.serial += 1;
+            let candidate = format!("Litchi_Drawing_{}", self.serial);
+            if !self.used.contains(&candidate) && !self.references.contains(&candidate) {
+                break candidate;
+            }
+        };
+        let mut xml = copy_style(source, family, parent, &name, (attrs, paragraph), "style")?;
+        for (prefix, uri) in [("draw", DRAW), ("style", STYLE), ("fo", FO)] {
+            if !xml
+                .split_once('>')
+                .is_some_and(|(tag, _)| tag.contains(&format!("xmlns:{prefix}=")))
+            {
+                xml = bind(xml, self.styles.xml, prefix, uri);
+            }
+        }
+        if self.markup.len().saturating_add(xml.len()) > self.limit {
+            return invalid("ODS drawing styles exceed the package limit");
+        }
+        self.markup.push_str(&xml);
+        Ok(name)
+    }
+
+    fn change(&mut self, i: usize, changes: &[Property]) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let span = &self.styles.spans[i];
+        for (key, _) in changes {
+            self.references.release(self.styles.xml, span, key);
+        }
+        let raw = &self.styles.xml[span.start..span.tag_end];
+        let tag = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
+        self.edits
+            .push((span.start..span.tag_end, tag.into_bytes()));
+        Ok(())
+    }
+
+    fn apply(&mut self, i: usize, format: &Format) -> Result<()> {
+        let Styles { xml, spans, .. } = self.styles;
+        let mut groups: [Vec<Property>; 3] = Default::default();
+        for (key, value) in format {
+            if SCRIPT_PROPERTIES.iter().any(|(attr, ..)| attr == key) {
+                set_script_property(&mut groups[2], "style", "fo", &key.as_str()[3..], value);
+                continue;
+            }
+            groups[key.group()].push((key.as_str().into(), Some(value.clone())));
+            if *key == Attr::Font {
+                groups[2].push(("style:font-name".into(), None));
+            }
+            if *key == Attr::Color {
+                groups[2].push(("style:use-window-font-color".into(), Some("false".into())));
+            }
+        }
+        let [graphic, paragraph, text] = groups;
+        let mut changes = Vec::new();
+        if !graphic.is_empty() {
+            let base = attribute(xml, &spans[i], b"draw:style-name")?;
+            let name = self.derive(base.as_deref(), "graphic", &graphic, &[])?;
+            changes.push(("draw:style-name".into(), Some(name)));
+        }
+        if !text.is_empty() || !paragraph.is_empty() {
+            let base = attribute(xml, &spans[i], b"draw:text-style-name")?;
+            let mut derived = HashMap::new();
+            let name = self.derive(base.as_deref(), "paragraph", &text, &paragraph)?;
+            changes.push(("draw:text-style-name".into(), Some(name.clone())));
+            derived.insert(("paragraph", base.clone()), name);
+            for (j, s) in descendants(spans, i) {
+                let family = if is_element(s, TEXT, "p") {
+                    "paragraph"
+                } else if !text.is_empty()
+                    && (is_element(s, TEXT, "span") || is_element(s, TEXT, "a"))
+                {
+                    "text"
+                } else {
+                    continue;
+                };
+                let old = attribute(xml, s, b"text:style-name")?;
+                if family == "text" && old.is_none() {
+                    continue;
+                }
+                let key = (family, old.or_else(|| base.clone()));
+                let name = match derived.entry(key) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => {
+                        let name = self.derive(
+                            e.key().1.as_deref(),
+                            family,
+                            &text,
+                            if family == "paragraph" {
+                                &paragraph
+                            } else {
+                                &[]
+                            },
+                        )?;
+                        e.insert(name)
+                    },
+                };
+                self.change(j, &[("text:style-name".into(), Some(name.clone()))])?;
+            }
+        }
+        self.change(i, &changes)
+    }
+}
+
+/// A formatting assignment to a zero-based position among one kind of drawing.
+#[derive(Debug, Clone)]
+pub struct Assignment {
+    /// Shape or picture.
+    pub kind: DrawingKind,
+    /// Position among drawings of this kind.
+    pub index: usize,
+    /// Explicit attributes to change.
+    pub format: Format,
+}
+
+pub(crate) fn apply(
+    source: &[u8],
+    sheet: &str,
+    assignments: &[Assignment],
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let (xml, spans) = content(source)?;
+    let used: BTreeSet<_> = super::automatic_styles(&xml, &spans)
+        .1
+        .into_iter()
+        .collect();
+    let mut editor = Editor {
+        styles: Styles::new(&xml, &spans),
+        used,
+        references: References::count(&xml, &spans),
+        serial: 0,
+        markup: String::new(),
+        edits: Vec::new(),
+        limit,
+    };
+    for kind in [DrawingKind::Shape, DrawingKind::Picture] {
+        let positions = drawing_spans(&xml, &spans, sheet, kind)?;
+        for a in assignments.iter().filter(|a| a.kind == kind) {
+            let &i = positions
+                .get(a.index)
+                .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
+            editor.apply(i, &a.format)?;
+        }
+    }
+    editor
+        .references
+        .prune(&xml, &spans, &mut editor.edits, false);
+    if !editor.markup.is_empty() {
+        editor
+            .edits
+            .push(append_automatic_styles(&xml, &spans, editor.markup)?);
+    }
+    splice_sheet(source, editor.edits, limit)
+}
+
+/// In an empty sheet or shapes container the closing offset lies after
+/// the element. Expand its tag so the inserted drawing remains a child.
+pub(super) fn insert(xml: &str, parent: &Span, at: usize, body: String) -> Result<Splice> {
+    let raw = &xml[parent.start..parent.tag_end];
+    if let Some(open) = raw.strip_suffix("/>") {
+        let name = StartTag::parse(raw)?.name;
+        Ok((
+            parent.start..parent.end,
+            format!("{open}>{body}</{name}>").into_bytes(),
+        ))
+    } else {
+        Ok((at..at, body.into_bytes()))
+    }
+}
+
+pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Vec<Splice>) {
+    let mut references = References::count(xml, spans);
+    for key in ["draw:style-name", "draw:text-style-name"] {
+        references.release(xml, &spans[i], key);
+    }
+    for (_, s) in descendants(spans, i) {
+        references.release(xml, s, "text:style-name");
+    }
+    references.prune(xml, spans, edits, true);
+}
