@@ -38,10 +38,8 @@ pub(super) fn parse(value: &PropValue<'_>, name: &str) -> Result<Vec<TabStopSpec
     let mut push = |raw: &str| {
         let mut parts = raw.trim().split(':');
         let pos = parts.next().ok_or_else(bad)?;
-        match pos.parse::<i32>() {
-            Ok(-31680..=-1) => return Err(super::paragraph::unavailable(name)),
-            Ok(0..=31680) => {},
-            _ => return Err(bad()),
+        if pos.starts_with('-') && matches!(pos.parse::<i32>(), Ok(-31680..=-1)) {
+            return Err(super::paragraph::unavailable(name));
         }
         let mut props = Props::new().with(Key::wire("pos"), pos);
         if let Some(kind) = parts.next() {

@@ -161,6 +161,7 @@ impl Prefixes {
     }
 
     /// Split a qualified name into its namespace and local name.
+    #[inline(never)]
     pub(crate) fn resolve<'n>(&self, name: &'n [u8]) -> Option<(Ns, &'n [u8])> {
         let colon = memchr::memchr(b':', name)?;
         Some((self.namespace(&name[..colon])?, &name[colon + 1..]))
@@ -176,6 +177,7 @@ impl Prefixes {
 }
 
 /// The offset just past the `>` closing the tag that starts at `start`.
+#[inline(never)]
 pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut quote = None;
     let mut index = start + 1;
@@ -196,6 +198,7 @@ pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 /// The qualified name of the tag `tag` (starting with `<`).
+#[inline(never)]
 pub(crate) fn tag_name(tag: &str) -> &str {
     let body = tag.trim_start_matches('<').trim_start_matches('/');
     let end = body

@@ -202,7 +202,11 @@ fn open(out: &mut String, t: &str, name: &str, group: u32, level: u8, start: Opt
 
 pub(super) fn close(body: Body<'_>, label: &str) -> String {
     let t = body.prefixes().prefix(Ns::Text);
-    format!("</{t}:list-item></{t}:list>").repeat(label.matches(":list-item").count())
+    let mut out = String::new();
+    for _ in 0..(memchr::memchr_iter(b'<', label.as_bytes()).count() / 2) {
+        let _ = write!(out, "</{t}:list-item></{t}:list>");
+    }
+    out
 }
 
 fn check(node: Node<'_>) -> Result<()> {

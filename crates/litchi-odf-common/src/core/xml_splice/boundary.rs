@@ -13,11 +13,11 @@ impl AuthoredXmlFragment {
         let mut bytes = Vec::with_capacity(tags.len());
         for tag in tags.split_inclusive('>') {
             let part = if tag.starts_with("</") {
-                Self::end_tag(tag)?
+                Self::end_tag(tag.as_bytes().to_vec())?
             } else if tag.ends_with("/>") {
-                Self::markup(tag)?
+                Self::markup(tag.as_bytes().to_vec())?
             } else {
-                Self::start_tag(tag)?
+                Self::start_tag(tag.as_bytes().to_vec())?
             };
             bytes.extend(part.bytes);
         }

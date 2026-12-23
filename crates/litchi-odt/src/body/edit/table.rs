@@ -66,6 +66,8 @@ pub enum TableProperty {
 
 pub(super) const STYLE_PREFIX: &str = "Tab";
 
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(reason: &'static str) -> litchi_core::Error {
     use litchi_core::edit::{Refusal, RefusalKind};
     litchi_core::Error::Refused(Refusal::new(RefusalKind::InvalidValue, "odt.table", reason))

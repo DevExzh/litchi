@@ -251,6 +251,7 @@ fn coerce_text(value: &PropValue<'_>, key: &'static str) -> Result<Option<String
     }
 }
 
+#[inline(never)]
 fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
     value.ok_or_else(|| {
         refusal(
@@ -289,6 +290,7 @@ fn length_text_of(coerced: Option<Coerced>, key: &'static str) -> Result<String>
 }
 
 /// Parse a unified value's ODF spelling into the leaf's typed value.
+#[inline(never)]
 fn typed<T: std::str::FromStr>(text: &str, key: &'static str) -> Result<T> {
     text.parse().map_err(|_| {
         refusal(Code::InvalidValue, "the ODT property value is invalid").with_property_wire(key)
@@ -1149,6 +1151,7 @@ fn add_text(props: &Props<'_>, key: &'static str) -> Result<Option<String>> {
     find_prop(props, key).map_or(Ok(None), |value| coerce_text(value, key))
 }
 
+#[inline(never)]
 fn add_int(props: &Props<'_>, key: &'static str) -> Result<Option<i64>> {
     match find_prop(props, key) {
         Some(value) => match coerce(value, ValueType::Int, key)? {

@@ -69,7 +69,7 @@ impl<'a> Node<'a> {
             if w.group != 0 {
                 let head = &self.body.content[w.start as usize..self.range().start];
                 let item = &head[head.rfind('<')?..];
-                let level = head.matches(":list-item").count() as u16;
+                let level = (memchr::memchr_iter(b'<', head.as_bytes()).count() / 2) as u16;
                 (
                     attr("style-name")?,
                     level,

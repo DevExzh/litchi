@@ -441,6 +441,7 @@ impl<'a> ParagraphProperties<'a> {
 }
 
 /// Parse an attribute value, reading a malformed one as absent.
+#[inline(never)]
 fn parse_value<T: std::str::FromStr>(raw: Option<&str>) -> Option<T> {
     raw.and_then(|value| value.parse().ok())
 }

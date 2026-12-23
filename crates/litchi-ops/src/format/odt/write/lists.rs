@@ -1,7 +1,5 @@
 //! Decode the entire list request against one original paragraph.
-use super::{
-    Code, Coerced, Node, Props, Result, ValueType, coerce, coerce_text, find_prop, refusal, wrong,
-};
+use super::{Code, Node, Props, Result, add_int, coerce_text, find_prop, refusal, wrong};
 use crate::node::Value;
 use litchi_odt::body::Numbering;
 
@@ -51,10 +49,10 @@ pub(super) fn request(
     let kind = find_prop(props, "listStyle");
     let depth = find_prop(props, "numLevel");
     let first = find_prop(props, "start");
-    if let Some(v) = depth {
-        level = match coerce(v, ValueType::Int, "numLevel")? {
-            Some(Coerced::Int(n @ 0..=8)) => n as u8,
-            Some(Coerced::Int(9)) => return Err(unsupported("numLevel")),
+    if depth.is_some() {
+        level = match add_int(props, "numLevel")? {
+            Some(n @ 0..=8) => n as u8,
+            Some(9) => return Err(unsupported("numLevel")),
             None => 0,
             _ => {
                 return Err(refusal(Code::InvalidValue, "list levels run from 0 to 8")
@@ -62,9 +60,9 @@ pub(super) fn request(
             },
         };
     }
-    if let Some(v) = first {
-        start = match coerce(v, ValueType::Int, "start")? {
-            Some(Coerced::Int(n @ 0..=32767)) => Some(n as u16),
+    if first.is_some() {
+        start = match add_int(props, "start")? {
+            Some(n @ 0..=32767) => Some(n as u16),
             None => None,
             _ => {
                 return Err(

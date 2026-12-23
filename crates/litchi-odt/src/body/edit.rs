@@ -373,6 +373,8 @@ impl Claims {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
