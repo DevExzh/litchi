@@ -1,6 +1,7 @@
 //! XLS workbook settings and document properties in replay order.
 
-mod budget;
+#[cfg(test)]
+mod tests;
 
 type Sheet = (String, Props<'static>);
 
@@ -9,7 +10,7 @@ use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Res
 pub(super) fn workbook(
     out: &mut Out,
     root: &Node<'_>,
-    mut sheet_settings: Vec<Sheet>,
+    sheet_settings: Vec<Sheet>,
     source: usize,
 ) -> Result<()> {
     let format = FileFormat::Xls;
@@ -66,25 +67,33 @@ pub(super) fn workbook(
             );
         }
     }
-    let locking = settings
-        .get(crate::Key::wire("workbook.lockStructure"))
-        .is_some();
+    plan(out, source, settings, metadata, sheet_settings);
+    Ok(())
+}
+
+fn plan(
+    out: &mut Out,
+    source: usize,
+    mut settings: Props<'static>,
+    mut metadata: Props<'static>,
+    sheets: Vec<Sheet>,
+) {
     let added = settings
         .iter()
         .any(|(k, _)| k.as_str() != "workbook.date1904")
         || metadata
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
-    if added
-        && let Err(limit) = budget::plan(
-            &out.items,
-            &sheet_settings,
-            &settings,
-            &metadata,
-            locking,
-            source,
-        )
-    {
+    if added {
+        // The candidate includes split commands for protected sheets.
+        // Discard only this suffix on overflow, leaving the earlier column
+        // formats, quote prefixes, merges and their layout slots intact.
+        let start = out.items.len();
+        append(out, settings.clone(), metadata.clone(), sheets.clone());
+        let Some(limit) = super::replay_cost::exceeded(&out.items, source, metadata.len()) else {
+            return;
+        };
+        out.items.truncate(start);
         settings = settings
             .into_iter()
             .filter(|(k, _)| k.as_str() == "workbook.date1904")
@@ -98,13 +107,31 @@ pub(super) fn workbook(
                 Code::UnsupportedProperty,
                 format!("dump skipped additional XLS workbook settings at the {limit}"),
             )
-            .with_format(format),
+            .with_format(FileFormat::Xls),
         );
-    } else if locking {
+    }
+    append(out, settings, metadata, sheets);
+}
+
+fn append(
+    out: &mut Out,
+    settings: Props<'static>,
+    metadata: Props<'static>,
+    mut sheet_settings: Vec<Sheet>,
+) {
+    let locking = settings
+        .get(crate::Key::wire("workbook.lockStructure"))
+        .is_some();
+    if locking {
         // Print names must precede a structure lock. Keep an unprotected
         // sheet's settings together. Only protection itself must wait.
         for (path, sheet) in &mut sheet_settings {
-            if !budget::print_before_lock(sheet) {
+            if !sheet.iter().any(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "printArea" | "printTitleRows" | "printTitleCols"
+                )
+            }) {
                 continue;
             }
             let mut before = std::mem::take(sheet);
@@ -127,5 +154,4 @@ pub(super) fn workbook(
     for (path, settings) in sheet_settings {
         out.set(&path, settings);
     }
-    Ok(())
 }
