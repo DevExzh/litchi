@@ -625,6 +625,14 @@ impl TabStops {
         self.len == 0
     }
 
+    /// Sort the active stops by ascending position.
+    pub fn sort_by_position(&mut self) {
+        let len = self.len();
+        if let Some(entries) = self.entries.get_mut(..len) {
+            entries.sort_unstable_by_key(|t| t.position);
+        }
+    }
+
     /// Stored tab stops in declaration order.
     #[inline]
     #[must_use]

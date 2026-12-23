@@ -170,6 +170,10 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    #[cfg(feature = "rtf")]
+    if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
+        return crate::format::rtf::PARAGRAPH_ALIASES;
+    }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "p" {
         return crate::format::docx::PARAGRAPH_ALIASES;

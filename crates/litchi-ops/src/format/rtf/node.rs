@@ -321,7 +321,7 @@ impl<'f> Node<'f> {
     }
 
     /// The borrowed native paragraph of a main-story paragraph node.
-    pub(super) const fn body_paragraph(&self) -> Option<litchi_rtf::text::Paragraph<'f>> {
+    pub(crate) const fn body_paragraph(&self) -> Option<litchi_rtf::text::Paragraph<'f>> {
         match self.item {
             Item::Paragraph(paragraph) => Some(paragraph),
             _ => None,
@@ -611,7 +611,8 @@ impl<'a> Props<'a> {
                     9 => Some(Value::Bool(layout.page_break_before())),
                     10 => format
                         .style()
-                        .map(|id| Value::Text(super::paragraph::style(doc, id))),
+                        .and_then(|id| super::paragraph::style(doc, id))
+                        .map(Value::Text),
                     11 => format.list_override().map(|id| Value::Int(i64::from(id))),
                     12 => format
                         .list_level()
@@ -1070,7 +1071,7 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(self
             .body_paragraph()
             .and_then(|paragraph| paragraph.format().style())
-            .map(|id| super::paragraph::style(self.doc, id)))
+            .and_then(|id| super::paragraph::style(self.doc, id)))
     }
 
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {

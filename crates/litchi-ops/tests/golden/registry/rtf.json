@@ -228,6 +228,10 @@
         },
         "style": {
           "type": "string",
+          "aliases": [
+            "styleId",
+            "styleName"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -291,6 +295,9 @@
         },
         "fill": {
           "type": "color",
+          "aliases": [
+            "shading"
+          ],
           "colorContext": "word",
           "clearable": true,
           "add": true,
@@ -299,6 +306,9 @@
         },
         "border.top": {
           "type": "string",
+          "aliases": [
+            "pBdr.top"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -306,6 +316,9 @@
         },
         "border.left": {
           "type": "string",
+          "aliases": [
+            "pBdr.left"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -313,6 +326,9 @@
         },
         "border.bottom": {
           "type": "string",
+          "aliases": [
+            "pBdr.bottom"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -320,6 +336,9 @@
         },
         "border.right": {
           "type": "string",
+          "aliases": [
+            "pBdr.right"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -327,6 +346,9 @@
         },
         "border.between": {
           "type": "string",
+          "aliases": [
+            "pBdr.between"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -334,6 +356,9 @@
         },
         "border.bar": {
           "type": "string",
+          "aliases": [
+            "pBdr.bar"
+          ],
           "clearable": true,
           "add": true,
           "set": true,

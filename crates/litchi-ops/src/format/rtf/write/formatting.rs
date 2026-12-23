@@ -419,9 +419,10 @@ pub(super) fn paragraph_fields<'a>(
             .with_property_wire("text")
             .with_format(FileFormat::Rtf));
         }
+        let canonical = super::super::paragraph::canonical(key.as_str());
         let spec = spec::PARAGRAPH_PROPS
             .iter()
-            .find(|p| key.eq_ignore_ascii_case(p.name));
+            .find(|p| canonical.eq_ignore_ascii_case(p.name));
         if spec.is_some_and(|p| p.access.set) {
             continue;
         }

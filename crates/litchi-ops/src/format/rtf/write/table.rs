@@ -34,6 +34,7 @@ fn palette(file: &Rtf, color: Color) -> Result<u16> {
 pub(in crate::format::rtf) static LINES: &[(&str, Line)] = &[
     ("single", Line::Single),
     ("solid", Line::Single),
+    ("thin", Line::Single),
     ("none", Line::None),
     ("nil", Line::None),
     ("thick", Line::Thick),
@@ -52,6 +53,7 @@ pub(in crate::format::rtf) fn border(
     text: &str,
     tables: Option<&mut super::RunTables>,
 ) -> Result<Border> {
+    let invalid = || Error::new(Code::InvalidValue, "invalid RTF border value");
     let mut fields = text.split(';').map(str::trim);
     let name = fields.next().ok_or_else(invalid)?;
     let mut b = Border::new(
@@ -64,10 +66,14 @@ pub(in crate::format::rtf) fn border(
     let size = fields
         .next()
         .filter(|s| !s.is_empty())
-        .map_or(Ok(if b.style == Line::Thick { 12 } else { 4 }), |s| {
-            s.parse::<u16>()
+        .map_or(Some(if b.style == Line::Thick { 12 } else { 4 }), |s| {
+            if let Some(points) = s.strip_suffix("pt") {
+                let n = points.parse::<f64>().ok()? * 8.;
+                return (1.0..=30.0).contains(&n).then(|| n.round() as u16);
+            }
+            s.parse::<u16>().ok()
         })
-        .map_err(|_| invalid())?;
+        .ok_or_else(invalid)?;
     b.width = (i32::from(size) * 5 + 1) / 2;
     if let Some(s) = fields.next().filter(|s| !s.is_empty()) {
         let color = Color::parse(s, ColorContext::Word).map_err(|_| invalid())?;

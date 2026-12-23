@@ -10,6 +10,7 @@ use litchi_rtf::edit::ParagraphAppearance;
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
     props.iter().any(|(k, _)| {
+        let k = super::super::paragraph::canonical(k.as_str());
         k.eq_ignore_ascii_case("style")
             || spec::PARAGRAPH_PROPS
                 .get(19..=30)
@@ -48,6 +49,7 @@ pub(super) fn parse(
     }
     let mut seen = 0u64;
     for (key, value) in props.iter() {
+        let key = super::super::paragraph::canonical(key.as_str());
         let Some((index, field)) = spec::PARAGRAPH_PROPS
             .iter()
             .enumerate()

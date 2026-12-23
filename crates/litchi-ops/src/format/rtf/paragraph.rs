@@ -11,18 +11,139 @@ use litchi_rtf::text::Direction;
 use litchi_rtf::text::{ParagraphFormat, Shading};
 use std::borrow::Cow;
 
-pub(super) fn style(file: &Rtf, id: u16) -> Cow<'_, str> {
+use crate::registry::PropAlias;
+
+pub(crate) static ALIASES: &[PropAlias] = &[
+    PropAlias {
+        alias: "styleId",
+        name: "style",
+    },
+    PropAlias {
+        alias: "styleName",
+        name: "style",
+    },
+    PropAlias {
+        alias: "shading",
+        name: "fill",
+    },
+    PropAlias {
+        alias: "pBdr.top",
+        name: "border.top",
+    },
+    PropAlias {
+        alias: "pBdr.left",
+        name: "border.left",
+    },
+    PropAlias {
+        alias: "pBdr.bottom",
+        name: "border.bottom",
+    },
+    PropAlias {
+        alias: "pBdr.right",
+        name: "border.right",
+    },
+    PropAlias {
+        alias: "pBdr.between",
+        name: "border.between",
+    },
+    PropAlias {
+        alias: "pBdr.bar",
+        name: "border.bar",
+    },
+];
+
+pub(super) fn canonical(key: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|a| key.eq_ignore_ascii_case(a.alias))
+        .map_or(key, |a| a.name)
+}
+
+// A duplicate or numeric name needs its id to be selected unambiguously.
+// An absent definition retains the reader's omitted style.
+pub(super) fn style(file: &Rtf, id: u16) -> Option<Cow<'_, str>> {
     let styles = file.0.package.styles();
-    if let Some(name) = super::stories::style_name(file, litchi_rtf::style::Kind::Paragraph, id)
-        && !name.is_empty()
-        && name.parse::<u16>().is_err()
-        && !styles
+    let index = file.0.style_names.get_or_init(|| {
+        let mut names = std::collections::HashMap::new();
+        let mut slots = Vec::new();
+        for (pos, s) in styles
             .iter()
-            .any(|s| s.is_paragraph_style() && s.id != id && s.name.eq_ignore_ascii_case(name))
-    {
-        return Cow::Borrowed(name);
+            .enumerate()
+            .filter(|(_, s)| s.is_paragraph_style())
+        {
+            let id = usize::from(s.id);
+            if id >= slots.len() {
+                slots.resize(id + 1, usize::MAX);
+            }
+            let mut ordinal = pos;
+            if s.name.is_empty() || s.name.parse::<u16>().is_ok() {
+                ordinal = styles.len();
+            }
+            if let Some(previous) = names.insert(s.name.to_ascii_lowercase(), id) {
+                if let Some(first) = slots.get_mut(previous) {
+                    *first = styles.len();
+                }
+                ordinal = styles.len();
+            }
+            if let Some(slot) = slots.get_mut(id) {
+                *slot = ordinal;
+            }
+        }
+        slots
+    });
+    let pos = *index.get(usize::from(id))?;
+    if pos == styles.len() {
+        Some(Cow::Owned(id.to_string()))
+    } else {
+        Some(Cow::Borrowed(styles.get(pos)?.name.as_ref()))
     }
-    Cow::Owned(id.to_string())
+}
+
+impl node::Node<'_> {
+    pub(crate) fn dump_loses_paragraph_properties(&self) -> bool {
+        let Some(para) = self.body_paragraph() else {
+            return false;
+        };
+        let p = para.format();
+        let shade = p.shading();
+        let spacing = p.spacing();
+        if p.style().is_some()
+            || shade.pattern.is_some()
+            || shade
+                .amount
+                .is_some_and(|n| !PATTERNS.iter().any(|&(_, v)| v == n))
+            || p.tab_stops()
+                .iter()
+                .any(|t| !(0..=31680).contains(&t.position))
+            || spacing.line.unsigned_abs() > 31680
+            || spacing.line_multiple && spacing.line <= 0
+        {
+            return true;
+        }
+        let b = p.borders();
+        [&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar]
+            .iter()
+            .any(|side| {
+                side.shadow || side.frame || (side.is_visible() && border_name(side).is_none())
+            })
+    }
+}
+
+fn border_name(side: &litchi_rtf::Border) -> Option<(&'static str, i32)> {
+    if !side.is_visible() || side.width > 75 || side.space % 20 != 0 || side.space > 31680 {
+        return None;
+    }
+    let size = (side.width * 2 + 2) / 5;
+    if (size * 5 + 1) / 2 != side.width {
+        return None;
+    }
+    Some((
+        table::LINES
+            .iter()
+            .find(|(_, style)| *style == side.style)?
+            .0,
+        size,
+    ))
 }
 
 fn invalid() -> Error {
@@ -71,6 +192,7 @@ static PATTERNS: &[(&str, u16)] = &[
     ("pct25", 2500),
     ("pct30", 3000),
     ("pct35", 3500),
+    ("pct37", 3750),
     ("pct40", 4000),
     ("pct45", 4500),
     ("pct50", 5000),
@@ -134,17 +256,7 @@ pub(super) fn get(file: &Rtf, p: ParagraphFormat<'_>, i: usize) -> Option<Value<
         21..=26 => {
             let b = p.borders();
             let side = *[&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar].get(i - 21)?;
-            if !side.is_visible() || side.width > 75 || side.space % 20 != 0 || side.space > 31680 {
-                return None;
-            }
-            let size = (side.width * 2 + 2) / 5;
-            if (size * 5 + 1) / 2 != side.width {
-                return None;
-            }
-            let name = table::LINES
-                .iter()
-                .find(|(_, style)| *style == side.style)?
-                .0;
+            let (name, size) = border_name(side)?;
             let color = if side.color_ref == 0 {
                 String::new()
             } else {

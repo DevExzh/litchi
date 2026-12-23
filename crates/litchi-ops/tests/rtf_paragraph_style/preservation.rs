@@ -179,3 +179,92 @@ fn a_style_with_unsupported_properties_is_refused() {
         );
     }
 }
+
+#[test]
+fn aliases_conflict_and_the_compound_values_follow_word_units() {
+    let file = open_bytes(document(r"\pard A\par")).unwrap();
+    let f = file
+        .set(
+            P,
+            props! {
+                Key::wire("styleName")=>"Kid",
+                Key::wire("pBdr.top")=>"thin;1pt;FF0000",
+                Key::wire("shd")=>"pct37;0000FF;FF0000",
+                Key::wire("tabs")=>"720:right,360:center"
+            },
+        )
+        .unwrap();
+    assert_eq!(value(&f, P, "style"), "Kid");
+    assert_eq!(value(&f, P, "border.top"), "single;8;FF0000;0");
+    assert_eq!(value(&f, P, "shd"), "pct37;0000FF;FF0000");
+    assert_eq!(value(&f, "/body/p[1]/tab[1]", "pos"), "360");
+    assert!(String::from_utf8_lossy(&f.to_bytes().unwrap()).contains(r"\shading3750"));
+    let f = f
+        .set(
+            P,
+            props! {Key::wire("shading")=>"010203",Key::wire("styleId")=>"1"},
+        )
+        .unwrap();
+    assert_eq!(value(&f, P, "fill"), "#010203");
+    assert_eq!(value(&f, P, "style"), "Head");
+    for properties in [
+        props! {Key::wire("styleName")=>"Kid",Key::wire("style")=>"Head"},
+        props! {Key::wire("fill")=>"123456",Key::wire("shading")=>"123456"},
+        props! {Key::wire("pBdr.top")=>"thin",Key::wire("border.top")=>"double"},
+    ] {
+        assert!(file.set(P, properties).is_err());
+    }
+}
+
+#[test]
+fn dump_warns_once_for_unreplayable_properties() {
+    for word in [
+        r"\s1",
+        r"\bgdkhoriz\cbpat1",
+        r"\shading2520",
+        r"\brdrt\brdrs\brdrsh",
+        r"\brdrt\brdrs\brdrw100",
+        r"\tx-300",
+        r"\sl-300\slmult1",
+    ] {
+        let f = open_bytes(document(&format!(r"\pard{word} X\par\pard{word} Y\par"))).unwrap();
+        let dump = f.dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1, "{word} {:?}", dump.warnings());
+        let rebuilt = litchi_ops::create(litchi_core::FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert_eq!(f.text().unwrap(), rebuilt.text().unwrap(), "{word}");
+    }
+    let f = open_bytes(document(r"\pard\s16 A\par")).unwrap();
+    assert_eq!(get(&f, P, "style"), None);
+    assert_eq!(f.get(P).unwrap().view().style().unwrap(), None);
+}
+
+#[test]
+fn undo_restores_the_source_exactly_and_redo_restores_the_style_splices() {
+    let input = document(r"\pard\plain\fs20\qr A\par B\par\pard C\par");
+    let source = open_bytes(input.as_slice()).unwrap();
+    let commit = source
+        .edit(|edit| {
+            edit.set(P, props! {Key::wire("style")=>"Kid"})?;
+            edit.set(
+                "/body/p[2]",
+                props! {Key::wire("fill")=>"123456",Key::wire("tabs")=>"720:right:dot"},
+            )?;
+            edit.set(
+                "/body/p[3]",
+                props! {Key::wire("direction")=>"rtl",Key::wire("border.top")=>"single;4;ABCDEF;1"},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), input);
+    let redone = commit.patch().apply(&restored).unwrap();
+    assert_eq!(
+        redone.to_bytes().unwrap(),
+        commit.file().to_bytes().unwrap()
+    );
+}

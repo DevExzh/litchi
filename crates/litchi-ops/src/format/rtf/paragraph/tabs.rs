@@ -78,5 +78,6 @@ pub(super) fn parse(value: Option<Scalar<'_>>) -> Result<Box<TabStops>> {
         },
         _ => return Err(invalid()),
     }
+    tabs.sort_by_position();
     Ok(tabs)
 }

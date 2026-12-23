@@ -309,6 +309,8 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "rtf")]
+    omitted_paragraph_properties: bool,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -348,6 +350,8 @@ impl Out {
             format,
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "rtf")]
+            omitted_paragraph_properties: false,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -443,6 +447,12 @@ impl Out {
         let format = match format {
             Some(format) => format,
             None => node.view().format()?,
+        };
+        #[cfg(feature = "rtf")]
+        let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            format.without(&["text", "style"])
+        } else {
+            format
         };
         for prop in format {
             let key = prop.key();
@@ -1119,11 +1129,27 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
-    {
+    let numbering = || -> Result<bool> {
+        Ok(node
+            .view()
+            .format()?
+            .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start")))
+    };
+    #[cfg(feature = "rtf")]
+    let numbered = if let Some(native) = node.as_rtf() {
+        if !out.omitted_paragraph_properties && native.dump_loses_paragraph_properties() {
+            out.omitted_paragraph_properties = true;
+            out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
+        }
+        native
+            .body_paragraph()
+            .is_some_and(|p| p.format().list_override().is_some())
+    } else {
+        numbering()?
+    };
+    #[cfg(not(feature = "rtf"))]
+    let numbered = numbering()?;
+    if numbered {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!(

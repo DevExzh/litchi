@@ -28,7 +28,9 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && matches!(node.placement(), None | Some(super::Placement::End))
         && node.props().get(Key::wire("align")).is_some()
         && node.props().get(Key::wire("text")).is_none()
-        && node.props().get(Key::wire("style")).is_none()
+        && !node.props().iter().any(|(key, _)| {
+            super::super::paragraph::canonical(key.as_str()).eq_ignore_ascii_case("style")
+        })
 }
 
 impl Appends {
