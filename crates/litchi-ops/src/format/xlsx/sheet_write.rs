@@ -11,7 +11,7 @@ use std::collections::{HashSet, TryReserveError};
 use litchi_core::FileFormat;
 use litchi_xlsx::{self as xlsx, Name};
 
-use super::node::Node;
+use super::node::{Node, SheetHandle};
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
@@ -110,6 +110,44 @@ pub(crate) fn try_set_sheet(
 /// Inherent forwarding method for the format root.  Keeping the method here
 /// means the dispatch layer only needs the stable sheet route name.
 impl Xlsx {
+    // The XLSX fit dimensions are read-only. Only omit a restatement when
+    // fitting is active with those counts on every original target. Other
+    // sheet assignments cannot change the flag or either dimension.
+    fn without_unchanged_fit<'a>(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'a>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Props<'a>>> {
+        let Some(counts) = props.get(crate::Key::wire("fitToPage")).and_then(|value| {
+            let (w, h) = value.as_text()?.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        }) else {
+            return Ok(None);
+        };
+        let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
+            return Ok(None);
+        };
+        for pos in positions {
+            let handle =
+                SheetHandle::at(self, pos)?.ok_or_else(|| super::sheet_index_out_of_bounds(pos))?;
+            if !handle
+                .settings(self, pos, Some("fitToPage"))
+                .is_ok_and(|current| current.active_fit() == Some(counts))
+            {
+                return Ok(None);
+            }
+        }
+        let mut remaining = Props::new();
+        for (key, value) in props.iter() {
+            if !key.eq_ignore_ascii_case("fitToPage") {
+                remaining.push(key.clone(), value.clone());
+            }
+        }
+        // Leave repeated keys to normal read-only property admission.
+        Ok((remaining.len() + 1 == props.len()).then_some(remaining))
+    }
+
     pub(crate) fn try_set_sheet(
         &self,
         target: &TargetArg<'_>,
@@ -119,6 +157,8 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
+        let remaining = self.without_unchanged_fit(target, props, limits)?;
+        let props = remaining.as_ref().unwrap_or(props);
         if props
             .iter()
             .any(|(k, _)| super::layout::TABLE.lookup(k.as_str()).is_some())
