@@ -73,6 +73,18 @@ pub(crate) const FORBIDDEN_BUFFA_OWNERSHIP_MARKERS: &[&str] = &[
     "buffa().merge(",
 ];
 
+/// Scan every Rust item for the retired runtime, including test oracles.
+pub(crate) fn uses_retired_runtime(source: &str) -> bool {
+    rust_code_only(source)
+        .split(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+        .any(|word| {
+            matches!(
+                word,
+                b"prost" | b"prost_build" | b"prost_derive" | b"prost_types"
+            )
+        })
+}
+
 /// Return whether the production portion of a codec contains a forbidden
 /// generated-code ingress marker.
 ///
@@ -82,16 +94,7 @@ pub(crate) const FORBIDDEN_BUFFA_OWNERSHIP_MARKERS: &[&str] = &[
 /// cannot be assembled across a removed span.  The build script uses this
 /// same predicate for the focused Pages hidden-state boundary.
 pub(crate) fn has_forbidden_codec_marker(source: &str) -> bool {
-    // Check every Rust item for the retired runtime, including test oracles.
-    if rust_code_only(source)
-        .split(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
-        .any(|word| {
-            matches!(
-                word,
-                b"prost" | b"prost_build" | b"prost_derive" | b"prost_types"
-            )
-        })
-    {
+    if uses_retired_runtime(source) {
         return true;
     }
     let production = production_codec_source(source);
