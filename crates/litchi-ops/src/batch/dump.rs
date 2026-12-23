@@ -37,6 +37,8 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 #[cfg(feature = "xls")]
 mod replay_cost;
 mod sheet;
+#[cfg(feature = "xls")]
+mod xls;
 
 /// A document as OfficeCLI v2 batch items.
 ///
@@ -453,6 +455,25 @@ impl Out {
             && element == ElementKind::Cell
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
+        } else {
+            format
+        };
+        #[cfg(feature = "xlsb")]
+        let format = if let Node::Xlsb(sheet) = node
+            && element == ElementKind::Sheet
+        {
+            let mut omitted = false;
+            let props = sheet.dump_sheet_props(&mut omitted)?;
+            if omitted {
+                self.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped XLSB worksheet setup on {}",
+                        node.positional_path()
+                    ),
+                ));
+            }
+            Some(props)
         } else {
             format
         };
@@ -1710,43 +1731,12 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
-        // The date system and OLE document properties use separate transactions.
-        let mut metadata = Props::new();
-        // Stage each property as replay would. The reader tolerates values
-        // outside the writer's limits, and earlier text can change the code page.
-        let mut target = litchi_ole_common::property_set::SummaryProperties::new();
-        for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
-            if key.as_str() == "workbook.date1904" {
-                out.set("/", Props::new().with(key, value));
-                continue;
-            }
-            let assignment = Props::new().with(key.clone(), value);
-            if crate::format::ole_metadata::apply(&mut target, &assignment, format).is_ok() {
-                metadata.extend(assignment);
-            } else {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!(
-                            "dump skipped {} at / because the XLS writer cannot store its value",
-                            key.as_str()
-                        ),
-                    )
-                    .with_property_wire(key.as_str())
-                    .with_format(format),
-                );
-            }
-        }
-        out.set("/", metadata);
-        // Visibility edits require every worksheet to be unprotected.
-        // Apply sheet protection only after all tabs have their final state.
-        for (path, settings) in sheet_settings {
-            out.set(&path, settings);
-        }
         let source = match file {
-            File::Xls(book) => book.retained_source_len(),
+            File::Xls(book) if book.owner().is_source_backed() => book.retained_source_len(),
+            File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
             _ => 0,
         };
+        xls::workbook(out, root, sheet_settings, source)?;
         layout.finish(out, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
@@ -1876,6 +1866,12 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(sheet) = child {
+        return Ok(sheet
+            .props_for(Some("hidden"))?
+            .any(|p| p.key() == "hidden" && matches!(p.value(), Value::Bool(true))));
+    }
     #[cfg(feature = "xlsx")]
     if let Some(node) = child.as_xlsx() {
         return node.dump_hidden();

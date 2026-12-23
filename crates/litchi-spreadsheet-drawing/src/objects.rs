@@ -558,6 +558,17 @@ pub struct Element<C> {
 }
 
 impl<C> Element<C> {
+    /// The complete anchor span and highest non-visual id, including nested objects.
+    ///
+    /// # Errors
+    /// Returns an error if the original drawing does not contain the anchor.
+    pub fn anchor(&self, xml: &[u8]) -> Result<(Range<usize>, u32)> {
+        let body = xml
+            .get(self.span.clone())
+            .ok_or_else(|| invalid("missing drawing anchor"))?;
+        Ok((self.span.clone(), maximum_id(body)?))
+    }
+
     fn new(kind: ElementKind, span: Range<usize>) -> Self {
         Self {
             kind,
@@ -1853,7 +1864,11 @@ pub fn count(xml: &[u8], kind: ElementKind, limits: &Limits) -> Result<usize> {
 pub fn next_id(xml: &[u8], limits: &Limits) -> Result<u32> {
     let limits = limits.validate()?;
     let (_, _, top_level) = scan::<u32>(xml, limits)?;
-    let mut max_id = top_level;
+    Ok(top_level.max(maximum_id(xml)?).saturating_add(1).max(2))
+}
+
+fn maximum_id(xml: &[u8]) -> Result<u32> {
+    let mut max_id = 0;
     let mut reader = quick_xml::Reader::from_reader(xml);
     loop {
         match reader
@@ -1873,7 +1888,7 @@ pub fn next_id(xml: &[u8], limits: &Limits) -> Result<u32> {
             _ => {},
         }
     }
-    Ok(max_id.saturating_add(1).max(2))
+    Ok(max_id)
 }
 
 /// A drawing part with `fragment` appended as its last anchor.

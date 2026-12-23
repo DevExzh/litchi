@@ -524,6 +524,14 @@ pub(super) fn rewrite(
     for (slot, planned) in plan.iter().enumerate() {
         let start = output.len();
         output.extend_from_slice(planned.stream);
+        if planned.source.is_none()
+            && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
+        {
+            crate::sheet_features::edit::inherit_calculation(
+                &workbook[sheet.start..sheet.end],
+                &mut output[start..],
+            );
+        }
         let position = u32::try_from(start)
             .map_err(|_error| Error::InvalidData("BoundSheet8 position exceeds u32".into()))?;
         output[bound_positions[slot]..bound_positions[slot] + 4]

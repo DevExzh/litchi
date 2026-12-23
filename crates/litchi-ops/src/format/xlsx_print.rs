@@ -57,6 +57,48 @@ pub(crate) const SHEET: &[PropSpec] = &{
     props
 };
 
+/// Excel page and protection details, in the order used by both adapters.
+pub(crate) static DETAILS: [PropSpec; 9] = [
+    PropSpec::new("paperSize", ValueType::Int),
+    PropSpec::new("fitToPage", ValueType::Text),
+    PropSpec::new("rowBreaks", ValueType::Text),
+    PropSpec::new("colBreaks", ValueType::Text),
+    PropSpec::new("passwordHash", ValueType::Text),
+    PropSpec::new("protection.algorithm", ValueType::Text),
+    PropSpec::new("protection.hash", ValueType::Text),
+    PropSpec::new("protection.salt", ValueType::Text),
+    PropSpec::new("protection.spinCount", ValueType::Int),
+];
+
+pub(crate) static LAYOUT: [Entry<usize>; 8] = {
+    let names = [
+        "gridlines",
+        "headings",
+        "margin.left",
+        "margin.right",
+        "margin.top",
+        "margin.bottom",
+        "margin.header",
+        "margin.footer",
+    ];
+    let mut entries = [Entry::read(PropSpec::new("", ValueType::Bool)); 8];
+    let mut i = 0;
+    while i < entries.len() {
+        let mut entry = Entry::read(PropSpec::new(names[i], ValueType::Bool));
+        entry.access = Access::Set(i);
+        if i >= 2 {
+            entry.spec.ty = ValueType::Number;
+            entry.constraint = Constraint::Number {
+                min: 0.0,
+                max: 49.0_f64.next_down(),
+            };
+        }
+        entries[i] = entry;
+        i += 1;
+    }
+    entries
+};
+
 pub(crate) struct Settings {
     sheet: settings::Settings,
     print: Print,
@@ -160,6 +202,25 @@ pub(crate) fn take<'a>(
     }
     if print.is_empty() {
         return Ok((change, print, rest));
+    }
+    #[cfg(feature = "xlsb")]
+    if format == FileFormat::Xlsb
+        && change.is_none()
+        && rest.iter().any(|(key, _)| {
+            crate::format::xlsb::LAYOUT_TABLE
+                .lookup(key.as_str())
+                .is_some()
+        })
+    {
+        // Apply the other page fields before orientation so the second
+        // edit sees the same newly inserted page setup record.
+        let mut layout = Props::new();
+        for (key, value) in rest.iter() {
+            if TABLE.lookup(key.as_str()).is_none() {
+                layout.push(key.clone(), value.clone());
+            }
+        }
+        return Ok((Some(settings::Change::default()), print, layout));
     }
     if change.is_some() || seen.into_iter().filter(|&assigned| assigned).count() != rest.len() {
         return Err(Error::new(
