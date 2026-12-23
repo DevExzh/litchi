@@ -6,11 +6,11 @@ pub(super) mod links;
 mod style;
 
 use super::{Limits, Location, Range, ranges_with, selected_chart};
+use crate::chart::model::Chart;
 use crate::chart::wire::{
     AREA_FORMAT, AXIS_PARENT, BEGIN, CHART_FORMAT, DATA_FORMAT, END, LINE_FORMAT, MARKER_FORMAT,
     SER_TO_CRT, SERIES, SERIES_FORMAT, SERIES_PARENT, parse_area_format, parse_line_format, u16_at,
 };
-use crate::chart::model::Chart;
 use crate::chart::{AreaFormat, LineFormat, Role};
 use crate::chart_property_stream::SHAPE_PROPS_STREAM_RECORD_TYPE;
 use crate::sheet_features::Area;
