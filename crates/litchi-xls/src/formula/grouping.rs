@@ -5,6 +5,40 @@
 use litchi_sheet::formula::BinaryOp;
 use std::sync::Arc;
 
+/// Only a written group or a range under percent can require respelling
+/// a large integral literal. Check at opcode boundaries, since operand
+/// payloads can contain the same bytes as PtgParen or PtgPercent.
+#[derive(Default)]
+pub(super) struct Projection {
+    pub(super) enabled: bool,
+    pub(super) decimal: bool,
+    grouped: bool,
+    large_integer: bool,
+}
+
+impl Projection {
+    pub(super) fn note_grouping(&mut self, operand: &Operand, before: &str, after: &str) {
+        self.grouped |= before == "("
+            || (after == "%"
+                && matches!(
+                    operand.op,
+                    Some(BinaryOp::Range | BinaryOp::Intersect | BinaryOp::Union)
+                ));
+    }
+
+    pub(super) fn needs_decimal(&mut self, value: f64) -> bool {
+        if self.enabled && value.abs() > f64::from(u16::MAX) && value.fract() == 0.0 {
+            self.large_integer = true;
+            return self.decimal;
+        }
+        false
+    }
+
+    pub(super) fn needs_decimal_retry(&self) -> bool {
+        self.grouped && self.large_integer && !self.decimal
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Rendered {
     native: Arc<str>,

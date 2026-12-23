@@ -394,3 +394,19 @@ fn written_parentheses_keep_replayable_numeric_literals() {
             .unwrap();
     }
 }
+
+#[test]
+fn plain_formula_keeps_native_integer_spelling() {
+    // The row index in A22 has the same byte as PtgParen.
+    let book = litchi_ops::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .set(
+            "/Sheet1/B1",
+            props! { litchi_ops::Key::wire("formula") => "A22*70000.0" },
+        )
+        .unwrap();
+    assert_eq!(
+        property(&book, "/Sheet1/B1", "formula").as_deref(),
+        Some("A22*70000")
+    );
+}
