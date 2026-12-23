@@ -132,7 +132,11 @@ fn child_scope(
 }
 
 pub(crate) fn cell_refusal(reason: &'static str) -> crate::Error {
-    crate::Error::refused(Refusal::ComplexContent.kind(), "cell format", reason)
+    text_refusal("cell format", reason)
+}
+
+fn text_refusal(operation: &'static str, reason: &'static str) -> crate::Error {
+    crate::Error::refused(Refusal::ComplexContent.kind(), operation, reason)
 }
 
 pub(crate) enum CellText<'a> {
@@ -163,18 +167,18 @@ fn marker(node: &Node) -> bool {
 
 fn unsupported(node: &Node) -> &'static str {
     match node.local.as_slice() {
-        b"AlternateContent" => "resolve AlternateContent before formatting the cell text",
-        b"oMath" | b"oMathPara" => "format the cell's text runs separately from its equation",
-        b"sdt" => "edit the cell's content control (sdt) separately",
-        b"fldSimple" => "unlink the cell's simple field (fldSimple) before formatting its text",
-        b"customXml" => "edit the cell's customXml block or nested wrapper separately",
-        b"smartTag" => "edit the cell's nested smartTag separately",
+        b"AlternateContent" => "resolve AlternateContent before formatting the text",
+        b"oMath" | b"oMathPara" => "format the text runs separately from the equation",
+        b"sdt" => "edit the content control (sdt) separately",
+        b"fldSimple" => "unlink the simple field (fldSimple) before formatting the text",
+        b"customXml" => "edit the customXml block or nested wrapper separately",
+        b"smartTag" => "edit the nested smartTag separately",
         b"ins" | b"del" | b"moveFrom" | b"moveTo" => {
-            "resolve the cell's nested revisions before formatting its text"
+            "resolve the nested revisions before formatting the text"
         },
-        b"hyperlink" => "edit the cell's nested hyperlink separately",
-        b"bdo" | b"dir" => "edit the cell's bidirectional text wrapper (bdo or dir) separately",
-        _ => "edit the cell's unsupported text wrapper separately",
+        b"hyperlink" => "edit the nested hyperlink separately",
+        b"bdo" | b"dir" => "edit the bidirectional text wrapper (bdo or dir) separately",
+        _ => "edit the unsupported text wrapper separately",
     }
 }
 
@@ -202,7 +206,7 @@ fn coverage(children: &[Node]) -> Result<Coverage, &'static str> {
             for node in inline_children(item) {
                 if node.is("r") {
                     if node.has_ruby {
-                        return Err("edit the cell's ruby text and phonetic guides separately");
+                        return Err("edit the ruby text and phonetic guides separately");
                     }
                     covered.runs = true;
                 } else if node.equation {
@@ -235,7 +239,7 @@ pub(crate) fn cell_text(
     mode: CellText<'_>,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
-    paragraphs(xml, inherited, mode, &tree.children)
+    paragraphs(xml, inherited, mode, &tree.children, "cell format")
 }
 
 /// Visit a single paragraph with the same wrapper and namespace rules as a cell.
@@ -245,7 +249,13 @@ pub(crate) fn paragraph_runs(
     mode: CellText<'_>,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let tree = scan(xml, b"p", b"", WRAPPERS, inherited)?.tree;
-    paragraphs(xml, inherited, mode, std::slice::from_ref(&tree))
+    paragraphs(
+        xml,
+        inherited,
+        mode,
+        std::slice::from_ref(&tree),
+        "paragraph text format",
+    )
 }
 
 fn paragraphs(
@@ -253,11 +263,12 @@ fn paragraphs(
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
     mut mode: CellText<'_>,
     children: &[Node],
+    operation: &'static str,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let covered = match coverage(children) {
         Ok(covered) => covered,
         Err(_) if matches!(mode, CellText::Read { .. }) => return Ok(None),
-        Err(reason) => return Err(cell_refusal(reason).into()),
+        Err(reason) => return Err(text_refusal(operation, reason).into()),
     };
     if covered.equations
         && matches!(
@@ -268,9 +279,11 @@ fn paragraphs(
             }
         )
     {
-        return Err(
-            cell_refusal("format the cell's text runs separately from its equation").into(),
-        );
+        return Err(text_refusal(
+            operation,
+            "format the text runs separately from the equation",
+        )
+        .into());
     }
     // The paragraph still owns its alignment and direction. A Word run
     // cannot establish a uniform font or emphasis for the equation.
@@ -352,7 +365,7 @@ fn paragraphs(
         use_mark = false;
     }
     if use_mark && matches!(mode, CellText::Write { .. }) {
-        return Err(cell_refusal("add a paragraph before formatting the cell text").into());
+        return Err(text_refusal(operation, "add a paragraph before formatting the text").into());
     }
     if edits.is_empty() {
         Ok(None)
