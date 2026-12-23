@@ -137,7 +137,7 @@ impl History {
 
 mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
-pub use marks::SectionValue;
+pub use marks::{SectionValue, picture::PicturePatch};
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.
 const PARAGRAPH_SPLIT_BYTES: &[u8] = br"\par ";

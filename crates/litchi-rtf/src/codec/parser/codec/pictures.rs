@@ -96,6 +96,7 @@ impl<'a> Parser<'a> {
             ));
         }
         self.pos += 1;
+        let token = self.pos;
         let picture_index = self.pictures.len();
         self.parse_picture()?;
         if self.pictures.len() != picture_index + 1 {
@@ -144,6 +145,11 @@ impl<'a> Parser<'a> {
                 "RTF picture-compatibility wrappers are duplicated or out of body order"
                     .to_string(),
             ));
+        }
+        let state = self.current_state()?;
+        if !state.in_table && state.table_nesting_level < 2 {
+            self.text_provenance
+                .push_picture(picture_index, self.body_text_len, token, Some(kind));
         }
         self.anchor_cell_picture(picture_index)?;
         let index = self.picture_compatibility_records.len();
