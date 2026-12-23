@@ -225,10 +225,52 @@ impl Edit {
             ));
         }
         let mut out = xml.to_vec();
+        let mut drop_filter = None;
+        let mut list_end = 0;
+        let mut depth = 0;
         for record in Records::new(xml, limits) {
             let rec = record?;
+            match rec.kind() {
+                kind::AC_BEGIN | kind::FRT_BEGIN => depth += 1,
+                kind::AC_END | kind::FRT_END => depth -= 1,
+                kind::BEGIN_LIST_COLS if depth == 0 => break,
+                _ => {},
+            }
+            if depth != 0 {
+                continue;
+            }
             let payload = rec.payload();
             let start = rec.offset() + crate::raw::Header::parse(&xml[rec.offset()..], limits)?.1;
+            if rec.kind() == kind::BEGIN_LIST {
+                list_end = start + payload.len();
+            } else if rec.kind() == kind::BEGIN_A_FILTER
+                && header == Some(false)
+                && let Some(filter) = &before.auto_filter
+                && xml[rec.offset()..].starts_with(filter.source_records())
+            {
+                // Excel may put an ACUID immediately before the filter.
+                let mut prefix = Records::new(&xml[list_end..rec.offset()], limits);
+                let from = if prefix
+                    .next()
+                    .transpose()?
+                    .is_some_and(|r| r.kind() == kind::AC_BEGIN)
+                    && prefix
+                        .next()
+                        .transpose()?
+                        .is_some_and(|r| r.kind().get() == 0x0c00 && r.len() == 16)
+                    && prefix
+                        .next()
+                        .transpose()?
+                        .is_some_and(|r| r.kind() == kind::AC_END)
+                    && prefix.next().is_none()
+                {
+                    list_end
+                } else {
+                    rec.offset()
+                };
+                drop_filter = Some(from..rec.offset() + filter.source_records().len());
+                continue;
+            }
             if matches!(rec.kind(), kind::BEGIN_LIST | kind::BEGIN_A_FILTER) {
                 let end = rect.end();
                 let last_row = end.0
@@ -263,6 +305,9 @@ impl Edit {
                     }
                 }
             }
+        }
+        if let Some(span) = drop_filter {
+            out.drain(span);
         }
         crate::package::table::parse_table_part(&out, limits)?;
         self.staged.replace_blob(&uri, out)

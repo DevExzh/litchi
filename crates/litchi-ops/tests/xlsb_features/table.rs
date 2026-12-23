@@ -89,6 +89,11 @@ fn add_and_equal_set_publish_one_reversible_table() {
             prop(&second.file, "/Sheet1/table[2]", "columns").unwrap(),
             "untouched"
         );
+        for mode in [false, true] {
+            let two = reopen(&second.file, mode);
+            assert_eq!(prop(&two, TABLE, "ref").unwrap(), "A1:C6");
+            assert_eq!(prop(&two, "/Sheet1/table[2]", "ref").unwrap(), "D1:D5");
+        }
         let warnings = second.file.dump().unwrap();
         assert_eq!(
             warnings
@@ -236,4 +241,40 @@ fn query_table_columns_use_captions_and_preserve_external_field_ids() {
         .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("CoLumns"));
+}
+
+#[test]
+fn totals_need_a_free_row_and_hidden_headers_have_no_filter() {
+    let path = "/sheet[2]/table[1]";
+    let before = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsb")
+            .to_vec(),
+    )
+    .unwrap();
+    let totals = before
+        .set(
+            path,
+            props! {Key::wire("totalRow") => true, Key::wire("headerRow") => false},
+        )
+        .unwrap();
+    assert_eq!(prop(&totals, path, "ref").unwrap(), "A1:F10");
+    let native = litchi_xlsb::Package::from_bytes(&totals.to_bytes().unwrap()).unwrap();
+    assert!(
+        native.workbook().unwrap().structured_tables()[0]
+            .1
+            .auto_filter
+            .is_none()
+    );
+    let hidden = totals
+        .set(path, props! {Key::wire("totalRow")=>false})
+        .unwrap();
+    assert_eq!(prop(&hidden, path, "ref").unwrap(), "A1:F9");
+    let occupied = before
+        .set("/sheet[2]/A10", props! {Key::wire("value")=>"Keep"})
+        .unwrap();
+    let err = occupied
+        .set(path, props! {Key::wire("showTotals")=>true})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("showTotals"));
 }

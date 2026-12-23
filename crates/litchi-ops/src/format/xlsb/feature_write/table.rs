@@ -183,15 +183,43 @@ impl<'a> Request<'a> {
                 })
                 .map_err(|e| e.with_property_wire(key))?;
         }
-        let change = crate::format::workbook::table::Change::read(&layout).map_err(|error| {
-            if let Some((i, _)) = error.property_wire().and_then(|key| FIELDS.lookup(key))
-                && let Some(key) = keys[i]
-            {
-                error.with_property_wire(key)
-            } else {
-                error
-            }
-        })?;
+        let mut change =
+            crate::format::workbook::table::Change::read(&layout).map_err(|error| {
+                if let Some((i, _)) = error.property_wire().and_then(|key| FIELDS.lookup(key))
+                    && let Some(key) = keys[i]
+                {
+                    error.with_property_wire(key)
+                } else {
+                    error
+                }
+            })?;
+        if let Some(Some(name)) = &change.name
+            && (name.is_empty() || name.encode_utf16().count() > 255 || name.contains('\0'))
+        {
+            return Err(invalid(
+                "style",
+                "expected a table style name of at most 255 characters",
+            )
+            .with_property_wire(keys[3].unwrap_or("style")));
+        }
+        // Keep existing data rows when toggling totals. An explicit ref
+        // supplies the final bounds, including any visible total row.
+        if let (Some(before), Some(total), None) = (old, change.total, change.reference)
+            && total != (before.totals_row_count != 0)
+        {
+            let r = before.range;
+            change.reference = Some(
+                litchi_sheet::Rect::at(
+                    r.first_row,
+                    r.first_column,
+                    r.last_row + if total { 2 } else { 0 },
+                    r.last_column + 1,
+                )
+                .map_err(|_| {
+                    unavailable(keys[9].unwrap_or("totalRow"), "no room for a totals row")
+                })?,
+            );
+        }
         let reference = change.reference;
         if let Some(rect) = reference {
             table.range = Range {
@@ -321,7 +349,7 @@ impl<'a> Request<'a> {
         for col in r.first_column..=r.last_column {
             let id = col - r.first_column + 1;
             let explicit = names.as_mut().and_then(Iterator::next);
-            let name = match explicit {
+            let mut name = match explicit {
                 Some(name) => name.to_owned(),
                 None if adding => ws
                     .get_cell(r.first_row, col)
@@ -331,6 +359,12 @@ impl<'a> Request<'a> {
                     .map_or_else(|| format!("Column{id}"), |s| s.into_owned()),
                 None => break,
             };
+            if explicit.is_none() && seen.contains(&name.to_lowercase()) {
+                name = format!("Column{id}");
+                while seen.contains(&name.to_lowercase()) {
+                    name.push('_');
+                }
+            }
             if name.is_empty()
                 || name.encode_utf16().count() > 255
                 || name.contains('\0')
@@ -409,18 +443,15 @@ impl Xlsb {
             .and_then(|tab| tab.worksheet_position())
             .ok_or_else(|| error(Code::UnsupportedType, "tables belong to worksheets"))?
             .get();
-        // The source catalog enumerates relationships. The writer addresses
-        // the order of BrtListPart records, which can be different.
-        let mut tables = book
-            .structured_tables()
-            .iter()
-            .filter(|(s, _)| *s == ordinal);
-        let index = match old {
-            Some(t) => tables
-                .position(|(_, current)| current.id == t.id)
-                .ok_or_else(|| error(Code::PathNotFound, "table is missing from the worksheet"))?,
-            None => tables.count(),
-        };
+        let index = existing.map_or_else(
+            || {
+                book.structured_tables()
+                    .iter()
+                    .filter(|(s, _)| *s == ordinal)
+                    .count()
+            },
+            |item| item.index,
+        );
         let table = &request.table;
         let r = table.range;
         let adding = old.is_none();
@@ -436,12 +467,16 @@ impl Xlsb {
                 .checked_sub(r.first_row)
                 .is_none_or(|rows| rows < table.header_row_count + table.totals_row_count)
         {
-            return Err(invalid("ref", "a table needs at least one data row"));
+            let message = "a table needs at least one data row";
+            if !adding && let Some(key) = keys[2].or(keys[9]).or(keys[8]) {
+                return Err(unavailable(key, message));
+            }
+            return Err(invalid("ref", message).with_property_wire(keys[2].unwrap_or("ref")));
         }
         let renamed =
             old.is_none_or(|t| t.name != table.name || t.display_name != table.display_name);
-        let sync =
-            table.header_row_count == 1 && (moved || keys[8].is_some() || keys[10].is_some());
+        let sync = table.header_row_count == 1
+            && (keys[2].is_some() || keys[8].is_some() || keys[10].is_some());
         if renamed {
             request.identity(book, old)?;
         }
@@ -452,9 +487,23 @@ impl Xlsb {
                 .grid(sheet)?
                 .ok_or_else(|| error(Code::PathNotFound, "worksheet is missing"))?;
             let ws = grid.worksheet();
+            if keys[2].is_none()
+                && moved
+                && !adding
+                && request.table.totals_row_count == 1
+                && (r.first_column..=r.last_column).any(|c| {
+                    ws.get_cell(r.last_row, c)
+                        .is_some_and(|cell| !node::display_text(cell).is_empty())
+                })
+            {
+                return Err(unavailable(
+                    keys[9].unwrap_or("totalRow"),
+                    "the row below the table is occupied",
+                ));
+            }
             if moved && overlaps(r, book, ordinal, request.table.id, ws) {
                 return Err(unavailable(
-                    keys[2].unwrap_or("ref"),
+                    keys[2].or(keys[9]).unwrap_or("ref"),
                     "table overlaps another table, filter or merge",
                 ));
             }
