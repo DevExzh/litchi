@@ -1891,12 +1891,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, props);
     } else {
         #[cfg(feature = "xlsb")]
-        if !content.is_empty()
-            && !props.is_empty()
+        if !props.is_empty()
             && let Node::Xlsb(node) = cell
             && let Some(at) = node.cell()
         {
-            out.xlsb_styles.defer(sheet, at, &mut props, &mut out.items);
+            out.xlsb_styles
+                .defer(sheet, at, !content.is_empty(), &mut props, &mut out.items);
         }
         for (key, value) in content.iter() {
             props.push(key.clone(), value.clone());
