@@ -11,13 +11,13 @@ use std::{collections::HashMap, fmt, path::Component as PathComponent, sync::Arc
 
 use litchi_core::Position;
 use litchi_iwa_archive::{Limits, SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::keynote::soundtrack_settings as soundtrack_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
     wire::{WireDescent, WirePreflight, WireView, preflight_wire_tree},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::keynote_soundtrack_settings_codec as soundtrack_codec;
 use thiserror::Error as ThisError;
 
 use super::{DOCUMENT_MESSAGE_TYPE, Package, PhysicalSource, ReadError, SHOW_MESSAGE_TYPE};

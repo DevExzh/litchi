@@ -724,7 +724,7 @@ pub enum DecodeLimit {
     Text { observed: usize, maximum: usize },
 }
 
-/// Failure from strict chart-data preflight or its private Buffa views.
+/// Failure from strict chart-data preflight or its hidden Buffa views.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

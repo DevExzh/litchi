@@ -9646,18 +9646,18 @@ fn a_source_change_at_every_observation_of_a_cold_read_is_still_source_changed()
 
 #[test]
 fn a_nested_monitored_scope_does_not_end_the_scope_around_it() {
-    let depth = Arc::new(MonitoredReadDepth::new(0));
-    let outer = MonitoredReads::enter(&depth);
-    let inner = MonitoredReads::enter(&depth);
-    assert_eq!(depth.load(Ordering::SeqCst), 2);
+    let reads = Arc::new(SourceReads::default());
+    let outer = MonitoredReads::enter(&reads);
+    let inner = MonitoredReads::enter(&reads);
+    assert_eq!(reads.depth.load(Ordering::SeqCst), 2);
     drop(inner);
     assert_eq!(
-        depth.load(Ordering::SeqCst),
+        reads.depth.load(Ordering::SeqCst),
         1,
         "an inner scope must not end the monitoring its caller opened"
     );
     drop(outer);
-    assert_eq!(depth.load(Ordering::SeqCst), 0);
+    assert_eq!(reads.depth.load(Ordering::SeqCst), 0);
 }
 
 #[test]

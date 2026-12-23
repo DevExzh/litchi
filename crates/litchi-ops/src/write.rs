@@ -690,8 +690,10 @@ impl File {
     /// Publish this snapshot to a caller-owned sink and return bytes written.
     ///
     /// Existing signatures are preserved; an explicitly unsigned handle
-    /// publishes signature removal through the leaf. The sink may contain a
-    /// prefix if it fails; publication never modifies the input snapshot.
+    /// publishes signature removal through the leaf. Use [`Self::save_as`] to
+    /// replace the input file. Streaming into the open source, even through
+    /// a link or a handle opened without truncation, may overwrite bytes still
+    /// needed for publication. Discard any partial output after an error.
     ///
     /// # Errors
     /// Returns typed leaf, source, encryption-policy and I/O failures, or

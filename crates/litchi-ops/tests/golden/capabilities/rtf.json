@@ -363,8 +363,8 @@
         },
         "style": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numId": {
@@ -411,6 +411,87 @@
         },
         "contextualSpacing": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineRule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -1497,7 +1578,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -1511,13 +1592,13 @@
         "width": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "type": {
@@ -1537,6 +1618,48 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropTop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropRight": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropBottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "src": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2090,13 +2213,13 @@
         "pageNumFmt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -2106,7 +2229,7 @@
             "rtl"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vAlign": {
@@ -2117,6 +2240,41 @@
             "both",
             "bottom"
           ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumbers": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "restartPage",
+            "restartSection"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumberCountBy": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumberDistance": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.first": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.other": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2678,7 +2836,7 @@
       "context": "style-application",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF style application",
-      "reason": "paragraph `style`, `numId` and `numLevel` are read-only: applying a style or list requires emitting the referenced definition's properties with the handle"
+      "reason": "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition"
     },
     {
       "subject": "operation",
@@ -2822,16 +2980,7 @@
       "context": "native-picture-insertion",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "the native RTF editor cannot insert `\\pict` groups; existing payloads can be replaced natively at equal size only"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "picture",
-      "context": "native-picture-properties",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture extent and format are read-only"
+      "reason": "the native RTF editor cannot insert inline pictures"
     },
     {
       "subject": "operation",

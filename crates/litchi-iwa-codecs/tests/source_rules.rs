@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 mod chart;
 #[path = "../../litchi-iwa-protos/src/production_codec_guard/source.rs"]
 mod guard;
+#[path = "source_rules/keynote.rs"]
+mod keynote;
 #[path = "source_rules/projections.rs"]
 mod projections;
 

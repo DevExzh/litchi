@@ -428,7 +428,7 @@ pub enum DecodeLimit {
     Scratch { observed: usize, maximum: usize },
 }
 
-/// Failure from strict preflight or the private Buffa projection.
+/// Failure from strict preflight or the hidden Buffa projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

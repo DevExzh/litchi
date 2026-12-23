@@ -13,12 +13,13 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{Catalog, Entry, EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::keynote::movie_geometry as keynote_movie_geometry_codec;
 use litchi_iwa_common::{decode_varint_from_bytes, varint::encoded_len, wire::WireView};
 use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceVisitor, RawMessage, SnappyStream,
 };
-use litchi_iwa_protos::{keynote_movie_geometry_codec, package_metadata_codec};
+use litchi_iwa_protos::package_metadata_codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};
