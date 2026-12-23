@@ -750,7 +750,7 @@ pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 /// `footerRef` (string, read only): section in docx.
 pub const FOOTER_REF: PropKey<Text> = PropKey::new("footerRef");
 
-/// `formProt` (bool): section in doc, docx.
+/// `formProt` (bool): section in docx.
 pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 
 /// `format` (string): abstractNum, axis, field, level, num, picture in doc, docx, odm, odt, oth, pptx, xlsb, xlsx.
@@ -6723,10 +6723,10 @@ pub mod page {
 pub mod paper_src {
     use super::*;
 
-    /// `paperSrc.first` (int): section in doc, docx.
+    /// `paperSrc.first` (int): section in docx.
     pub const FIRST: PropKey<i64> = PropKey::new("paperSrc.first");
 
-    /// `paperSrc.other` (int): section in doc, docx.
+    /// `paperSrc.other` (int): section in docx.
     pub const OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
 }
 
@@ -7216,16 +7216,16 @@ pub mod perm_start {
 pub mod pg_borders {
     use super::*;
 
-    /// `pgBorders.bottom` (string): section in doc, docx.
+    /// `pgBorders.bottom` (string): section in docx.
     pub const BOTTOM: PropKey<Text> = PropKey::new("pgBorders.bottom");
 
-    /// `pgBorders.left` (string): section in doc, docx.
+    /// `pgBorders.left` (string): section in docx.
     pub const LEFT: PropKey<Text> = PropKey::new("pgBorders.left");
 
-    /// `pgBorders.right` (string): section in doc, docx.
+    /// `pgBorders.right` (string): section in docx.
     pub const RIGHT: PropKey<Text> = PropKey::new("pgBorders.right");
 
-    /// `pgBorders.top` (string): section in doc, docx.
+    /// `pgBorders.top` (string): section in docx.
     pub const TOP: PropKey<Text> = PropKey::new("pgBorders.top");
 
     /// The `pgBorders.bottom.*` properties.
@@ -8979,7 +8979,7 @@ pub mod section {
     pub const FOOTER_REF: PropKey<Text> = PropKey::new("footerRef");
 
     /// `formProt` (bool), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 
     /// `headerRef` (string, read only), scoped to the `section` element.
@@ -9075,7 +9075,7 @@ pub mod section {
     pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
 
     /// `pgBorders` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS: PropKey<tokens::section::PgBorders> = PropKey::new("pgBorders");
 
     /// `protected` (bool), scoped to the `section` element.
@@ -9095,7 +9095,7 @@ pub mod section {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `textDirection` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const TEXT_DIRECTION: PropKey<tokens::section::TextDirection> = PropKey::new("textDirection");
 
     /// `titlePage` (bool), scoped to the `section` element.
@@ -9131,11 +9131,11 @@ pub mod section {
     pub const DOC_GRID_TYPE: PropKey<tokens::section::GridType> = PropKey::new("docGrid.type");
 
     /// `endnotePr.numFmt` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const ENDNOTE_PR_NUM_FMT: PropKey<tokens::section::NoteNumFmt> = PropKey::new("endnotePr.numFmt");
 
     /// `endnotePr.numRestart` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const ENDNOTE_PR_NUM_RESTART: PropKey<tokens::section::NoteNumRestart> = PropKey::new("endnotePr.numRestart");
 
     /// `endnotePr.numStart` (int), scoped to the `section` element.
@@ -9159,11 +9159,11 @@ pub mod section {
     pub const FOOTER_REF_FIRST: PropKey<Text> = PropKey::new("footerRef.first");
 
     /// `footnotePr.numFmt` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const FOOTNOTE_PR_NUM_FMT: PropKey<tokens::section::NoteNumFmt> = PropKey::new("footnotePr.numFmt");
 
     /// `footnotePr.numRestart` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const FOOTNOTE_PR_NUM_RESTART: PropKey<tokens::section::NoteNumRestart> = PropKey::new("footnotePr.numRestart");
 
     /// `footnotePr.numStart` (int), scoped to the `section` element.
@@ -9171,7 +9171,7 @@ pub mod section {
     pub const FOOTNOTE_PR_NUM_START: PropKey<i64> = PropKey::new("footnotePr.numStart");
 
     /// `footnotePr.pos` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const FOOTNOTE_PR_POS: PropKey<tokens::section::FootnotePosition> = PropKey::new("footnotePr.pos");
 
     /// `headerRef.default` (string, read only), scoped to the `section` element.
@@ -9187,15 +9187,15 @@ pub mod section {
     pub const HEADER_REF_FIRST: PropKey<Text> = PropKey::new("headerRef.first");
 
     /// `paperSrc.first` (int), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PAPER_SRC_FIRST: PropKey<i64> = PropKey::new("paperSrc.first");
 
     /// `paperSrc.other` (int), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PAPER_SRC_OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
 
     /// `pgBorders.bottom` (string), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_BOTTOM: PropKey<Text> = PropKey::new("pgBorders.bottom");
 
     /// `pgBorders.bottom.color` (string, read only), scoped to the `section` element.
@@ -9211,11 +9211,11 @@ pub mod section {
     pub const PG_BORDERS_BOTTOM_SZ: PropKey<i64> = PropKey::new("pgBorders.bottom.sz");
 
     /// `pgBorders.display` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_DISPLAY: PropKey<tokens::section::Display> = PropKey::new("pgBorders.display");
 
     /// `pgBorders.left` (string), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_LEFT: PropKey<Text> = PropKey::new("pgBorders.left");
 
     /// `pgBorders.left.color` (string, read only), scoped to the `section` element.
@@ -9231,11 +9231,11 @@ pub mod section {
     pub const PG_BORDERS_LEFT_SZ: PropKey<i64> = PropKey::new("pgBorders.left.sz");
 
     /// `pgBorders.offsetFrom` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_OFFSET_FROM: PropKey<tokens::section::OffsetFrom> = PropKey::new("pgBorders.offsetFrom");
 
     /// `pgBorders.right` (string), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_RIGHT: PropKey<Text> = PropKey::new("pgBorders.right");
 
     /// `pgBorders.right.color` (string, read only), scoped to the `section` element.
@@ -9251,7 +9251,7 @@ pub mod section {
     pub const PG_BORDERS_RIGHT_SZ: PropKey<i64> = PropKey::new("pgBorders.right.sz");
 
     /// `pgBorders.top` (string), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_TOP: PropKey<Text> = PropKey::new("pgBorders.top");
 
     /// `pgBorders.top.color` (string, read only), scoped to the `section` element.
@@ -9267,7 +9267,7 @@ pub mod section {
     pub const PG_BORDERS_TOP_SZ: PropKey<i64> = PropKey::new("pgBorders.top.sz");
 
     /// `pgBorders.zOrder` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const PG_BORDERS_Z_ORDER: PropKey<tokens::section::ZOrder> = PropKey::new("pgBorders.zOrder");
 }
 
