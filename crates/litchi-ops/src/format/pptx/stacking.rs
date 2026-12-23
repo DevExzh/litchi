@@ -106,7 +106,17 @@ fn arrange(
     let mut native = base.edit_with_options(opened_edit_options(native_snapshot_budget(
         &limits.with_snapshot_budget(budget),
     )))?;
-    native.move_drawing(slide as usize, from, to)?;
+    native.move_drawing(slide as usize, from, to).map_err(|e| {
+        if e.refusal().is_some() || matches!(e, litchi_pptx::Error::Invalid(_)) {
+            error(
+                Code::UnsupportedProperty,
+                "the slide cannot move this drawing independently",
+            )
+            .with_property_wire("zorder")
+        } else {
+            crate::Error::from(e)
+        }
+    })?;
     let next = file.commit_native(source, native)?;
     let commit = match first {
         Some(c) => Commit::new(
@@ -166,7 +176,7 @@ impl Pptx {
             .as_slice()
             .iter()
             .filter(|(k, _)| key(k.as_str()));
-        let Some((_, order)) = orders.next() else {
+        let Some((name, order)) = orders.next() else {
             return self.add_inner(parent, node, limits);
         };
         if !Kind::VOCABULARY
@@ -177,14 +187,19 @@ impl Pptx {
             return self.add_inner(parent, node, limits);
         }
         // Batch adds supply End when no placement was specified.
-        if orders.next().is_some()
-            || !matches!(node.placement(), None | Some(crate::Placement::End))
-        {
+        if let Some((duplicate, _)) = orders.next() {
             return Err(error(
                 Code::InvalidArgument,
                 "drawing placement was assigned twice",
             )
-            .with_property_wire("zorder"));
+            .with_property_wire(duplicate.as_str()));
+        }
+        if !matches!(node.placement(), None | Some(crate::Placement::End)) {
+            return Err(error(
+                Code::InvalidArgument,
+                "drawing placement was assigned twice",
+            )
+            .with_property_wire(name.as_str()));
         }
         let added = NewNode::wire(node.kind_name()).with_props(remaining(node.props()))?;
         let (first, path) = self.add_inner(parent, added, limits)?;
@@ -194,7 +209,8 @@ impl Pptx {
         };
         let tree = tree.clone();
         drop(item);
-        let (commit, ordinal) = arrange(self, Some(first), &tree, order, limits)?;
+        let (commit, ordinal) = arrange(self, Some(first), &tree, order, limits)
+            .map_err(|e| super::write::request::spelled(node.props(), e))?;
         let path = Path::from_steps([
             path.steps()[0].clone(),
             Step::new(tree.kind.name()).with(Predicate::Index(Position::new(ordinal))),

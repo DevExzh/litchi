@@ -245,7 +245,7 @@ impl Pptx {
     pub(super) fn add_connector(
         &self,
         parent: crate::path::PathArg<'_>,
-        node: NewNode<'_>,
+        node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
@@ -265,11 +265,12 @@ impl Pptx {
         super::write::request::Request::for_add(Kind::Connector, node.props(), limits)?;
         let mut values = FrameValues::default();
         for (key, value) in node.props().iter() {
+            let wire = super::write::request::connector_key(key.as_str());
             let field = Kind::Connector
                 .spec()
                 .props
                 .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+                .find(|p| p.name.eq_ignore_ascii_case(wire))
                 .and_then(|p| entry(Kind::Connector, *p))
                 .ok_or_else(|| {
                     error(Code::UnsupportedProperty, "unsupported connector property")
@@ -392,10 +393,11 @@ impl Pptx {
         let mut rest = Props::new();
         let mut seen = 0_u128;
         for (key, value) in props.iter() {
+            let wire = super::write::request::connector_key(key.as_str());
             let Some((index, field)) = table
                 .iter()
                 .enumerate()
-                .find(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(wire))
                 .and_then(|(i, p)| entry(kind, *p).map(|field| (i, field)))
             else {
                 rest.push(key.reborrow(), value.reborrow());
@@ -480,10 +482,13 @@ impl Pptx {
                         .checked_div(i128::from(old));
                     result
                         .and_then(|v| i64::try_from(v).ok())
-                        .filter(|v| *v > 0)
+                        .filter(|v| (1..=litchi_drawingml::coordinate::MAX_EMU).contains(v))
                         .ok_or_else(|| {
-                            error(Code::InvalidValue, "the group has no usable aspect ratio")
-                                .with_property_wire("keepAspect")
+                            error(
+                                Code::UnsupportedProperty,
+                                "the group has no usable aspect ratio",
+                            )
+                            .with_property_wire("keepAspect")
                         })
                 };
                 match (axes[2], axes[3]) {

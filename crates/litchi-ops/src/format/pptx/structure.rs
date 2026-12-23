@@ -186,7 +186,9 @@ impl Pptx {
             .iter()
             .any(|k| node.kind_name().eq_ignore_ascii_case(k))
         {
-            return self.add_connector(parent, node, limits);
+            return self
+                .add_connector(parent, &node, limits)
+                .map_err(|e| super::write::request::spelled(node.props(), e));
         }
         if ["picture", "image", "img"]
             .iter()
@@ -301,7 +303,7 @@ impl Pptx {
                 )
                 .with_property_wire(entry.spec.name));
             }
-            entry.prepare(Operation::Add, value, |property, value| {
+            let result = entry.prepare(Operation::Add, value, |property, value| {
                 match property {
                     SlideProperty::Layout
                     | SlideProperty::Name
@@ -349,7 +351,9 @@ impl Pptx {
                         advance.assign(property, value)
                     },
                     SlideProperty::Notes => unreachable!("notes are not an add setter"),
-                    SlideProperty::Transition => unreachable!("transitions are not an add setter"),
+                    SlideProperty::Transition => {
+                        unreachable!("transitions are not an add setter")
+                    },
                     SlideProperty::Hidden => {
                         let Some(Scalar::Bool(value)) = value else {
                             unreachable!("slide visibility coercion")
@@ -364,7 +368,8 @@ impl Pptx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         let layout = layout.ok_or_else(|| {
             error(

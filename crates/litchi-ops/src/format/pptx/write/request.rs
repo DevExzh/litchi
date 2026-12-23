@@ -301,11 +301,7 @@ const RULES: &[Rules] = &[
     },
     Rules {
         kinds: &[Kind::Connector],
-        rules: &[
-            Rule::Compound("color", &["lineWidth", "lineDash"]),
-            Rule::Covers("fromSide", &["fromIdx"], Code::InvalidArgument),
-            Rule::Covers("toSide", &["toIdx"], Code::InvalidArgument),
-        ],
+        rules: &[Rule::Compound("color", &["lineWidth", "lineDash"])],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Connector],
@@ -331,15 +327,42 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
     names.all(|k| k == Some(first)).then_some(first)
 }
 
+/// Connector sides have OfficeCLI aliases in addition to their wire names.
+pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
+    if key.eq_ignore_ascii_case("startSide") {
+        "fromSide"
+    } else if key.eq_ignore_ascii_case("endSide") {
+        "toSide"
+    } else {
+        key
+    }
+}
+
+/// A warning can only remove an assignment if it names the supplied key.
+pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
+    if let Some(key) = err.property_wire()
+        && let Some((name, _)) = props.iter().find(|(k, _)| {
+            connector_key(k.as_str()).eq_ignore_ascii_case(key)
+                || (key == "zorder" && super::super::stacking::key(k.as_str()))
+        })
+        && key != name.as_str()
+    {
+        return err.with_property_wire(name.as_str());
+    }
+    err
+}
+
 fn canonical(kind: Kind, key: &str) -> &str {
-    if kind == Kind::Connector
-        && let Some(p) = kind
+    if kind == Kind::Connector {
+        let key = connector_key(key);
+        if let Some(p) = kind
             .spec()
             .props
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(key))
-    {
-        return p.name;
+        {
+            return p.name;
+        }
     }
     if super::super::stacking::supported(kind) && super::super::stacking::key(key) {
         return "zorder";
@@ -472,6 +495,20 @@ impl Request {
                     "a property was assigned more than once",
                 )
                 .with_property_wire(key.to_owned()));
+            }
+            if key == "id" && super::super::stacking::supported(kind) {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "drawing IDs are allocated automatically",
+                )
+                .with_property_wire(name.as_str()));
+            }
+            if kind == Kind::Connector && key.eq_ignore_ascii_case("text") {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "PresentationML connectors have no text body",
+                )
+                .with_property_wire(name.as_str()));
             }
             fields.push(Field { key, value });
         }

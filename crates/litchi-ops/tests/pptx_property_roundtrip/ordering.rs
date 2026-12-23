@@ -268,3 +268,43 @@ fn named_sides_follow_preset_sites_and_clearing_detaches_only_one_end() {
         );
     }
 }
+
+#[test]
+fn warning_mode_only_skips_the_unavailable_drawing_assignment() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let bytes = fixture(CONNECTIONS);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for file in owners(&bytes) {
+        for (path, key, input, companion) in [
+            (CONNECTOR, "TeXt", "label", ("fromSide", "right")),
+            (CONNECTOR, "StartSide", "left", ("fromIdx", "3")),
+            (CONNECTOR, "toSIDE", "bottom", ("to", "clear")),
+            (SHAPE, "ID", "50", ("zorder", "back")),
+        ] {
+            for fields in [
+                [(key, input), companion, ("name", "kept")],
+                [("name", "kept"), companion, (key, input)],
+            ] {
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.into());
+                item.props = Some(Props::from_wire(fields));
+                let err = file.apply(&item).unwrap_err();
+                assert_eq!(
+                    (err.code(), err.property_wire()),
+                    (Code::UnsupportedProperty, Some(key))
+                );
+                let edit = file.apply_with(&item, &warn).unwrap();
+                assert_eq!(edit.value().warnings.len(), 1);
+                assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+                let after = edit.file();
+                assert_eq!(value(after, path, "name").as_deref(), Some("kept"));
+                match companion.0 {
+                    "to" => assert_eq!(value(after, path, "endShape"), None),
+                    "zorder" => assert_eq!(value(after, path, "zorder").as_deref(), Some("1")),
+                    _ => assert_eq!(value(after, path, "startIdx").as_deref(), Some("3")),
+                }
+            }
+        }
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

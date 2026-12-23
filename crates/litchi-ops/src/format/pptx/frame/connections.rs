@@ -65,9 +65,21 @@ impl Connections {
                 )
                 .with_property_wire(["from", "to"][i])
             };
+            let side = ["fromSide", "toSide"][i];
+            if self.sides[i].is_some() && (self.clear[i] || self.indices[i].is_some()) {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "a named side needs an attached end without an explicit site index",
+                )
+                .with_property_wire(side));
+            }
             if self.clear[i] {
-                if self.sides[i].is_some() || self.indices[i].is_some() {
-                    return Err(invalid());
+                if self.indices[i].is_some() {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "a detached end has no connection site",
+                    )
+                    .with_property_wire(["fromIdx", "toIdx"][i]));
                 }
                 endpoints.clear[i] = previous.is_some();
                 ids[i] = None;
@@ -123,7 +135,7 @@ impl Connections {
                     previous
                         .ok_or_else(|| {
                             error(
-                                Code::InvalidValue,
+                                Code::UnsupportedProperty,
                                 "the connector end is not attached to a drawing",
                             )
                             .with_property_wire(
@@ -187,11 +199,30 @@ impl Connections {
                 }
             }
         }
+        if let Some(i) = self.sides.iter().position(Option::is_some)
+            && (endpoints
+                .connector
+                .as_ref()
+                .is_some_and(|c| c.parent().is_some() || c.view().bounds().is_none())
+                || !endpoints.has_bounds())
+        {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "positioning a side needs two attached drawings with bounds",
+            )
+            .with_property_wire(["fromSide", "toSide"][i]));
+        }
         Ok(endpoints)
     }
 }
 
 impl Endpoints {
+    fn has_bounds(&self) -> bool {
+        self.targets
+            .iter()
+            .all(|h| h.as_ref().is_some_and(|t| target_bounds(t, "from").is_ok()))
+    }
+
     pub(super) fn retarget(
         &mut self,
         input: &Connections,
@@ -205,20 +236,8 @@ impl Endpoints {
         }
         // An end can point at a grouped or damaged drawing without local
         // bounds. Preserve the existing frame when only IDs can be updated.
-        if connector.parent().is_some()
-            || connector.view().bounds().is_none()
-            || self
-                .targets
-                .iter()
-                .any(|h| h.as_ref().is_none_or(|t| target_bounds(t, "from").is_err()))
+        if connector.parent().is_some() || connector.view().bounds().is_none() || !self.has_bounds()
         {
-            if let Some(i) = input.sides.iter().position(Option::is_some) {
-                return Err(error(
-                    Code::UnsupportedProperty,
-                    "positioning a side needs two attached drawings with bounds",
-                )
-                .with_property_wire(["fromSide", "toSide"][i]));
-            }
             return Ok(None);
         }
         self.position(input, drawing).map(Some)
