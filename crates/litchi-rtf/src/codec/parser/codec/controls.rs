@@ -2065,7 +2065,7 @@ impl Parser<'_> {
             return Ok(());
         }
 
-        if apply_associated_character_control(&mut state.formatting.associated, control)? {
+        if apply_associated_character_control(state, control)? {
             return Ok(());
         }
 

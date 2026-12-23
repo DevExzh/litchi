@@ -1671,6 +1671,10 @@ pub struct Formatting {
     pub direction: Option<TextDirection>,
     /// Character repertoire selected by `\\loch`, `\\hich`, or `\\dbch`.
     pub character_type: Option<CharacterType>,
+    /// One-based font slots selected explicitly for low ANSI, high ANSI,
+    /// double-byte and complex-script text, in that order. The last
+    /// associated reference also remains available in `associated.font_ref`.
+    pub script_fonts: [Option<NonZeroU16>; 4],
     /// Complex-script selector from `\\fcs0` or `\\fcs1`.
     ///
     /// `None` means that no selector was present; `Some(false)` preserves an
@@ -1728,6 +1732,7 @@ impl Default for Formatting {
             no_proof: false,
             direction: None,
             character_type: None,
+            script_fonts: [None; 4],
             complex_script: None,
             character_grid: None,
             animated_text: AnimatedTextEffect::default(),

@@ -2609,7 +2609,7 @@ impl<'a> Parser<'a> {
                     _ => {
                         saw_content_before_selector = style_type.is_none();
                         Self::apply_style_property(&mut state, control)?;
-                        let bit = style_declaration(control);
+                        let bit = style_declaration(control, state.font_selector);
                         declared.mask |= bit;
                         if (bit == 0
                             || matches!(
@@ -3390,7 +3390,7 @@ impl<'a> Parser<'a> {
         if Self::apply_drop_cap_control(state, control)? {
             return Ok(());
         }
-        if apply_associated_character_control(&mut state.formatting.associated, control)? {
+        if apply_associated_character_control(state, control)? {
             return Ok(());
         }
         match control {

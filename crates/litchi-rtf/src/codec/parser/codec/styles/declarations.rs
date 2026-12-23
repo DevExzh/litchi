@@ -2,10 +2,13 @@ use super::{ColorRef, ControlWord, Parser};
 
 // RTF 1.9.1, Style Sheet. Keep the presence of each property even
 // when its control explicitly sets the parser's initial value.
-pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
+pub(super) fn style_declaration(
+    control: &ControlWord<'_>,
+    selector: Option<crate::CharacterType>,
+) -> u64 {
     use crate::style::Property as P;
     use ControlWord as C;
-    const PARAGRAPH: u32 = P::Alignment.bit()
+    const PARAGRAPH: u64 = P::Alignment.bit()
         | P::SpaceBefore.bit()
         | P::SpaceAfter.bit()
         | P::KeepTogether.bit()
@@ -23,7 +26,16 @@ pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
         | P::Borders.bit()
         | P::Tabs.bit()
         | P::AutoBefore.bit()
-        | P::AutoAfter.bit();
+        | P::AutoAfter.bit()
+        | P::ListOverride.bit()
+        | P::ListLevel.bit();
+    use crate::CharacterType as T;
+    let font = match selector {
+        Some(T::LowAnsi) => P::AsciiFont,
+        Some(T::HighAnsi) => P::HighAnsiFont,
+        Some(T::DoubleByte) => P::EastAsianFont,
+        None => P::ComplexFont,
+    };
     match control {
         C::Pard => PARAGRAPH,
         C::Plain => !PARAGRAPH,
@@ -55,7 +67,20 @@ pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
         C::PageBreakBefore(_) => P::PageBreakBefore.bit(),
         C::WidowControl | C::NoWidowControl(_) => P::WidowControl.bit(),
         C::OutlineLevel(_) => P::OutlineLevel.bit(),
-        C::FontNumber(_) => P::Font.bit(),
+        C::FontNumber(_) => P::Font.bit() | if selector.is_some() { font.bit() } else { 0 },
+        C::AssociatedFontNumber(_) => font.bit(),
+        C::AssociatedFontSize(_) => P::ComplexSize.bit(),
+        C::AssociatedBold(_) => P::ComplexBold.bit(),
+        C::AssociatedItalic(_) => P::ComplexItalic.bit(),
+        C::Kerning(_) => P::Kerning.bit(),
+        C::Language(_) => P::Language.bit(),
+        C::LanguageEastAsian(_) => P::EastAsianLanguage.bit(),
+        C::AssociatedLanguage(_) => P::ComplexLanguage.bit(),
+        C::LanguageNoProof(_) => P::ProofLanguage.bit(),
+        C::LanguageEastAsianNoProof(_) => P::EastAsianProofLanguage.bit(),
+        C::NoProof(_) => P::NoProof.bit(),
+        C::ListOverrideIndex(_) => P::ListOverride.bit(),
+        C::ListLevelIndex(0..=8) => P::ListLevel.bit(),
         C::FontSize(_) => P::Size.bit(),
         C::Bold(_) => P::Bold.bit(),
         C::Italic(_) => P::Italic.bit(),
@@ -102,8 +127,9 @@ pub(super) fn unsupported(
     match control {
         // The two selectors are the state after a paragraph reset. Word
         // also emits automatic spacing and grid adjustment explicitly.
-        ControlWord::AssociatedItalic(_)
-        | ControlWord::AssociatedBold(_)
+        ControlWord::LowAnsiCharacter(_)
+        | ControlWord::HighAnsiCharacter(_)
+        | ControlWord::DoubleByteCharacter(_)
         | ControlWord::WrapDefault(_)
         | ControlWord::FontAlignAuto(_)
         | ControlWord::AutoSpaceAlphabetic(None | Some(1))
@@ -113,15 +139,7 @@ pub(super) fn unsupported(
         ControlWord::LeftToRightCharacter
         | ControlWord::RightToLeftCharacter
         | ControlWord::FontComplexScript(_)
-        | ControlWord::CharacterGrid(_)
-        | ControlWord::AssociatedFontNumber(_)
-        | ControlWord::AssociatedFontSize(_)
-        | ControlWord::AssociatedLanguage(_)
-        | ControlWord::Language(_)
-        | ControlWord::LanguageEastAsian(_)
-        | ControlWord::LanguageNoProof(_)
-        | ControlWord::LanguageEastAsianNoProof(_)
-        | ControlWord::Kerning(_) => {
+        | ControlWord::CharacterGrid(_) => {
             *check_runs = true;
             None
         },
@@ -133,11 +151,6 @@ pub(super) fn unsupported(
         ControlWord::FitText(_) => Some(r"fit text (\fittext)"),
         ControlWord::ParagraphNoAutoTabIndent(_) => Some("automatic tab indent"),
         ControlWord::ParagraphNoLineNumbering(_) => Some("line numbering"),
-        ControlWord::LowAnsiCharacter(_)
-        | ControlWord::HighAnsiCharacter(_)
-        | ControlWord::DoubleByteCharacter(_) => {
-            Some(r"separate fonts per script (\loch, \hich, \dbch)")
-        },
         ControlWord::Unknown(name, _) => Some(match *name {
             "qd" | "qt" | "qk" | "qnatural" => "paragraph alignment",
             "collapsed" => "collapsed outline",
