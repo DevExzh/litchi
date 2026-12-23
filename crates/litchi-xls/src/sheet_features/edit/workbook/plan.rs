@@ -10,7 +10,9 @@ use stream::Globals;
 #[derive(Default)]
 pub(super) struct Plan {
     pub(super) words: Vec<(usize, u16)>,
-    inserts: Vec<(usize, u16, u16)>,
+    // Source position and cumulative length after each inserted record.
+    inserts: Vec<(usize, usize)>,
+    payload: Vec<u8>,
 }
 
 impl Plan {
@@ -18,8 +20,13 @@ impl Plan {
         self.words.len() + self.inserts.len()
     }
 
-    pub(super) fn insert(&mut self, at: usize, kind: u16, value: u16) {
-        self.inserts.push((at, kind, value));
+    pub(super) fn insert(&mut self, at: usize, kind: u16, data: &[u8]) -> Result<()> {
+        if self.inserts.last().is_some_and(|&(prior, _)| prior > at) {
+            return Err(unsupported("out-of-order BIFF8 settings"));
+        }
+        self.payload.extend_from_slice(&stream::record(kind, data)?);
+        self.inserts.push((at, self.payload.len()));
+        Ok(())
     }
 
     // [MS-XLS] 2.1.7.20.3 orders the protection block before Window1.
@@ -57,7 +64,9 @@ impl Plan {
                 missing.push((next, kind, u16::from(value)));
             }
         }
-        self.inserts.extend(missing.into_iter().rev());
+        for (at, kind, value) in missing.into_iter().rev() {
+            self.insert(at, kind, &value.to_le_bytes())?;
+        }
         Ok(())
     }
 
@@ -76,26 +85,26 @@ impl Plan {
             first < globals.end(),
             &|at| at >= first,
             &|at| {
-                let count = self.inserts.partition_point(|&(pos, _, _)| pos <= at);
-                u32::try_from(at + count * 6).map_err(|_| {
+                let count = self.inserts.partition_point(|&(pos, _)| pos <= at);
+                let shift = self.inserts[..count].last().map_or(0, |&(_, end)| end);
+                u32::try_from(at.saturating_add(shift)).map_err(|_| {
                     crate::Error::InvalidData("XLS workbook offset exceeds 32 bits".into())
                 })
             },
         )?;
         let mut rebuilt = Vec::new();
         rebuilt
-            .try_reserve_exact(stream.len() + self.inserts.len() * 6)
+            .try_reserve_exact(stream.len().saturating_add(self.payload.len()))
             .map_err(|_| crate::Error::Allocation("inserting BIFF8 workbook settings"))?;
         Self::write_words(stream, self.words);
         for (at, value) in offsets {
             stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
-        let mut start = 0;
-        for (at, kind, value) in self.inserts {
+        let (mut start, mut cursor) = (0, 0);
+        for (at, end) in self.inserts {
             rebuilt.extend_from_slice(&stream[start..at]);
-            rebuilt.extend_from_slice(&kind.to_le_bytes());
-            rebuilt.extend_from_slice(&2u16.to_le_bytes());
-            rebuilt.extend_from_slice(&value.to_le_bytes());
+            rebuilt.extend_from_slice(&self.payload[cursor..end]);
+            cursor = end;
             start = at;
         }
         rebuilt.extend_from_slice(&stream[start..]);

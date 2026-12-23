@@ -16,7 +16,10 @@ use crate::{CalculationMode, ObjectDisplayMode, WorksheetCalculation};
 use plan::Plan;
 use stream::{Raw, WINDOW2};
 
-use crate::environment::HIDE_OBJ_RECORD_TYPE as HIDE_OBJ;
+use crate::calculation::UNCALCED_RECORD_TYPE as UNCALCED;
+use crate::environment::{BACKUP_RECORD_TYPE as BACKUP, HIDE_OBJ_RECORD_TYPE as HIDE_OBJ};
+const DATE1904: u16 = 0x0022;
+const INTL: u16 = 0x0061;
 
 static DISPLAY: [ObjectDisplayMode; 3] = [
     ObjectDisplayMode::ShowAll,
@@ -122,14 +125,26 @@ fn sheet_records(bytes: &[u8], start: usize, records: &mut Vec<Raw>) -> Result<(
             custom = true;
         }
         if !custom
-            && (matches!(
-                r.kind,
-                MODE | COUNT | REFERENCE | ITER | DELTA | SAVE | WINDOW2 | PROTECT_TYPE
-            ) || records.last().is_some_and(|old| old.end == r.start)
-                && matches!(
+            && (r.start == start
+                || matches!(
                     r.kind,
-                    stream::CONTINUE | 0x0812 | 0x0875 | stream::CONTINUE_FRT12
-                ))
+                    stream::INDEX
+                        | UNCALCED
+                        | INTL
+                        | MODE
+                        | COUNT
+                        | REFERENCE
+                        | ITER
+                        | DELTA
+                        | SAVE
+                        | WINDOW2
+                        | PROTECT_TYPE
+                )
+                || records.last().is_some_and(|old| old.end == r.start)
+                    && matches!(
+                        r.kind,
+                        stream::CONTINUE | 0x0812 | 0x0875 | stream::CONTINUE_FRT12
+                    ))
         {
             records.push(r);
         }
@@ -225,6 +240,38 @@ fn plan_calculation(
     change: &WorkbookSettings,
     plan: &mut Plan,
 ) -> Result<()> {
+    // Some BIFF8 producers omit the whole worksheet calculation
+    // block. The reader supplies defaults. A non-default assignment
+    // must materialize the complete grammar, including the unchanged fields.
+    if change.changes_calculation() && !records.iter().any(|r| r.kind == COUNT) {
+        let mode = change.mode.unwrap_or(old.mode());
+        let count = change.count.unwrap_or(old.maximum_iterations());
+        let iterate = change.iterate.unwrap_or(old.iteration_enabled());
+        let delta = change.delta.unwrap_or(old.iteration_delta());
+        if mode != old.mode()
+            || count != old.maximum_iterations()
+            || iterate != old.iteration_enabled()
+            || delta != old.iteration_delta()
+        {
+            let at = records
+                .iter()
+                .take_while(|r| matches!(r.kind, stream::BOF | UNCALCED | stream::INDEX | INTL))
+                .last()
+                .ok_or_else(|| unsupported("missing sheet header before CalcMode"))?
+                .end;
+            for (kind, value) in [
+                (MODE, mode.record_value()),
+                (COUNT, count),
+                (REFERENCE, 1),
+                (ITER, u16::from(iterate)),
+            ] {
+                plan.insert(at, kind, &value.to_le_bytes())?;
+            }
+            plan.insert(at, DELTA, &delta.abs().to_le_bytes())?;
+            plan.insert(at, SAVE, &1u16.to_le_bytes())?;
+        }
+        return Ok(());
+    }
     for (kind, value) in [
         (
             MODE,
@@ -252,7 +299,7 @@ fn plan_calculation(
                         "cannot insert CalcMode without CalcCount. Re-save the workbook in Excel",
                     )
                 })?;
-                plan.insert(before.start, MODE, value);
+                plan.insert(before.start, MODE, &value.to_le_bytes())?;
             } else {
                 plan.words.push((field(records, kind, 2)?.start + 4, value));
             }
@@ -285,10 +332,23 @@ fn inspect(bytes: &[u8], change: &WorkbookSettings, plan: &mut Plan) -> Result<W
                 let original = old.ok_or_else(|| {
                     unsupported("invalid BIFF8 workbook setting. Re-save the workbook in Excel")
                 })?;
-                if let Ok(Some(r)) = record
-                    && original != value
-                {
-                    plan.words.push((r.start + 4, value));
+                if original != value {
+                    if let Ok(Some(r)) = record {
+                        plan.words.push((r.start + 4, value));
+                    } else if matches!(kind, HIDE_OBJ | PRECISION) {
+                        // HideObj follows Backup, CalcPrecision follows Date1904.
+                        let at = g
+                            .records
+                            .iter()
+                            .rev()
+                            .find(|r| {
+                                matches!(r.kind, WINDOW1 | BACKUP)
+                                    || (kind == PRECISION && matches!(r.kind, HIDE_OBJ | DATE1904))
+                            })
+                            .ok_or_else(|| unsupported("missing window before workbook settings"))?
+                            .end;
+                        plan.insert(at, kind, &value.to_le_bytes())?;
+                    }
                 }
             }
             Ok(old)
@@ -329,15 +389,15 @@ fn inspect(bytes: &[u8], change: &WorkbookSettings, plan: &mut Plan) -> Result<W
         lock_structure: structure,
         lock_windows: windows,
         password: password.is_some_and(|v| v != 0),
+        show_objects: word(HIDE_OBJ, 2, Some(0), display, plan)?.map(|v| DISPLAY[usize::from(v)]),
         full_precision: word(
             PRECISION,
             1,
-            None,
+            Some(1),
             change.full_precision.map(u16::from),
             plan,
         )?
         .map(|v| v != 0),
-        show_objects: word(HIDE_OBJ, 2, None, display, plan)?.map(|v| DISPLAY[usize::from(v)]),
         ..Default::default()
     };
 
@@ -578,5 +638,30 @@ mod tests {
         assert_eq!(values.full_precision, Some(true));
         assert_eq!(values.count, Some(100));
         assert_eq!(values.active_tab, Some(0));
+    }
+
+    #[test]
+    fn missing_calculation_block_gets_all_required_records() {
+        let source = include_bytes!("../../../../../test-data/govdocs1/xls/719570.xls");
+        let book = Package::from_bytes(source).unwrap();
+        let mut edit = book.edit_sheet_features().unwrap();
+        let settings = WorkbookSettings {
+            count: Some(12),
+            mode: Some(CalculationMode::Manual),
+            full_precision: Some(false),
+            show_objects: Some(ObjectDisplayMode::HideAll),
+            lock_windows: Some(true),
+            ..Default::default()
+        };
+        edit.set_workbook_settings(&settings).unwrap();
+        let book = edit.commit().unwrap().into_package();
+        let result = book.workbook_settings().unwrap();
+        assert_eq!(result.mode, settings.mode);
+        assert_eq!(result.count, settings.count);
+        assert_eq!(result.iterate, Some(false));
+        assert_eq!(result.delta, Some(0.001));
+        assert_eq!(result.lock_windows, settings.lock_windows);
+        assert_eq!(result.show_objects, settings.show_objects);
+        assert_eq!(result.full_precision, settings.full_precision);
     }
 }
