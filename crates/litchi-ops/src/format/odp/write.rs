@@ -8,6 +8,7 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
 pub(crate) mod find;
@@ -84,6 +85,7 @@ struct Values {
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
+    src: Option<String>,
     link: Option<String>,
     page: litchi_odp::scene::PageSettings,
     geometry: [Option<String>; 4],
@@ -846,6 +848,7 @@ pub(crate) fn add_with_limits(
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
             Ok((commit, path))
         },
+        (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(

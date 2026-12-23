@@ -186,6 +186,12 @@ pub(super) fn admit(
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
                     },
+                    Setter::Source => {
+                        let Some(Scalar::Text(src)) = value else {
+                            unreachable!("picture source")
+                        };
+                        values.src = Some(src.to_owned());
+                    },
                     Setter::Alt | Setter::Link => {
                         let Some(Scalar::Text(s)) = value else {
                             unreachable!("drawing text")
@@ -264,6 +270,16 @@ pub(super) fn admit(
                             Setter::Width => 2,
                             _ => 3,
                         };
+                        if target.is_none()
+                            && kind == Kind::Picture
+                            && index >= 2
+                            && length.emu() <= 0
+                        {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "picture extents must be positive",
+                            ));
+                        }
                         values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
                     },
                     Setter::Bold | Setter::Italic | Setter::Underline => {

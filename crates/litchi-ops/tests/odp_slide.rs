@@ -5,6 +5,8 @@
 mod links;
 #[path = "odp_slide/paint.rs"]
 mod paint;
+#[path = "odp_slide/pictures.rs"]
+mod pictures;
 
 use litchi_odf_common::flat::{Limits, Parts};
 use litchi_ops::{File, Key, NewNode, props};

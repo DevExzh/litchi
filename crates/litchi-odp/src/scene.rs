@@ -52,7 +52,8 @@ use litchi_core::Result;
 
 use change::Fragment;
 pub use change::{
-    Attribute, Change, NewPage, NewTextBox, ObjectRef, PageSettings, Scope, ShapeAction, StoryRef,
+    Attribute, Change, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource, Scope,
+    ShapeAction, StoryRef,
 };
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
@@ -93,7 +94,9 @@ pub(crate) fn apply_changes(
         };
         publication.replace(proof, fragment)?;
     }
-    litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication).map(Some)
+    let bytes =
+        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?;
+    change::frame::embed(bytes, changes).map(Some)
 }
 
 litchi_odf_common::odf_keyword_enum! {

@@ -1,0 +1,109 @@
+//! Image resources and editable frames in both presentation representations.
+use super::{FIRST, FLAT, check, presentations, xml};
+use litchi_ops::{Key, NewNode, props};
+
+const PATH: &str = "/slide[1]/picture[1]";
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGN8pyTIAANMDEgAhQMAKz4BJ0yd+LAAAAAASUVORK5CYII=";
+const GIF: &str =
+    "data:image/gif;base64,R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=";
+
+fn picture(src: &str) -> NewNode<'_> {
+    NewNode::wire("picture").prop(Key::wire("src"), src)
+}
+
+#[test]
+fn add_embeds_once_and_preserves_accessibility() {
+    for file in presentations(FLAT) {
+        let edit = file
+            .edit(|tx| {
+                tx.add(
+                    FIRST,
+                    picture(PNG)
+                        .prop(Key::wire("x"), "1cm")
+                        .prop(Key::wire("y"), "2cm")
+                        .prop(Key::wire("width"), "3cm")
+                        .prop(Key::wire("height"), "4cm")
+                        .prop(Key::wire("alt"), "Red & blue")
+                        .prop(Key::wire("name"), "A < B"),
+                )?;
+                tx.set(PATH, props! {Key::wire("alt") => "Red & blue"})?;
+                tx.add(FIRST, picture(PNG))?;
+                tx.add(FIRST, picture(GIF))?;
+                Ok(())
+            })
+            .unwrap();
+        let next = edit.file();
+        assert_eq!(
+            file.to_bytes().unwrap(),
+            edit.patch()
+                .inverse()
+                .apply(next)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        );
+        let bytes = next.to_bytes().unwrap();
+        let content = xml(next);
+        if bytes.starts_with(b"PK") {
+            let zip = litchi_odf_common::core::package::Package::new(&bytes).unwrap();
+            let manifest = zip.manifest();
+            assert_eq!(
+                manifest.get_media_type("Pictures/image1.png"),
+                Some("image/png")
+            );
+            assert_eq!(
+                manifest.get_media_type("Pictures/image1.gif"),
+                Some("image/gif")
+            );
+            assert_eq!(
+                zip.files()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s.starts_with("Pictures/"))
+                    .count(),
+                2
+            );
+            assert_eq!(content.matches("Pictures/image1.png").count(), 2);
+        } else {
+            assert_eq!(content.matches("<office:binary-data>").count(), 3);
+            assert_eq!(content.matches(PNG.split_once(',').unwrap().1).count(), 2);
+            assert!(!content.contains("Pictures/"));
+        }
+        let reopened = litchi_ops::open_bytes(bytes).unwrap();
+        for (key, expected) in [
+            ("alt", "Red & blue"),
+            ("name", "A < B"),
+            ("x", "1cm"),
+            ("y", "2cm"),
+            ("width", "3cm"),
+            ("height", "4cm"),
+        ] {
+            check(&reopened, PATH, key, expected);
+        }
+    }
+}
+
+#[test]
+fn bad_picture_never_stages_a_frame_or_a_member() {
+    for file in presentations(FLAT) {
+        let before = file.to_bytes().unwrap();
+        for source in [
+            "data:;base64,AAAA",
+            "data:;base64,/9j/AA==",
+            "data:;base64,R0lGODlhOw==",
+            &PNG[..PNG.len() - 4],
+            &PNG.replace("GN8", "AXX0"),
+        ] {
+            assert!(file.add(FIRST, picture(source)).is_err(), "{source}");
+        }
+        assert!(
+            file.add(FIRST, picture(PNG).prop(Key::wire("width"), "0cm"))
+                .is_err()
+        );
+        assert!(
+            file.add(FIRST, picture(PNG).prop(Key::wire("src"), GIF))
+                .is_err()
+        );
+        assert_eq!(before, file.to_bytes().unwrap());
+    }
+}

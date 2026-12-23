@@ -2,7 +2,8 @@
 
 mod click;
 mod formatting;
-mod frame;
+pub(super) mod frame;
+pub use frame::PictureSource;
 mod page;
 pub use page::PageSettings;
 mod table;
@@ -288,6 +289,19 @@ pub enum Change {
         page: usize,
         /// The text box.
         text_box: NewTextBox,
+    },
+    /// Append an image frame to a slide.
+    InsertPicture {
+        /// Zero-based page position.
+        page: usize,
+        /// Optional drawing name.
+        name: Option<String>,
+        /// Position and extent in SVG x, y, width, height order.
+        geometry: Box<[String; 4]>,
+        /// Accessible title.
+        alt: Option<String>,
+        /// Package reference or inline binary data.
+        source: PictureSource,
     },
     /// Remove an object.
     RemoveObject {
@@ -696,6 +710,13 @@ impl<'a> Planner<'a> {
                 self.frame_title(frame, alt, desc)
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
+            Change::InsertPicture {
+                page,
+                name,
+                geometry,
+                alt,
+                source,
+            } => self.insert_picture(*page, name.as_deref(), geometry, alt.as_deref(), source),
             Change::InsertTextBox { page, text_box } => {
                 self.insert_text_box(*page, text_box, None, None, None)
             },

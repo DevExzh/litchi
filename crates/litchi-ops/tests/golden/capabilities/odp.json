@@ -1145,7 +1145,7 @@
         "pic"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1159,13 +1159,13 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1177,25 +1177,25 @@
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1216,6 +1216,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3252,7 +3258,7 @@
       "context": "picture-table-chart",
       "code": "unsupported_capability",
       "followUp": "ODP media and table creation",
-      "reason": "only text boxes are added; pictures, tables, charts and media need package resources the scene splice does not author"
+      "reason": "tables, charts and media require additional package resources"
     },
     {
       "subject": "operation",
