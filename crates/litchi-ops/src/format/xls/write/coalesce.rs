@@ -215,6 +215,7 @@ impl Xls {
                         formula: false,
                     },
                     action: Action::Merge(area, add),
+                    patch_bytes: 0,
                     staged_bytes: charge,
                     changed: add != exists,
                     original: CellProofState::Absent,
