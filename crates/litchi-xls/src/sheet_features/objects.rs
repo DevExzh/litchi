@@ -23,6 +23,8 @@ use litchi_core::edit::RefusalKind;
 mod embedded;
 #[path = "equations.rs"]
 mod equations;
+#[path = "objects/picture.rs"]
+mod picture;
 
 pub use embedded::EmbeddedObjectSpec;
 
@@ -799,6 +801,18 @@ impl Edit {
                 "the worksheet drawing's record layout is not rewritten",
             ));
         }
+        self.splice_object(&layout, &block, position, start, end, bytes)
+    }
+
+    fn splice_object(
+        &mut self,
+        layout: &Sheet,
+        block: &Block,
+        position: usize,
+        start: usize,
+        end: usize,
+        bytes: &[u8],
+    ) -> Result<()> {
         let object = block.objects.get(position).ok_or(refused(
             RefusalKind::NotFound,
             "the drawing object does not exist",
@@ -826,35 +840,46 @@ impl Edit {
         // holding the change; the records between keep their bytes.
         let mut out = Vec::new();
         let mut cursor = 0usize;
-        let mut last = block.first;
-        for index in block.first..block.end {
+        let mut index = block.first;
+        while index < block.end {
             let record = layout.records[index];
+            index += 1;
             if record.kind != MSO_DRAWING {
                 out.extend_from_slice(record.bytes(&self.stream));
                 continue;
             }
-            let length = record.end - record.start - 4;
-            let source_start = cursor;
-            let source_end = cursor + length;
-            cursor = source_end;
-            let (new_start, new_end) = if source_end <= start {
-                (source_start, source_end)
-            } else if source_start <= start && end <= source_end {
-                (
-                    source_start,
-                    usize::try_from(i64::try_from(source_end).unwrap_or(0) + delta).unwrap_or(0),
-                )
-            } else {
-                // Past the change: stop; later records keep their bytes.
-                break;
-            };
-            out.extend(stream::record(MSO_DRAWING, &ds[new_start..new_end])?);
-            last = index + 1;
-            if new_end >= start {
+            let first = index - 1;
+            let mut stop = cursor + record.payload(&self.stream).len();
+            while index < block.end && layout.records[index].kind == stream::CONTINUE {
+                stop += layout.records[index].payload(&self.stream).len();
+                index += 1;
+            }
+            if stop <= start {
+                for part in &layout.records[first..index] {
+                    let next = cursor + part.payload(&self.stream).len();
+                    out.extend(stream::record(part.kind, &ds[cursor..next])?);
+                    cursor = next;
+                }
+                continue;
+            }
+            if end > stop {
                 break;
             }
+            let next = grow(stop as u32)? as usize;
+            let mut chunks = ds[cursor..next].chunks(8224);
+            out.extend(stream::record(
+                MSO_DRAWING,
+                chunks.next().unwrap_or_default(),
+            )?);
+            for chunk in chunks {
+                out.extend(stream::record(stream::CONTINUE, chunk)?);
+            }
+            return self.replace(layout, block.first, index, &out);
         }
-        self.replace(&layout, block.first, last, &out)
+        Err(refused(
+            RefusalKind::UnsupportedTarget,
+            "property table crosses a drawing object boundary",
+        ))
     }
 
     // -----------------------------------------------------------------------
