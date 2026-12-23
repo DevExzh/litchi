@@ -1,6 +1,8 @@
 //! Strict command admission over the shared immutable coordinator.
 
 mod warnings;
+#[cfg(feature = "xlsb")]
+mod xlsb;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
@@ -233,10 +235,10 @@ impl File {
     /// formatting sets in one native commit. Text, selectors, metadata and
     /// structural commands close the group. XLSX batches group distinct direct
     /// cell payload assignments; repeated cells, fonts and selectors close the
-    /// group. XLSB batches group distinct direct cell payload assignments and
+    /// group. XLSB batches group explicit row heights, column widths, direct cell values and
     /// removals; ranges, queries, and repeated cells close the group. PPTX
     /// batches group distinct direct shape text/geometry sets; repeated shapes
-    /// and selectors close the group. Best effort isolates every item.
+    /// and selectors close the group. Best effort isolates failures, retrying rejected XLSB groups in order.
     ///
     /// DOCX command run text sets update the first direct text node literally,
     /// retaining later text and control elements. Cached-result edits mark
@@ -357,7 +359,18 @@ impl File {
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
             let mut items = items.into_iter().map(Into::into).enumerate().peekable();
-            while let Some((index, item)) = items.next() {
+            #[cfg(feature = "xlsb")]
+            let mut groups = xlsb::Groups::default();
+            loop {
+                #[cfg(feature = "xlsb")]
+                let next = if matches!(self, File::Xlsb(_)) {
+                    groups.next(&mut items, edit, options, &mut results)?
+                } else {
+                    items.next()
+                };
+                #[cfg(not(feature = "xlsb"))]
+                let next = items.next();
+                let Some((index, item)) = next else { break };
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
                     // attributing a later wire-item limit failure.

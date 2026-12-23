@@ -6,27 +6,25 @@ use super::{
     TargetArg, Xlsb, authored, xlsb,
 };
 
+use super::{Kind, Node};
+use crate::path::{Path, PathArg, resolve};
+use litchi_sheet::{Column, Row};
+use xlsb::sheet::settings::{EditOptions, Layout, Resize};
+
+struct Plan {
+    index: u32,
+    change: Layout,
+    fit: Option<bool>,
+    format: Option<String>,
+}
+
 impl Xlsb {
-    pub(in crate::format::xlsb) fn try_set_dimension(
-        &self,
-        target: &TargetArg<'_>,
+    fn dimension(
+        node: &Node<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
+    ) -> Result<Option<Plan>> {
         use crate::format::workbook::dimensions::{COLUMN_WRITE_TABLE, Setter};
-        use litchi_sheet::{Column, Row};
-        use xlsb::sheet::settings::{EditOptions, Layout};
-        let Some(path) = target.path() else {
-            return Ok(None);
-        };
-        if !path.path().steps().last().is_some_and(|s| {
-            ["row", "col", "column"]
-                .iter()
-                .any(|k| s.name().eq_ignore_ascii_case(k))
-        }) {
-            return Ok(None);
-        }
-        let node = crate::path::resolve::get(&Nav::new(self), path)?;
         let (index, table) = match node.item() {
             Item::Row(row) => {
                 row.grid.check_layout("row", row.index)?;
@@ -96,6 +94,40 @@ impl Xlsb {
             })?;
         }
         write::check_layout_limits(format.as_ref().map_or(0, String::len), limits)?;
+        Ok(Some(Plan {
+            index,
+            change,
+            fit,
+            format,
+        }))
+    }
+
+    pub(in crate::format::xlsb) fn try_set_dimension(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        let Some(path) = target.path() else {
+            return Ok(None);
+        };
+        if !path.path().steps().last().is_some_and(|s| {
+            ["row", "col", "column"]
+                .iter()
+                .any(|k| s.name().eq_ignore_ascii_case(k))
+        }) {
+            return Ok(None);
+        }
+        let node = resolve::get(&Nav::new(self), path)?;
+        let Some(Plan {
+            index,
+            mut change,
+            fit,
+            format,
+        }) = Self::dimension(&node, props, limits)?
+        else {
+            return Ok(None);
+        };
         let base = self.editor_for_write()?;
         let mut edit = base.edit_worksheet_settings_with_options(
             EditOptions::default().max_snapshot_bytes(limits.max_snapshot_bytes()),
@@ -131,5 +163,52 @@ impl Xlsb {
         .map_err(authored)?;
         self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
             .map(Some)
+    }
+
+    pub(crate) fn resize(
+        &self,
+        sizes: &[(&str, &Props<'_>)],
+        limits: &SemanticLimits,
+        budget: usize,
+    ) -> Result<(Commit, Vec<bool>)> {
+        self.admit_edit_for_write()?;
+        let invalid = || super::invalid("size", "expected a direct row height or column width");
+        let nav = Nav::new(self);
+        let (name, _) = sizes[0].0.rsplit_once('/').ok_or_else(invalid)?;
+        let parent = resolve::get(&nav, &PathArg::parse(name)?)?;
+        let Item::Sheet(sheet) = parent.item() else {
+            return Err(invalid());
+        };
+        // A large grid can exceed the workbook cache. Pin it on the common
+        // parent before resolving the individual row and column steps.
+        sheet.grid()?;
+        let mut requests = Vec::with_capacity(sizes.len());
+        for &(path, props) in sizes {
+            let target = TargetArg::parse(path)?;
+            let path = target.path().ok_or_else(invalid)?;
+            let [_, step] = path.path().steps() else {
+                return Err(invalid());
+            };
+            let child = PathArg::from(Path::relative([step.clone()]));
+            let node = resolve::get_from(&nav, parent.clone(), Kind::Sheet, &child)?;
+            let plan = Self::dimension(&node, props, limits)?.ok_or_else(invalid)?;
+            let size = plan.change.size.flatten().ok_or_else(invalid)?;
+            requests.push(if matches!(node.item(), Item::Column(_)) {
+                Resize::Column(Column::new(plan.index).map_err(children::coordinate)?, size)
+            } else {
+                Resize::Row(Row::new(plan.index).map_err(children::coordinate)?, size)
+            });
+        }
+        let position = sheet.position;
+        drop(parent);
+        let base = self.editor()?;
+        let mut edit = base.edit_worksheet_settings_with_options(
+            EditOptions::default().max_snapshot_bytes(budget),
+        )?;
+        let changed = edit.set_sizes(position, &requests).map_err(authored)?;
+        Ok((
+            self.publish(edit.commit()?, requests.len(), budget)?,
+            changed,
+        ))
     }
 }

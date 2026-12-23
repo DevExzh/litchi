@@ -126,7 +126,7 @@ fn columns(
             record
                 .payload()
                 .try_into()
-                .map_err(|_| Error::InvalidFormat("invalid column info length"))?
+                .map_err(|_error| Error::InvalidFormat("invalid column info length"))?
         };
         output.extend_from_slice(&data[cursor..start]);
         cursor = start;

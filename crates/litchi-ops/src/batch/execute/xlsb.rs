@@ -1,0 +1,142 @@
+//! A size command closes a normal cell run. Join consecutive sizes and
+//! the scalar commands between them on the same sheet. Leave a trailing
+//! atomic cell run intact for the next command (including removals).
+
+use super::{
+    Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, TransactionError, Verb,
+    set_fields,
+};
+use std::iter::Peekable;
+
+type Indexed<'i> = (usize, BatchItem<'i>);
+
+#[derive(Default)]
+pub(super) struct Groups<'i> {
+    items: std::vec::IntoIter<Indexed<'i>>,
+    // Lengths of remaining intervals in reverse order. A rejected candidate
+    // is split in two, so retries never walk every prefix of a long run.
+    pending: Vec<usize>,
+}
+
+fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize)> {
+    if Verb::of(item) != Verb::Set {
+        return None;
+    }
+    let (path, props) = set_fields(item).ok()?;
+    let (sheet, last) = path.rsplit_once('/')?;
+    if props.len() != 1 || sheet.strip_prefix('/')?.contains('/') {
+        return None;
+    }
+    let (key, value) = props.iter().next()?;
+    if matches!(value, crate::PropValue::List(_) | crate::PropValue::Null) {
+        return None;
+    }
+    let (kind, number) = last
+        .strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .unwrap_or_default();
+    let numeric = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    match key.as_str() {
+        "height" if kind.eq_ignore_ascii_case("row") && numeric => {},
+        "width"
+            if (kind.eq_ignore_ascii_case("col") || kind.eq_ignore_ascii_case("column"))
+                && (numeric || litchi_sheet::Column::from_a1(number).is_ok()) => {},
+        "value" if litchi_sheet::Cell::from_a1(last).is_ok() => {},
+        _ => return None,
+    }
+    Some((
+        sheet,
+        size_of::<Indexed<'_>>() + path.len() + value.as_text().map_or(0, str::len),
+    ))
+}
+
+pub(crate) fn cell(item: &BatchItem<'_>) -> bool {
+    item.props
+        .as_ref()
+        .is_some_and(|props| props.iter().any(|(k, _)| k.as_str() == "value"))
+}
+
+impl<'i> Groups<'i> {
+    pub(super) fn next(
+        &mut self,
+        source: &mut Peekable<impl Iterator<Item = Indexed<'i>>>,
+        edit: &mut Edit,
+        options: &Options,
+        results: &mut Vec<ItemResult>,
+    ) -> Result<Option<Indexed<'i>>> {
+        let atomic = options.mode == BatchMode::Atomic;
+        let limits = options.edit.semantic_limits_value();
+        loop {
+            let Some(mut n) = self.pending.pop() else {
+                let Some(first) = source.next() else {
+                    return Ok(None);
+                };
+                if first.0 >= limits.max_operations() || (atomic && cell(&first.1)) {
+                    return Ok(Some(first));
+                }
+                let Some((sheet, bytes)) = candidate(&first.1) else {
+                    return Ok(Some(first));
+                };
+                let mut budget = limits.max_staged_bytes().saturating_sub(bytes);
+                let mut group = Vec::new();
+                while let Some((i, item)) = source.peek() {
+                    if *i >= limits.max_operations() {
+                        break;
+                    }
+                    let Some((parent, bytes)) = candidate(item) else {
+                        break;
+                    };
+                    if sheet != parent || bytes > budget {
+                        break;
+                    }
+                    budget -= bytes;
+                    group
+                        .try_reserve(2)
+                        .map_err(|source| TransactionError::Allocation { source })?;
+                    group.push(source.next().expect("peeked item"));
+                }
+                if group.is_empty() {
+                    return Ok(Some(first));
+                }
+                group.insert(0, first);
+                self.pending.push(group.len());
+                self.items = group.into_iter();
+                continue;
+            };
+            let items = &self.items.as_slice()[..n];
+            if atomic && cell(&items[0].1) {
+                if n > 1 {
+                    self.pending.push(n - 1);
+                }
+                return Ok(self.items.next());
+            }
+            if atomic
+                && let Some(last) = items.iter().rposition(|(_, item)| !cell(item))
+                && last + 1 < n
+            {
+                self.pending.push(n - last - 1);
+                n = last + 1;
+            }
+            if n == 1 {
+                return Ok(self.items.next());
+            }
+            edit.flush_pending()?;
+            results
+                .try_reserve(n)
+                .map_err(|source| TransactionError::Allocation { source })?;
+            if let Ok((changed, _)) = edit.isolated(|edit| edit.xlsb_group(&items[..n])) {
+                results.extend(changed.into_iter().map(|changed| {
+                    ItemResult::Applied(Applied {
+                        changed,
+                        path: None,
+                        warnings: Box::default(),
+                        found: 0,
+                    })
+                }));
+                self.items.nth(n - 1);
+            } else {
+                self.pending.extend([n - n / 2, n / 2]);
+            }
+        }
+    }
+}
