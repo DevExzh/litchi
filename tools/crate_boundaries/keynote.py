@@ -8,6 +8,9 @@ from .common import (
     CAMEL_CASE_WORD,
     CARGO_PROST_DEPENDENCY,
     CARGO_SECTION_HEADER,
+    IWA_CHART_CODEC_PUBLIC_SOURCE,
+    IWA_CHART_CODEC_ROOT,
+    IWA_PROTOS_FACADE_SOURCE,
     IWA_TABLE_MERGE_TRANSACTION_SPECS,
     KEYNOTE_CHART_ARRANGEMENT_EXPORT_SOURCES,
     KEYNOTE_CHART_ARRANGEMENT_OWNER_SOURCE,
@@ -594,16 +597,12 @@ KEYNOTE_CHART_AXIS_TITLE_LEGACY_CALL = re.compile(
     r"remove_slide_chart_axis_title)(?![A-Za-z0-9_])[ \t\r\n]*\("
 )
 
-# The low-level codec is intentionally a private, format-neutral seam.  The
-# build-script provenance check fixes the exact ingress/rewrite spelling, so
+# The low-level codec is a hidden, format-neutral seam. The codec source
+# rules check the exact ingress/rewrite spelling, so
 # keep those names explicit here as a second source-boundary ratchet.
-KEYNOTE_CHART_AXIS_TITLE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_chart_axis_title_codec.rs"
-)
-KEYNOTE_CHART_AXIS_TITLE_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_CHART_AXIS_TITLE_CODEC_MODULE = "keynote_chart_axis_title_codec"
+KEYNOTE_CHART_AXIS_TITLE_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "axis_title.rs"
+KEYNOTE_CHART_AXIS_TITLE_CODEC_PUBLIC_SOURCE = IWA_CHART_CODEC_PUBLIC_SOURCE
+KEYNOTE_CHART_AXIS_TITLE_CODEC_MODULE = "axis_title"
 KEYNOTE_CHART_AXIS_TITLE_CODEC_REQUIRED_APIS = (
     "DecodeError",
     "DecodeLimit",
@@ -671,7 +670,7 @@ KEYNOTE_CHART_AXIS_TITLE_PACKAGE_MARKER_GROUPS = {
         "charge",
     ),
     "strict prepared codec": (
-        "keynote_chart_axis_title_codec",
+        "litchi_iwa_codecs::chart::axis_title",
         "prepare_axis_title_rewrite",
         "execution_requirements",
         "execute",
@@ -705,12 +704,12 @@ KEYNOTE_CHART_AXIS_TITLE_TEST_SOURCES = (
 )
 KEYNOTE_CHART_AXIS_TITLE_FUZZ_SOURCES = (
     Path(
-        "crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_chart_axis_title_codec.rs"
+        "crates/litchi-iwa-codecs/fuzz/fuzz_targets/keynote_chart_axis_title_codec.rs"
     ),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_chart_axis_title.rs"),
 )
 KEYNOTE_CHART_AXIS_TITLE_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_chart_axis_title"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/keynote_chart_axis_title"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_chart_axis_title"),
 )
 
@@ -1011,11 +1010,9 @@ KEYNOTE_MOVIE_TITLE_RAW_ID_PARAMETER = re.compile(
 KEYNOTE_MOVIE_TITLE_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/keynote_movie_caption_codec.rs"
 )
-KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_chart_caption_graph_codec.rs"
-)
+KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "caption_graph.rs"
 KEYNOTE_MOVIE_TITLE_CODEC_MODULE = "keynote_movie_caption_codec"
-KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_MODULE = "keynote_chart_caption_graph_codec"
+KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_MODULE = "litchi_iwa_codecs::chart::caption_graph"
 KEYNOTE_MOVIE_TITLE_CODEC_FUNCTIONS = frozenset(
     {
         "decode_movie_caption",
@@ -1086,7 +1083,7 @@ KEYNOTE_MOVIE_TITLE_GRAPH_MARKERS = frozenset(
         "replace_movie_title_reference",
         "next_object_identifier",
         "keynote_movie_caption_codec",
-        "keynote_chart_caption_graph_codec",
+        "litchi_iwa_codecs::chart::caption_graph",
         "keynote_movie_caption_codec",
     }
 )
@@ -8828,7 +8825,7 @@ def _keynote_chart_axis_title_check_codec(root: Path) -> list[str]:
             "focused litchi-keynote chart-axis-title public API is missing strict neutral "
             f"codec source: {KEYNOTE_CHART_AXIS_TITLE_CODEC_SOURCE}"
         ]
-    raw_source = codec_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(codec_path)
     source = _mask_rust_cfg_test_items(raw_source)
     code = _mask_rust_non_code(source)
     violations: list[str] = []
@@ -9136,7 +9133,7 @@ def audit_keynote_chart_axis_title_completion_source_topology(
         )
     direct_rewrite_patterns = [
         re.compile(
-            r"\b(?:keynote_chart_axis_title_codec\s*::\s*)?"
+            r"\b(?:axis_title\s*::\s*)?"
             r"rewrite_axis_title\s*\("
         )
     ]
@@ -9167,7 +9164,7 @@ def audit_keynote_chart_axis_title_completion_source_topology(
 
     codec_path = root / KEYNOTE_CHART_AXIS_TITLE_CODEC_SOURCE
     if codec_path.is_file():
-        codec_raw = codec_path.read_text(encoding="utf-8")
+        codec_raw = iwa_codec_source(codec_path)
         codec = _mask_rust_non_code(_mask_rust_cfg_test_items(codec_raw))
         if re.search(r"\bexecute\s*\(", codec) is None:
             violations.append(
@@ -9183,7 +9180,7 @@ def audit_keynote_chart_axis_title_completion_source_topology(
     # Keep the unit-test and fuzz seams tied to the owner activation.  A
     # cfg(test) decoy in the owner cannot satisfy the integration requirement.
     codec_raw = (
-        codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+        iwa_codec_source(codec_path) if codec_path.is_file() else ""
     )
     if re.search(r"(?m)#\s*\[\s*test\s*\]", codec_raw) is None:
         violations.append(
@@ -9439,15 +9436,9 @@ RETIRED_IWA_KEYNOTE_CHART_AXIS_VALUE_SETTINGS_MODULES = (
     "axis_scale",
 )
 
-KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_chart_axis_value_settings_codec.rs"
-)
-KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_MODULE = (
-    "keynote_chart_axis_value_settings_codec"
-)
+KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "axis_value_settings.rs"
+KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_PUBLIC_SOURCE = IWA_CHART_CODEC_PUBLIC_SOURCE
+KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_MODULE = "axis_value_settings"
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSCHChartAxisValueSettingsArchive.proto"
 )
@@ -9535,7 +9526,7 @@ KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PACKAGE_BUDGET_TYPE = re.compile(
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PACKAGE_MARKER_GROUPS = {
     "aggregate transaction budget": ("Budget", "budget", "charge"),
     "strict prepared codec": (
-        "keynote_chart_axis_value_settings_codec",
+        "litchi_iwa_codecs::chart::axis_value_settings",
         "execution_requirements",
         "execute",
     ),
@@ -9557,14 +9548,14 @@ KEYNOTE_CHART_AXIS_VALUE_SETTINGS_TEST_SOURCES = (
 )
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FUZZ_SOURCES = (
     Path(
-        "crates/litchi-iwa-protos/fuzz/fuzz_targets/"
+        "crates/litchi-iwa-codecs/fuzz/fuzz_targets/"
         "keynote_chart_axis_value_settings_codec.rs"
     ),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_chart_value_axis.rs"),
 )
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FUZZ_CORPORA = (
     Path(
-        "crates/litchi-iwa-protos/fuzz/corpus/"
+        "crates/litchi-iwa-codecs/fuzz/corpus/"
         "keynote_chart_axis_value_settings_codec"
     ),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_chart_value_axis"),
@@ -9755,18 +9746,18 @@ def _keynote_chart_axis_value_settings_check_projection(
                 f"marker {marker}: crates/litchi-iwa-protos/build.rs"
             )
 
-    public_path = root / KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_PROTOS_FACADE_SOURCE
     public_source = (
         public_path.read_text(encoding="utf-8") if public_path.is_file() else ""
     )
     if re.search(
         r"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{0,240}?"
-        r"^\s*mod\s+buffa_keynote_chart_axis_value_settings_generated\b",
+        r"^\s*pub\s+mod\s+buffa_keynote_chart_axis_value_settings_generated\b",
         public_source,
     ) is None:
         violations.append(
             "focused Keynote chart value-axis settings generated Buffa projection must "
-            "remain private: crates/litchi-iwa-protos/src/lib.rs"
+            "remain hidden: crates/litchi-iwa-protos/src/lib.rs"
         )
     if (
         "buffa-keynote-chart-axis-value-settings"
@@ -9789,7 +9780,7 @@ def _keynote_chart_axis_value_settings_check_codec(root: Path) -> list[str]:
             "focused litchi-keynote chart value-axis settings public API is missing "
             f"strict neutral codec source: {KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE}"
         ]
-    raw_source = codec_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(codec_path)
     source = _mask_rust_cfg_test_items(raw_source)
     code = _mask_rust_non_code(source)
     violations: list[str] = []
@@ -9820,7 +9811,7 @@ def _keynote_chart_axis_value_settings_check_codec(root: Path) -> list[str]:
             )
 
     # ``prost`` and eager generated Message decode/encode are forbidden in
-    # production.  The private Buffa lazy-view module is the only generated
+    # production.  The hidden Buffa view module is the only generated
     # ingress permitted, and raw source spans remain authoritative.
     eager_patterns = (
         re.compile(r"\bprost(?:_types)?\b"),
@@ -10097,7 +10088,7 @@ def audit_keynote_chart_axis_value_settings_facade_source_topology(
     codec_path = root / KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE
     codec_code = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""
@@ -10131,7 +10122,7 @@ def audit_keynote_chart_axis_value_settings_resource_source_topology(
     codec_path = root / KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE
     codec = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""
@@ -10184,7 +10175,7 @@ def audit_keynote_chart_axis_value_settings_completion_source_topology(
     codec_path = root / KEYNOTE_CHART_AXIS_VALUE_SETTINGS_CODEC_SOURCE
     codec = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""
@@ -10209,7 +10200,7 @@ def audit_keynote_chart_axis_value_settings_completion_source_topology(
             f"{KEYNOTE_CHART_AXIS_VALUE_SETTINGS_OWNER_SOURCE}"
         )
 
-    codec_raw = codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+    codec_raw = iwa_codec_source(codec_path) if codec_path.is_file() else ""
     if codec_path.is_file() and re.search(r"\bexecute\s*\(", codec) is None:
         violations.append(
             "focused litchi-keynote chart value-axis settings completion is missing codec "
@@ -11359,7 +11350,7 @@ def audit_keynote_movie_title_codec_source_topology(root: Path = ROOT) -> list[s
         else ""
     )
     codec_parts = [
-        _mask_rust_non_code(_mask_rust_cfg_test_items(path.read_text(encoding="utf-8")))
+        _mask_rust_non_code(_mask_rust_cfg_test_items(iwa_codec_source(path)))
         for path in codec_paths
     ]
     blob = "\n".join((owner, shared, *codec_parts))

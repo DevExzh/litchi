@@ -7,7 +7,7 @@
 //! component; an absent label is an empty `TSD.StandinCaptionArchive`.
 //! Setting a present label rewrites its storage text; setting an absent one
 //! authors the native inline caption graph (the shared
-//! `keynote_chart_caption_graph_codec`, the same four payloads the host
+//! `litchi_iwa_codecs::chart::caption_graph`, the same four payloads the host
 //! writes) and points the drawable at it; clearing a present label points
 //! the drawable at a fresh stand-in and keeps the old graph, as the
 //! application does for undo. Created objects take identifiers above every
@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
+use litchi_iwa_codecs::chart::caption_graph as graph_codec;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage};
-use litchi_iwa_protos::keynote_chart_caption_graph_codec as graph_codec;
 use litchi_iwa_style::caption;
 use thiserror::Error as ThisError;
 
