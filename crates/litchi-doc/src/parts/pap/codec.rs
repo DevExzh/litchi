@@ -659,7 +659,7 @@ impl ParagraphProperties {
         }))
     }
 
-    pub(super) fn parse_border_style(code: u8, current: bool) -> Result<Option<BorderStyle>> {
+    pub(crate) fn parse_border_style(code: u8, current: bool) -> Result<Option<BorderStyle>> {
         Ok(Some(match code {
             0 => return Ok(None),
             1 => BorderStyle::Single,

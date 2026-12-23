@@ -1,10 +1,13 @@
 //! Direct run formatting and reversible CHPX fragments.
 
+mod decoration;
 use super::{
     Change, CharacterEffect, Edit, Error, Refusal, Result, TextTarget, character_edit_error,
     drawing_dependency, has_structural_content, resolve_target, text_revision_intersects,
 };
 use crate::parts::chp::{HighlightColor, UnderlineStyle};
+use crate::parts::pap::{Border, BorderStyle, Shading};
+use crate::sprm_operations as op;
 
 /// Independently selectable script fonts in a Word character property group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,6 +37,24 @@ impl ScriptFont {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// High ANSI font registered in the font table.
+    HighAnsiFont(&'a str),
+    /// Font bias for ambiguous characters (default, East Asian or complex).
+    FontHint(u8),
+    /// Underline RGB color, or automatic.
+    UnderlineColor(Option<[u8; 3]>),
+    /// Horizontal scale in percent, from 1 to 600.
+    Scale(u16),
+    /// East Asian emphasis mark, from 0 to 4.
+    Emphasis(u8),
+    /// Display this text according to the document grid.
+    SnapToGrid(bool),
+    /// Border on all four sides of the text.
+    Border(Border),
+    /// Pattern and foreground and background colors.
+    Shading(Shading),
+    /// Language identifier for one script.
+    Language(ScriptFont, u16),
     /// Right-to-left layout.
     RightToLeft(bool),
     /// Bold complex-script text.
@@ -93,6 +114,15 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::HighAnsiFont(_) => CharacterValueProperty::HighAnsiFont,
+            Self::FontHint(_) => CharacterValueProperty::FontHint,
+            Self::UnderlineColor(_) => CharacterValueProperty::UnderlineColor,
+            Self::Scale(_) => CharacterValueProperty::Scale,
+            Self::Emphasis(_) => CharacterValueProperty::Emphasis,
+            Self::SnapToGrid(_) => CharacterValueProperty::SnapToGrid,
+            Self::Border(_) => CharacterValueProperty::Border,
+            Self::Shading(_) => CharacterValueProperty::Shading,
+            Self::Language(slot, _) => CharacterValueProperty::Language(*slot),
             Self::RightToLeft(_) => CharacterValueProperty::RightToLeft,
             Self::ComplexBold(_) => CharacterValueProperty::ComplexBold,
             Self::ComplexItalic(_) => CharacterValueProperty::ComplexItalic,
@@ -123,6 +153,24 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// High ANSI font registered in the font table.
+    HighAnsiFont,
+    /// Font bias for ambiguous characters (default, East Asian or complex).
+    FontHint,
+    /// Underline RGB color, or automatic.
+    UnderlineColor,
+    /// Horizontal scale in percent, from 1 to 600.
+    Scale,
+    /// East Asian emphasis mark, from 0 to 4.
+    Emphasis,
+    /// Display this text according to the document grid.
+    SnapToGrid,
+    /// Border on all four sides of the text.
+    Border,
+    /// Pattern and foreground and background colors.
+    Shading,
+    /// Language identifier for one script.
+    Language(ScriptFont),
     /// Right-to-left layout.
     RightToLeft,
     /// Bold complex-script text.
@@ -166,8 +214,21 @@ pub enum CharacterValueProperty {
 }
 
 impl CharacterValueProperty {
-    pub(super) const fn wire_name(self) -> &'static str {
+    /// Unified assignment name for this property.
+    #[must_use]
+    pub const fn wire_name(self) -> &'static str {
         match self {
+            Self::HighAnsiFont => "font.hAnsi",
+            Self::FontHint => "font.hint",
+            Self::UnderlineColor => "underline.color",
+            Self::Scale => "scale",
+            Self::Emphasis => "em",
+            Self::SnapToGrid => "snapToGrid",
+            Self::Border => "bdr",
+            Self::Shading => "shading",
+            Self::Language(ScriptFont::Latin) => "lang.latin",
+            Self::Language(ScriptFont::EastAsian) => "lang.ea",
+            Self::Language(ScriptFont::Complex) => "lang.cs",
             Self::Underline => "underline",
             Self::VerticalPosition => "vertAlign",
             Self::RightToLeft => "rtl",
@@ -196,6 +257,18 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     pub(super) const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::HighAnsiFont => &[op::SPRM_C_RG_FTC2],
+            Self::FontHint => &[op::SPRM_C_IDCT_HINT],
+            Self::UnderlineColor => &[op::SPRM_C_CV_UL],
+            Self::Scale => &[op::SPRM_C_CHAR_SCALE],
+            Self::Emphasis => &[0x2A34],
+            Self::SnapToGrid => &[op::SPRM_C_F_USE_PGSU_SETTINGS],
+            Self::Border => &[op::SPRM_C_BRC80, op::SPRM_C_BRC],
+            Self::Shading => &[op::SPRM_C_SHD80, op::SPRM_C_SHD],
+            // Word 97 LIDs precede the current operands ([MS-DOC] 2.6.1).
+            Self::Language(ScriptFont::Latin) => &[0x486D, 0x4873],
+            Self::Language(ScriptFont::EastAsian) => &[0x486E, 0x4874],
+            Self::Language(ScriptFont::Complex) => &[op::SPRM_C_LID_BI],
             Self::Fill => &[
                 crate::sprm_operations::SPRM_C_SHD80,
                 crate::sprm_operations::SPRM_C_SHD,
@@ -317,11 +390,41 @@ impl Edit {
 
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
+        let ops = value.property().opcodes();
         match value {
+            CharacterValue::FontHint(3..)
+            | CharacterValue::Emphasis(5..)
+            | CharacterValue::Scale(0 | 601..) => {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            },
+            CharacterValue::FontHint(n) | CharacterValue::Emphasis(n) => {
+                fragment.extend(ops[0].to_le_bytes());
+                fragment.push(n);
+            },
+            CharacterValue::Scale(n) | CharacterValue::Language(_, n) => {
+                for opcode in ops {
+                    fragment.extend(opcode.to_le_bytes());
+                    fragment.extend(n.to_le_bytes());
+                }
+            },
+            CharacterValue::UnderlineColor(color) => {
+                fragment.extend(ops[0].to_le_bytes());
+                fragment.extend(color.map_or([0, 0, 0, 255], |[r, g, b]| [r, g, b, 0]));
+            },
+            CharacterValue::Border(line) => {
+                if line.style != BorderStyle::None && !(2..=96).contains(&line.width) {
+                    return Err(Error::Refused(Refusal::InvalidProperty));
+                }
+                super::properties::border_pair(&mut fragment, ops[0], ops[1], line)?;
+            },
+            CharacterValue::Shading(shade) => {
+                super::properties::shading_pair(&mut fragment, ops[0], ops[1], shade);
+            },
             CharacterValue::Fill(rgb) => {
                 append_fill(&mut fragment, value.property().opcodes(), rgb)
             },
-            CharacterValue::RightToLeft(on)
+            CharacterValue::SnapToGrid(on)
+            | CharacterValue::RightToLeft(on)
             | CharacterValue::ComplexBold(on)
             | CharacterValue::ComplexItalic(on)
             | CharacterValue::NoProof(on) => {
@@ -382,7 +485,8 @@ impl Edit {
                 fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
                 fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
             },
-            CharacterValue::Font(name)
+            CharacterValue::HighAnsiFont(name)
+            | CharacterValue::Font(name)
             | CharacterValue::DefaultFont(name)
             | CharacterValue::ScriptFont(_, name) => {
                 let ftc = self.font_index(name)?;

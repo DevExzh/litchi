@@ -320,10 +320,8 @@ impl CharacterProperties {
                 *chp = Self::default();
                 chp.is_spec = preserve_spec;
             },
-            // Operation 0x34: sprmCKcd - Keyboard code
-            0x34 => {
-                // Keyboard code - not commonly used
-            },
+            // sprmCKcd ([MS-DOC] 2.6.1)
+            0x34 => chp.emphasis = sprm.operand_byte().filter(|&v| v <= 4),
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
@@ -381,6 +379,7 @@ impl CharacterProperties {
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
+                    chp.underline_specified = true;
                     chp.underline = UnderlineStyle::from_wire(val).unwrap_or(match val {
                         5 => UnderlineStyle::Thick,
                         8 => UnderlineStyle::DashDotDot,
@@ -691,7 +690,15 @@ impl CharacterProperties {
                 chp.deletion_revision_id =
                     Self::revision_reason(sprm, "sprmCIdslRMarkDel", tolerance)?;
             },
-            0x5B | 0x68..=0x6C => {
+            0x68 => {
+                if let Some(value) = sprm.operand_byte() {
+                    chp.snap_to_grid = Some(Self::get_toggle_value(
+                        value,
+                        chp.snap_to_grid.or(Some(true)),
+                    ));
+                }
+            },
+            0x5B | 0x69..=0x6C => {
                 // Retained for future structured border/revision metadata.
             },
             // Default: Unknown or unsupported SPRM
