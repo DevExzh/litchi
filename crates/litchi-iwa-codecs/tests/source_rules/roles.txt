@@ -16,7 +16,11 @@ src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
 src/lib.rs structural
-src/text/annotation_author.rs lazy+bounded buffa_annotation_author_generated
+src/text/annotation_author.rs wire
+src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
+src/text/annotation_author/read.rs lazy buffa_annotation_author_generated
+src/text/annotation_author/rewrite.rs raw
+src/text/annotation_author/tests.rs test
 src/text/comment_storage.rs lazy buffa_comment_storage_generated
 src/text/comment_storage/lifecycle.rs raw
 src/text/comment_storage/lifecycle/lifecycle_tests.rs test
