@@ -3781,7 +3781,7 @@ pub mod conditional_formatting {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
-    /// `direction` (string, read only), scoped to the `conditionalFormatting` element.
+    /// `direction` (string), scoped to the `conditionalFormatting` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<Text> = PropKey::new("direction");
 
@@ -12615,6 +12615,12 @@ pub mod ods {
         /// `width` in `ods`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `opacity` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
     }
     pub mod shape {
         use super::super::*;

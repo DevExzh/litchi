@@ -1394,6 +1394,7 @@ struct SheetLayout {
     print_ranges: Option<String>,
     column_layout: bool,
     objects: Vec<Option<String>>,
+    drawings: bool,
 }
 
 impl LayoutIndex {
@@ -1454,6 +1455,7 @@ impl LayoutIndex {
             print_ranges: get(b"print-ranges"),
             column_layout: false,
             objects: Vec::new(),
+            drawings: false,
         });
     }
 }

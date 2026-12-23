@@ -542,3 +542,7 @@ time.
 
 The package ships its type stubs and `py.typed`, so mypy, pyright and IDEs
 see these signatures.
+
+## Acknowledgements
+
+This software is based in part on the work of the Independent JPEG Group.

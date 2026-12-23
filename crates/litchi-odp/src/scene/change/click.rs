@@ -60,7 +60,17 @@ impl Planner<'_> {
     fn listener(&self, click: &ShapeAction) -> Result<String> {
         let root = self.root_tag()?;
         let mut declarations = String::new();
-        let mut bind = |prefix, uri| root.bind(uri, prefix, &mut declarations);
+        let mut bind = |preferred: &str, uri: &str| {
+            if let Some(prefix) = root.prefix_of(uri) {
+                return prefix.to_owned();
+            }
+            let mut prefix = preferred.to_owned();
+            while root.key_of_local(&prefix).is_some() {
+                prefix.push('_');
+            }
+            declarations.push_str(&format!(r#" xmlns:{prefix}="{uri}""#));
+            prefix
+        };
         let presentation = bind(
             "presentation",
             "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",

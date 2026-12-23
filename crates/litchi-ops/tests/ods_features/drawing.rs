@@ -1,0 +1,472 @@
+use super::*;
+use litchi_ops::Key;
+
+const SHAPE: &str = "/Sheet1/shape[1]";
+const PICTURE: &str = "/Sheet1/picture[1]";
+
+#[test]
+fn formatting_survives_reopen_and_undo() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "First\nSecond")
+                .prop(Key::wire("fill"), "#123456")
+                .prop(Key::wire("font.name"), "Liberation Sans")
+                .prop(Key::wire("valign"), "ctr")
+                .prop(Key::wire("font.bold"), true)
+                .prop(Key::wire("align"), "centre")
+                .prop(Key::wire("margin"), "1,2pt,3,4"),
+        )
+        .must()
+        .file;
+    let file = reopen(&file, false);
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                SHAPE,
+                props! {
+                    Key::wire("font.size") => "16pt",
+                    Key::wire("color") => "#22BB44",
+                    Key::wire("underline") => "dbl",
+                    Key::wire("italic") => true,
+                    Key::wire("shadow") => "#110033",
+                },
+            )
+        })
+        .must();
+    let updated = reopen(commit.file(), true);
+    assert_eq!(prop(&updated, SHAPE, "fill").as_deref(), Some("#123456"));
+    for (key, expected) in [
+        ("font", "Liberation Sans"),
+        ("valign", "middle"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("underline", "double"),
+        ("align", "center"),
+        ("color", "#22BB44"),
+        ("margin", "1pt,2pt,3pt,4pt"),
+        ("shadow", "#110033"),
+    ] {
+        let got = prop(&updated, SHAPE, key).unwrap();
+        assert_eq!(got, expected, "{key}");
+        assert_eq!(
+            updated
+                .set(SHAPE, props! {Key::wire(key)=>got})
+                .must()
+                .to_bytes()
+                .must(),
+            updated.to_bytes().must(),
+            "{key}"
+        );
+    }
+    assert!(part(&updated, "content.xml").contains("fo:font-size=\"16pt\""));
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .must()
+            .to_bytes()
+            .must(),
+        file.to_bytes().must()
+    );
+    for props in [
+        props! {Key::wire("font.bold")=>false,Key::wire("bold")=>true},
+        props! {Key::wire("bold")=>true,Key::wire("font.bold")=>false},
+    ] {
+        assert!(updated.set(SHAPE, props).is_err());
+    }
+}
+
+#[test]
+fn pictures_and_shapes_share_one_style_publication() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("opacity"), "70%"),
+        )
+        .must()
+        .file
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape").prop(Key::wire("text"), "Shape"),
+        )
+        .must()
+        .file;
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                PICTURE,
+                props! {Key::wire("opacity")=>"0.5",Key::wire("shadow")=>"true"},
+            )?;
+            tx.set(SHAPE, props! {Key::wire("bold")=>true})?;
+            Ok(())
+        })
+        .must();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    let updated = reopen(commit.file(), false);
+    assert_eq!(prop(&updated, PICTURE, "opacity").as_deref(), Some("0.5"));
+    assert_eq!(prop(&updated, SHAPE, "bold").as_deref(), Some("true"));
+    let xml = part(&updated, "content.xml");
+    assert!(xml.contains("draw:image-opacity=\"50%\""));
+    assert!(xml.contains("draw:shadow=\"visible\""));
+    assert_eq!(
+        updated
+            .dump()
+            .must()
+            .warnings()
+            .iter()
+            .filter(|e| e.to_string().contains("drawings"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn shared_paragraph_and_span_styles_in_flat_sheets() {
+    let styles = r#"<office:automatic-styles
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <style:style style:name="para" style:family="paragraph">
+            <style:text-properties fo:font-weight="bold" style:font-weight-asian="bold"
+                style:font-weight-complex="bold" fo:font-style="italic"
+                style:font-style-asian="italic" style:font-style-complex="italic"/>
+        </style:style>
+        <style:style style:name="span" style:family="text">
+            <style:text-properties fo:font-weight="normal"/>
+        </style:style>
+    </office:automatic-styles><office:body>"#;
+    let xml = include_str!("../../../../test-data/odf/ods/sheet-shapes.fods")
+        .replace("<office:body>", styles)
+        .replace("<text:p>Quarterly totals", r#"<text:p text:style-name="para">Quarterly <text:span text:style-name="span">totals</text:span>"#)
+        .replace("<text:p>Go", r#"<text:p text:style-name="para">Go"#);
+    let path = "/Shapes/shape[1]";
+    let file = litchi_ops::open_bytes(xml.as_bytes().to_vec()).must();
+    assert_eq!(prop(&file, path, "bold"), None);
+    let updated = file
+        .set(
+            path,
+            props! {Key::wire("bold")=>true,Key::wire("italic")=>false},
+        )
+        .must();
+    assert_eq!(prop(&updated, path, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&updated, path, "italic").as_deref(), Some("false"));
+    assert_eq!(
+        prop(&updated, "/Shapes/shape[2]", "italic").as_deref(),
+        Some("true")
+    );
+    let bytes = updated.to_bytes().must();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains(r#"<text:p text:style-name="para">Go</text:p>"#)
+    );
+    assert_eq!(
+        updated
+            .set(
+                path,
+                props! {Key::wire("italic")=>false,Key::wire("bold")=>true}
+            )
+            .must()
+            .to_bytes()
+            .must(),
+        bytes
+    );
+}
+
+#[test]
+fn equal_follow_up_preserves_add_in_either_order() {
+    for props in [
+        props! { Key::wire("bold") => true, Key::wire("align") => "center" },
+        props! { Key::wire("align") => "center", Key::wire("bold") => true },
+    ] {
+        let commit = workbook()
+            .edit(|tx| {
+                tx.add(
+                    "/Sheet1",
+                    NewNode::wire("shape")
+                        .prop(Key::wire("text"), "One")
+                        .prop(Key::wire("bold"), true)
+                        .prop(Key::wire("align"), "center"),
+                )?;
+                tx.set(SHAPE, props)?;
+                Ok(())
+            })
+            .must();
+        assert_eq!(prop(commit.file(), SHAPE, "text").as_deref(), Some("One"));
+        assert_eq!(prop(commit.file(), SHAPE, "bold").as_deref(), Some("true"));
+        let updated = commit
+            .file()
+            .edit(|tx| {
+                tx.set(SHAPE, props! {Key::wire("bold")=>false})?;
+                tx.set(SHAPE, props! {Key::wire("bold")=>true})?;
+                Ok(())
+            })
+            .must();
+        assert_eq!(prop(updated.file(), SHAPE, "bold").as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn drawings_are_children_of_an_empty_sheet() {
+    let empty = litchi_ops::create(FileFormat::Ods).must();
+    for node in [
+        NewNode::wire("shape").prop(Key::wire("text"), "Hello"),
+        NewNode::wire("shape")
+            .prop(Key::wire("text"), "Hello")
+            .prop(Key::wire("bold"), true),
+    ] {
+        let added = empty.add("/Sheet1", node).must().file;
+        assert_eq!(
+            prop(&reopen(&added, false), SHAPE, "text").as_deref(),
+            Some("Hello")
+        );
+        let xml = part(&added, "content.xml");
+        assert!(xml.find("</table:shapes>").unwrap() < xml.find("</table:table>").unwrap());
+    }
+    let picture = empty
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("opacity"), "42%"),
+        )
+        .must()
+        .file;
+    assert_eq!(
+        prop(&reopen(&picture, true), PICTURE, "opacity").as_deref(),
+        Some("0.42")
+    );
+}
+
+#[test]
+fn dump_warns_once_per_sheet_with_drawings() {
+    let xml = include_str!("../../../../test-data/odf/ods/sheet-shapes.fods").replace(
+        "</office:spreadsheet>",
+        r#"<table:table table:name="Empty"/>
+            <table:table table:name="Other"><table:shapes><draw:rect/></table:shapes></table:table>
+            </office:spreadsheet>"#,
+    );
+    let file = litchi_ops::open_bytes(xml.into_bytes()).must();
+    let warnings: Vec<_> = file
+        .dump()
+        .must()
+        .warnings()
+        .iter()
+        .map(ToString::to_string)
+        .filter(|s| s.contains("drawings"))
+        .collect();
+    assert_eq!(warnings.len(), 2);
+    assert!(warnings[0].contains("/sheet[1]"));
+    assert!(warnings[1].contains("/sheet[3]"));
+}
+
+fn styled(properties: &str, shape: &str) -> File {
+    let xml = format!(
+        r#"<office:document office:version="1.3"
+        office:mimetype="application/vnd.oasis.opendocument.spreadsheet"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+        xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        {properties}
+        <office:body><office:spreadsheet><table:table table:name="Sheet1">
+        <table:shapes>{shape}</table:shapes>
+        <table:table-row><table:table-cell/></table:table-row>
+        </table:table></office:spreadsheet></office:body></office:document>"#
+    );
+    litchi_ops::open_bytes(xml.into_bytes()).must()
+}
+
+#[test]
+fn mixed_scripts_need_matching_size_weight_and_style() {
+    let file = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Mixed" style:family="paragraph">
+        <style:text-properties fo:font-size="28pt" fo:font-weight="bold"
+            style:font-weight-asian="normal" style:font-weight-complex="bold"
+            fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="normal"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Mixed">中文 Latin عربي</text:p></draw:rect>"#,
+    );
+    for key in ["size", "bold", "italic"] {
+        assert_eq!(prop(&file, SHAPE, key), None, "{key}");
+    }
+    let props = props! { Key::wire("bold") => true, Key::wire("italic") => true, Key::wire("size") => "28pt" };
+    let updated = file.set(SHAPE, props.clone()).must();
+    let bytes = updated.to_bytes().must();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    for script in ["asian", "complex"] {
+        for (key, value) in [("weight", "bold"), ("style", "italic"), ("size", "28pt")] {
+            assert!(xml.contains(&format!("style:font-{key}-{script}=\"{value}\"")));
+        }
+    }
+    assert_eq!(prop(&updated, SHAPE, "italic").as_deref(), Some("true"));
+    assert_eq!(updated.set(SHAPE, props).must().to_bytes().must(), bytes);
+}
+
+#[test]
+fn list_items_participate_in_the_whole_shape_value() {
+    let file = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Heading" style:family="paragraph">
+        <style:text-properties fo:font-weight="bold"
+            style:font-weight-asian="bold" style:font-weight-complex="bold"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Heading">Head</text:p>
+           <text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list></draw:rect>"#,
+    );
+    assert_eq!(prop(&file, SHAPE, "bold"), None);
+    let updated = file.set(SHAPE, props! {Key::wire("bold")=>true}).must();
+    let bytes = updated.to_bytes().must();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("<text:list-item><text:p text:style-name=")
+    );
+    assert_eq!(prop(&updated, SHAPE, "bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn missing_shadow_color_and_automatic_text_color_are_not_explicit_colors() {
+    let file = styled(
+        r##"<office:styles><style:style style:name="Parent" style:family="graphic">
+            <style:graphic-properties draw:shadow-color="#ff0000"/></style:style></office:styles>
+        <office:automatic-styles>
+        <style:style style:name="G" style:family="graphic" style:parent-style-name="Parent">
+            <style:graphic-properties draw:shadow="visible"/></style:style>
+        <style:style style:name="P" style:family="paragraph">
+            <style:text-properties fo:color="#ff0000" style:use-window-font-color="true"/>
+        </style:style></office:automatic-styles>"##,
+        r#"<draw:rect draw:style-name="G"><text:p text:style-name="P">Text</text:p></draw:rect>"#,
+    );
+    assert_eq!(prop(&file, SHAPE, "shadow"), None);
+    assert_eq!(prop(&file, SHAPE, "color"), None);
+    for props in [
+        props! {Key::wire("color")=>"#FF0000",Key::wire("shadow")=>"#000000"},
+        props! {Key::wire("shadow")=>"#000000",Key::wire("color")=>"#FF0000"},
+    ] {
+        let updated = file.set(SHAPE, props).must();
+        assert_eq!(prop(&updated, SHAPE, "color").as_deref(), Some("#FF0000"));
+        assert_eq!(prop(&updated, SHAPE, "shadow").as_deref(), Some("#000000"));
+    }
+}
+
+#[test]
+fn font_face_references_resolve_to_families() {
+    let file = styled(
+        r#"<office:font-face-decls>
+        <style:font-face style:name="FaceA" svg:font-family="'Liberation Serif'"/>
+        </office:font-face-decls>
+        <office:automatic-styles><style:style style:name="P" style:family="paragraph">
+        <style:text-properties style:font-name="FaceA" fo:font-family="Fallback"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect draw:text-style-name="P"><text:p>Text</text:p></draw:rect>"#,
+    );
+    let font = prop(&file, SHAPE, "font").unwrap();
+    assert_eq!(font, "Liberation Serif");
+    assert_eq!(
+        file.set(SHAPE, props! {Key::wire("font")=>font})
+            .must()
+            .to_bytes()
+            .must(),
+        file.to_bytes().must()
+    );
+}
+
+#[test]
+fn replacing_and_removing_drawings_releases_only_unused_styles() {
+    let mut file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "One")
+                .prop(Key::wire("fill"), "#112233")
+                .prop(Key::wire("shadow"), "true")
+                .prop(Key::wire("bold"), true),
+        )
+        .must()
+        .file;
+    for value in [false, true, false, true] {
+        file = file
+            .set(
+                SHAPE,
+                props! {Key::wire("bold")=>value,Key::wire("shadow")=>value.to_string()},
+            )
+            .must();
+        let xml = part(&file, "content.xml");
+        assert_eq!(xml.matches("style:name=\"Litchi_Drawing_").count(), 2);
+        assert!(!xml.contains("Litchi_Shape_"));
+        assert_eq!(prop(&file, SHAPE, "fill").as_deref(), Some("#112233"));
+    }
+    let removed = file.remove(SHAPE).must();
+    assert!(!part(&removed, "content.xml").contains("Litchi_Drawing_"));
+
+    let shared = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Litchi_Drawing_1" style:family="paragraph">
+        <style:paragraph-properties fo:text-align="end"/></style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Litchi_Drawing_1">A</text:p></draw:rect>
+           <draw:rect><text:p text:style-name='Litchi_Drawing_1'>B</text:p></draw:rect>"#,
+    );
+    let updated = shared
+        .set(SHAPE, props! {Key::wire("align")=>"left"})
+        .must();
+    assert_eq!(
+        prop(&updated, "/Sheet1/shape[2]", "align").as_deref(),
+        Some("right")
+    );
+    let removed = updated.remove(SHAPE).must();
+    assert_eq!(prop(&removed, SHAPE, "align").as_deref(), Some("right"));
+}
+
+#[test]
+fn warn_applies_supported_assignments_with_unrepresentable_fonts_or_shadows() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape").prop(Key::wire("text"), "One"),
+        )
+        .must()
+        .file;
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [
+        ("font", "Arial, Helvetica"),
+        ("shadow", "000000-4-45-3-40"),
+        ("shadow", "accent1"),
+    ] {
+        for props in [
+            props! {Key::wire("name")=>"New",Key::wire(key)=>value},
+            props! {Key::wire(key)=>value,Key::wire("name")=>"New"},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(SHAPE.into());
+            item.props = Some(litchi_ops::Props::from_props(props).must());
+            assert_eq!(
+                file.apply(&item).unwrap_err().code(),
+                Code::UnsupportedProperty
+            );
+            let commit = file.apply_with(&item, &options).must();
+            assert_eq!(commit.value().warnings.len(), 1);
+            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(commit.file(), SHAPE, "name").as_deref(), Some("New"));
+        }
+    }
+    let invalid = file
+        .set(SHAPE, props! {Key::wire("align")=>"distributed"})
+        .unwrap_err();
+    assert_eq!(invalid.code(), Code::InvalidValue);
+    assert!(
+        invalid
+            .to_string()
+            .contains("left, center, right or justify")
+    );
+}

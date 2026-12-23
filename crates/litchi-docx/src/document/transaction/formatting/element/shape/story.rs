@@ -5,7 +5,8 @@ use super::{
     validate_authored_text,
 };
 
-use super::super::{rewrite_text_owner, scan_paragraph_text_owner, staging_add};
+use super::super::super::super::scan_story_text_owner;
+use super::super::{rewrite_text_owner, staging_add};
 use crate::part_scan::{Bindings, wrap};
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
 
@@ -56,7 +57,7 @@ pub(super) fn rewrite(
             continue;
         };
         validate_authored_text(line).map_err(refusal)?;
-        match scan_paragraph_text_owner(old) {
+        match scan_story_text_owner(old) {
             Ok(mut current) => {
                 // LF represents both a paragraph boundary and a soft break.
                 // Keep as many of this paragraph's line breaks as the input
