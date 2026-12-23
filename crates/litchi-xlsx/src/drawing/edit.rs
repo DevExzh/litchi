@@ -189,8 +189,7 @@ fn eager_elements(package: &OpcPackage, worksheet: &PackURI) -> Result<Vec<Eleme
     };
     let part = package.get_part(&drawing)?;
     let limits = Limits::from_source_limits(package.read_limits());
-    Ok(objects::read(
-        part.blob(),
+    Ok(objects::DrawingSource::Eager(part.blob_arc()).read(
         part.rels(),
         |target| {
             let image = package.get_part(target).ok()?;
@@ -223,8 +222,7 @@ pub(crate) fn source_elements(
         ));
     }
     let data = part.data()?;
-    Ok(objects::read(
-        data.as_bytes(),
+    Ok(objects::DrawingSource::Source(data).read(
         part.rels(),
         |target| {
             let image = package.part(target).ok()?;

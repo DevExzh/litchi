@@ -55,51 +55,36 @@ pub fn outer_shadow(
     r: &mut NsReader<&[u8]>,
     paint: StopColor,
 ) -> Option<fill::Shadow> {
-    let get = |k: &[u8]| lexical::attribute(tag, k, tag.decoder()).ok().flatten();
-    let num = |k: &[u8]| get(k).as_deref().unwrap_or("0").parse::<u32>().ok();
-    fill::only_attributes(
-        tag,
-        &[
-            b"blurRad",
-            b"dist",
-            b"dir",
-            b"rotWithShape",
-            b"algn",
-            b"sx",
-            b"sy",
-            b"kx",
-            b"ky",
-        ],
-    )?;
-    if get(b"algn").is_some_and(|v| !alignment(&v)) {
-        return None;
-    }
-    for key in [b"sx", b"sy"] {
-        if let Some(v) = get(key)
-            && lexical::percentage(&v).ok()? != 100_000
-        {
-            return None;
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+
+    // Decode each attribute once. In a drawing of many distinct shadows,
+    // looking up each field separately repeats the checked attribute scan.
+    let (mut blur, mut dist, mut angle) = (0, 0, 0);
+    let mut rotate = None;
+    for attr in tag.checked_attributes() {
+        let attr = attr.ok()?;
+        if attr.key.as_namespace_binding().is_some() {
+            continue;
+        }
+        let decoded = lexical::decode(b"outerShdw", &attr, tag.decoder()).ok();
+        let value = decoded.as_deref();
+        let number = || value.unwrap_or("0").parse::<u32>().ok();
+        match attr.key.as_ref() {
+            b"blurRad" => blur = number()?,
+            b"dist" => dist = number()?,
+            b"dir" => angle = number()?,
+            b"rotWithShape" => rotate = lexical::boolean(value?),
+            b"algn" if value.is_none_or(alignment) => {},
+            b"sx" | b"sy" if lexical::percentage(value.unwrap_or("100000")).ok()? == 100_000 => {},
+            b"kx" | b"ky" if value.unwrap_or("0").parse::<i32>().ok()? == 0 => {},
+            _ => return None,
         }
     }
-    for key in [b"kx", b"ky"] {
-        if let Some(v) = get(key)
-            && v.parse::<i32>().ok()? != 0
-        {
-            return None;
-        }
-    }
-    let angle = num(b"dir")?;
-    if angle >= 21_600_000 || lexical::boolean(&get(b"rotWithShape")?)? {
+    if angle >= 21_600_000 || rotate? {
         return None;
     }
     let (c, a) = paint(&fill::read_color(r)?)?;
-    Some((
-        c,
-        num(b"blurRad")?,
-        num(b"dist")?,
-        angle,
-        a.unwrap_or(100_000),
-    ))
+    Some((c, blur, dist, angle, a.unwrap_or(100_000)))
 }
 
 /// Carry the producer's mapping attributes over to a fresh linear fill or outer shadow.

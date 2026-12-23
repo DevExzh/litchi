@@ -14,6 +14,7 @@
 
 mod picture;
 mod scan;
+pub use picture::source::DrawingSource;
 pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape};
 use scan::scan;
 

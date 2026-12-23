@@ -397,3 +397,34 @@ fn state_refusals_identify_the_markup_owner_and_retry_the_other_keys() {
         }
     }
 }
+
+#[test]
+fn distinct_shadows_keep_their_own_color_and_distance() {
+    let mut file = workbook();
+    for _ in 0..4 {
+        file = file.add("/Sheet1", NewNode::wire("shape")).unwrap().file;
+    }
+    let colors = ["112233", "445566", "112233", "778899"];
+    let file = drawing(&file, |xml| {
+        let mut edited = xml.to_owned();
+        for i in (0..4).rev() {
+            let start = edited.match_indices("</xdr:spPr>").nth(i).unwrap().0;
+            let dist = if i == 3 { 25400 } else { 12700 };
+            edited.insert_str(start, &format!(
+                r#"<a:effectLst><a:outerShdw dist="{dist}" algn="tl" rotWithShape="0"><a:srgbClr val="{}"/></a:outerShdw></a:effectLst>"#, colors[i]
+            ));
+        }
+        edited
+    });
+    for eager in [true, false] {
+        let opened = reopen(&file, eager);
+        for (i, color) in colors.iter().enumerate() {
+            let path = format!("/Sheet1/shape[{}]", i + 1);
+            let dist = if i == 3 { 2 } else { 1 };
+            assert_eq!(
+                prop(&opened, &path, "shadow"),
+                Some(format!("#{color}-0-0-{dist}-100"))
+            );
+        }
+    }
+}

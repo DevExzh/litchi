@@ -25,6 +25,14 @@ fn fields(tag: &BytesStart<'_>, keys: [&[u8]; 4]) -> [Option<String>; 4] {
 /// Scan a drawing part's top-level anchors. Names are matched by local name
 /// under the `SpreadsheetDrawing` and `DrawingML` vocabularies.
 pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize, u32)> {
+    inventory(xml, limits, None)
+}
+
+pub(super) fn inventory<C: Color>(
+    xml: &[u8],
+    limits: Limits,
+    source: Option<&super::DrawingSource>,
+) -> Result<(Vec<Element<C>>, usize, u32)> {
     limits.drawing_bytes(xml.len())?;
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut stack: Vec<BytesStart<'_>> = Vec::new();
@@ -312,7 +320,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
             Event::End(_) => {
                 if C::READ_EFFECTS
                     && stack.len() == 4
-                    && let Some(paint) = paints.finish(&stack, xml, start)
+                    && let Some(paint) = paints.finish(&stack, xml, start, source)
                     && let Some(object) = current.as_mut()
                 {
                     object.paint = Some(paint);

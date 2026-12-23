@@ -1,36 +1,124 @@
-//! Retain only direct paint fragments during the existing anchor scan.
-//! The namespace reader runs on first access to an effect, never on the part.
+//! Keep offsets into the drawing and resolve its paints on first use.
+//! Neighbouring anchors usually share all four namespace scopes.
 
 use super::{DML, Effects, STRICT_DML, STRICT_XDR, XDR};
+use crate::objects::{Color, Element, Limits, Result, resolve, scan};
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::chart::edit::formatting::StopColor;
+use litchi_opc::{PackURI, PartData, Relationships};
 use quick_xml::{
     NsReader,
     events::{BytesStart, Event},
     name::ResolveResult,
 };
-use std::sync::{Arc, OnceLock};
+use std::{
+    fmt,
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
+
+/// Shared drawing XML. Source-backed parts keep their memory reservation.
+#[derive(Clone)]
+pub enum DrawingSource {
+    /// An eager package's drawing blob.
+    Eager(Arc<Vec<u8>>),
+    /// A source-backed drawing part.
+    Source(PartData),
+}
+
+impl DrawingSource {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Eager(blob) => blob,
+            Self::Source(data) => data.as_bytes(),
+        }
+    }
+
+    /// Read the drawing, sharing its bytes with any deferred effects.
+    ///
+    /// # Errors
+    /// Returns an error for malformed markup or an exceeded limit.
+    pub fn read<C: Color>(
+        &self,
+        relationships: &Relationships,
+        image: impl Fn(&PackURI) -> Option<(String, u64)>,
+        limits: &Limits,
+    ) -> Result<Vec<Element<C>>> {
+        let limits = limits.validate()?;
+        let (mut elements, _, _) = scan::inventory(self.bytes(), limits, Some(self))?;
+        resolve(&mut elements, relationships, image, limits)?;
+        Ok(elements)
+    }
+}
+
+struct Root {
+    source: DrawingSource,
+    tag: BytesStart<'static>,
+}
+
+struct Scope {
+    root: Arc<Root>,
+    parents: [BytesStart<'static>; 3],
+    reader: OnceLock<Option<Reader>>,
+}
+
+struct Reader {
+    template: NsReader<&'static [u8]>,
+    dml: &'static str,
+}
+
+impl Scope {
+    fn prepare(&self) -> Option<Reader> {
+        let mut reader = NsReader::from_reader(&[][..]);
+        let (mut xdr, mut dml) = (XDR, DML);
+        for (i, tag) in std::iter::once(&self.root.tag)
+            .chain(&self.parents)
+            .enumerate()
+        {
+            reader.resolver_mut().push(tag).ok()?;
+            let ResolveResult::Bound(ns) = reader.resolver().resolve_element(tag.name()).0 else {
+                return None;
+            };
+            if i == 0 && ns.as_ref() == STRICT_XDR.as_bytes() {
+                xdr = STRICT_XDR;
+                dml = STRICT_DML;
+            }
+            if ns.as_ref() != xdr.as_bytes() {
+                return None;
+            }
+        }
+        Some(Reader {
+            template: reader,
+            dml,
+        })
+    }
+}
 
 #[derive(Default)]
 pub(in crate::objects) struct Cache {
     start: Option<usize>,
     gradient: bool,
-    root: Option<Arc<BytesStart<'static>>>,
-    last: Option<Arc<Paint>>,
+    recent: [Option<Arc<Paint>>; 2],
 }
 
-#[derive(Debug)]
 pub(in crate::objects) struct Paint {
-    root: Arc<BytesStart<'static>>,
-    parents: [BytesStart<'static>; 3],
-    fragment: Box<[u8]>,
+    scope: Arc<Scope>,
+    span: Range<usize>,
     pub(in crate::objects) gradient: bool,
-    value: OnceLock<Effects>,
+    value: OnceLock<Box<Effects>>,
+}
+
+impl fmt::Debug for Paint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Paint").field(&self.span).finish()
+    }
 }
 
 impl PartialEq for Paint {
     fn eq(&self, other: &Self) -> bool {
-        self.root == other.root && self.parents == other.parents && self.fragment == other.fragment
+        self.scope.root.tag == other.scope.root.tag
+            && self.scope.parents == other.scope.parents
+            && self.fragment() == other.fragment()
     }
 }
 
@@ -45,64 +133,79 @@ impl Cache {
         stack: &[BytesStart<'_>],
         xml: &[u8],
         end: usize,
+        source: Option<&DrawingSource>,
     ) -> Option<Arc<Paint>> {
         let start = self.start.take()?;
         let gradient = std::mem::take(&mut self.gradient);
         let origin = ReaderOrigin::of(xml);
-        let fragment = xml.get(origin.offset(start as u64)?..origin.offset(end as u64)?)?;
-        // Repeated shapes often have the same paints. Share only when the
-        // enclosing tags also agree, including all namespace declarations.
-        if let Some(last) = &self.last
-            && last.fragment.as_ref() == fragment
-            && last
+        let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
+        let fragment = xml.get(span.clone())?;
+        // Keep the lookup bounded for drawings with many distinct paints.
+        let mut scope = None;
+        for paint in self.recent.iter().flatten() {
+            if paint
+                .scope
                 .parents
                 .iter()
                 .zip(&stack[1..])
                 .all(|(a, b)| a.as_ref() == b.as_ref())
-        {
-            return Some(Arc::clone(last));
+            {
+                if paint.fragment() == fragment {
+                    return Some(Arc::clone(paint));
+                }
+                scope = Some(Arc::clone(&paint.scope));
+            }
         }
-        let root = self
-            .root
-            .get_or_insert_with(|| Arc::new(stack[0].clone().into_owned()));
+        let scope = match scope {
+            Some(scope) => scope,
+            None => {
+                let root = match &self.recent[0] {
+                    Some(previous) => Arc::clone(&previous.scope.root),
+                    None => Arc::new(Root {
+                        // Only the borrowed-slice API lacks an owning handle.
+                        source: source
+                            .cloned()
+                            .unwrap_or_else(|| DrawingSource::Eager(Arc::new(xml.to_vec()))),
+                        tag: stack[0].clone().into_owned(),
+                    }),
+                };
+                Arc::new(Scope {
+                    root,
+                    parents: std::array::from_fn(|i| stack[i + 1].clone().into_owned()),
+                    reader: OnceLock::new(),
+                })
+            },
+        };
         let paint = Arc::new(Paint {
-            root: Arc::clone(root),
-            parents: std::array::from_fn(|i| stack[i + 1].clone().into_owned()),
-            fragment: fragment.into(),
+            scope,
+            span,
             gradient,
             value: OnceLock::new(),
         });
-        self.last = Some(Arc::clone(&paint));
+        self.recent[1] = self.recent[0].replace(Arc::clone(&paint));
         Some(paint)
     }
 }
 
 impl Paint {
+    fn fragment(&self) -> &[u8] {
+        &self.scope.root.source.bytes()[self.span.clone()]
+    }
+
     pub(in crate::objects) fn effects(&self, color: StopColor) -> &Effects {
         self.value
-            .get_or_init(|| self.read(color).unwrap_or_default())
+            .get_or_init(|| Box::new(self.read(color).unwrap_or_default()))
     }
 
     fn read(&self, color: StopColor) -> Option<Effects> {
-        let mut r = NsReader::from_reader(self.fragment.as_ref());
-        let mut dml = DML;
-        let mut xdr = XDR;
-        for (i, tag) in std::iter::once(self.root.as_ref())
-            .chain(self.parents.iter())
-            .enumerate()
-        {
-            r.resolver_mut().push(tag).ok()?;
-            let ResolveResult::Bound(ns) = r.resolver().resolve_element(tag.name()).0 else {
-                return None;
-            };
-            if i == 0 && ns.as_ref() == STRICT_XDR.as_bytes() {
-                xdr = STRICT_XDR;
-                dml = STRICT_DML;
-            }
-            if ns.as_ref() != xdr.as_bytes() {
-                return None;
-            }
-        }
+        let reader = self
+            .scope
+            .reader
+            .get_or_init(|| self.scope.prepare())
+            .as_ref()?;
+        let dml = reader.dml;
+        let mut r = reader.template.clone();
+        *r.get_mut() = self.fragment();
         let mut fx = Effects::default();
         let mut list = false;
         loop {
@@ -125,7 +228,12 @@ impl Paint {
                     },
                     (false, b"gradFill")
                     | (true, b"outerShdw" | b"softEdge" | b"glow" | b"reflection") => {
-                        fx.read(&tag, &r, empty, color);
+                        // A successful read consumed the whole property. Only
+                        // unrecognized markup still needs to be skipped.
+                        if let Some(next) = fx.read(&tag, &r, empty, color) {
+                            r = next;
+                            continue;
+                        }
                     },
                     _ => {},
                 }

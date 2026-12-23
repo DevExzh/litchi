@@ -78,13 +78,13 @@ pub(super) fn color(value: &Value) -> Option<(Color, Option<u32>)> {
 }
 
 impl Effects {
-    pub(super) fn read(
+    pub(super) fn read<'a>(
         &mut self,
         tag: &BytesStart<'_>,
-        reader: &NsReader<&[u8]>,
+        reader: &NsReader<&'a [u8]>,
         empty: bool,
         color: StopColor,
-    ) -> Option<()> {
+    ) -> Option<NsReader<&'a [u8]>> {
         let mut r = reader.clone();
         r.config_mut().expand_empty_elements = true;
         let attr = |k: &[u8]| lexical::attribute(tag, k, tag.decoder()).ok().flatten();
@@ -146,7 +146,8 @@ impl Effects {
             },
             _ => return None,
         }
-        Some(())
+        r.config_mut().expand_empty_elements = reader.config().expand_empty_elements;
+        Some(r)
     }
 }
 
