@@ -9,7 +9,7 @@ pub(super) fn spelling(name: &str) -> &str {
     }
 }
 
-pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>) -> Result<()> {
+pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>, supplied: &str) -> Result<()> {
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,
@@ -21,10 +21,10 @@ pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>) -> Result<(
     }
     if *seen & mask != 0 {
         return Err(refusal(
-            Code::InvalidValue,
+            Code::UnsupportedProperty,
             "duplicate or conflicting ODT paragraph properties",
         )
-        .with_property_wire(spec::HEADING_PROPS[primary].name));
+        .with_property_wire(supplied));
     }
     *seen |= mask;
     Ok(())
@@ -40,10 +40,25 @@ pub(super) fn unsupported(name: &str) -> crate::Error {
             Code::UnsupportedProperty,
             "automatic before and after spacing have no ODF paragraph equivalent",
         )
+    } else if name.eq_ignore_ascii_case("numFmt") {
+        refusal(
+            Code::UnsupportedProperty,
+            "numFmt is read-only, use listStyle to choose the list kind",
+        )
     } else {
         refusal(Code::UnsupportedProperty, "unknown ODT paragraph property")
     }
     .with_property_wire(name.to_owned())
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn unavailable(name: &str) -> crate::Error {
+    refusal(
+        Code::UnsupportedProperty,
+        "this ODT paragraph cannot use the requested formatting or list setting",
+    )
+    .with_property_wire(name)
 }
 
 pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
@@ -55,7 +70,7 @@ pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
             .iter()
             .position(|s| s.access.add && s.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| unsupported(name))?;
-        check(&mut seen, index, v)?;
+        check(&mut seen, index, v, key.as_str())?;
     }
     Ok(())
 }
@@ -117,13 +132,15 @@ impl<'a> Assignments<'a> {
         index: usize,
         value: &PropValue<'_>,
         props: &Props<'_>,
+        supplied: &str,
     ) -> Result<bool> {
         let before = self.seen;
-        check(&mut self.seen, index, value)?;
+        check(&mut self.seen, index, value, supplied)?;
         if (42..=44).contains(&index) {
             staged.reads_paragraph = true;
             if before & (7 << 42) == 0 {
-                staged.paragraph_properties.numbering = super::lists::request(props, node)?;
+                staged.paragraph_properties.numbering =
+                    super::lists::request(props, node, supplied)?;
             }
             return Ok(true);
         }
@@ -143,7 +160,7 @@ impl<'a> Assignments<'a> {
             return Ok(true);
         }
         if index == 27 {
-            staged.paragraph_properties.tab_stops = Some(super::tabs::parse(value)?);
+            staged.paragraph_properties.tab_stops = Some(super::tabs::parse(value, supplied)?);
             return Ok(true);
         }
         Ok(false)

@@ -139,7 +139,7 @@ fn update(
             })
             .ok_or_else(|| super::paragraph::unsupported(name.as_str()))?;
         if index >= 33 {
-            super::paragraph::check(&mut paragraph_seen, index - 7, value)?;
+            super::paragraph::check(&mut paragraph_seen, index - 7, value, name.as_str())?;
         }
         let key = property.name;
         let writable = if held.is_some() {
@@ -242,7 +242,7 @@ fn update(
                     );
                 },
             },
-            34 => change.paragraph.tab_stops = Some(super::tabs::parse(value)?),
+            34 => change.paragraph.tab_stops = Some(super::tabs::parse(value, name.as_str())?),
             32 => change.right_to_left = Some(label()? == "rtl"),
             _ => {
                 let slot = match index {
@@ -257,7 +257,8 @@ fn update(
                     coerce(value, property.ty, key)?,
                     &mut change.text,
                     &mut change.paragraph,
-                )?;
+                )
+                .map_err(|err| err.with_property_wire(name.as_str()))?;
             },
         }
     }

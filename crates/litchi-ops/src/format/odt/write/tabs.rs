@@ -32,12 +32,18 @@ pub(in crate::format::odt) fn value(stops: Vec<TabStop<'_>>) -> Option<Value<'st
 }
 
 #[inline(never)]
-pub(super) fn parse(value: &PropValue<'_>) -> Result<Vec<TabStopSpec>> {
+pub(super) fn parse(value: &PropValue<'_>, name: &str) -> Result<Vec<TabStopSpec>> {
     let bad = || wrong("tabs");
     let mut stops = Vec::new();
     let mut push = |raw: &str| {
         let mut parts = raw.trim().split(':');
-        let mut props = Props::new().with(Key::wire("pos"), parts.next().ok_or_else(bad)?);
+        let pos = parts.next().ok_or_else(bad)?;
+        match pos.parse::<i32>() {
+            Ok(-31680..=-1) => return Err(super::paragraph::unavailable(name)),
+            Ok(0..=31680) => {},
+            _ => return Err(bad()),
+        }
+        let mut props = Props::new().with(Key::wire("pos"), pos);
         if let Some(kind) = parts.next() {
             props.push(
                 Key::wire("val"),
@@ -45,11 +51,15 @@ pub(super) fn parse(value: &PropValue<'_>) -> Result<Vec<TabStopSpec>> {
                     "start" => "left",
                     "end" => "right",
                     "left" | "center" | "right" | "decimal" => kind,
+                    "bar" | "num" | "clear" => return Err(super::paragraph::unavailable(name)),
                     _ => return Err(bad()),
                 },
             );
         }
         if let Some(leader) = parts.next() {
+            if leader == "heavy" {
+                return Err(super::paragraph::unavailable(name));
+            }
             props.push(Key::wire("leader"), leader);
         }
         if parts.next().is_some() || stops.len() == 256 {
@@ -59,12 +69,13 @@ pub(super) fn parse(value: &PropValue<'_>) -> Result<Vec<TabStopSpec>> {
             None,
             TabStopSpec::new(OdfLength::new(0.0, LengthUnit::Point)),
         );
-        tab_props(&props, &mut stop, true)?;
+        tab_props(&props, &mut stop, true).map_err(|_| bad())?;
         stops.push(stop);
         Ok(())
     };
     match value {
         PropValue::Null => {},
+        PropValue::Text(text) if text.is_empty() => {},
         PropValue::Text(text) => text.split(',').try_for_each(&mut push)?,
         PropValue::List(items) => items.iter().try_for_each(|s| push(s))?,
         _ => return Err(bad()),

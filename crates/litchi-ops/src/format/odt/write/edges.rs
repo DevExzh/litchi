@@ -85,47 +85,68 @@ pub(super) fn set(
         put(PADDING[i], format!("{n}pt"))?;
         raw = line;
     }
-    let border = border(raw).ok_or_else(|| wrong(key))?;
-    put(BORDERS[i], border)
+    put(BORDERS[i], border(raw, key)?)
 }
 
-fn border(raw: &str) -> Option<String> {
+fn border(raw: &str, key: &'static str) -> Result<String> {
     if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("nil") {
-        return Some("none".to_owned());
+        return Ok("none".to_owned());
     }
-    let (kind, width, color) = if raw.contains(';') {
+    let bad = || wrong(key);
+    let (kind, width, color) = if raw.contains(';') || !raw.contains(char::is_whitespace) {
         let mut parts = raw.split(';').map(str::trim);
-        let triple = (parts.next()?, parts.next()?, parts.next()?);
+        let triple = (
+            parts.next().ok_or_else(bad)?,
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        );
         if parts.next().is_some() {
-            return None;
+            return Err(bad());
         }
         triple
     } else {
         let mut parts = raw.split_ascii_whitespace();
-        let (width, kind, color) = (parts.next()?, parts.next()?, parts.next()?);
+        let width = parts.next().ok_or_else(bad)?;
+        let kind = parts.next().ok_or_else(bad)?;
+        let color = parts.next().unwrap_or("");
         if parts.next().is_some() {
-            return None;
+            return Err(bad());
         }
         (kind, width, color)
     };
     let kind = kind.to_ascii_lowercase();
-    let kind = match kind.as_str() {
-        "single" | "thin" | "thick" | "medium" => "single",
+    let style = match kind.as_str() {
+        "single" | "thin" | "thick" | "medium" => "solid",
         "double" | "dashed" | "dotted" | "outset" | "inset" => &kind,
-        _ => return None,
+        _ => {
+            let other = "dotdash dotdotdash triple thinthicksmallgap thickthinsmallgap thinthickthinsmallgap thinthickmediumgap thickthinmediumgap thinthickthinmediumgap thinthicklargegap thickthinlargegap thinthickthinlargegap wave doublewave dashsmallgap dashdotstroked threedemboss threedengrave wavy wavydouble wavyheavy 3demboss 3dengrave";
+            if !other.split_ascii_whitespace().any(|k| k == kind) {
+                return Err(bad());
+            }
+            ""
+        },
     };
-    let size = if let Ok(n) = width.parse::<u16>() {
+    let size = if width.is_empty() {
+        4.0
+    } else if let Ok(n) = width.parse::<u16>() {
         f64::from(n)
     } else {
-        let width = litchi_odf_common::value::parse_length(width).ok()?;
-        (width.to_inches().ok()?.value() * 576.0).round()
+        (litchi_odf_common::value::parse_length(width)
+            .map_err(|_| bad())?
+            .to_inches()
+            .map_err(|_| bad())?
+            .value()
+            * 576.0)
+            .round()
     };
     if !(1.0..=65535.0).contains(&size) {
-        return None;
+        return Err(bad());
     }
-    let style = if kind == "single" { "solid" } else { kind };
+    if style.is_empty() || color.is_empty() || color.eq_ignore_ascii_case("auto") {
+        return Err(super::paragraph::unavailable(key));
+    }
     let hex = color.strip_prefix('#').unwrap_or(color);
-    Some(format!("{}pt {style} #{hex}", size / 8.0))
+    Ok(format!("{}pt {style} #{hex}", size / 8.0))
 }
 
 pub(in crate::format::odt) fn conflicting(p: &ParagraphProperties<'_>, index: usize) -> bool {
@@ -135,4 +156,17 @@ pub(in crate::format::odt) fn conflicting(p: &ParagraphProperties<'_>, index: us
     } else {
         p.conflicting_edge(BORDERS[i]) || p.conflicting_edge(PADDING[i])
     }
+}
+
+pub(crate) fn missing_border(
+    paragraph: &ParagraphProperties<'_>,
+    props: &super::Props<'_>,
+) -> Option<&'static str> {
+    for (i, side) in BORDERS.iter().enumerate() {
+        let name = super::spec::PARAGRAPH_PROPS[28 + i].name;
+        if paragraph.edge(*side).is_some() && props.get(crate::Key::wire(name)).is_none() {
+            return Some(name);
+        }
+    }
+    None
 }

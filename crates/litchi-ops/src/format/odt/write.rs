@@ -47,6 +47,7 @@ use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
 pub(super) mod edges;
+pub(crate) use edges::missing_border;
 pub(crate) mod find;
 mod formatting;
 pub(super) mod lists;
@@ -366,9 +367,10 @@ fn translate(
                     .with_property_wire(spec.name),
             );
         }
+        let supplied = key.as_str();
         let key = spec.name;
         if let Some(assignments) = &mut paragraph
-            && assignments.stage(&mut staged, node, index, value, props)?
+            && assignments.stage(&mut staged, node, index, value, props, supplied)?
         {
             continue;
         }
@@ -386,7 +388,8 @@ fn translate(
                 coerced,
                 &mut staged.text_properties,
                 &mut staged.paragraph_properties,
-            )?;
+            )
+            .map_err(|err| err.with_property_wire(supplied))?;
             continue;
         }
         match key {
