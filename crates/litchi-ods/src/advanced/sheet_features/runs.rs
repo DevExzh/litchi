@@ -256,7 +256,7 @@ pub(super) fn inline_text(
     let mut reader = quick_xml::Reader::from_str(&xml[range.clone()]);
     let invalid = || invalid_error("invalid ODS inline text");
     loop {
-        let at = range.start + reader.buffer_position() as usize;
+        let at = range.start + usize::try_from(reader.buffer_position()).map_err(|_| invalid())?;
         match reader.read_event().map_err(|_| invalid())? {
             Event::Eof => return Ok(()),
             Event::Text(t) => state.push(
