@@ -90,7 +90,7 @@ impl Edit {
             || change.tab_color.is_some()
             || change.protect.is_some()
         {
-            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None)?;
+            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None, [None; 2])?;
             self.staged.replace_worksheet(&uri, replacement)?;
         }
         if let Some(filter) = change.auto_filter {
@@ -114,6 +114,31 @@ impl Edit {
             self.staged.raw_limits(),
             &Change::default(),
             Some(direction),
+            [None; 2],
+        )?;
+        self.staged.replace_worksheet(&uri, replacement)?;
+        Ok(())
+    }
+
+    /// Show or hide gridlines and row and column headings in the primary view.
+    /// An omitted switch preserves its current value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing worksheet or malformed view.
+    pub fn set_display(
+        &mut self,
+        sheet: usize,
+        gridlines: Option<bool>,
+        headings: Option<bool>,
+    ) -> Result<()> {
+        let uri = self.staged.worksheet(sheet)?;
+        let replacement = edit_sheet(
+            self.staged.blob(&uri)?,
+            self.staged.raw_limits(),
+            &Change::default(),
+            None,
+            [gridlines, headings],
         )?;
         self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
@@ -388,6 +413,7 @@ fn edit_sheet(
     limits: Limits,
     change: &Change,
     direction: Option<Direction>,
+    [gridlines, headings]: [Option<bool>; 2],
 ) -> Result<Vec<u8>> {
     use crate::package::sheet_view::{parse_view, write_pane_payload, write_view_payload};
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
@@ -427,12 +453,24 @@ fn edit_sheet(
                 primary = view_end.is_none();
                 if primary {
                     view_end = Some(span.end);
-                    if change.zoom.is_some() || direction.is_some() {
+                    if change.zoom.is_some()
+                        || direction.is_some()
+                        || gridlines.is_some()
+                        || headings.is_some()
+                    {
                         let mut view = parse_view(bytes, limits)?;
                         let zoom = change.zoom.unwrap_or(view.zoom.current);
                         let rtl = direction
                             .map_or(view.display.right_to_left, |d| d == Direction::RightToLeft);
-                        if view.zoom.current != zoom || view.display.right_to_left != rtl {
+                        let lines = gridlines.unwrap_or(view.display.grid_lines);
+                        let headers = headings.unwrap_or(view.display.row_column_headers);
+                        if view.zoom.current != zoom
+                            || view.display.right_to_left != rtl
+                            || view.display.grid_lines != lines
+                            || view.display.row_column_headers != headers
+                        {
+                            view.display.grid_lines = lines;
+                            view.display.row_column_headers = headers;
                             view.zoom.current = zoom;
                             view.display.right_to_left = rtl;
                             edits.push((
@@ -509,10 +547,17 @@ fn edit_sheet(
                 edits.push((span, pane_bytes));
             }
         }
-    } else if change.zoom.is_some() || pane.is_some() || direction == Some(Direction::RightToLeft) {
+    } else if change.zoom.is_some()
+        || pane.is_some()
+        || direction == Some(Direction::RightToLeft)
+        || gridlines == Some(false)
+        || headings == Some(false)
+    {
         let at = view_at.ok_or(Error::InvalidFormat("worksheet has no cell table"))?;
         let mut view = View::default();
         view.display.right_to_left = direction == Some(Direction::RightToLeft);
+        view.display.grid_lines = gridlines.unwrap_or(true);
+        view.display.row_column_headers = headings.unwrap_or(true);
         if let Some(zoom) = change.zoom {
             view.zoom.current = zoom;
         }
