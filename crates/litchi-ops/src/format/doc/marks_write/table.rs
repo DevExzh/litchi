@@ -227,7 +227,9 @@ pub(super) fn stage(
         match (error, dimension) {
             (
                 Body(BodyError::Refused(
-                    reason @ (Refusal::VerticallyMergedRow | Refusal::NestedTable),
+                    reason @ (Refusal::VerticallyMergedRow
+                    | Refusal::NestedTable
+                    | Refusal::ExternalTableStyle),
                 )),
                 _,
             ) => Error::new(Code::UnsupportedCapability, reason.to_string())
