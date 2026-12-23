@@ -187,3 +187,35 @@ fn equal_follow_up_preserves_add_in_either_order() {
         assert_eq!(prop(updated.file(), SHAPE, "bold").as_deref(), Some("true"));
     }
 }
+
+#[test]
+fn drawings_are_children_of_an_empty_sheet() {
+    let empty = litchi_ops::create(FileFormat::Ods).must();
+    for node in [
+        NewNode::wire("shape").prop(Key::wire("text"), "Hello"),
+        NewNode::wire("shape")
+            .prop(Key::wire("text"), "Hello")
+            .prop(Key::wire("bold"), true),
+    ] {
+        let added = empty.add("/Sheet1", node).must().file;
+        assert_eq!(
+            prop(&reopen(&added, false), SHAPE, "text").as_deref(),
+            Some("Hello")
+        );
+        let xml = part(&added, "content.xml");
+        assert!(xml.find("</table:shapes>").unwrap() < xml.find("</table:table>").unwrap());
+    }
+    let picture = empty
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("opacity"), "42%"),
+        )
+        .must()
+        .file;
+    assert_eq!(
+        prop(&reopen(&picture, true), PICTURE, "opacity").as_deref(),
+        Some("0.42")
+    );
+}

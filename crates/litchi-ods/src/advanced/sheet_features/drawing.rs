@@ -391,3 +391,18 @@ pub(crate) fn apply(
     }
     splice_sheet(source, editor.edits, limit)
 }
+
+/// In an empty sheet or shapes container the closing offset lies after
+/// the element. Expand its tag so the inserted drawing remains a child.
+pub(super) fn insert(xml: &str, parent: &Span, at: usize, body: String) -> Result<Splice> {
+    let raw = &xml[parent.start..parent.tag_end];
+    if let Some(open) = raw.strip_suffix("/>") {
+        let name = StartTag::parse(raw)?.name;
+        Ok((
+            parent.start..parent.end,
+            format!("{open}>{body}</{name}>").into_bytes(),
+        ))
+    } else {
+        Ok((at..at, body.into_bytes()))
+    }
+}

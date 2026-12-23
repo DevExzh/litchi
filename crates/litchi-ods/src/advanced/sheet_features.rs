@@ -3032,11 +3032,10 @@ pub(crate) fn add_drawing(
         return invalid("ODS sheet has more than one shapes container");
     }
     match shapes.first() {
-        Some(shapes) if !is_self_closing_span(&xml, &spans[*shapes])? => {
-            let at = spans[*shapes].close_start;
-            edits.push((at..at, element.into_bytes()));
+        Some(shapes) => {
+            let parent = &spans[*shapes];
+            edits.push(drawing::insert(&xml, parent, parent.close_start, element)?);
         },
-        Some(_) => return invalid("ODS sheet shapes container is empty"),
         None => {
             // `table:shapes` precedes the columns and rows (ODF 1.3 9.1.2).
             let at = spans
@@ -3063,7 +3062,7 @@ pub(crate) fn add_drawing(
                 "table",
                 TABLE,
             );
-            edits.push((at..at, markup.into_bytes()));
+            edits.push(drawing::insert(&xml, &spans[table], at, markup)?);
         },
     }
     Ok((splice_sheet(source, edits, max_output)?, position))
