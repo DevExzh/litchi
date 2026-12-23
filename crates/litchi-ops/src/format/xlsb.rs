@@ -70,6 +70,7 @@ pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;
+mod setup;
 pub(crate) mod source;
 mod spec;
 mod views;
