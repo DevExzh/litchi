@@ -51,3 +51,34 @@ fn reference_operators_keep_their_arguments_and_cached_results() {
         );
     }
 }
+
+#[test]
+fn deep_scalar_formulas_bypass_the_recursive_conversion_tree() {
+    use litchi_core::sheet::{Cell as _, CellValue};
+
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let mut package = litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    let chain = format!("{}1", "1+".repeat(4000));
+    let added = format!(
+        r#"<x:c r="B1"><x:f>{chain}</x:f></x:c><x:c r="C1"><x:f>{chain}</x:f><x:v>4001</x:v></x:c></x:row>"#
+    );
+    let updated = xml.replace("</x:row>", &added);
+    package
+        .replace_part_payloads(vec![(uri, updated.into_bytes())])
+        .unwrap();
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    let binary = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    let output = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    let workbook = output.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    for col in [1, 2] {
+        let cell = sheet.get_cell(0, col).unwrap();
+        let CellValue::Formula { formula, .. } = cell.value() else {
+            panic!("lost formula");
+        };
+        assert_eq!(formula.matches('+').count(), 4000);
+    }
+}
