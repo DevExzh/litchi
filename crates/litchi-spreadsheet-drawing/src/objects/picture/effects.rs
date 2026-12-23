@@ -251,6 +251,7 @@ impl Effects {
         edits: &mut Edits,
     ) -> Result<()> {
         let strict = dml != DML;
+        let first = edits.len();
         let props = slots[PROPS].as_ref().ok_or_else(ambiguous)?;
         let at = |start, end| {
             slots[start..end]
@@ -380,6 +381,16 @@ impl Effects {
         }
         if !add.is_empty() {
             props.insert(edits, at(LINE, FIRST_EFFECT), add)?;
+        }
+        for t in slots[PAINT..].iter().flatten().filter(|t| t.foreign) {
+            if edits[first..]
+                .iter()
+                .any(|(range, _)| range.start == t.start && !range.is_empty())
+            {
+                return Err(super::invalid(
+                    "the selected drawing property contains extension markup",
+                ));
+            }
         }
         Ok(())
     }

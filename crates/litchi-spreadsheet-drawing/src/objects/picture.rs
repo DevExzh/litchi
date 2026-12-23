@@ -73,6 +73,7 @@ fn ambiguous() -> Error {
 
 struct Tag<'a> {
     tag: BytesStart<'a>,
+    foreign: bool,
     start: usize,
     open: usize,
     close: usize,
@@ -522,8 +523,10 @@ fn locate<'a>(
                 _ => OTHER,
             };
         }
+        let mut foreign = uri != dml.as_bytes();
         for attr in tag.checked_attributes() {
             let attr = attr.map_err(|_| ambiguous())?;
+            foreign |= attr.key.prefix().is_some() && attr.key.as_namespace_binding().is_none();
             if slot != CLICK && (links.is_none() || attr.key.prefix().is_none()) {
                 continue;
             }
@@ -553,6 +556,17 @@ fn locate<'a>(
                 other_links.insert(link.r_id());
             }
         }
+        // Replacing one paint must not discard extension markup nested
+        // inside it. Unrelated effects are still editable.
+        if inspect && selected && foreign {
+            for &owner in stack.iter().skip(4).take(2) {
+                if (owner == PAINT || (FIRST_EFFECT..OTHER).contains(&owner))
+                    && let Some(tag) = &mut slots[owner]
+                {
+                    tag.foreign = true;
+                }
+            }
+        }
         if slot == PAINT || (FIRST_EFFECT..OTHER).contains(&slot) {
             current.read(&tag, &reader, empty);
         }
@@ -566,6 +580,7 @@ fn locate<'a>(
             if entry
                 .replace(Tag {
                     tag,
+                    foreign,
                     start,
                     open,
                     close: open,

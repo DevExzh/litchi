@@ -154,3 +154,59 @@ fn effect_graph_refusal_identifies_only_the_unsupported_key() {
     assert_eq!(out.value().warnings.len(), 1);
     assert_eq!(prop(out.file(), SHAPE, "alt").as_deref(), Some("ok"));
 }
+
+#[test]
+fn mixed_appearance_and_effect_keys_apply_together() {
+    use litchi_ops::{
+        BatchItem, Props,
+        batch::{Options, Unsupported},
+    };
+    for (kind, path, other) in [("picture", PICTURE, "title"), ("shape", SHAPE, "text")] {
+        let mut node = NewNode::wire(kind);
+        if kind == "picture" {
+            node = node.prop(Key::wire("src"), PNG);
+        }
+        let file = workbook().add("/Sheet1", node).unwrap().file;
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([
+            ("glow", "true"),
+            ("unavailable", "test"),
+            (other, "ok"),
+        ]));
+        let out = file
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(out.value().warnings[0].property_wire(), Some("unavailable"));
+        assert_eq!(prop(out.file(), path, other).as_deref(), Some("ok"));
+        assert_eq!(
+            prop(out.file(), path, "glow").as_deref(),
+            Some("#4472C4BF-8-75")
+        );
+    }
+}
+
+#[test]
+fn foreign_markup_and_alternate_effects_cannot_be_partially_replaced() {
+    let base = workbook()
+        .add("/Sheet1", NewNode::wire("shape"))
+        .unwrap()
+        .file;
+    for xml in [
+        r#"<a:effectLst><a:softEdge xmlns:x="urn:other" x:data="preserve" rad="12700"/></a:effectLst>"#,
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:other"><mc:Choice Requires="v"><a:effectLst><a:softEdge rad="12700"/></a:effectLst></mc:Choice><mc:Fallback><a:effectLst><a:softEdge rad="25400"/></a:effectLst></mc:Fallback></mc:AlternateContent>"#,
+    ] {
+        let f = drawing(&base, |s| {
+            s.replace("</xdr:spPr>", &format!("{xml}</xdr:spPr>"))
+        });
+        let before = f.to_bytes().unwrap();
+        assert!(
+            f.set(
+                SHAPE,
+                props! {Key::wire("glow")=>"true",Key::wire("softEdge")=>"3pt"}
+            )
+            .is_err()
+        );
+        assert_eq!(f.to_bytes().unwrap(), before);
+    }
+}
