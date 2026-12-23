@@ -338,6 +338,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "odt")]
+    omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
@@ -386,6 +388,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "odt")]
+            omitted_odt_urls: false,
             omitted_rtf_pictures: false,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
@@ -1459,6 +1463,10 @@ fn paragraph(
 
 /// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
 fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
+        return Ok(());
+    }
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
@@ -1472,6 +1480,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
                 rebuilt.push_str(&text);
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink
+                    && out.format == FileFormat::Odt
+                    && odt::plain_link(out, path, &add, &text)
+                {
+                    runs += 1;
+                    continue;
+                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
@@ -1491,10 +1507,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
-    }
-    #[cfg(feature = "odt")]
-    if runs == 1 && odt::single_text_run(paragraph) {
-        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content

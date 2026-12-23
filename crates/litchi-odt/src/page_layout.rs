@@ -1,5 +1,8 @@
 //! Page-layout styles from ODT `styles.xml`.
 
+pub(crate) mod geometry;
+pub use geometry::{Geometry, Property};
+
 use std::collections::HashSet;
 
 use litchi_core::{Error, Result};
