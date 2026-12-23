@@ -257,3 +257,28 @@ fn ambiguous_or_custom_page_settings_are_never_silently_replaced() {
         );
     }
 }
+
+#[test]
+fn page_replay_preserves_literal_and_encoded_whitespace() {
+    let xml = String::from_utf8(flat("").to_bytes().unwrap())
+        .unwrap()
+        .replace(
+            "  keep <t:s/> this  ",
+            "one two three </t:p><t:p> a  b &amp; c<t:s t:c=\"3\"/>d<t:tab/>e<t:line-break/>f",
+        );
+    let source = open_bytes(xml.into_bytes()).unwrap();
+    let edited = source
+        .set("/", Props::from_wire([("orientation", "landscape")]))
+        .unwrap();
+    assert_eq!(prop(&edited, "pageWidth").as_deref(), Some("29.7cm"));
+    let dump = edited.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(source.text().unwrap(), replay.file().text().unwrap());
+    assert_eq!(
+        prop(replay.file(), "orientation").as_deref(),
+        Some("landscape")
+    );
+}

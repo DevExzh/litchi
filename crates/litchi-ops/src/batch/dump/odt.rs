@@ -3,7 +3,7 @@ mod history;
 mod metadata;
 pub(super) use metadata::document_properties;
 
-use super::{BatchItem, ElementKind, Node, Out};
+use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
@@ -40,15 +40,41 @@ fn body_inline(item: &BatchItem<'_>) -> bool {
         .is_some_and(|path| path.starts_with("/body/p["))
 }
 
-/// A bare run spanning the paragraph is already the full text. The leaf
-/// decodes exactly the same source range for both, including references.
-pub(super) fn single_text_run(paragraph: &Node<'_>) -> bool {
+/// One literal space between words needs no expansion. Encoded references,
+/// line breaks, tabs and collapsible space runs need the full ODF codec.
+fn literal(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    !text.starts_with(' ')
+        && memchr::memchr3(b'\t', b'\n', 11, bytes).is_none()
+        && memchr::memchr3(b'&', b'<', b'>', bytes).is_none()
+        && memchr::memchr3(b'"', b'\'', b'\r', bytes).is_none()
+        && memchr::memmem::find(bytes, b"  ").is_none()
+}
+
+/// A bare character run covering the paragraph has no attributes or
+/// style of its own. Emit it once without reconstructing a second copy
+/// for comparison before budgeting the final document edit.
+pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
     let Some(leaf) = paragraph.as_odt().and_then(|node| node.leaf()) else {
-        return false;
+        return Ok(false);
     };
-    leaf.children().next().is_some_and(|child| {
+    let Some(child) = leaf.children().next().filter(|child| {
         child.kind() == litchi_odt::body::Kind::Text
             && child.range() == leaf.content_range()
             && child.next_sibling().is_none()
-    })
+    }) else {
+        return Ok(false);
+    };
+    let mut props = Props::new();
+    let raw = child.xml();
+    if literal(raw) {
+        props.push(crate::Key::wire("text"), raw.to_owned());
+    } else {
+        let text = super::text(paragraph)?;
+        if !text.is_empty() {
+            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+        }
+    }
+    out.add(path, ElementKind::Run, props);
+    Ok(true)
 }

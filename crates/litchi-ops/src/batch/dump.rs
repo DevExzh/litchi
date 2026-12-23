@@ -1397,6 +1397,10 @@ fn paragraph(
 
 /// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
 fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
+        return Ok(());
+    }
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
@@ -1427,10 +1431,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
-    }
-    #[cfg(feature = "odt")]
-    if runs == 1 && odt::single_text_run(paragraph) {
-        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
