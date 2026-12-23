@@ -1,5 +1,7 @@
 //! Rich text editing through the workbook vocabulary.
 
+#[path = "runs/indented.rs"]
+mod indented;
 #[path = "runs/producer.rs"]
 mod producer;
 use super::{

@@ -50,6 +50,23 @@ pub(crate) fn edit(
         .find(|c| c.first <= col)
         .filter(|c| col - c.first < c.repeat);
     let mut edits = Vec::new();
+    let direct = r.is_some_and(|r| r.repeat == 1)
+        && c.is_some_and(|c| c.repeat == 1 && spans[c.span].end != spans[c.span].tag_end);
+    let ty = if let Some(c) = c {
+        let s = &spans[c.span];
+        // The converter uses compact aliases for table and office attributes.
+        let ty = resolved_attribute(xml, &spans, c.span, OFFICE, "value-type")?;
+        if s.local != "table-cell"
+            || resolved_attribute(xml, &spans, c.span, TABLE, "formula")?.is_some()
+            || ty.as_deref().is_some_and(|v| v != "string")
+            || resolved_attribute(xml, &spans, c.span, OFFICE, "string-value")?.is_some()
+        {
+            return Err(super::unsupported("ODS runs require an ordinary text cell"));
+        }
+        ty
+    } else {
+        None
+    };
     let (index, markup, range) = if change.clear_cell {
         if c.is_none() {
             return invalid("missing ODS rich cell");
@@ -67,22 +84,51 @@ pub(crate) fn edit(
         if index > runs.len() || (!change.insert && target.is_none()) {
             return invalid("ODS run index out of range");
         }
+        // Changing just the span tag also leaves its producer markup intact.
+        if direct
+            && !change.insert
+            && change.text.is_none()
+            && let Some(i) = target.and_then(|run| run.span)
+            && !super::descendants(&spans, i).any(|(_, s)| super::is_element(s, TEXT, "span"))
+        {
+            let span = &spans[i];
+            let tag = span_tag(xml, &spans, &styles, Some(span), change, &mut edits)?;
+            edits.push((span.start..span.tag_end, tag.into_bytes()));
+            return Ok((splice_sheet(source, edits, limit)?, index));
+        }
         let markup = inline(xml, &spans, &styles, target, change, &mut edits)?;
         (index, markup, target.map(|r| r.range.clone()))
     };
     let (range, cell) = if let Some(c) = c {
         let s = &spans[c.span];
-        // The converter uses compact aliases for table and office attributes.
-        let ty = resolved_attribute(xml, &spans, c.span, OFFICE, "value-type")?;
-        if s.local != "table-cell"
-            || resolved_attribute(xml, &spans, c.span, TABLE, "formula")?.is_some()
-            || ty.as_deref().is_some_and(|v| v != "string")
-            || resolved_attribute(xml, &spans, c.span, OFFICE, "string-value")?.is_some()
-        {
-            return invalid("ODS runs require an ordinary text cell");
-        }
         let (tag, body) = if change.clear_cell {
-            clear(xml, &spans, c.span)?
+            let mut tag = xml[s.start..s.tag_end].to_owned();
+            for key in [
+                "office:value-type",
+                "calcext:value-type",
+                "table:style-name",
+            ] {
+                tag = set_attr(&tag, key, None)?;
+            }
+            if direct {
+                edits.push((s.start..s.tag_end, tag.into_bytes()));
+                // Discard orphaned indentation too. The cell reader would
+                // otherwise surface it as the value of the cleared cell.
+                let mut start = s.tag_end;
+                for p in paragraphs(&spans, c.span) {
+                    let p = &spans[p];
+                    if !xml[start..p.start].trim_ascii().is_empty() {
+                        start = p.start;
+                    }
+                    edits.push((start..p.end, Vec::new()));
+                    start = p.end;
+                }
+                if start < s.close_start && xml[start..s.close_start].trim_ascii().is_empty() {
+                    edits.push((start..s.close_start, Vec::new()));
+                }
+                return Ok((splice_sheet(source, edits, limit)?, index));
+            }
+            (tag, cleared_body(xml, &spans, c.span))
         } else {
             let original = &xml[s.start..s.tag_end];
             let tag = if ty.is_some() {
@@ -109,6 +155,13 @@ pub(crate) fn edit(
                 replacement = paragraph(xml, &replacement);
                 s.close_start..s.close_start
             };
+            if direct {
+                if tag != original {
+                    edits.push((s.start..s.tag_end, tag.into_bytes()));
+                }
+                edits.push((range, replacement.into_bytes()));
+                return Ok((splice_sheet(source, edits, limit)?, index));
+            }
             replace_child(xml, s, tag, range, &replacement)?
         };
         let cell = run_markup(
@@ -145,7 +198,7 @@ pub(crate) fn edit(
     if let Some(r) = r {
         let s = &spans[r.span];
         if r.repeat == 1 && s.tag_end != s.end {
-            edits.push((range, cell.into_bytes()));
+            edits.push((range, split_markup(cell)?));
         } else {
             let (tag, body) =
                 replace_child(xml, s, xml[s.start..s.tag_end].to_owned(), range, &cell)?;
@@ -163,7 +216,7 @@ pub(crate) fn edit(
                 "table:number-rows-repeated",
                 &[part],
             )?;
-            edits.push((s.start..s.end, markup.into_bytes()));
+            edits.push((s.start..s.end, split_markup(markup)?));
         }
     } else {
         let at = after_rows(&spans, table);
@@ -211,16 +264,8 @@ fn replace_child(
 // Remove only the addressed paragraphs. Notes and other direct cell
 // children are independent of the string and retain their original bytes.
 #[cold]
-fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
+fn cleared_body(xml: &str, spans: &[Span], cell: usize) -> String {
     let s = &spans[cell];
-    let mut tag = xml[s.start..s.tag_end].to_owned();
-    for key in [
-        "office:value-type",
-        "calcext:value-type",
-        "table:style-name",
-    ] {
-        tag = set_attr(&tag, key, None)?;
-    }
     let mut body = String::new();
     let mut start = s.tag_end;
     for p in paragraphs(spans, cell) {
@@ -228,7 +273,7 @@ fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
         start = spans[p].end;
     }
     body.push_str(&xml[start..s.end]);
-    Ok((tag, body))
+    body
 }
 
 fn inline(
@@ -241,13 +286,7 @@ fn inline(
 ) -> Result<String> {
     let old = target.filter(|_| !change.insert);
     let span = old.and_then(|r| r.span).map(|i| &spans[i]);
-    let name = span
-        .map(|s| attribute(xml, s, b"text:style-name"))
-        .transpose()?
-        .flatten();
-    let style = styles.derive(xml, spans, name.as_deref(), &change.properties, edits)?;
-    let raw_tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
-    let mut tag = set_attr(raw_tag, "text:style-name", style.as_deref())?;
+    let mut tag = span_tag(xml, spans, styles, span, change, edits)?;
     if tag.ends_with("/>") {
         tag.remove(tag.len() - 2);
     }
@@ -276,4 +315,66 @@ fn inline(
     }
     tag.push_str("</text:span>");
     Ok(tag)
+}
+
+fn span_tag(
+    xml: &str,
+    spans: &[Span],
+    styles: &Styles,
+    span: Option<&Span>,
+    change: &Change,
+    edits: &mut Vec<Splice>,
+) -> Result<String> {
+    let name = span
+        .map(|s| attribute(xml, s, b"text:style-name"))
+        .transpose()?
+        .flatten();
+    let style = styles.derive(xml, spans, name.as_deref(), &change.properties, edits)?;
+    let raw_tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
+    set_attr(raw_tag, "text:style-name", style.as_deref())
+}
+
+// The copies on either side of a split also become authored XML. Strip
+// indentation only at row and cell level, preserving the source slices of
+// paragraphs, annotations and other children.
+#[cold]
+fn split_markup(markup: String) -> Result<Vec<u8>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(&markup);
+    let mut depth = 0;
+    let mut in_cell = false;
+    let mut copied = 0;
+    let mut out = Vec::new();
+    loop {
+        let at = reader.buffer_position() as usize;
+        match reader
+            .read_event()
+            .map_err(|_| super::invalid_error("invalid ODS split markup"))?
+        {
+            Event::Start(tag) => {
+                if depth == 1 {
+                    in_cell = matches!(
+                        tag.local_name().as_ref(),
+                        b"table-cell" | b"covered-table-cell"
+                    );
+                }
+                depth += 1;
+            },
+            Event::End(_) => depth -= 1,
+            Event::Text(t)
+                if (depth == 1 || (depth == 2 && in_cell))
+                    && t.as_ref().iter().all(u8::is_ascii_whitespace) =>
+            {
+                out.extend_from_slice(&markup.as_bytes()[copied..at]);
+                copied = reader.buffer_position() as usize;
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    if copied == 0 {
+        return Ok(markup.into_bytes());
+    }
+    out.extend_from_slice(&markup.as_bytes()[copied..]);
+    Ok(out)
 }

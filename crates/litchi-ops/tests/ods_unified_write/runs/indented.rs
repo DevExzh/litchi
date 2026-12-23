@@ -1,0 +1,124 @@
+//! Edits of producer-indented rows and cells, including split repetitions.
+
+use super::{Must, NewNode, content_xml, json, props, styled_inputs, text};
+use litchi_ops::{Code, Key, open_bytes};
+use std::io::{Cursor, Read, Write};
+
+fn indented(rows: &str) -> [Vec<u8>; 2] {
+    // Package authoring requires compact XML. Add producer indentation after
+    // authoring, leaving the paragraph data alone.
+    let [package, flat] = styled_inputs("", rows);
+    let indent = |xml: String| {
+        xml.replace("><table:table-cell", ">\n    <table:table-cell")
+            .replace("><text:p>", ">\n      <text:p>")
+            .replace(
+                "</text:p></table:table-cell>",
+                "</text:p>\n    </table:table-cell>",
+            )
+            .replace("></table:table-row>", ">\n  </table:table-row>")
+    };
+    let mut source = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..source.len() {
+        let mut part = source.by_index(i).unwrap();
+        if part.name().unwrap() == "content.xml" {
+            let mut xml = String::new();
+            part.read_to_string(&mut xml).unwrap();
+            out.start_file("content.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(indent(xml).as_bytes()).unwrap();
+        } else {
+            out.raw_copy_file(part).unwrap();
+        }
+    }
+    [
+        out.finish().unwrap().into_inner(),
+        indent(String::from_utf8(flat).unwrap()).into_bytes(),
+    ]
+}
+
+#[test]
+fn indented_cells_splice_or_split_without_losing_paragraph_text() {
+    for (rows, columns, at) in [(1, 1, "A1"), (1, 3, "B1"), (3, 1, "A2"), (3, 3, "B2")] {
+        let source = format!(
+            r#"<table:table-column table:number-columns-repeated="4"/><table:table-row table:number-rows-repeated="{rows}"><table:table-cell office:value-type="string" table:number-columns-repeated="{columns}"><text:p>left  <text:span>middle</text:span> right</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>untouched &amp; safe</text:p></table:table-cell></table:table-row>"#
+        );
+        for bytes in indented(&source) {
+            let file = open_bytes(bytes.clone()).must();
+            let cell = format!("/S/{at}");
+            let path = format!("{cell}/run[2]");
+            let commit = file
+                .edit(|tx| tx.set(path.as_str(), props! {Key::wire("italic")=>true}))
+                .must();
+            let after = commit.file();
+            assert_eq!(json(after, &path)["format"]["italic"], true);
+            assert_eq!(text(after, &cell).trim_ascii(), "left  middle right");
+            let xml = content_xml(after);
+            assert!(xml.contains("<text:p>untouched &amp; safe</text:p>"));
+            if rows == 1 && columns == 1 {
+                let original = content_xml(&file);
+                let table = |s: &str| s.split_once("<table:table ").unwrap().1.to_owned();
+                assert_eq!(
+                    table(&xml),
+                    table(&original)
+                        .replace("<text:span>", r#"<text:span text:style-name="Litchi_T1">"#)
+                );
+            }
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(after)
+                    .must()
+                    .to_bytes()
+                    .must(),
+                bytes
+            );
+            let added = file
+                .add(
+                    cell.as_str(),
+                    NewNode::wire("run").prop(Key::wire("text"), "!"),
+                )
+                .must()
+                .file;
+            assert_eq!(text(&added, &cell).trim_ascii(), "left  middle right!");
+            let removed = file.edit(|tx| tx.remove(cell.as_str())).must();
+            assert_eq!(json(removed.file(), &cell)["format"]["empty"], true);
+            assert_eq!(
+                removed
+                    .patch()
+                    .inverse()
+                    .apply(removed.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                bytes
+            );
+            if at != "A1" {
+                for changed in [after, &added, removed.file()] {
+                    assert_eq!(text(changed, "/S/A1"), "left  middle right");
+                    assert!(json(changed, "/S/A1/run[2]")["format"]["italic"].is_null());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rich_cells_with_independent_values_refuse_all_run_edits_consistently() {
+    for attr in [r#"table:formula="of:=1""#, r#"office:string-value="other""#] {
+        let rows = format!(
+            r#"<table:table-column/><table:table-row><table:table-cell {attr} office:value-type="string"><text:p>q<text:span>x</text:span></text:p></table:table-cell></table:table-row>"#
+        );
+        for bytes in indented(&rows) {
+            let file = open_bytes(bytes.clone()).must();
+            let set = file.set("/S/A1/run[2]", props! {Key::wire("bold")=>true});
+            let add = file.add("/S/A1", NewNode::wire("run").prop(Key::wire("text"), "x"));
+            let remove = file.edit(|tx| tx.remove("/S/A1"));
+            for error in [set.err(), add.err(), remove.err()] {
+                assert_eq!(error.unwrap().code(), Code::UnsupportedCapability);
+            }
+            assert_eq!(file.to_bytes().must(), bytes);
+        }
+    }
+}
