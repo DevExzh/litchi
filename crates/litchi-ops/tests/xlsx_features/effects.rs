@@ -496,3 +496,27 @@ fn repeated_effects_apply_once_or_warn_and_leave_the_original() {
         }
     }
 }
+
+#[test]
+fn clearing_out_of_order_effects_restores_inheritance() {
+    let file = workbook().add("/Sheet1", NewNode::wire("shape")).unwrap();
+    let original = drawing(&file, |s| {
+        let color = r#"<a:srgbClr val="000000"/>"#;
+        s.replace("</xdr:spPr>", &format!(
+            r#"<a:effectLst><a:softEdge rad="12700"/><a:outerShdw>{color}</a:outerShdw><a:glow>{color}</a:glow></a:effectLst></xdr:spPr>"#
+        ))
+    });
+    let cleared = original
+        .set(
+            SHAPE,
+            props! {
+                Key::wire("glow")=>"none", Key::wire("shadow")=>"none",
+                Key::wire("softEdge")=>"none", Key::wire("reflection")=>"none"
+            },
+        )
+        .unwrap();
+    drawing(&cleared, |xml| {
+        assert!(!xml.contains("effectLst"));
+        xml.to_owned()
+    });
+}

@@ -356,7 +356,7 @@ impl Effects {
         if let Some(list) = list
             && edits.len() > first_effect
             && fill::only_attributes(&list.tag, &[]).is_some()
-            && emptied(xml, list, &edits[first_effect..])
+            && emptied(xml, list, &mut edits[first_effect..])
         {
             edits.truncate(first_effect);
             edits.push((list.start..list.end, String::new()));
@@ -365,7 +365,9 @@ impl Effects {
     }
 }
 
-fn emptied(xml: &[u8], list: &Tag<'_>, edits: &[(std::ops::Range<usize>, String)]) -> bool {
+fn emptied(xml: &[u8], list: &Tag<'_>, edits: &mut [(std::ops::Range<usize>, String)]) -> bool {
+    // The source children may be out of schema order.
+    edits.sort_by_key(|(range, _)| range.start);
     let mut cursor = list.open;
     for (span, value) in edits {
         if !value.is_empty()
