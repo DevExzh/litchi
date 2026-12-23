@@ -245,12 +245,17 @@ Read `height.rule` to distinguish `exact` from `atLeast`. Setting the
 reported height again keeps that rule. Table alignment, indent and cell
 spacing appear only when the rows agree.
 
-These edits require top-level tables with inline row formatting, as written
-by Word 97, LibreOffice and litchi. Word 2000 and later normally store a
-second copy of the table properties in the DOC Data stream. Litchi refuses
-tables with that copy (`sprmPTableProps`). To edit one, save a copy as Word
-97 DOC in LibreOffice first. Nested tables, vertically merged rows and
-rows too large for inline formatting can also be refused.
+These edits work on top-level tables with row formatting stored inline or
+in the DOC Data stream. When Word includes a compatibility copy, Litchi
+writes the resolved table borders there. Word 97 can show only the nearest
+palette color for borders and fills. Diagonal cell borders are available
+only to readers that use the Data stream.
+
+If a style change would also change row or cell defaults that the
+compatibility copy cannot reproduce, the edit fails without changing the
+document. The same applies if the copies disagree on the cell count or
+either copy cannot hold the edit. Nested tables and vertically merged
+rows can also be refused.
 
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run

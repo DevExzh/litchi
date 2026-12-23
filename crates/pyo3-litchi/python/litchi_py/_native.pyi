@@ -7,6 +7,7 @@ cannot drift apart. The ``add`` overloads between the GENERATED markers are
 written by ``scripts/generate_vocabulary.py``.
 """
 
+import builtins as _builtins
 import datetime
 from types import GenericAlias, TracebackType
 from typing import (
@@ -82,6 +83,7 @@ __all__ = [
     "Path",
     "Selector",
     "ItemResult",
+    "ItemWarning",
     "PartInfo",
     "AddedPart",
     "RawSetResult",
@@ -946,7 +948,7 @@ class File:
         ...
     def set(self, target: TargetArg, props: Props) -> File:
         """Set properties on the element(s) ``target`` names; return the
-        changed File. The File this is called on is unchanged.
+        changed File. PPT chart changes warn when the preview needs refreshing.
 
         Raises:
             PathError: (a LookupError) If the target is malformed or resolves
@@ -1708,7 +1710,8 @@ class File:
     def edit(self, fn: None = None) -> Edit: ...
     @overload
     def edit(self, fn: Callable[[Edit], _T]) -> Commit[_T]:
-        """Start a transaction, or run ``fn`` in one.
+        """Start a transaction, or run ``fn`` in one. Changes to PPT chart
+        content emit a UserWarning at commit.
 
         Without ``fn``, return an Edit: use it as a context manager (it
         commits when the block ends normally) or call its ``commit()``.
@@ -1736,7 +1739,7 @@ class File:
         """
         ...
     def apply(self, item: BatchItem) -> Commit[None]:
-        """Run one OfficeCLI batch item: ``batch`` with one item, atomic."""
+        """Run one item atomically and emit its warnings as UserWarning."""
         ...
     def import_csv(
         self,
@@ -2827,6 +2830,23 @@ class Edit:
 # Result records
 
 @final
+class ItemWarning:
+    """A command warning, including a skipped property or stale preview."""
+
+    @_builtins.property
+    def code(self) -> ErrorCode: ...
+    @_builtins.property
+    def message(self) -> str: ...
+    @_builtins.property
+    def suggestion(self) -> Optional[str]: ...
+    @_builtins.property
+    def item(self) -> Optional[int]: ...
+    @_builtins.property
+    def property(self) -> Optional[str]: ...
+    def __str__(self) -> str: ...
+    def __eq__(self, value: object, /) -> bool: ...
+
+@final
 class ItemResult:
     """One batch item's result: OfficeCLI's ``BatchResult``. A successful
     item has ``changed`` (and ``path`` for an add, ``matched`` for a set
@@ -2843,6 +2863,8 @@ class ItemResult:
     def path(self) -> Optional[Path]: ...
     @property
     def matched(self) -> Optional[int]: ...
+    @property
+    def warnings(self) -> List[ItemWarning]: ...
     @property
     def code(self) -> Optional[ErrorCode]: ...
     @property

@@ -347,8 +347,7 @@ pub(crate) struct ItemJson<'a> {
     /// The failed input item, echoed so a caller can inspect and retry it.
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<&'a BatchItem<'a>>,
-    /// The properties a `--unsupported warn` item skipped, each in
-    /// `ErrorResult` shape (OfficeCLI's `warnings`).
+    /// Item warnings, including skipped properties and stale previews.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<ErrorJson<'a>>,
 }
@@ -444,6 +443,30 @@ pub(crate) struct Report<'a> {
     pub(crate) summary: Summary,
 }
 
+fn warning_summary(line: &mut String, warnings: &[ErrorJson<'_>], label: &str) {
+    let mut skipped = warnings.iter().filter_map(|warning| warning.property);
+    if let Some(first) = skipped.next() {
+        line.push_str(" (");
+        line.push_str(label);
+        line.push_str(": ");
+        line.push_str(first);
+        for property in skipped {
+            line.push_str(", ");
+            line.push_str(property);
+        }
+        line.push(')');
+    }
+    for warning in warnings.iter().filter(|warning| warning.property.is_none()) {
+        line.push_str(" (");
+        line.push_str(if warning.code == Code::StalePreview.as_str() {
+            "slide preview is out of date"
+        } else {
+            warning.error
+        });
+        line.push(')');
+    }
+}
+
 impl Report<'_> {
     /// Writes the report as JSON, or as one line per item and a summary.
     pub(crate) fn write(&self, out: &mut impl Write, json: bool, verb: &str) -> Result<()> {
@@ -465,14 +488,7 @@ impl Report<'_> {
                 if item.changed == Some(false) {
                     effect.push_str(" (no change)");
                 }
-                if !item.warnings.is_empty() {
-                    let skipped: Vec<&str> = item
-                        .warnings
-                        .iter()
-                        .map(|warning| warning.property.unwrap_or("?"))
-                        .collect();
-                    effect.push_str(&format!(" (skipped: {})", skipped.join(", ")));
-                }
+                warning_summary(&mut effect, &item.warnings, "skipped");
                 if single {
                     format!("{verb}{target}: ok{effect}")
                 } else {
@@ -485,14 +501,7 @@ impl Report<'_> {
                     item.code.unwrap_or("internal_error"),
                     item.error.unwrap_or_default()
                 );
-                if !item.warnings.is_empty() {
-                    let skipped: Vec<&str> = item
-                        .warnings
-                        .iter()
-                        .map(|warning| warning.property.unwrap_or("?"))
-                        .collect();
-                    line.push_str(&format!(" (after skipping: {})", skipped.join(", ")));
-                }
+                warning_summary(&mut line, &item.warnings, "after skipping");
                 line
             };
             writeln!(out, "{line}").map_err(|error| io(&error))?;

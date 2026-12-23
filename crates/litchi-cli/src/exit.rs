@@ -24,7 +24,7 @@ pub(crate) const CORRUPT: u8 = 7;
 /// The document is encrypted, signed or edit-protected.
 pub(crate) const PROTECTED: u8 = 8;
 /// A best-effort batch had failed items, or a `--unsupported warn` write
-/// skipped properties.
+/// skipped properties, or a slide preview needs refreshing.
 pub(crate) const PARTIAL: u8 = 9;
 
 /// The exit status of a failure with `code`.
@@ -60,6 +60,7 @@ pub(crate) const fn of(code: Code) -> u8 {
         | Code::IoError => IO,
         Code::CorruptFile | Code::InvalidInput => CORRUPT,
         Code::DocumentProtected => PROTECTED,
+        Code::StalePreview => PARTIAL,
         _ => OTHER,
     }
 }
@@ -73,7 +74,7 @@ mod tests {
         for &code in Code::ALL {
             let status = of(code);
             assert!(
-                matches!(status, OTHER | PATH..=PROTECTED),
+                matches!(status, OTHER | PATH..=PARTIAL),
                 "{code} maps to {status}"
             );
         }

@@ -546,7 +546,8 @@ impl File {
     /// types: ``None`` clears a property where it can be cleared, ``bool``,
     /// ``int`` and ``float`` stay typed, and text is coerced through the
     /// key's value type ("12pt", "#1F4E79", "accent1+lumMod75"). The GIL is
-    /// released while the change is made.
+    /// released while the change is made. A PPT chart change emits a
+    /// UserWarning when its slide preview needs refreshing.
     ///
     /// Args:
     ///     target: An OfficeCLI path ("/body/p[3]/r[1]", "/Sheet1/B2"), or
@@ -570,11 +571,7 @@ impl File {
     fn set(&self, py: Python<'_>, target: TargetArg, props: PropsArg) -> PyResult<File> {
         let file = self.handle()?;
         let props = props.0;
-        let next = py.detach(|| {
-            file.set(target.as_str(), &props)
-                .map_err(|error| Failure::read(&error))
-        })?;
-        Ok(Self::new(next))
+        write::set(py, file, target, props)
     }
 
     /// Add an element under ``parent``; return the new File and the new
@@ -726,7 +723,8 @@ impl File {
         Ok(Self::new(next))
     }
 
-    /// Start a transaction, or run ``fn`` in one.
+    /// Start a transaction, or run ``fn`` in one. Committing changes to a
+    /// PPT chart emits a UserWarning about the cached slide preview.
     ///
     /// Without ``fn``, return an Edit: use it as a context manager (it
     /// commits when the block ends normally) or call its ``commit()``.
@@ -781,7 +779,7 @@ impl File {
     ///
     /// Returns:
     ///     A Commit: ``file``, ``changed``, ``operations`` and ``results``,
-    ///     one dict per item (``index``, ``success``, ``changed``, and
+    ///     one ItemResult per item (``index``, ``success``, ``changed``, ``warnings`` and
     ///     ``path`` for an add; ``code``, ``error`` and ``suggestion`` for a
     ///     failed item)
     ///
@@ -812,7 +810,8 @@ impl File {
 
     /// Run one OfficeCLI batch item; return the Commit.
     ///
-    /// As ``batch`` with one item in atomic mode.
+    /// As ``batch`` with one item in atomic mode. Item warnings, including
+    /// stale PPT chart previews, also emit a UserWarning.
     ///
     /// Args:
     ///     item: An item dict, such as {"command": "set", "path":
@@ -826,6 +825,9 @@ impl File {
         let commit = py.detach(|| file.apply(item).map_err(|error| Failure::read(&error)))?;
         let diagnostics = *commit.diagnostics();
         let (file, patch, applied) = commit.into_parts();
+        for warning in &applied.warnings {
+            write::warn(py, warning.message())?;
+        }
         let result = litchi::ItemResult::Applied(applied);
         let results = crate::results::item_results(py, std::slice::from_ref(&result))?;
         Commit::new(

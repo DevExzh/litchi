@@ -2,7 +2,7 @@
 //!
 //! Every failure of the unified operations layer is one [`Error`]. An error
 //! carries exactly one [`Code`] from a closed list (OfficeCLI's full taxonomy
-//! plus the Litchi extensions `unsupported_capability`, `limit_exceeded` and `cancelled`), a
+//! plus Litchi-specific codes), a
 //! human-readable message, an optional suggestion, the format involved where
 //! one is known, and the typed leaf error it came from.
 //!
@@ -150,6 +150,8 @@ pub enum Code {
     LimitExceeded,
     /// Litchi extension: the operation was cooperatively cancelled.
     Cancelled,
+    /// A successful edit left a cached preview out of date.
+    StalePreview,
 }
 
 impl Code {
@@ -194,6 +196,7 @@ impl Code {
         Self::UnsupportedCapability,
         Self::LimitExceeded,
         Self::Cancelled,
+        Self::StalePreview,
     ];
 
     /// The stable `snake_case` wire spelling of the code.
@@ -239,6 +242,7 @@ impl Code {
             Self::UnsupportedCapability => "unsupported_capability",
             Self::LimitExceeded => "limit_exceeded",
             Self::Cancelled => "cancelled",
+            Self::StalePreview => "stale_preview",
         }
     }
 }
@@ -287,6 +291,7 @@ impl Code {
             Self::UnsupportedCapability => "the format cannot perform the requested operation",
             Self::LimitExceeded => "a resource limit was exceeded",
             Self::Cancelled => "the operation was cancelled",
+            Self::StalePreview => "the cached preview is out of date",
         }
     }
 }

@@ -33,6 +33,7 @@ use super::node::{Item, Node, Sheet};
 use super::owner::SheetHandle;
 use super::spec::Kind;
 use crate::error::{Code, Result};
+pub(super) use crate::format::biff_chart::ChartKey;
 use crate::node::spec::{Access as Flags, GapSpec, PropSpec, Subject};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -679,23 +680,6 @@ macro_rules! keyed {
         pub(crate) const $props: &[PropSpec] = &$table.readable();
         const $keys: &[$key] = &[$($key::$variant),+];
     };
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChartKey {
-    Minimum,
-    Maximum,
-    Major,
-    Minor,
-    Title,
-    Orientation,
-    Gridlines,
-    MinorGridlines,
-    CatTitle,
-    AxisTitle,
-    GapWidth,
-    Overlap,
-    VaryColors,
 }
 
 pub(crate) static AXIS_TABLE: Table<ChartKey, 12, 0> = Table::new(
