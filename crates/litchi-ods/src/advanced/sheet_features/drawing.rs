@@ -3,7 +3,7 @@
 use super::{
     DRAW, DrawingKind, FO, Features, OFFICE, STYLE, Span, Splice, TEXT, append_automatic_styles,
     attribute, bind, content, drawing_spans, invalid, invalid_error, is_element, read_spans, scan,
-    splice_part, tag_parts,
+    splice_sheet, tag_parts,
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::style::{StartTag, StyleSource, copy_style};
@@ -389,5 +389,5 @@ pub(crate) fn apply(
             .edits
             .push(append_automatic_styles(&xml, &spans, editor.markup)?);
     }
-    splice_part(source, "content.xml", editor.edits, limit)
+    splice_sheet(source, editor.edits, limit)
 }

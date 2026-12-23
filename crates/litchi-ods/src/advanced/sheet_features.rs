@@ -14,8 +14,10 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+mod content;
 pub mod drawing;
 pub mod layout;
+pub(super) use content::splice_sheet;
 pub(crate) mod view;
 pub use view::ViewChange;
 
@@ -3064,10 +3066,7 @@ pub(crate) fn add_drawing(
             edits.push((at..at, markup.into_bytes()));
         },
     }
-    Ok((
-        splice_part(source, "content.xml", edits, max_output)?,
-        position,
-    ))
+    Ok((splice_sheet(source, edits, max_output)?, position))
 }
 
 /// Text escaped for character data, spaces kept as `text:s` where a run
@@ -3166,7 +3165,7 @@ pub(crate) fn set_drawing(
             (None, None) => {},
         }
     }
-    splice_part(source, "content.xml", edits, max_output)
+    splice_sheet(source, edits, max_output)
 }
 
 /// Remove a drawing (and the shapes container with its last child) and the
