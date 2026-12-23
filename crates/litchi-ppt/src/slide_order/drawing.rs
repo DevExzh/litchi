@@ -68,6 +68,8 @@ pub enum DrawingChange {
     },
     /// Clear only a patterned fill.
     ClearPattern,
+    /// Retain an existing picture or texture fill without reading its bytes.
+    KeepImage,
     /// Clear only a picture or texture fill.
     ClearImage,
     /// Clear a gradient, preserving other fill types.
@@ -116,6 +118,7 @@ mod background;
 mod bitmap;
 mod frames;
 mod gradient;
+mod pattern;
 mod pictures;
 mod stops;
 
@@ -247,6 +250,19 @@ impl Transaction {
                 },
             };
             if !allowed {
+                if matches!(
+                    change,
+                    Pattern(..) | Image { .. } | ClearImage | ClearPattern | KeepImage
+                ) {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: match change {
+                            Pattern(..) | ClearPattern => "pattern",
+                            KeepImage => "fill",
+                            _ => "image",
+                        },
+                        reason: "this frame cannot take a bitmap fill",
+                    }));
+                }
                 if matches!(change, Gradient(_) | GradientStops { .. } | ClearGradient) {
                     return Err(gradient::missing());
                 }
@@ -261,6 +277,26 @@ impl Transaction {
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
+        if let Some(paint) = changes.iter().find(|change| change.is_bitmap()) {
+            use super::records::{Owner, Rewrite};
+            let store = pictures::FillStore::register(&presentation, &[paint])?;
+            let before = presentation.record_bytes_in_snapshot(persist_id)?;
+            let after = crate::hyperlink::edit::rewrite_slide_shape(before, id, &mut |shape| {
+                rewrite_fill(shape, changes, limits, &defaults, attached, store.slot(0))
+            })?;
+            if after == before {
+                return Ok(());
+            }
+            return store.publish(
+                self,
+                &presentation,
+                Rewrite {
+                    owner: Owner::Slide(Position::new(source_position)),
+                    before: before.into(),
+                    after: after.into(),
+                },
+            );
+        }
         let bitmap = changes.iter().any(DrawingChange::replaces_paint)
             && pictures::has_store_fill(&presentation, persist_id);
         self.stage_records(Some(position), bitmap, |view| {
@@ -501,6 +537,7 @@ impl Fields<'_> {
         // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. Keep the
         // producer's bit on replacement and leave it clear on insertion.
         let flags = match old {
+            None if id == Id::FillBlipName => 0xc000,
             None => 0x8000,
             Some(f) if f.flags & 0x8000 != 0 => f.flags,
             // A non-complex wzName of zero denotes an absent name.
@@ -519,7 +556,12 @@ impl Fields<'_> {
         );
         Ok(())
     }
-    fn apply(&mut self, change: &DrawingChange, inherited: &DrawingDefaults) -> Result<()> {
+    fn apply(
+        &mut self,
+        change: &DrawingChange,
+        inherited: &DrawingDefaults,
+        slot: u32,
+    ) -> Result<()> {
         use DrawingChange::*;
         match change {
             Name(text) => self.label(Id::GroupName, text),
@@ -544,9 +586,23 @@ impl Fields<'_> {
             },
             Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
             LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
+            KeepImage => {
+                if matches!(
+                    self.get(Id::FillType)?.or(inherited.scalar(Id::FillType)),
+                    Some(2 | 3)
+                ) && self.flag(inherited, 0x1bf, 16)? != Some(false)
+                {
+                    Ok(())
+                } else {
+                    Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: "fill",
+                        reason: "use image to supply a picture fill",
+                    }))
+                }
+            },
             Gradient(shade) => self.gradient(*shade),
             GradientStops { angle, stops } => self.shade_stops(stops, *angle),
-            Pattern(..) | Image { .. } => self.bitmap(change),
+            Pattern(..) | Image { .. } => self.bitmap(change, slot),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -655,6 +711,17 @@ fn rewrite(
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
 ) -> Result<Vec<u8>> {
+    rewrite_fill(shape, changes, limits, defaults, attached, 0)
+}
+
+fn rewrite_fill(
+    shape: &[u8],
+    changes: &[DrawingChange],
+    limits: Limits,
+    defaults: &super::effective::Defaults<'_>,
+    attached: bool,
+    slot: u32,
+) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
     let mut opt = None;
@@ -723,6 +790,26 @@ fn rewrite(
     } else {
         DrawingDefaults::default()
     };
+    // A stored name, origin or scaling belongs to the original bitmap.
+    // Leave them alone when reapplying the same image with another edit.
+    let filtered;
+    let changes = if slot != 0
+        && changes
+            .iter()
+            .any(|c| fields.same_image(c, &inherited, slot))
+    {
+        filtered = changes
+            .iter()
+            .filter(|c| !c.is_bitmap())
+            .cloned()
+            .collect::<Vec<_>>();
+        if filtered.is_empty() {
+            return Ok(shape.to_vec());
+        }
+        &filtered
+    } else {
+        changes
+    };
     let repaint = fields.prepare_shade(&inherited, changes)?;
     for change in changes {
         if let DrawingChange::Preset(kind) = change {
@@ -739,7 +826,7 @@ fn rewrite(
             }
             preset = *kind;
         }
-        fields.apply(change, &inherited)?;
+        fields.apply(change, &inherited, slot)?;
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {

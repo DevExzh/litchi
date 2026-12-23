@@ -4090,7 +4090,7 @@ impl Patch {
     }
 
     pub(crate) fn changes_persist_membership(&self) -> bool {
-        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|r.before.is_empty() || r.after.is_empty())))
+        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty()))))
     }
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.

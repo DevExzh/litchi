@@ -97,11 +97,11 @@ fn solid_paint_overrides_only_an_inherited_pattern() {
         DrawingDefaults::read(Some(0), &Default::default(), Limits::default()).unwrap();
     defaults.values.insert(Id::FillType.raw(), 7);
     let change = DrawingChange::Fill(Some([255, 170, 0]));
-    fields.apply(&change, &defaults).unwrap();
+    fields.apply(&change, &defaults, 0).unwrap();
     assert_eq!(fields.get(Id::FillType).unwrap(), Some(0));
     assert_eq!(defaults.scalar(Id::FillType), Some(7));
     fields.set(Id::FillType, 7).unwrap();
-    assert!(fields.apply(&change, &defaults).is_err());
+    assert!(fields.apply(&change, &defaults, 0).is_err());
 }
 
 #[test]
@@ -142,4 +142,45 @@ fn only_competing_boolean_bits_block_the_change() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn replacing_bitmap_or_shade_discards_only_the_outgoing_fill_metadata() {
+    let defaults = DrawingDefaults::default();
+    let mut fields = Fields::default();
+    fields.set(Id::FillType, 2).unwrap();
+    fields.label(Id::FillBlipName, "old tile").unwrap();
+    fields.set(Id::FillBlipFlags, 2).unwrap();
+    for id in [0x189, 0x18a, 0x195, 0x198, 0x199, 0x19a, 0x19b] {
+        fields.set(Id::from(id), 42).unwrap();
+    }
+    fields.set(Id::LineColor, 0x123456).unwrap();
+    let pattern = DrawingChange::Pattern([0x88; 8], [[1, 2, 3], [255; 3]]);
+    fields
+        .prepare_shade(&defaults, std::slice::from_ref(&pattern))
+        .unwrap();
+    fields.apply(&pattern, &defaults, 3).unwrap();
+    assert_eq!(fields.0[&0x186].flags, 0x4000);
+    assert_eq!(fields.0[&0x186].value, 3);
+    assert_eq!(
+        crate::odraw::utf16z_string(&fields.0[&0x187].data).as_deref(),
+        Some("Light vertical")
+    );
+    assert!(fields.0.range(0x188..=0x19b).next().is_none());
+    let gradient = DrawingChange::Gradient(LinearGradient {
+        colors: [[3; 3], [8; 3]],
+        angle: 60,
+    });
+    fields
+        .prepare_shade(&defaults, std::slice::from_ref(&gradient))
+        .unwrap();
+    fields.apply(&gradient, &defaults, 0).unwrap();
+    assert!(!fields.0.contains_key(&0x187));
+    fields.set(Id::FillShadePreset, 0x8b).unwrap();
+    fields.set(Id::FillToLeft, 123).unwrap();
+    fields.set(Id::FillRectTop, 456).unwrap();
+    fields.apply(&gradient, &defaults, 0).unwrap();
+    assert!(!fields.0.contains_key(&0x196));
+    assert!(fields.0.range(0x18d..=0x194).next().is_none());
+    assert_eq!(fields.get(Id::LineColor).unwrap(), Some(0x123456));
 }
