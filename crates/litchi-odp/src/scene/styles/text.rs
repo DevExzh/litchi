@@ -425,22 +425,19 @@ impl TextPropertyUpdate {
     /// Changes grouped by property element. A missing value removes the attribute.
     pub(in crate::scene) fn changes(&self, style: &str, fo: &str) -> StyleChanges {
         use TextAttribute::*;
+        use litchi_odf_common::drawing::style::set_script_property;
         let mut out = Vec::new();
-        let mut set = |prefix: &str, local: &str, value: Option<String>| {
-            out.push((format!("{prefix}:{local}"), value));
-        };
         if let Some(bold) = self.bold {
             let value = if bold { "bold" } else { "normal" };
-            set(fo, "font-weight", Some(value.to_string()));
-            set(style, "font-weight-asian", Some(value.to_string()));
-            set(style, "font-weight-complex", Some(value.to_string()));
+            set_script_property(&mut out, style, fo, "font-weight", value);
         }
         if let Some(italic) = self.italic {
             let value = if italic { "italic" } else { "normal" };
-            set(fo, "font-style", Some(value.to_string()));
-            set(style, "font-style-asian", Some(value.to_string()));
-            set(style, "font-style-complex", Some(value.to_string()));
+            set_script_property(&mut out, style, fo, "font-style", value);
         }
+        let mut set = |prefix: &str, local: &str, value: Option<String>| {
+            out.push((format!("{prefix}:{local}"), value));
+        };
         if let Some(strike) = self.strike {
             let line = if strike == Strike::None {
                 "none"
@@ -468,12 +465,10 @@ impl TextPropertyUpdate {
             }
         }
         if let Some(size) = self.size {
-            set(fo, "font-size", Some(size.to_string()));
-            set(style, "font-size-asian", Some(size.to_string()));
-            set(style, "font-size-complex", Some(size.to_string()));
+            set_script_property(&mut out, style, fo, "font-size", &size.to_string());
         }
         if let Some(color) = self.color {
-            set(fo, "color", Some(color.to_hex_string()));
+            out.push((format!("{fo}:color"), Some(color.to_hex_string())));
         }
         if let Some(font) = &self.font {
             let quoted = if font.contains(' ') {
@@ -481,9 +476,9 @@ impl TextPropertyUpdate {
             } else {
                 font.clone()
             };
-            set(fo, "font-family", Some(quoted));
+            out.push((format!("{fo}:font-family"), Some(quoted)));
             // A font-face reference would win over the family.
-            set(style, "font-name", None);
+            out.push((format!("{style}:font-name"), None));
         }
         let mut paragraph = Vec::new();
         if let Some(align) = self.align {
