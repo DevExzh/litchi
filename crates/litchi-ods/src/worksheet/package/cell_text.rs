@@ -88,7 +88,11 @@ pub(super) fn splice(
 
     // Split a small repeated string without flattening its annotation.
     let tag = &xml[cell.start..cell.tag_end];
-    if !matches!(old.value, CellValue::Text(_))
+    // Named annotations cannot be copied onto the resulting cells.
+    if old.repeat() == 1
+        || raw.contains("office:name")
+        || raw.contains("xml:id")
+        || !matches!(old.value, CellValue::Text(_))
         || old.formula.is_some()
         || !old.hyperlinks.is_empty()
         || tag.contains(":string-value")

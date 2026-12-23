@@ -330,7 +330,7 @@ fn inline(
     });
     match text {
         None | Some("") if change.insert => return invalid("a new ODS run needs text"),
-        Some(text) => return Ok(styled_text(tag, text)),
+        Some(text) => return styled_text(&tag, text),
         None => tag.push_str(raw),
     }
     tag.push_str("</text:span>");
@@ -357,20 +357,26 @@ pub(super) fn only_controls(raw: &str) -> bool {
     }
 }
 
-pub(crate) fn styled_text(tag: String, text: &str) -> String {
+pub(crate) fn styled_text(tag: &str, text: &str) -> Result<String> {
     let mut out = String::new();
-    let mut start = 0;
-    for (i, ch) in text.match_indices(['\t', '\n']) {
-        out.push_str(&tag);
-        out.push_str(&litchi_odf_common::text::inline(&text[start..i]));
+    for part in text.split_inclusive(['\t', '\n']) {
+        crate::advanced::bounded_append(&mut out, tag, super::MAX_CONTENT_XML_BYTES)?;
+        let plain = part.trim_end_matches(['\t', '\n']);
+        out.push_str(&litchi_odf_common::text::inline(plain));
         out.push_str("</text:span>");
-        out.push_str(if ch == "\t" { super::TAB } else { super::BREAK });
-        start = i + 1;
+        if part.len() > plain.len() {
+            out.push_str(if part.ends_with('\t') {
+                super::TAB
+            } else {
+                super::BREAK
+            });
+        }
     }
-    out.push_str(&tag);
-    out.push_str(&litchi_odf_common::text::inline(&text[start..]));
-    out.push_str("</text:span>");
-    out
+    if text.is_empty() || text.ends_with(['\t', '\n']) {
+        crate::advanced::bounded_append(&mut out, tag, super::MAX_CONTENT_XML_BYTES)?;
+        out.push_str("</text:span>");
+    }
+    Ok(out)
 }
 
 fn span_tag(

@@ -132,7 +132,7 @@ impl RichText {
                             r#"<text:span text:style-name="{}">"#,
                             escape_xml(style_name)
                         );
-                        output.push_str(&sheet_features::runs::styled_text(tag, text));
+                        output.push_str(&sheet_features::runs::styled_text(&tag, text)?);
                     },
                     RichRun::Link { text, href } => {
                         validate_href(href)?;
