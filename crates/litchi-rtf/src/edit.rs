@@ -569,6 +569,8 @@ pub enum Error {
     Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
     Refused(Refusal),
+    /// The crop or drawn extent cannot be represented on the indicated axis.
+    PictureCrop { vertical: bool, reason: &'static str },
     /// The edit engine violated a checked internal invariant.
     Internal(&'static str),
     /// The finite operation bound was exceeded.
@@ -738,6 +740,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(refusal) => refusal.fmt(formatter),
+            Self::PictureCrop { reason, .. } => formatter.write_str(reason),
             Self::Internal(reason) => write!(formatter, "internal RTF edit error: {reason}"),
             Self::Limit {
                 kind,

@@ -1,6 +1,12 @@
 //! Translate native picture and section update positions to batch command indices.
 
-use crate::error::Error;
+use crate::error::{Code, Error};
+
+pub(super) fn unsupported(key: &str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message)
+        .with_property_wire(key.to_owned())
+        .with_format(litchi_core::FileFormat::Rtf)
+}
 
 // A native update can span two picture groups, or an unchanged section
 // can be omitted entirely. Only the adapter knows the command ordinals.

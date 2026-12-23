@@ -87,7 +87,7 @@ fn unknown_units_need_explicit_extents_only_on_cropped_axes() {
                     assert_eq!(dimensions(&result.unwrap()), [w, h]);
                 } else {
                     let err = result.unwrap_err();
-                    assert_eq!(err.code(), Code::UnsupportedCapability);
+                    assert_eq!(err.code(), Code::UnsupportedProperty);
                     assert!(err.message().contains("width and height"));
                 }
             }

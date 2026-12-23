@@ -6,9 +6,7 @@ mod intrinsic;
 use super::{Error, Picture, PicturePatch};
 
 const FULL: i32 = 100_000;
-const CROP: Error = Error::unsupported_source(
-    "RTF crop needs a positive picture size and must leave a visible span on both axes",
-);
+const CROP: &str = "the RTF crop needs a visible span and a representable picture scale";
 
 fn ratio(value: i32, multiplier: i32, divisor: i32) -> Option<i32> {
     if divisor <= 0 {
@@ -56,7 +54,11 @@ impl Axis {
         })
     }
 
-    fn resolve(self, extent: Option<i32>, crop: [Option<i32>; 2]) -> Result<Option<Self>, Error> {
+    fn resolve(
+        self,
+        extent: Option<i32>,
+        crop: [Option<i32>; 2],
+    ) -> Result<Option<Self>, &'static str> {
         let drawn = self.drawn();
         let resize = extent.is_some() && extent != drawn;
         if !resize && crop == [None, None] {
@@ -66,9 +68,9 @@ impl Axis {
             if self.edges == [0, 0] && crop.iter().all(|e| e.unwrap_or_default() == 0) {
                 return Ok(None);
             }
-            return Err(Error::unsupported_source(
+            return Err(
                 "the RTF picture has no known physical size. Set width and height together with the crop",
-            ));
+            );
         }
         // An explicit extent can establish a missing reference even when
         // the source already has nonzero crop distances.
@@ -247,8 +249,18 @@ pub(super) fn resolve(
     } else {
         (None, None)
     };
-    let x = x.resolve(width, [l, r])?;
-    let y = y.resolve(height, [t, b])?;
+    let x = x
+        .resolve(width, [l, r])
+        .map_err(|reason| Error::PictureCrop {
+            vertical: false,
+            reason,
+        })?;
+    let y = y
+        .resolve(height, [t, b])
+        .map_err(|reason| Error::PictureCrop {
+            vertical: true,
+            reason,
+        })?;
     Ok([
         x.and_then(|a| a.goal).or(old_w),
         y.and_then(|a| a.goal).or(old_h),

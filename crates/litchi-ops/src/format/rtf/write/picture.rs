@@ -1,6 +1,7 @@
 //! Main-story picture assignments and positional batches.
 
 use super::super::spec::PICTURE_PROPS;
+use super::update::unsupported;
 use super::{Commit, Rtf, bound, native_edit, publish_format};
 use crate::error::{Code, Error, Result};
 use crate::props::{CoerceScratch, Props, safe_coerce_error};
@@ -25,7 +26,7 @@ fn invalid() -> Error {
     .with_format(FileFormat::Rtf)
 }
 
-fn percentage(raw: &str, signed: bool) -> Result<i32> {
+fn percentage(raw: &str, signed: bool) -> Option<i32> {
     let raw = raw.trim();
     let percent;
     let value = if raw.ends_with('%') {
@@ -39,7 +40,7 @@ fn percentage(raw: &str, signed: bool) -> Result<i32> {
     } else {
         (0, 100_000)
     };
-    litchi_drawingml::lexical::percentage_in(value, min, max).map_err(|_| invalid())
+    litchi_drawingml::lexical::percentage_in(value, min, max).ok()
 }
 
 fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
@@ -58,32 +59,59 @@ fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     crate::format::picture_bytes(src, maximum, check)
 }
 
+fn resolve(key: &str) -> Option<usize> {
+    PICTURE_PROPS
+        .iter()
+        .position(|p| p.access.set && key.eq_ignore_ascii_case(p.name))
+        .or_else(|| {
+            ALIASES
+                .iter()
+                .find(|(name, _)| key.eq_ignore_ascii_case(name))
+                .map(|a| a.1)
+        })
+}
+
+// Keep the wire spelling available to the warning retry. If two edges on
+// the same axis conflict, drop the later one first.
+fn picture_error(error: litchi_rtf::edit::Error, props: &Props<'_>) -> Error {
+    use litchi_rtf::edit::Error as Native;
+    let cause = match &error {
+        Native::Update { source, .. } => source.as_ref(),
+        e => e,
+    };
+    if let Native::PictureCrop { vertical, reason } = cause {
+        let mut extent = None;
+        let mut crop = None;
+        for (key, _) in props.iter() {
+            match resolve(key.as_str()) {
+                Some(4) => crop = Some(key),
+                Some(i @ 5..=8) if (i % 2 == 0) == *vertical => crop = Some(key),
+                Some(i @ 0..=1) if (i == 1) == *vertical => extent = Some(key),
+                _ => {},
+            }
+        }
+        if let Some(key) = crop.or(extent) {
+            return unsupported(key.as_str(), reason);
+        }
+    }
+    super::update::error(error, &[])
+}
+
 fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
     let mut patch = PicturePatch::default();
     let mut seen = 0_u16;
     let mut src = None;
     for (key, value) in props.iter() {
-        let index = PICTURE_PROPS
-            .iter()
-            .position(|p| p.access.set && key.eq_ignore_ascii_case(p.name))
-            .or_else(|| {
-                ALIASES
-                    .iter()
-                    .find(|(name, _)| key.eq_ignore_ascii_case(name))
-                    .map(|a| a.1)
-            })
-            .ok_or_else(|| {
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "the requested RTF picture property is not writable",
-                )
-                .with_property_wire(key.as_str().to_owned())
-                .with_format(FileFormat::Rtf)
-            })?;
-        let name = PICTURE_PROPS[index].name;
-        let mask = if index == 4 { 0b1111 << 5 } else { 1 << index };
+        let index = resolve(key.as_str()).ok_or_else(|| {
+            unsupported(
+                key.as_str(),
+                "the requested RTF picture property is not writable",
+            )
+        })?;
+        let bad = || invalid().with_property_wire(key.as_str().to_owned());
+        let mask = 1 << index;
         if seen & mask != 0 {
-            return Err(invalid().with_property_wire(name));
+            return Err(bad());
         }
         seen |= mask;
         if index == 9 {
@@ -95,16 +123,14 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
             .coerce(PICTURE_PROPS[index].ty, &mut scratch)
             .map_err(|e| {
                 safe_coerce_error(e)
-                    .with_property_wire(name)
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Rtf)
             })?;
         match (index, scalar) {
             (0 | 1, Some(Scalar::Length(length))) => {
-                let n = length
-                    .checked_twips()
-                    .ok_or_else(|| invalid().with_property_wire(name))?;
+                let n = length.checked_twips().ok_or_else(bad)?;
                 if n <= 0 {
-                    return Err(invalid().with_property_wire(name));
+                    return Err(bad());
                 }
                 patch.extent[index] = Some(n);
             },
@@ -113,17 +139,26 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
                 if s.contains(',') {
                     let mut parts = s.split(',');
                     for edge in &mut patch.crop {
-                        *edge = Some(percentage(parts.next().ok_or_else(invalid)?, true)?);
+                        *edge =
+                            Some(percentage(parts.next().ok_or_else(bad)?, true).ok_or_else(bad)?);
                     }
                     if parts.next().is_some() {
-                        return Err(invalid());
+                        return Err(bad());
                     }
                 } else {
-                    patch.crop = [Some(percentage(s, false)?); 4];
+                    patch.crop = [Some(percentage(s, false).ok_or_else(bad)?); 4];
                 }
             },
-            (5..=8, Some(Scalar::Text(s))) => patch.crop[index - 5] = Some(percentage(s, false)?),
-            _ => return Err(invalid().with_property_wire(name)),
+            (5..=8, Some(Scalar::Text(s))) => {
+                patch.crop[index - 5] = Some(percentage(s, false).ok_or_else(bad)?)
+            },
+            _ => return Err(bad()),
+        }
+        if seen & (1 << 4) != 0 && seen & (0b1111 << 5) != 0 {
+            return Err(unsupported(
+                key.as_str(),
+                "set either crop or individual crop edges",
+            ));
         }
     }
     if seen == 0 {
@@ -145,11 +180,15 @@ fn publish(
     file: &Rtf,
     updates: &[(usize, PicturePatch)],
     commands: &[usize],
+    props: Option<&Props<'_>>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let native = native_edit(file, limits)?
         .commit_pictures(updates)
-        .map_err(|e| super::update::error(e, commands))?;
+        .map_err(|e| match props {
+            Some(props) => picture_error(e, props),
+            None => super::update::error(e, commands),
+        })?;
     publish_format(file, native, limits)
 }
 
@@ -175,7 +214,7 @@ pub(super) fn set(
         .copied()
         .zip(std::iter::repeat_n(patch, indices.len()))
         .collect();
-    publish(file, &updates, &[], limits)
+    publish(file, &updates, &[], Some(props), limits)
 }
 
 /// Picture edits never renumber paragraphs or pictures. Index the original
@@ -238,7 +277,7 @@ impl Batch {
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         let changed = patch
             .check(&file.0.package.pictures()[index])
-            .map_err(Error::from)?;
+            .map_err(|e| picture_error(e, props))?;
         self.commands.push(command);
         self.seen[i] = true;
         self.bytes = bytes;
@@ -247,7 +286,7 @@ impl Batch {
     }
 
     pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
-        let commit = publish(file, &self.updates, &self.commands, limits)?;
+        let commit = publish(file, &self.updates, &self.commands, None, limits)?;
         Ok((commit.after.clone(), commit))
     }
 }
