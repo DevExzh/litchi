@@ -298,10 +298,14 @@ fn check_prefix(xml: &str, spans: &[Span]) -> Result<()> {
     }
     for span in spans {
         let tag = &xml[span.start..span.tag_end];
-        if !tag.contains("xmlns") {
+        if !tag
+            .as_bytes()
+            .windows(b"xmlns".len())
+            .any(|s| s == b"xmlns")
+        {
             continue;
         }
-        for (name, uri) in super::tag_parts(tag)?.1 {
+        for (name, uri) in &super::tag_parts(tag)?.1 {
             if (name == "xmlns" || name.starts_with("xmlns:"))
                 && [
                     ("xmlns:fo", FO),

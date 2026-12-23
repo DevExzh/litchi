@@ -68,6 +68,7 @@ static COMMON_NAMES: [&str; 9] = [
     "style:text-underline-width",
 ];
 
+#[inline(never)]
 pub(super) fn script(ch: char) -> Option<usize> {
     match ch as u32 {
         0x2e80..=0xa4cf
@@ -233,7 +234,7 @@ impl Styles {
         self.names.get(name).copied()
     }
 
-    #[inline(never)]
+    #[cold]
     pub(super) fn derive(
         &self,
         xml: &str,
@@ -308,7 +309,7 @@ impl Styles {
 }
 
 // Calc resolves the run font through the content part's face declarations.
-#[inline(never)]
+#[cold]
 fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>) -> Result<()> {
     let escaped = escape_xml(family);
     let face = format!(

@@ -107,6 +107,7 @@ pub(super) fn value(run: &Run, index: usize) -> Option<Value<'_>> {
     })
 }
 
+#[inline(never)]
 fn script_value(key: K, value: &str) -> Option<Value<'_>> {
     Some(match key {
         K::Bold => Value::Bool(match value {
@@ -122,34 +123,47 @@ fn script_value(key: K, value: &str) -> Option<Value<'_>> {
     })
 }
 
-fn equal(old: Value<'_>, new: &Scalar<'_>) -> bool {
-    // Font size is displayed to hundredths of a point (127 EMU).
-    old.as_scalar() == *new
-        || matches!((&old,new), (Value::Length(a), Scalar::Length(b))
-        if (a.emu().saturating_add(63) / 127) * 127 == b.emu())
-}
-
 fn unchanged(run: &Run, key: K, i: usize, new: &Scalar<'_>, replaces_text: bool) -> bool {
     // The projected value describes the first script. Calc may use a
     // different font or size for other characters in the same span.
-    let property = match key {
-        K::Bold => P::Weight,
-        K::Italic => P::Slant,
-        K::Size => P::Size,
-        K::Font => {
-            return !replaces_text
-                && matches!(new, Scalar::Text(name)
-            if run.script_values(P::FontName).all(|v| v == Some(*name))
-                && run.script_values(P::Family).flatten().all(|v| v == *name));
-        },
+    let properties: &[P] = match key {
+        K::Bold => &[P::Weight],
+        K::Italic => &[P::Slant],
+        K::Size => &[P::Size],
+        K::Font => &[P::FontName, P::Family],
         K::Text => return matches!(new, Scalar::Text(text) if *text == run.text.as_ref()),
-        _ => return value(run, i).is_some_and(|old| equal(old, new)),
+        _ => return value(run, i).is_some_and(|old| old.as_scalar() == *new),
     };
-    !replaces_text
-        && run.script_values(property).all(|v| {
-            v.and_then(|s| script_value(key, s))
-                .is_some_and(|old| equal(old, new))
-        })
+    if replaces_text {
+        return false;
+    }
+    for &property in properties {
+        for value in run.script_values(property) {
+            // Calc can omit the family when a face is named.
+            if property == P::Family && value.is_none() {
+                continue;
+            }
+            if let Scalar::Text(name) = new {
+                if value != Some(*name) {
+                    return false;
+                }
+                continue;
+            }
+            let Some(old) = value.and_then(|s| script_value(key, s)) else {
+                return false;
+            };
+            // Font size is displayed to hundredths of a point (127 EMU).
+            if let (Value::Length(a), Scalar::Length(b)) = (&old, new)
+                && (a.emu().saturating_add(63) / 127) * 127 == b.emu()
+            {
+                continue;
+            }
+            if old.as_scalar() != *new {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
