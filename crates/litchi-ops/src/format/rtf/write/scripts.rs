@@ -20,9 +20,11 @@ pub(super) fn index(name: &str) -> Option<usize> {
         .position(|p| super::name_eq(name, p.name))
 }
 
-pub(super) fn validate(props: &Props<'_>) -> Result<()> {
+pub(super) fn validate(props: &Props<'_>, active: u8) -> Result<()> {
     const PRIMARY: u32 = 1 << 16;
-    const ASCII: u32 = 1;
+    // A selection can include low ANSI, high ANSI and double-byte
+    // runs. A primary font collides with any of their selected slots.
+    let active = u32::from(active.max(1));
     let mut seen = 0u32;
     if props.len() < 2 {
         return Ok(());
@@ -42,7 +44,7 @@ pub(super) fn validate(props: &Props<'_>) -> Result<()> {
             continue;
         };
         if seen & mask != 0 && mask != PRIMARY
-            || (seen | mask) & (PRIMARY | ASCII) == (PRIMARY | ASCII)
+            || (seen | mask) & PRIMARY != 0 && (seen | mask) & active != 0
         {
             return Err(appearance::unsupported(
                 name,

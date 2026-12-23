@@ -526,7 +526,11 @@ fn set_properties(
                 .filter(|s| std::ptr::eq(*s, style))
                 .map(|s| package.body().style_format(s))
         };
-        scripts::validate(&props)?;
+        let active = style
+            .formatting
+            .character_type
+            .unwrap_or(litchi_rtf::text::CharacterType::LowAnsi);
+        scripts::validate(&props, 1 << active as u8)?;
         let current = Resources {
             scripts: super::scripts::FONTS.map(|key| {
                 package

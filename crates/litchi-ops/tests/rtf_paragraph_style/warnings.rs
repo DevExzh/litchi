@@ -298,3 +298,15 @@ fn repeated_spelling_retries_with_the_last_value() {
         );
     }
 }
+
+#[test]
+fn the_primary_font_follows_the_selected_repertoire() {
+    let input =
+        br"{\rtf1{\fonttbl{\f0 Arial;}{\f1 Mincho;}{\f2 Gothic;}}\pard\loch\f0 A{\dbch\f1 B}\par}";
+    let a = ("font", "Arial");
+    let b = ("Font.EA", "Gothic");
+    for (first, second) in [(a, b), (b, a)] {
+        check(input, "/body/p[1]/r[2]", first, second);
+        check(input, "/body/p[1]/*", first, second);
+    }
+}

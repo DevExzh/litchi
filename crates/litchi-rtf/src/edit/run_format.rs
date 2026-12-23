@@ -504,7 +504,10 @@ impl RunFormatPatch {
     /// Capture the writable local facets of a run for comparison within this package.
     #[must_use]
     pub fn from_run(run: crate::text::Run<'_>) -> Self {
-        Self::capture(run.format().raw())
+        let f = run.format().raw();
+        let mut patch = Self::capture(f);
+        patch.scripts.active = f.character_type;
+        patch
     }
 
     /// Whether this request changes a snapshot obtained with [`Self::from_run`].

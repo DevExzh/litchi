@@ -51,6 +51,7 @@ fn assignments<'a, 'v>(
 #[derive(Clone, Copy, Default)]
 pub(super) struct Resources<'a> {
     pub(super) scripts: [Option<&'a str>; 4],
+    pub(super) active: u8,
     pub(super) font: Option<&'a str>,
     pub(super) color: Option<litchi_rtf::color::Value>,
     pub(super) highlight: Option<litchi_rtf::color::Value>,
@@ -62,6 +63,7 @@ impl<'a> Resources<'a> {
     pub(super) fn of(file: &'a Rtf, current: RunFormatPatch) -> Self {
         let source = &file.0.package;
         Self {
+            active: 1 << current.primary_repertoire() as u8,
             scripts: super::super::scripts::FONTS
                 .map(|key| current.script_font(source, key).map(|font| font.name())),
             font: current.font_name(source),
@@ -74,6 +76,7 @@ impl<'a> Resources<'a> {
 
     pub(super) fn common(self, other: Self) -> Self {
         Self {
+            active: self.active | other.active,
             scripts: std::array::from_fn(|i| {
                 self.scripts[i].filter(|_| self.scripts[i] == other.scripts[i])
             }),
@@ -95,7 +98,7 @@ pub(super) fn run_format_patch(
     if props.is_empty() {
         return Ok(RunFormatPatch::new());
     }
-    super::scripts::validate(props)?;
+    super::scripts::validate(props, current.active)?;
     let mut patch = RunFormatPatch::new();
     for (key, value) in assignments(props) {
         let name = key.as_str();
@@ -395,7 +398,7 @@ pub(super) fn paragraph_fields<'a>(
     let mut values = [None; 19];
     let mut appearance = Vec::new();
     if initial.is_some() {
-        super::scripts::validate(props)?;
+        super::scripts::validate(props, 0)?;
     }
     let mut seen = 0u128;
     let mut repeated = None;

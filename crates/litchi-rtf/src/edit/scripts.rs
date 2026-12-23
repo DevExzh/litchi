@@ -24,7 +24,7 @@ pub(super) static FIELDS: [P; 11] = [
 pub(super) struct Scripts {
     values: [u16; FIELDS.len()],
     present: u16,
-    active: Option<T>,
+    pub(super) active: Option<T>,
     pub(super) grid: Option<crate::CharacterGrid>,
     rtl: bool,
     complex: bool,
@@ -216,6 +216,12 @@ impl Scripts {
 }
 
 impl RunFormatPatch {
+    /// Repertoire that a primary font assignment addresses in a run snapshot.
+    #[must_use]
+    pub fn primary_repertoire(self) -> T {
+        self.scripts.active.unwrap_or(T::LowAnsi)
+    }
+
     /// The selected script font in this package.
     #[must_use]
     pub fn script_font(self, package: &Package, key: P) -> Option<crate::font::Font<'_>> {

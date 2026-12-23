@@ -3450,6 +3450,11 @@ impl Edit {
             let mut after = inherited;
             let format = insertion.format.map(|patch| patch.resolved(&inherited));
             if let Some(patch) = format {
+                if patch.font.is_some() && patch.selected_font().is_some() {
+                    return Err(Error::unsupported_source(
+                        "the inherited repertoire gives the new run two primary fonts",
+                    ));
+                }
                 patch.apply_to(&mut after);
             }
             let span = TextSpan {
