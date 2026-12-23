@@ -111,6 +111,7 @@ impl ShapeBatch<'_> {
                 }
                 // A reference from a later removal must still block an earlier one.
                 xml::validate_shape_removal_dependencies(bytes, &ids)?;
+                spans.sort_unstable_by_key(|span| span.start);
                 xml::remove_selected(bytes, &scene, &spans, &ids, maximum, limits, None)?
             },
         };

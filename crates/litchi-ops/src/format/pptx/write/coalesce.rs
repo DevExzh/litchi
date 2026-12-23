@@ -319,6 +319,7 @@ pub(crate) struct Run {
     staged_bytes: usize,
     max_snapshot_bytes: usize,
     target_count: usize,
+    slide_groups: usize,
     max_staged_bytes: usize,
     max_expanded_targets: usize,
     /// A direct-path run normally walks one slide. Keeping that one detached
@@ -370,6 +371,7 @@ impl Run {
             staged_bytes: 0,
             max_snapshot_bytes: remaining_snapshot,
             target_count: 0,
+            slide_groups: 0,
             max_staged_bytes: limits.max_staged_bytes(),
             max_expanded_targets: limits.max_expanded_targets(),
             scene: None,
@@ -408,6 +410,9 @@ impl Run {
     /// next plan against the newly published PPTX revision.
     pub(crate) fn requires_barrier(&self, plan: &Plan, _limits: &SemanticLimits) -> bool {
         self.overlaps(plan)
+            || (matches!(self.edit, NativeEdit::Source(_))
+                && self.slide_groups >= litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH
+                && self.starts_slide(plan))
             || self
                 .target_count
                 .checked_add(1)
@@ -424,6 +429,12 @@ impl Run {
     /// Whether `plan` touches text an earlier plan of the run touches.
     fn overlaps(&self, plan: &Plan) -> bool {
         overlaps(&self.seen, self.allow_repeated, plan)
+    }
+
+    fn starts_slide(&self, plan: &Plan) -> bool {
+        self.items
+            .last()
+            .is_none_or(|last| last.plan.target.slide != plan.target.slide)
     }
 
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
@@ -459,6 +470,7 @@ impl Run {
         }
         self.staged_bytes = self.staged_bytes.saturating_add(charge);
         self.target_count = self.target_count.saturating_add(1);
+        self.slide_groups += usize::from(self.starts_slide(&plan));
         self.items.push(Item { plan, index });
         self.base.check_source_for_write()?;
         Ok(changed)

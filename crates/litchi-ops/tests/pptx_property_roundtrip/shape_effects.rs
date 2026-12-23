@@ -454,7 +454,7 @@ fn power_point_paint_mapping_survives_an_edit_and_warns_on_replay() {
     let replay = replay_paint(&file, true);
     for (key, expected) in [
         ("gradient", "linear;accent1;accent2;45"),
-        ("lineGradient", "linear;accent1;accent2;45"),
+        ("lineGradient", "accent1@0,accent2@100,angle=45deg"),
         ("shadow", "#000000-0-0-0-100"),
     ] {
         assert_eq!(value(&file, SHAPE, key).as_deref(), Some(expected));
