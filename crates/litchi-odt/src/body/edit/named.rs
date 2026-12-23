@@ -52,9 +52,7 @@ impl<'a> Style<'a> {
         } else {
             data.text.as_ref()
         })?;
-        xml::attributes(tag)
-            .find(|(name, _)| prefixes.is(name.as_bytes(), ns, local))
-            .map(|(_, v)| xml::unescape(v))
+        xml::attribute(tag, prefixes, ns, local)
     }
 
     /// Asian and complex-script fonts, in that order.

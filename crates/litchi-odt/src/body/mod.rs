@@ -619,11 +619,7 @@ impl<'a> Node<'a> {
             return None;
         }
         let prefixes = self.body.prefixes();
-        xml::attributes(self.start_tag()).find_map(|(name, value)| {
-            prefixes
-                .is(name.as_bytes(), ns, local)
-                .then(|| xml::unescape(value))
-        })
+        xml::attribute(self.start_tag(), prefixes, ns, local)
     }
 
     /// The node's visible text: paragraphs of a container are separated by
@@ -816,11 +812,7 @@ impl<'a> Style<'a> {
     #[inline(never)]
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (_, prefixes) = self.source();
-        xml::attributes(self.start_tag()).find_map(|(name, value)| {
-            prefixes
-                .is(name.as_bytes(), ns, local)
-                .then(|| xml::unescape(value))
-        })
+        xml::attribute(self.start_tag(), prefixes, ns, local)
     }
 
     /// Where the style is declared.

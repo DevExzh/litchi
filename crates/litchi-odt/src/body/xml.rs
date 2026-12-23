@@ -122,6 +122,7 @@ impl Prefixes {
     }
 
     /// The prefix bound to `ns`, or its conventional spelling.
+    #[inline(never)]
     pub(crate) fn prefix(&self, ns: Ns) -> &str {
         if ns == Ns::Xml {
             return "xml";
@@ -211,6 +212,8 @@ pub(crate) fn tag_name_local(name: &[u8]) -> &[u8] {
     }
 }
 
+/// The decoded value of `ns:local` in `tag`.
+#[inline(never)]
 pub(super) fn attribute<'a>(
     tag: &'a str,
     p: &Prefixes,
@@ -221,6 +224,7 @@ pub(super) fn attribute<'a>(
 }
 
 /// The raw (still escaped) attributes of one start tag, in source order.
+#[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
     let offset = tag.find(name).map_or(tag.len(), |index| index + name.len());

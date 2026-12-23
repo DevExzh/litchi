@@ -23,6 +23,7 @@
 //! # }
 //! ```
 
+use super::xml::attribute;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -748,15 +749,6 @@ fn close_content(
         | Open::Skipped => {},
     }
     Ok(())
-}
-
-/// The decoded value of `ns:local` in `tag`.
-fn attribute<'a>(tag: &'a str, prefixes: &Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag).find_map(|(name, value)| {
-        prefixes
-            .is(name.as_bytes(), ns, local)
-            .then(|| xml::unescape(value))
-    })
 }
 
 impl<'a> PartsView<'a> {

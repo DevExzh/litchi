@@ -1468,6 +1468,7 @@ fn table_columns(table: Node<'_>) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
+#[inline(never)]
 fn push_attribute(out: &mut String, prefixes: &Prefixes, ns: Ns, local: &str, value: &str) {
     out.push(' ');
     prefixes.push_name(out, ns, local);
