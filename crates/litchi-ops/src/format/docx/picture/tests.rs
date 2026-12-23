@@ -29,6 +29,12 @@ fn picture_aggregate_crop_replays_signed_source_edges() {
     assert_eq!(crop, "-5,120,18,9");
     let edited = put(&document(false), path, "crop", crop);
     assert_eq!(&values(&reopened(&edited), path)["crop"], crop);
+    for single in ["120", "-5"] {
+        let error = file
+            .set(path, props! {Key::wire("crop") => single})
+            .unwrap_err();
+        assert_eq!(error.code(), crate::Code::InvalidValue);
+    }
 }
 
 #[test]

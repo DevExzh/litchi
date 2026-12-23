@@ -173,7 +173,7 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
                                     return Err(invalid());
                                 }
                             } else {
-                                p.crop = [Some(aggregate_edge(s)?); 4];
+                                p.crop = [Some(crop_percent(s)?); 4];
                             }
                         }
                     },
