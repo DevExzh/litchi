@@ -155,6 +155,10 @@ When a font name or format code cannot be written, or a color is outside
 the standard palette, the dump omits that property and records a warning
 in `Dump::warnings`.
 
+A dump groups standalone quote prefixes into one range per column. If
+those cells form separate runs within a column, the dump keeps the cell
+values, skips those prefixes and reports a warning.
+
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
 dates can change.
