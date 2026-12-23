@@ -1,5 +1,8 @@
 //! Individual cell hyperlinks and binary style records.
 
+#[path = "format_runs.rs"]
+mod format_runs;
+
 use super::{FileFormat, OpenOptions, SourceMode, prop, props, reopen, workbook};
 
 #[test]
