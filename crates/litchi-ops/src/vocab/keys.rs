@@ -1896,7 +1896,7 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): paragraph in doc, docx, pptx.
+/// `tabs` (list): paragraph in doc, docx, ppt, pptx.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
@@ -2420,10 +2420,10 @@ pub mod axis {
 pub mod background {
     use super::*;
 
-    /// `background.alpha` (int): slide, slideLayout, slideMaster in pptx.
+    /// `background.alpha` (int): slide, slideLayout, slideMaster in ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
-    /// `background.mode` (string): slide, slideLayout, slideMaster in pptx.
+    /// `background.mode` (string): slide, slideLayout, slideMaster in ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int): slide, slideLayout, slideMaster in pptx.
@@ -7198,7 +7198,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by doc, docx, pptx.
+    /// Declared by doc, docx, ppt, pptx.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.
@@ -10648,11 +10648,11 @@ pub mod slide {
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
 
     /// `background.alpha` (int), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
     /// `background.mode` (string), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int), scoped to the `slide` element.
@@ -10774,11 +10774,11 @@ pub mod slide_master {
     pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 
     /// `background.alpha` (int), scoped to the `slideMaster` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
     /// `background.mode` (string), scoped to the `slideMaster` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int), scoped to the `slideMaster` element.
