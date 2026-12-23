@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX users can set final page layout from the document root, format footnotes and endnotes by script, inspect content controls, edit their aliases and tags, and append runs to a table cell in one batch edit.
+- DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
