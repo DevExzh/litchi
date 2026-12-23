@@ -23,6 +23,7 @@ pub mod error;
 /// Runtime-neutral execution policy, cancellation, and resource charging.
 pub mod execution;
 pub mod hex;
+pub mod language;
 pub mod metadata;
 /// Microsoft Office's shared CRC-32 checksum algorithm.
 pub mod mso_crc32;
