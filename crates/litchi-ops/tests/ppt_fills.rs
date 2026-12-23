@@ -208,6 +208,10 @@ fn replacing_a_store_fill_keeps_the_other_consumer() {
         .unwrap()
         .to_bytes()
         .unwrap();
+    let batch = file
+        .edit(|e| e.set(path, wire_entries(&[PATTERN][..])))
+        .unwrap();
+    assert!(batch.file().to_bytes().unwrap() == updated);
     let package = litchi_ppt::Package::from_bytes(&updated).unwrap();
     let reader = package.presentation().unwrap();
     let store = reader.image_store().unwrap().unwrap();

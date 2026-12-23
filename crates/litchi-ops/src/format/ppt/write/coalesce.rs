@@ -29,7 +29,10 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{Code, Error, Result};
 
-type FillIndex = std::collections::HashMap<u32, Option<(DrawingChange, i32)>>;
+struct Fill {
+    paint: Option<DrawingChange>,
+    opacity: Option<i32>,
+}
 
 struct Picture {
     data: Vec<u8>,
@@ -38,10 +41,8 @@ struct Picture {
 
 /// One slide's already parsed top-level shape array and ordinal indexes.
 ///
-/// The array is the same source-backed projection used by PPT navigation.  We
-/// retain only an `Arc` to that projection plus two small index arrays, so a
-/// 1k/10k homogeneous run does not resolve each ordinal by rescanning the
-/// slide tree.
+/// Ordinal paths reuse the source-backed projection. The fill and image
+/// indexes are built only when a run needs them.
 #[derive(Clone)]
 pub(crate) struct SceneCache {
     slide: usize,
@@ -49,7 +50,7 @@ pub(crate) struct SceneCache {
     shapes: Box<[usize]>,
     placeholders: Box<[usize]>,
     pictures: Box<[Option<usize>]>,
-    fills: Option<Arc<FillIndex>>,
+    fills: Option<Arc<[Fill]>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
 }
 
@@ -391,19 +392,11 @@ pub(crate) fn shape_plan(
         let mut pictures = Vec::new();
         // Keep unsupported frames on the ordinary path so warning mode can
         // discard just the source before anything is queued for publication.
-        let mut separate = HashSet::new();
-        if kind == DirectKind::Picture
-            && let Some(drawing) = selected.officeart_drawing()?
-        {
-            for frame in drawing.shapes() {
-                let p = frame.props();
-                if p.get_int(Id::BlipFlags).is_some_and(|v| v & 12 != 0)
-                    || p.get_int(Id::PrintBlip).is_some_and(|v| v != 0)
-                {
-                    separate.insert(frame.id());
-                }
-            }
-        }
+        let drawing = if kind == DirectKind::Picture {
+            selected.officeart_drawing()?
+        } else {
+            None
+        };
         shapes
             .try_reserve(source.len())
             .map_err(|source| allocation(source, "PPT coalesced shape indexes"))?;
@@ -413,7 +406,15 @@ pub(crate) fn shape_plan(
         for (position, shape) in source.iter().enumerate() {
             let kind = physical_kind(shape);
             if kind == Some(Kind::Picture) {
-                pictures.push((!separate.contains(&shape.id())).then_some(position));
+                let linked = drawing
+                    .as_ref()
+                    .and_then(|d| d.shapes().get(shape.source_index()?))
+                    .is_some_and(|s| {
+                        let p = s.props();
+                        p.get_int(Id::BlipFlags).is_some_and(|v| v & 12 != 0)
+                            || p.get_int(Id::PrintBlip).is_some_and(|v| v != 0)
+                    });
+                pictures.push((!linked).then_some(position));
             } else if kind == Some(Kind::Shape) {
                 shapes.push(position);
                 if matches!(shape, ShapeEnum::Placeholder(_)) {
@@ -491,43 +492,42 @@ pub(crate) fn shape_plan(
             let Some(drawing) = page.officeart_drawing()? else {
                 return Ok(None);
             };
-            let mut map = std::collections::HashMap::new();
+            let mut fills = Vec::with_capacity(drawing.shapes().len());
             let mut pictures = litchi_ppt::presentation::FillPictures::new(reader);
             for entry in drawing.shapes() {
                 let props = entry.props();
-                if !matches!(props.get_int(Id::FillType), None | Some(1..=4 | 7)) {
-                    continue;
-                }
                 let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
-                if !defaults.stale_shade_colors(props)
-                    && let Some(fill) = DrawingChange::read_gradient(props, &defaults)
-                        .or_else(|| DrawingChange::read_bitmap(props, &defaults, &mut pictures))
-                {
-                    map.insert(
-                        entry.id(),
-                        Some((fill, defaults.uniform_opacity(props).unwrap_or(65536))),
-                    );
-                } else if defaults.uniform_opacity(props).is_none() {
-                    map.insert(entry.id(), None);
-                }
+                fills.push(Fill {
+                    paint: if defaults.stale_shade_colors(props) {
+                        None
+                    } else {
+                        DrawingChange::read_gradient(props, &defaults)
+                            .or_else(|| DrawingChange::read_bitmap(props, &defaults, &mut pictures))
+                    },
+                    opacity: defaults.uniform_opacity(props),
+                });
             }
-            cached.fills = Some(Arc::new(map));
+            cached.fills = Some(fills.into());
         }
-        fill = Some(Box::new((shade.clone(), alpha)));
-        fill_changed = match cached.fills.as_ref().and_then(|g| g.get(&shape.id())) {
-            Some(None) => return Ok(None),
-            Some(Some((current, opacity))) if current == shade => {
-                // Preserve indexed images and scheme-bound colors when only
-                // the opacity differs.
-                if let Some(n) = alpha.filter(|n| n != opacity) {
-                    fill = Some(Box::new((DrawingChange::Scalar(Id::FillOpacity, n), None)));
-                    true
-                } else {
-                    false
-                }
-            },
-            Some(Some(_)) | None => true,
+        // The semantic shape retains its position in the original OfficeArt
+        // array, including any siblings skipped during projection.
+        let Some(current) = cached
+            .fills
+            .as_ref()
+            .and_then(|g| g.get(shape.source_index()?))
+        else {
+            return Ok(None);
         };
+        if current.opacity.is_none() {
+            return Ok(None);
+        }
+        // Preserve a shared picture or scheme color when only opacity differs.
+        let same = current.paint.as_ref() == Some(shade);
+        fill_changed = !same || (alpha.is_some() && alpha != current.opacity);
+        fill = Some(Box::new(match alpha {
+            Some(n) if same => (DrawingChange::Scalar(Id::FillOpacity, n), None),
+            _ => (shade.clone(), alpha),
+        }));
     } else if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }

@@ -3,7 +3,11 @@ use super::{
     DrawingChange, DrawingDefaults, Fields, Id, Props, Refusal, Result, ShapeEnum, Transaction,
     invalid, rewrite, wire,
 };
-use crate::slide_order::{Position, blank, effective::Defaults, records::Replacement};
+use crate::slide_order::{
+    Position, blank,
+    effective::Defaults,
+    records::{Owner, Rewrite},
+};
 use std::collections::HashMap;
 
 /// Two RGB endpoints of a linear shade. Zero degrees runs left to right.
@@ -234,7 +238,7 @@ impl Transaction {
         let slide = reader.slide_at(source)?.ok_or_else(missing)?;
         let shapes = slide.shapes()?;
         let mut selected = HashMap::new();
-        for (index, shade, alpha) in changes {
+        for (slot, (index, shade, alpha)) in changes.iter().enumerate() {
             if !shade.is_shape_fill()
                 && !matches!(
                     (shade, alpha),
@@ -248,60 +252,58 @@ impl Transaction {
             else {
                 return Err(missing());
             };
-            if selected.insert(shape.id(), (shade, *alpha)).is_some() {
+            if selected.insert(shape.id(), slot).is_some() {
                 return Err(invalid("a fill was assigned twice"));
             }
         }
-        if shapes
-            .iter()
-            .filter(|s| selected.contains_key(&s.id()))
-            .count()
-            != selected.len()
-        {
-            return Err(missing());
-        }
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = Defaults::for_slide(&reader, &slide);
-        let bitmap = super::pictures::has_store_fill(&reader, persist);
-        self.stage_records(Some(position), bitmap, |view| {
-            let before = view.slide.ok_or_else(missing)?.bytes;
-            let path = &[crate::RecordType::PPDrawing as u16, 0xf002, 0xf003];
-            let group = blank::find_nested(before, path)?.ok_or_else(missing)?;
-            let mut output = Vec::with_capacity(group.len());
-            for child in wire::children(group)? {
-                let child = child?;
-                if wire::record_type(child)? == 0xf004
-                    && let Some(id) = wire::shape_id_of(child)?
-                    && let Some((shade, alpha)) = selected.remove(&id)
-                {
-                    let edits = [
-                        shade.clone(),
-                        DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
-                    ];
-                    output.extend_from_slice(&rewrite(
-                        child,
-                        &edits[..1 + usize::from(alpha.is_some())],
-                        limits,
-                        &defaults,
-                        false,
-                    )?);
-                } else {
-                    output.extend_from_slice(child);
-                }
+        let update = self.rewrite_frames(
+            &reader,
+            source,
+            shapes,
+            selected,
+            &mut |slot, child, output| {
+                let (_, shade, alpha) = &changes[slot];
+                let edits = [
+                    shade.clone(),
+                    DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
+                ];
+                output.extend_from_slice(&rewrite(
+                    child,
+                    &edits[..1 + usize::from(alpha.is_some())],
+                    limits,
+                    &defaults,
+                    false,
+                )?);
+                Ok(())
+            },
+        )?;
+        if let Some(update) = update {
+            let document = self.working.document.bytes();
+            let store = if super::pictures::has_store_fill(&reader, persist) {
+                super::pictures::release_slots(
+                    &reader,
+                    Some(document),
+                    &update.before,
+                    &update.after,
+                )?
+            } else {
+                None
+            };
+            let mut edits = vec![update];
+            if let Some(after) = store {
+                edits.push(Rewrite {
+                    owner: Owner::Document,
+                    before: document.into(),
+                    after: after.into(),
+                });
             }
-            if !selected.is_empty() {
-                return Err(missing());
-            }
-            if wire::payload(group)? == output {
-                return Ok(Replacement::default());
-            }
-            let updated = blank::replace_nested(before, path, &output)?;
-            Ok(Replacement {
-                document: super::pictures::release_slots(&reader, view.document, before, &updated)?,
-                slide: Some(updated),
-            })
-        })
-        .map(drop)
+            let changed = edits.len() > 1;
+            self.publish_pages(edits)?;
+            self.live_document_changed |= changed;
+        }
+        Ok(())
     }
 }
 
