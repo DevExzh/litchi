@@ -321,7 +321,10 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
             .iter()
             .map(|validation| Data::Validation(Box::new(validation.clone())))
             .collect(),
-        Kind::Autofilter => auto_filter(file, sheet)?
+        Kind::Autofilter => cached(file, sheet)?
+            .data
+            .auto_filter
+            .clone()
             .map(Data::Autofilter)
             .into_iter()
             .collect(),
@@ -356,7 +359,7 @@ pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
         Kind::Picture | Kind::Shape => drawings(file, sheet, kind)?.len(),
         Kind::Cf => sheet_features(file, sheet)?.formats.len(),
         Kind::DataValidation => sheet_features(file, sheet)?.validations.len(),
-        Kind::Autofilter => usize::from(auto_filter(file, sheet)?.is_some()),
+        Kind::Autofilter => usize::from(cached(file, sheet)?.data.auto_filter.is_some()),
         Kind::RowBreak => sheet_features(file, sheet)?.row_breaks.len(),
         Kind::ColBreak => sheet_features(file, sheet)?.column_breaks.len(),
         _ => 0,
@@ -372,23 +375,8 @@ fn drawings(file: &Ods, sheet: u32, kind: Kind) -> Result<&[Data]> {
     Ok(&cached(file, sheet)?.drawings[usize::from(kind == Kind::Picture)])
 }
 
-fn auto_filter(file: &Ods, sheet: u32) -> Result<Option<AutoFilter>> {
-    if file.flat_bytes().is_some() {
-        let name = &file
-            .worksheets()?
-            .get(sheet as usize)
-            .ok_or_else(super::node::missing_sheet)?
-            .name;
-        return Ok(sf::read(file.format_xml()?, name)
-            .map_err(super::core_error)?
-            .auto_filter);
-    }
-    Ok(sheet_features(file, sheet)?.auto_filter.clone())
-}
-
-/// The cached `content.xml` features of the worksheet at `sheet`.
 fn sheet_features(file: &Ods, sheet: u32) -> Result<&sf::Features> {
-    // Only drawing features can be projected directly from flat XML.
+    // Drawings and autofilters access the flat cache directly.
     if file.flat_bytes().is_some() {
         file.content_xml()?;
     }
