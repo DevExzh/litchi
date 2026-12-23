@@ -23,7 +23,9 @@ pub(crate) fn edit(
     }
     if let Some(text) = &change.text {
         validate_text(text, "run text")?;
-        if text.contains(['\n', '\r', '\t']) || text.contains("  ") {
+        if text.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\t'))
+            || text.as_bytes().windows(2).any(|pair| pair == b"  ")
+        {
             return Err(super::unsupported(
                 "ODS run text cannot preserve line breaks, tabs or repeated spaces",
             ));
@@ -206,6 +208,7 @@ fn replace_child(
 
 // Remove only the addressed paragraphs. Notes and other direct cell
 // children are independent of the string and retain their original bytes.
+#[cold]
 fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
     let s = &spans[cell];
     let (name, mut attrs, empty) = tag_parts(&xml[s.start..s.tag_end])?;
@@ -258,7 +261,14 @@ fn inline(
     let raw = old
         .map(|r| span.map_or(&xml[r.range.clone()], |s| &xml[s.tag_end..s.close_start]))
         .unwrap_or_default();
-    if raw.contains('<') && (span.is_none() || change.text.is_some() || raw.contains(":span")) {
+    if raw.contains('<')
+        && (span.is_none()
+            || change.text.is_some()
+            || raw
+                .as_bytes()
+                .windows(b":span".len())
+                .any(|w| w == b":span"))
+    {
         return invalid("cannot overwrite nested ODS run markup");
     }
     let text = change.text.as_deref().map(escape_xml);

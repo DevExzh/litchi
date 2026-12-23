@@ -154,10 +154,8 @@ fn parse(
 }
 
 fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
-    if !raw.contains(['<', '\r']) {
-        return quick_xml::escape::unescape(raw)
-            .map(|s| Arc::from(s.as_ref()))
-            .map_err(|_| invalid_error("invalid ODS character reference"));
+    if !raw.bytes().any(|b| matches!(b, b'<' | b'&' | b'\r')) {
+        return Ok(Arc::from(raw));
     }
     inline_text(raw, budget).ok_or_else(|| invalid_error("invalid or oversized ODS run text"))
 }
@@ -256,6 +254,7 @@ fn container(spans: &[Span], local: &str) -> Option<usize> {
         .position(|s| s.parent == Some(0) && is_element(s, super::OFFICE, local))
 }
 
+#[cold]
 fn unsupported(reason: &'static str) -> litchi_core::Error {
     use litchi_core::edit::{Refusal, RefusalKind};
     litchi_core::Error::Refused(Refusal::new(

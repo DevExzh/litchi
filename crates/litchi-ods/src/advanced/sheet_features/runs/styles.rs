@@ -145,6 +145,16 @@ pub(super) struct Style {
     opaque: bool,
 }
 
+impl Style {
+    #[inline(never)]
+    fn get(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Styles {
     names: BTreeMap<String, usize>,
@@ -159,22 +169,15 @@ impl Styles {
         // and a cycle cannot extend the walk beyond the style inventory.
         for _ in 0..self.entries.len() {
             let style = self.entries.get(i)?;
-            let get = |name: &str| {
-                style
-                    .attributes
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.as_str())
-            };
             if key == Property::Color
-                && matches!(get("style:use-window-font-color"), Some("true" | "1"))
+                && matches!(style.get("style:use-window-font-color"), Some("true" | "1"))
             {
                 return None;
             }
-            if let Some(value) = get(names[col]) {
+            if let Some(value) = style.get(names[col]) {
                 return Some(value);
             }
-            if key == Property::Family && get(Property::FontName.names()[col]).is_some() {
+            if key == Property::Family && style.get(Property::FontName.names()[col]).is_some() {
                 return None;
             }
             i = self.index(style.parent.as_ref()?)?;
@@ -228,6 +231,7 @@ impl Styles {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn index(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied()
     }
@@ -286,7 +290,7 @@ impl Styles {
         }
         let name = (1..=self.names.len() + 1)
             .map(|i| format!("Litchi_T{i}"))
-            .find(|n| !self.names.contains_key(n))
+            .find(|n| self.index(n).is_none())
             .ok_or_else(|| invalid_error("no unused ODS text style name"))?;
         let mut markup = String::new();
         write_style_open(&mut markup, &name, "text", parent.as_deref(), None)?;
