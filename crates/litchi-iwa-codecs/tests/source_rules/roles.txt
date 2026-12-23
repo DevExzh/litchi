@@ -1,6 +1,12 @@
+fuzz/fuzz_targets/comment_storage_codec.rs fuzz
+fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
 src/lib.rs structural
 src/text/annotation_author.rs lazy+bounded buffa_annotation_author_generated
+src/text/comment_storage.rs lazy buffa_comment_storage_generated
+src/text/comment_storage/lifecycle.rs raw
+src/text/comment_storage/lifecycle/lifecycle_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
 tests/source_rules.rs test
+tests/source_rules/projections.rs test

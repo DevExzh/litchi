@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 // The schema crate still applies the same scanner to its remaining codecs.
 #[path = "../../litchi-iwa-protos/src/production_codec_guard/source.rs"]
 mod guard;
+#[path = "source_rules/projections.rs"]
+mod projections;
 
 use guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
@@ -46,8 +48,12 @@ fn test_module(parent: &str, name: &str) -> bool {
 
 fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static str> {
     // Standalone oracles can use owned schema messages just like inline tests.
-    if role == ["test"] {
-        if !path.starts_with("tests/")
+    if role == ["test"] || role == ["fuzz"] {
+        if role == ["fuzz"] {
+            if !path.starts_with("fuzz/fuzz_targets/") {
+                return Err("expected a fuzz target");
+            }
+        } else if !path.starts_with("tests/")
             && !path.ends_with("/tests.rs")
             && !path.ends_with("_tests.rs")
         {
@@ -240,7 +246,19 @@ fn test_files_can_use_owned_oracles_but_not_the_retired_runtime() {
     assert!(test("Message::decode(input)").is_ok());
     assert!(test("use prost::Message;").is_err());
     assert!(check_source("src/lib.rs", &["test"], "").is_err());
+    assert!(check_source("src/lib.rs", &["fuzz"], "").is_err());
+    assert!(
+        check_source(
+            "fuzz/fuzz_targets/target.rs",
+            &["fuzz"],
+            "use prost::Message;"
+        )
+        .is_err()
+    );
     assert!(test_module("#[cfg(test)]\nmod tests;", "tests"));
     assert!(!test_module("pub mod tests;", "tests"));
-    assert!(!test_module("#[cfg(test)]\nmod other;\nmod tests;", "tests"));
+    assert!(!test_module(
+        "#[cfg(test)]\nmod other;\nmod tests;",
+        "tests"
+    ));
 }

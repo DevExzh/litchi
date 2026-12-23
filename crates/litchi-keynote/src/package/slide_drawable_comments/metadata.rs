@@ -17,13 +17,14 @@ use std::collections::HashSet;
 use std::mem::size_of;
 
 use litchi_iwa_codecs::text::annotation_author as annotation_author_codec;
+use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::comment::GENERATED_AUTHOR_NAME;
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceVisitor,
 };
-use litchi_iwa_protos::{comment_storage_codec, package_metadata_codec as identity_codec};
+use litchi_iwa_protos::package_metadata_codec as identity_codec;
 
 use super::super::Package;
 use super::engine::WorkingSet;

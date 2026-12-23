@@ -142,20 +142,6 @@ bench = false
 
 
 [[bin]]
-name = "comment_storage_codec"
-path = "fuzz_targets/comment_storage_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "comment_storage_reply_codec"
-path = "fuzz_targets/comment_storage_reply_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "keynote_chart_title_codec"
 path = "fuzz_targets/keynote_chart_title_codec.rs"
 test = false

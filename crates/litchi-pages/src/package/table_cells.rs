@@ -521,7 +521,7 @@ impl SidecarReadBudget for PagesCellReadBudget {
     fn comment_options(
         &mut self,
         source: &[u8],
-    ) -> Result<litchi_iwa_protos::comment_storage_codec::DecodeOptions, Self::Error> {
+    ) -> Result<litchi_iwa_codecs::text::comment_storage::DecodeOptions, Self::Error> {
         let limits = self.wire.wire_limits();
         let input = source.len().max(1);
         if input > limits.max_input_bytes() {
@@ -548,7 +548,7 @@ impl SidecarReadBudget for PagesCellReadBudget {
             });
         }
         Ok(
-            litchi_iwa_protos::comment_storage_codec::DecodeOptions::new(
+            litchi_iwa_codecs::text::comment_storage::DecodeOptions::new(
                 input,
                 fields,
                 work,
@@ -561,7 +561,7 @@ impl SidecarReadBudget for PagesCellReadBudget {
 
     fn charge_comment_report(
         &mut self,
-        report: litchi_iwa_protos::comment_storage_codec::DecodeReport,
+        report: litchi_iwa_codecs::text::comment_storage::DecodeReport,
     ) -> Result<(), Self::Error> {
         self.wire
             .charge_payload_work(report.source_bytes())
@@ -1819,8 +1819,8 @@ fn map_coordinator_issue(issue: litchi_numbers_wire::table_data_list::Coordinato
     }
 }
 
-fn map_comment_decode_error(error: litchi_iwa_protos::comment_storage_codec::DecodeError) -> Error {
-    use litchi_iwa_protos::comment_storage_codec::DecodeLimit;
+fn map_comment_decode_error(error: litchi_iwa_codecs::text::comment_storage::DecodeError) -> Error {
+    use litchi_iwa_codecs::text::comment_storage::DecodeLimit;
     match error.resource_limit() {
         Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireBytes,

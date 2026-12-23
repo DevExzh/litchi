@@ -71,8 +71,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec/node_cache.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_transition_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_background_codec.rs");
-    println!("cargo:rerun-if-changed=src/comment_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/comment_storage_codec/lifecycle.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -2385,11 +2383,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_text_storage_generated {",
         ),
         (
-            "src/comment_storage_codec.rs",
-            "crate::buffa_comment_storage_generated::",
-            "mod buffa_comment_storage_generated {",
-        ),
-        (
             "src/group_node_category_codec.rs",
             "crate::buffa_group_node_category_generated::",
             "mod buffa_group_node_category_generated {",
@@ -2800,12 +2793,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             source.push('\n');
             source.push_str(&fs::read_to_string(
                 "src/keynote_media_lifecycle_codec/node_cache.rs",
-            )?);
-        }
-        if *path == "src/comment_storage_codec.rs" {
-            source.push('\n');
-            source.push_str(&fs::read_to_string(
-                "src/comment_storage_codec/lifecycle.rs",
             )?);
         }
         // Some codecs have cfg(test) allocation probes near their imports;
@@ -3541,23 +3528,8 @@ optional .LitchiIwaCommentStorageProjection.Date creation_date = 2;\n\
 optional .LitchiIwaCommentStorageProjection.Reference author = 3;\n\
 optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 11] = [
-        "const TEXT_FIELD: u32 = 1;",
-        "const CREATION_DATE_FIELD: u32 = 2;",
-        "const AUTHOR_FIELD: u32 = 3;",
-        "const REPLIES_FIELD: u32 = 4;",
-        "const STORAGE_UUID_FIELD: u32 = 5;",
-        "pub trait CommentStorageVisitor",
-        "pub fn decode_comment_storage_archive(",
-        "pub fn decode_comment_storage_archive_with_report(",
-        "pub fn decode_comment_storage_archive_with_visitor<'source>(",
-        "pub fn decode_comment_storage_with_visitor<'source>(",
-        "pub fn visit_comment_storage_replies<'source, F>(",
-    ];
-    const FORBIDDEN_PUBLIC_FUNCTION_FRAGMENTS: [&str; 4] =
-        ["encode", "serialize", "to_owned", "write"];
     const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_comment_storage_generated {",
+        "#[doc(hidden)]\npub mod buffa_comment_storage_generated {",
         "\"/buffa-numbers-comment-storage/iwa_comment_storage_buffa_protos.rs\"",
     ];
 
@@ -3580,12 +3552,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n");
-    let mut codec = fs::read_to_string("src/comment_storage_codec.rs")?;
-    codec.push('\n');
-    codec.push_str(&fs::read_to_string(
-        "src/comment_storage_codec/lifecycle.rs",
-    )?);
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSD_FIELDS
         .iter()
@@ -3600,28 +3566,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         || !PRIVATE_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        // The direct-leaf writer uses one private caller-buffered Buffa
-        // encoder after its semantic/resource preflight.  Keep the old
-        // blanket `try_encode` ratchet for every other encoder spelling, but
-        // admit exactly that bounded entry point here.
-        || (production_codec.contains("try_encode")
-            && (production_codec.matches("try_encode_bounded").count() != 1
-                || production_codec
-                    .replace("try_encode_bounded", "")
-                    .contains("try_encode")))
-        || production_codec.contains(".encode(")
-        || production_codec.contains("pub fn encode_comment_storage_archive")
-        || production_codec.contains("pub fn to_owned_comment_storage")
-        || production_codec_has_forbidden_public_function(
-            production_codec.as_ref(),
-            &FORBIDDEN_PUBLIC_FUNCTION_FRAGMENTS,
-        )
     {
         return Err(
             "derived Numbers comment-storage projection/router drifted from canonical TSD/TSP fields, exposed repeated generated replies, or introduced Prost/generated/production encoding"
@@ -3629,47 +3573,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         );
     }
     Ok(())
-}
-
-fn production_codec_has_forbidden_public_function(
-    source: &str,
-    forbidden_name_fragments: &[&str],
-) -> bool {
-    source.lines().any(|line| {
-        let declaration = line.trim_start();
-        let Some(signature) = declaration.strip_prefix("pub fn ") else {
-            return false;
-        };
-        let name = signature
-            .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-            .next()
-            .unwrap_or_default();
-        // These comment-storage leaf operations are reviewed, strict,
-        // fallible codec boundaries.  The canonical constructor is bounded
-        // and generated-free; the text operations preserve source spans.
-        // Keep the historical broad `write` ratchet for every other public
-        // codec entry point.
-        if matches!(
-            name,
-            "prepare_comment_storage_reply_rewrite"
-                | "prepare_comment_storage_lifecycle_rewrite"
-                | "rewrite_comment_storage_lifecycle"
-                | "prepare_comment_storage_leaf_text_rewrite"
-                | "prepare_comment_storage_leaf_text_rewrite_with_fingerprint"
-                | "prepare_comment_storage_text_rewrite"
-                | "rewrite_comment_storage_leaf_text"
-                | "rewrite_comment_storage_text"
-                | "prepare_comment_storage_leaf_write"
-                | "canonical_comment_storage_leaf"
-                | "rewrite_comment_storage_leaf"
-                | "canonical_comment_storage_leaf_from_values"
-        ) {
-            return false;
-        }
-        forbidden_name_fragments
-            .iter()
-            .any(|fragment| name.contains(fragment))
-    })
 }
 
 fn enforce_group_node_category_projection_provenance(

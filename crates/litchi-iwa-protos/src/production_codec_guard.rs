@@ -10,11 +10,6 @@ mod tests {
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
         ("text_storage", include_str!("text_storage_codec.rs")),
-        ("comment_storage", include_str!("comment_storage_codec.rs")),
-        (
-            "comment_storage_lifecycle",
-            include_str!("comment_storage_codec/lifecycle.rs"),
-        ),
         (
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
@@ -605,7 +600,6 @@ mod oracle {
                 "shape_style_native" => "shape_style_codec/native.rs".to_owned(),
                 "chart_style_merge" => "chart_style_codec/merge.rs".to_owned(),
                 "chart_grid_creation" => "chart_grid_creation_codec.rs".to_owned(),
-                "comment_storage_lifecycle" => "comment_storage_codec/lifecycle.rs".to_owned(),
                 "keynote_media_lifecycle_node_cache" => {
                     "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
                 },

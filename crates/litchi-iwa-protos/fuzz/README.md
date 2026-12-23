@@ -20,8 +20,6 @@
 | `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `table_model_discovery_codec` | Locate the canonical table model. |
-| `comment_storage_codec` | Read and rewrite stored comment threads. |
-| `comment_storage_reply_codec` | Read and rewrite direct replies to comments. |
 | `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
 | `chart_data_codec` | Read and rewrite stored chart data. |
 | `chart_grid_creation_codec` | Encode and decode a generated chart grid. |

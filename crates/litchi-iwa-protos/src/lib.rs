@@ -160,13 +160,9 @@ mod buffa_text_storage_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers comment storage.
-///
-/// The native repeated `replies` field is deliberately absent.  The strict
-/// handwritten codec validates and streams each reply directly from the
-/// caller-owned source bytes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_comment_storage_generated {
+pub mod buffa_comment_storage_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1455,11 +1451,6 @@ pub mod theme_presets_codec;
 /// sidecar. Generated types remain inaccessible to downstream crates.
 #[doc(hidden)]
 pub mod text_storage_codec;
-
-/// Internal strict Numbers comment-storage projection. Generated types remain
-/// private, and replies are streamed from caller-owned source bytes.
-#[doc(hidden)]
-pub mod comment_storage_codec;
 
 /// Internal raw GroupNode category-label projection implemented by the
 /// private Buffa sidecar. Generated types remain inaccessible to downstream

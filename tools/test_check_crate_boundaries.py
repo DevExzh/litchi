@@ -17006,7 +17006,7 @@ fn rewrite_movie_title_operation(
         )
         self.assertEqual(
             boundaries.NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_SOURCE,
-            Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
+            Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
         )
 
     def test_numbers_table_cell_comment_reply_mutation_is_dormant_until_production_marker(

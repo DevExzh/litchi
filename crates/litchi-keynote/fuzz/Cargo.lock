@@ -482,6 +482,7 @@ version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-iwa-archive",
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-core",
  "litchi-iwa-protos",
@@ -554,6 +555,7 @@ dependencies = [
 name = "litchi-numbers-wire"
 version = "0.1.0"
 dependencies = [
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-protos",
  "ryu",

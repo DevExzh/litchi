@@ -2727,13 +2727,13 @@ KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_NODE_CACHE_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec/lifecycle.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage/lifecycle.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_PARENT_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_TEST_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec/lifecycle_tests.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage/lifecycle/lifecycle_tests.rs"
 )
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_APIS = (
     "CommentStorageLifecycleRewrite",

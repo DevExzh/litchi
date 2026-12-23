@@ -4102,7 +4102,7 @@ NUMBERS_COMMENT_SOURCE = Path("crates/litchi-numbers/src/package/comments.rs")
 # Draft reply mutation/identity APIs remain compatibility surfaces.
 NUMBERS_TABLE_CELL_COMMENT_REPLY_SOURCE = NUMBERS_COMMENT_SOURCE
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage.rs"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_ACTIVATION = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?CommentStorageReplyRewrite(?![A-Za-z0-9_])"
@@ -4316,10 +4316,10 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_SOURCE = (
     NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_SOURCE
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/comment_storage_reply_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/comment_storage_reply_codec.rs"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/comment_storage_reply_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/comment_storage_reply_codec"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_comment_reply.rs"

@@ -1104,5 +1104,4 @@ fn reply_ids_match_batch(candidate_ids: &[u64], source_ids: &[u64], remaps: &[(u
 }
 
 #[cfg(test)]
-#[path = "lifecycle_tests.rs"]
 mod lifecycle_tests;

@@ -11,7 +11,7 @@ use core::{fmt, mem::size_of, str};
 
 use buffa::{DecodeOptions as BuffaDecodeOptions, ViewEncode as _};
 
-use crate::buffa_comment_storage_generated::LitchiIwaCommentStorageProjection as projection;
+use litchi_iwa_protos::buffa_comment_storage_generated::LitchiIwaCommentStorageProjection as projection;
 
 #[doc(hidden)]
 pub mod lifecycle;
@@ -4041,8 +4041,8 @@ fn check_rewrite_limits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tsd;
     use buffa::Message as _;
+    use litchi_iwa_protos::tsd;
 
     fn varint(output: &mut Vec<u8>, mut value: u64) {
         loop {

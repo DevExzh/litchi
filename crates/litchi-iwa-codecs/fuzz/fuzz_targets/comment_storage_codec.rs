@@ -3,12 +3,12 @@
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::comment_storage_codec::{
+use litchi_iwa_codecs::text::comment_storage::{
     CommentStorageVisitor, DateSnapshot, DecodeError, DecodeLimit, DecodeOptions, ReferenceRecord,
     ReferenceSnapshot, UuidSnapshot, decode_comment_storage_archive_with_report,
     decode_comment_storage_archive_with_visitor, decode_reference, visit_comment_storage_replies,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsd::CommentStorageArchive;
 use litchi_iwa_protos::tsp::{Reference, Uuid};
 
@@ -547,7 +547,7 @@ fn assert_archive_limit(source: &[u8], decode_options: DecodeOptions, expected: 
 
 fn exercise_archive_limits(
     source: &[u8],
-    report: litchi_iwa_protos::comment_storage_codec::DecodeReport,
+    report: litchi_iwa_codecs::text::comment_storage::DecodeReport,
 ) {
     assert_archive_limit(
         source,
@@ -785,7 +785,7 @@ fn summarize_reference(reference: ReferenceSnapshot) -> ReferenceSummary {
 }
 
 fn assert_snapshot_matches(
-    strict: litchi_iwa_protos::comment_storage_codec::CommentStorageSnapshot<'_>,
+    strict: litchi_iwa_codecs::text::comment_storage::CommentStorageSnapshot<'_>,
     native: &CommentStorageArchive,
 ) {
     assert_eq!(strict.text(), native.text.as_deref());

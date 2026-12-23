@@ -11,7 +11,7 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::comment_storage_codec as codec;
+use litchi_iwa_codecs::text::comment_storage as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_FIELDS: usize = 8 * 1024;
