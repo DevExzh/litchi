@@ -120,10 +120,8 @@ impl SectionValue {
             Self::Columns(count) => properties.columns.count = count,
             Self::ColumnSpacing(value) => properties.columns.default_spacing = value,
             Self::PageStart(n) => {
-                if properties.page_number_start != n {
-                    properties.page_number_start = n;
-                    properties.page_number_restart = Some(PageNumberRestart::Restart);
-                }
+                properties.page_number_start = n;
+                properties.page_number_restart = Some(PageNumberRestart::Restart);
             },
             Self::PageFormat(f) => properties.page_number_format = f,
             Self::Direction(d) => properties.direction = Some(d),

@@ -136,7 +136,8 @@ pub(crate) fn section_value(
         15 => Some(Value::Text(page_number_format(
             properties.page_number_format,
         ))),
-        16 => Some(Value::Int(i64::from(properties.page_number_start))),
+        16 => (properties.page_number_restart == Some(litchi_rtf::PageNumberRestart::Restart))
+            .then_some(Value::Int(i64::from(properties.page_number_start))),
         17 => properties.direction.map(|direction| {
             Value::Token(match direction {
                 litchi_rtf::TextDirection::RightToLeft => "rtl",
@@ -149,11 +150,13 @@ pub(crate) fn section_value(
             VerticalAlignment::Justify => "both",
             VerticalAlignment::Bottom => "bottom",
         })),
-        19 => Some(Value::Token(match properties.line_numbering.restart? {
-            litchi_rtf::SectionLineNumberRestart::Continuous => "continuous",
-            litchi_rtf::SectionLineNumberRestart::Section => "restartSection",
-            litchi_rtf::SectionLineNumberRestart::Page => "restartPage",
-        })),
+        19 if properties.line_numbering.is_enabled() => {
+            Some(Value::Token(match properties.line_numbering.restart? {
+                litchi_rtf::SectionLineNumberRestart::Continuous => "continuous",
+                litchi_rtf::SectionLineNumberRestart::Section => "restartSection",
+                litchi_rtf::SectionLineNumberRestart::Page => "restartPage",
+            }))
+        },
         20 => Some(Value::Int(properties.line_numbering.increment?.into())),
         21 => Some(Value::Int(properties.line_numbering.distance?.into())),
         22 => Some(Value::Int(properties.paper_source.first?.into())),

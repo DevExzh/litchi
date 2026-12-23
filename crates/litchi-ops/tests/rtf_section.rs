@@ -80,11 +80,12 @@ fn selections_compare_each_section_and_reject_duplicates_in_both_orders() {
         .unwrap()
         .with_scope(Scope::Path(Box::new(Path::parse("/").unwrap())));
     let file = source.set(all, wire_props! {"pageStart"=>4}).unwrap();
+    assert_eq!(get(&file, FIRST, "pageStart"), "4");
     assert_eq!(get(&file, SECOND, "pageStart"), "4");
     assert!(
         String::from_utf8(file.to_bytes().unwrap())
             .unwrap()
-            .contains(r"\pgnstarts4\pgncont")
+            .contains(r"\pgnstarts4\pgnrestart")
     );
     for props in [
         wire_props! {"pageStart"=>4,"pageNumberStart"=>5},
@@ -159,4 +160,53 @@ fn word_repeats_the_same_section_setup_after_fields() {
     );
     assert_eq!(get(&edited, FIRST, "pageNumFmt"), "lowerRoman");
     assert_eq!(get(&edited, FIRST, "pageStart"), "8");
+}
+
+#[test]
+fn stored_numbering_settings_need_their_enabling_controls() {
+    let source = open_bytes(
+        br"{\rtf1\ansi\sectd\pgnstarts4\pgncont\pard A\par\sect\sectd\lineppage\pard B\par}"
+            .to_vec(),
+    )
+    .unwrap();
+    for (path, key) in [
+        (FIRST, "pageStart"),
+        (SECOND, "pageStart"),
+        (SECOND, "lineNumbers"),
+    ] {
+        assert!(
+            !source
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == key)
+        );
+    }
+    let restarted = source
+        .set(SECOND, wire_props! {"pageStart"=>1,"lineNumbers"=>"page"})
+        .unwrap();
+    assert_eq!(get(&restarted, SECOND, "pageStart"), "1");
+    assert_eq!(get(&restarted, SECOND, "lineNumberCountBy"), "1");
+    assert_eq!(get(&restarted, SECOND, "lineNumbers"), "restartPage");
+    let raw = restarted.to_bytes().unwrap();
+    let text = std::str::from_utf8(&raw).unwrap();
+    assert!(text.contains(r"\pgnstarts1\pgnrestart"));
+    assert!(text.contains(r"\linemod1"));
+    assert_eq!(
+        raw,
+        restarted
+            .set(SECOND, wire_props! {"lineNumbers"=>"page","pageStart"=>1})
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    );
+    for properties in [
+        wire_props! {"lineNumbers"=>"page","lineNumberCountBy"=>3},
+        wire_props! {"lineNumberCountBy"=>3,"lineNumbers"=>"page"},
+    ] {
+        let file = source.set(SECOND, properties).unwrap();
+        assert_eq!(get(&file, SECOND, "lineNumberCountBy"), "3");
+    }
 }

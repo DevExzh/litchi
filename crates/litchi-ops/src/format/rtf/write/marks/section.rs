@@ -80,7 +80,9 @@ pub(super) fn section_values(
             },
             16 => {
                 let v = i32::try_from(n()?).map_err(|_| bad())?;
-                if v == old.page_number_start {
+                if v == old.page_number_start
+                    && old.page_number_restart == Some(litchi_rtf::PageNumberRestart::Restart)
+                {
                     continue;
                 }
                 if v < 0 {
@@ -116,10 +118,10 @@ pub(super) fn section_values(
                     "restartPage" => Restart::Page,
                     _ => Restart::Continuous,
                 };
+                line_restart = true;
                 if old.line_numbering.restart == Some(r) {
                     continue;
                 }
-                line_restart = true;
                 SectionValue::LineRestart(r)
             },
             20 => {

@@ -343,10 +343,7 @@ fn numbering_and_direction_ignore_embedded_section_breaks() {
             prop(&edited, "/section[1]", "pageNumFmt").as_deref(),
             Some("lowerRoman")
         );
-        assert_eq!(
-            prop(&edited, "/section[2]", "pageStart").as_deref(),
-            Some("1")
-        );
+        assert_eq!(prop(&edited, "/section[2]", "pageStart"), None);
         assert_eq!(prop(&edited, "/section[2]", "direction"), None);
         assert!(
             String::from_utf8(edited.to_bytes().unwrap())
