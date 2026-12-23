@@ -14,7 +14,7 @@
 use super::workbook::validate_commit_context;
 use super::{Groups, Limits, worksheet};
 use crate::package::Package;
-use crate::package::error::Result;
+use crate::package::error::{Error, Result};
 use crate::part_edit::{Staged, family};
 
 family!("sparkline");
@@ -130,7 +130,6 @@ impl Edit {
     /// Returns an error for a missing worksheet, invalid range, or a link
     /// table that cannot represent the reference.
     pub fn data_range(&mut self, sheet: usize, reference: &str) -> Result<super::Formula> {
-        use crate::package::PackageError as Error;
         let invalid = || Error::InvalidFormula("expected one sparkline source row or column");
         let area = litchi_sheet::Rect::from_a1(reference).map_err(|_error| invalid())?;
         if area.rows() > 1 && area.columns() > 1 {
@@ -166,9 +165,8 @@ impl Edit {
 
     fn snapshot(&self, sheet: usize) -> Result<(litchi_opc::PackURI, worksheet::Snapshot)> {
         let uri = self.staged.worksheet(sheet)?;
-        let snapshot = worksheet::read(self.staged.blob(&uri)?, self.limits).map_err(|_error| {
-            crate::part_edit::invalid("the worksheet sparkline records are not valid")
-        })?;
+        let snapshot =
+            worksheet::read(self.staged.blob(&uri)?, self.limits).map_err(Error::Sparkline)?;
         Ok((uri, snapshot))
     }
 
@@ -194,9 +192,7 @@ impl Edit {
                 draft.remove();
             },
         }
-        let commit = draft.commit().map_err(|_error| {
-            crate::part_edit::invalid("the worksheet sparkline records are not valid")
-        })?;
+        let commit = draft.commit().map_err(Error::Sparkline)?;
         let workbook = self.staged.workbook()?;
         validate_commit_context(
             &commit,
@@ -208,9 +204,7 @@ impl Edit {
         let (_, _, patch) = commit.into_publication();
         let (_, updated) = patch
             .apply_owned(self.staged.blob(&uri)?)
-            .map_err(|_error| {
-                crate::part_edit::invalid("the worksheet sparkline records are not valid")
-            })?;
+            .map_err(Error::Sparkline)?;
         self.staged.replace_worksheet(&uri, updated)
     }
 

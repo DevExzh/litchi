@@ -177,3 +177,27 @@ fn matching_followup_keeps_the_add_and_undo_restores_the_original_package() {
     let back = edit.patch().inverse().apply(edit.file()).unwrap();
     assert_eq!(back.to_bytes().unwrap(), start.to_bytes().unwrap());
 }
+
+#[test]
+fn independent_adds_report_the_worksheet_group_limit() {
+    let limit = litchi_xlsb::sparkline::Limits::DEFAULT.groups();
+    let add = |row| {
+        NewNode::wire("sparkline")
+            .prop(Key::wire("range"), format!("A{row}:B{row}"))
+            .prop(Key::wire("location"), format!("C{row}"))
+    };
+    let full = workbook()
+        .edit(|tx| {
+            for row in 1..=limit {
+                tx.add("/Sheet1", add(row))?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let file = reopen(full.file(), false);
+    let err = file.add("/Sheet1", add(limit + 1)).err().unwrap();
+    assert_eq!(err.code(), Code::LimitExceeded);
+    assert!(err.message().contains("sparkline groups"), "{err}");
+    assert!(err.message().contains(&limit.to_string()), "{err}");
+    assert_eq!(file.query("sparkline").unwrap().count(), limit);
+}
