@@ -41,9 +41,10 @@ pub(super) fn emit(
             budget.get_or_insert_with(|| replay_cost::remaining(&out.items, source, metadata));
         let path = format!("/sheet[{}]", sheet + 1);
         let mut omitted = false;
+        let mut limited = false;
         for (i, frame) in frames.iter().enumerate() {
             if *slots == 0 || i >= 1023 || *remaining < size {
-                omitted = true;
+                limited = true;
                 break;
             }
             let Some(image) = frame
@@ -59,17 +60,17 @@ pub(super) fn emit(
                 omitted = true;
                 continue;
             };
-            let growth = bytes.len() + replay_cost::PICTURE;
-            let cost = 2 * size + (2 * trailing + 4) * growth;
-            // The base64 source must fit in one batch item.
-            if bytes.len() > 3 * 1024 * 1024 - 8192 || cost > *remaining {
-                omitted = true;
-                continue;
-            }
-            let Some(mut props) = xls::picture_props(frame) else {
+            let Some((mut props, text)) = xls::picture_props(frame, &mut omitted) else {
                 omitted = true;
                 continue;
             };
+            let growth = bytes.len() + replay_cost::PICTURE + text;
+            let cost = 2 * size + (2 * trailing + 4) * growth;
+            // The base64 source must fit in one batch item.
+            if bytes.len() > 3 * 1024 * 1024 - 8192 || cost > *remaining {
+                limited = true;
+                continue;
+            }
             let mut src = format!(
                 "data:{};base64,",
                 frame.drawing.image.map_or("image/png", |v| v.0)
@@ -81,12 +82,15 @@ pub(super) fn emit(
             *remaining -= cost;
             size += growth;
         }
-        if omitted {
-            out.skip_sheet_format(
-                sheet + 1,
-                "XLS pictures that cannot be replayed within the workbook limits",
-            );
-        }
+        let what = match (omitted, limited) {
+            (true, true) => {
+                "unsupported XLS pictures, offsets or formatting and pictures beyond replay limits"
+            },
+            (true, false) => "unsupported XLS pictures, offsets or formatting",
+            (false, true) => "XLS pictures beyond replay limits",
+            (false, false) => continue,
+        };
+        out.skip_sheet_format(sheet + 1, what);
     }
     out.items[start - trailing..].rotate_left(trailing);
 }

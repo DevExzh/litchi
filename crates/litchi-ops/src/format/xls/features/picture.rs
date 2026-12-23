@@ -183,7 +183,10 @@ pub(super) fn picture_value(frame: &sf::PictureFrame, key: PictureKey) -> Option
     }
 }
 
-pub(crate) fn picture_props(frame: &sf::PictureFrame) -> Option<crate::Props<'static>> {
+pub(crate) fn picture_props(
+    frame: &sf::PictureFrame,
+    omitted: &mut bool,
+) -> Option<(crate::Props<'static>, usize)> {
     let drawing = &frame.drawing;
     let anchor = drawing.anchor?;
     if anchor.top_left().column() >= anchor.bottom_right().column()
@@ -192,6 +195,10 @@ pub(crate) fn picture_props(frame: &sf::PictureFrame) -> Option<crate::Props<'st
     {
         return None;
     }
+    *omitted |= frame.extra_properties
+        || [anchor.top_left(), anchor.bottom_right()]
+            .iter()
+            .any(|point| point.x() != 0 || point.y() != 0);
     let [l, t, r, b] = frame.format.crop.map(|v| i64::from(v.unwrap_or(0)));
     if l + r >= 65536 || t + b >= 65536 {
         return None;
@@ -204,7 +211,15 @@ pub(crate) fn picture_props(frame: &sf::PictureFrame) -> Option<crate::Props<'st
             && let Some(value) = picture_value(frame, key)
         {
             let value = value.to_string();
-            size += value.len();
+            if key == PictureKey::Hyperlink
+                && (value.is_empty()
+                    || value.eq_ignore_ascii_case("none")
+                    || sf::PictureFormat::validate_hyperlink(&value).is_err())
+            {
+                *omitted = true;
+                continue;
+            }
+            size += value.encode_utf16().count();
             props.push(crate::Key::wire(spec.name), value);
         }
     }
@@ -213,5 +228,5 @@ pub(crate) fn picture_props(frame: &sf::PictureFrame) -> Option<crate::Props<'st
     if size > 3800 {
         return None;
     }
-    super::super::feature_write::picture::replayable(&props).then_some(props)
+    super::super::feature_write::picture::replayable(&props).then_some((props, size * 2))
 }

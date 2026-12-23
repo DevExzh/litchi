@@ -89,6 +89,8 @@ pub struct PictureFrame {
     pub format: PictureFormat,
     /// One-based picture store entry for an embedded image.
     pub picture_id: Option<u32>,
+    /// The frame carries OfficeArt properties beyond the drawing and format projections.
+    pub extra_properties: bool,
 }
 
 pub(super) const SIDES: [Id; 4] = [
@@ -172,10 +174,18 @@ impl Reader<'_> {
                         && object.shape_type == 75
                         && !object.prop(0x0106).is_some_and(|p| p.value & 0xe != 0)
                 });
+                let format = PictureFormat::read(object, defaults, &self.limits);
+                let extra_properties = object.props.iter().any(|p| match p.id {
+                    4 | 0x100..=0x104 | 0x380 | 0x381 => false,
+                    0x382 => format.hyperlink.is_none(),
+                    0x3bf => p.value & !0x80008 != 0,
+                    _ => true,
+                });
                 frames.push(PictureFrame {
                     drawing,
                     picture_id,
-                    format: PictureFormat::read(object, defaults, &self.limits),
+                    format,
+                    extra_properties,
                 });
             }
         }

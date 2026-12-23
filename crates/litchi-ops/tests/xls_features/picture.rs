@@ -204,3 +204,187 @@ fn drawing_records(bytes: &[u8], kind: u16, headers: bool) -> Vec<u8> {
     }
     data
 }
+
+#[test]
+fn clearing_a_link_removes_its_tooltip_and_undo_restores_it() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("alt"), "TipText")
+                .prop(Key::wire("hyperlink"), LINK),
+        )
+        .unwrap()
+        .file;
+    // Give the alternative text descriptor the OfficeArt wzTooltip identifier.
+    let mut data = stream(&file);
+    let at = data
+        .windows(6)
+        .position(|w| w == [0x81, 0x83, 16, 0, 0, 0])
+        .unwrap();
+    data[at] = 0x8d;
+    let source = from_stream(&data);
+    let replace = source
+        .set(
+            FIRST,
+            props! {Key::wire("hyperlink") => "https://example.org/new"},
+        )
+        .unwrap();
+    let tip = b"T\0i\0p\0T\0e\0x\0t\0";
+    assert!(stream(&replace).windows(tip.len()).any(|s| s == tip));
+    let tx = replace
+        .edit(|edit| edit.set(FIRST, props! {Key::wire("hyperlink") => "none"}))
+        .unwrap();
+    assert!(!stream(tx.file()).windows(tip.len()).any(|s| s == tip));
+    let restored = tx.patch().inverse().apply(tx.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), replace.to_bytes().unwrap());
+}
+
+#[test]
+fn long_links_and_mixed_changes_cannot_disable_later_edits() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap()
+        .file;
+    let original = file.to_bytes().unwrap();
+    for link in [
+        "java\tscript:alert(1)",
+        "a\nb",
+        " https://example.org",
+        &"x".repeat(4040),
+        &"𐐀".repeat(1025),
+    ] {
+        let error = file
+            .set(FIRST, props! {Key::wire("hyperlink") => link})
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), litchi_ops::Code::InvalidValue);
+    }
+    for text in ["x".repeat(4100), "x".repeat(4000)] {
+        assert!(file.set(FIRST, props!{Key::wire("alt") => text, Key::wire("crop") => "10", Key::wire("hyperlink") => LINK}).is_err());
+    }
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let linked = file
+        .set(FIRST, props! {Key::wire("hyperlink") => "x".repeat(2048)})
+        .unwrap();
+    linked
+        .set(FIRST, props! {Key::wire("name") => "Logo"})
+        .unwrap();
+    linked.remove(FIRST).unwrap();
+}
+
+#[test]
+fn dump_orders_pictures_before_print_settings_lock_and_protection() {
+    let mut file = workbook()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "More"))
+        .unwrap()
+        .file;
+    for sheet in ["/Sheet1", "/More"] {
+        file = file
+            .add(
+                sheet,
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), PNG)
+                    .prop(Key::wire("crop"), "10")
+                    .prop(Key::wire("hyperlink"), LINK),
+            )
+            .unwrap()
+            .file;
+        file = file
+            .set(sheet, props! { Key::wire("printTitleRows") => "1:2" })
+            .unwrap();
+    }
+    file = file
+        .set(
+            "/",
+            props! { Key::wire("author") => "Author", Key::wire("title") => "Book" },
+        )
+        .unwrap();
+    file = file
+        .set("/", props! { Key::wire("workbook.lockStructure") => true })
+        .unwrap();
+    for sheet in ["/Sheet1", "/More"] {
+        file = file
+            .set(sheet, props! { Key::wire("protect") => true })
+            .unwrap();
+    }
+    let dump = file.dump().unwrap();
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    for sheet in ["/Sheet1", "/More"] {
+        let path = format!("{sheet}/picture[1]");
+        assert_eq!(
+            prop(replay.file(), &path, "hyperlink").as_deref(),
+            Some(LINK)
+        );
+        assert_eq!(
+            prop(replay.file(), sheet, "protect").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(replay.file(), sheet, "printTitleRows").as_deref(),
+            Some("1:2")
+        );
+    }
+    assert_eq!(
+        prop(replay.file(), "/", "workbook.lockStructure").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(replay.file(), "/", "author").as_deref(),
+        Some("Author")
+    );
+}
+
+fn from_stream(data: &[u8]) -> litchi_ops::File {
+    let mut ole = litchi_cfb::OleWriter::new();
+    ole.create_stream(&["Workbook"], data).unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    ole.write_to(&mut bytes).unwrap();
+    litchi_ops::open_bytes(bytes.into_inner()).unwrap()
+}
+
+#[test]
+fn dump_retains_the_image_and_warns_once_for_an_unsupported_link_or_offsets() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("hyperlink"), LINK),
+        )
+        .unwrap()
+        .file;
+    let mut data = stream(&file);
+    let prefix = b"h\0t\0t\0p\0s\0:\0";
+    let at = data
+        .windows(prefix.len())
+        .position(|w| w == prefix)
+        .unwrap();
+    data[at..at + prefix.len()].copy_from_slice(b"f\0i\0l\0e\0:\0/\0");
+    let original = from_stream(&data);
+    let old = prop(&original, FIRST, "hyperlink").unwrap();
+    let same = original
+        .set(FIRST, props! {Key::wire("hyperlink") => old})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), original.to_bytes().unwrap());
+    for file in [original, fixture("SimpleWithImages.xls")] {
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("pictures"))
+                .count(),
+            1
+        );
+        let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert!(prop(replay.file(), "/sheet[1]/picture[1]", "contentType").is_some());
+        assert_eq!(
+            prop(replay.file(), "/sheet[1]/picture[1]", "hyperlink"),
+            None
+        );
+    }
+}
