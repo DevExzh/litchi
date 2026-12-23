@@ -45,11 +45,20 @@ fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBack
         ));
     }
     paint(text).ok_or_else(|| {
-        let value = text.strip_prefix("gradient:").unwrap_or(text);
-        if value.starts_with("radial:") || value.starts_with("path:") {
+        let value = text
+            .split_once(':')
+            .filter(|(kind, _)| kind.eq_ignore_ascii_case("gradient"))
+            .map_or(text, |(_, value)| value);
+        if ["noFill", "image", "phClr"]
+            .iter()
+            .any(|v| value.eq_ignore_ascii_case(v))
+            || value.split_once(':').is_some_and(|(kind, _)| {
+                kind.eq_ignore_ascii_case("radial") || kind.eq_ignore_ascii_case("path")
+            })
+        {
             Error::new(
                 Code::UnsupportedProperty,
-                "only linear background gradients are supported",
+                "use a solid color, a linear background gradient, image:SOURCE or none",
             )
         } else if transformed(value)
             || value
