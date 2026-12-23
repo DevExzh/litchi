@@ -1,19 +1,44 @@
 //! Estimate a line's width in column character units without measuring fonts.
 
-/// Stop once the text and two characters of padding reach Excel's width limit.
-pub(super) fn line_width(line: &str) -> usize {
-    let mut width = 0;
-    for ch in line.chars() {
-        let code = u32::from(ch);
-        width += 1;
-        if code >= WIDE[0] {
-            width += WIDE.partition_point(|&boundary| boundary <= code) % 2;
-        }
-        if width >= 253 {
-            return 253;
-        }
+use litchi_core::sheet::CellValue;
+use std::fmt::{self, Write};
+
+/// Measure the longest line of the same formatted value as the cell view.
+/// Stop at the Excel width limit without allocating the formatted text.
+pub(in crate::format) fn line_width(value: &CellValue, code: &str, date_1904: bool) -> usize {
+    let display = litchi_sheet::number_format::display(value, code, date_1904);
+    let mut width = Width::default();
+    if write!(width, "{display}").is_err() {
+        return 253;
     }
-    width
+    width.longest
+}
+
+#[derive(Default)]
+struct Width {
+    current: usize,
+    longest: usize,
+}
+
+impl Write for Width {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        for ch in text.chars() {
+            if matches!(ch, '\n' | '\r') {
+                self.current = 0;
+                continue;
+            }
+            let code = u32::from(ch);
+            self.current += 1;
+            if code >= WIDE[0] {
+                self.current += WIDE.partition_point(|&boundary| boundary <= code) % 2;
+            }
+            if self.current >= 253 {
+                return Err(fmt::Error);
+            }
+            self.longest = self.longest.max(self.current);
+        }
+        Ok(())
+    }
 }
 
 // Unicode 16.0 EastAsianWidth.txt, W and F ranges coalesced into alternating
