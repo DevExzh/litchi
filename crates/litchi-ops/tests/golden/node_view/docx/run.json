@@ -9,7 +9,8 @@
     "color": "accent1",
     "underline": "single",
     "highlight": "yellow",
-    "superscript": true
+    "superscript": true,
+    "vertAlign": "superscript"
   },
   "children": []
 }
