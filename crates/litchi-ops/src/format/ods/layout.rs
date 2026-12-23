@@ -166,6 +166,32 @@ impl Ods {
         })
     }
 
+    /// Explain an existing structural refusal without blocking operations
+    /// the leaf writer can perform in the presence of database ranges.
+    pub(super) fn structural_error(
+        &self,
+        error: litchi_odf_common::Error,
+        key: Option<&str>,
+    ) -> Error {
+        let error = write::odf_leaf(error, Code::UnsupportedCapability);
+        if error.code() == Code::UnsupportedCapability
+            && self.layout_index().is_some_and(|i| i.has_auto_filter())
+        {
+            let reason = "ODS structural edits cannot update filter ranges. Clear the auto-filter first with autoFilter=none.";
+            return match key {
+                Some(key) => unsupported(key, reason),
+                None => {
+                    Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Ods)
+                },
+            };
+        }
+        if let Some(key) = key {
+            error.with_property_wire(key)
+        } else {
+            error
+        }
+    }
+
     fn layout_style(&self, target: Target, name: Option<&str>) -> Option<&Layout> {
         let name = name?;
         self.cache()
@@ -438,6 +464,10 @@ impl<'a> Changes<'a> {
             }
         }
         Ok(changes)
+    }
+
+    pub(super) fn name_key(&self) -> Option<&str> {
+        self.names[0]
     }
 
     fn band_key(&self, axis: usize) -> Option<&str> {

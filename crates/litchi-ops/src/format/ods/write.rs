@@ -640,12 +640,9 @@ fn set_sheet(
         // The leaf moves exact table fragments: copy the sheet under its new
         // name in its own slot, then drop the original after it.
         edit.copy_sheet(current, name, SheetPosition::Index(position as usize))
-            .map_err(|error| {
-                odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
-            })?;
-        edit.remove_sheet(current).map_err(|error| {
-            odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
-        })?;
+            .map_err(|error| file.structural_error(error, changes.name_key()))?;
+        edit.remove_sheet(current)
+            .map_err(|error| file.structural_error(error, changes.name_key()))?;
     }
     changes.apply(&mut edit, name, target)?;
     let commit = finish(file, edit, props.len(), limits).map_err(|e| changes.refusal(e))?;
@@ -908,7 +905,7 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
             refuse_sheet_dependencies(file, name)?;
             let mut edit = file.leaf_edit()?;
             edit.remove_sheet(name)
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Kind::Row => {
@@ -929,7 +926,7 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                     count: 1,
                 }],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Kind::NamedRange => {
@@ -1264,7 +1261,7 @@ fn add_sheet(
         .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
     if position != count {
         edit.move_sheet(&name, SheetPosition::Index(position))
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
     let commit = finish(file, edit, 1, limits).map_err(|e| changes.refusal(e))?;
@@ -1344,7 +1341,7 @@ fn add_row(
             rows: vec![Row::new()],
         }],
     )
-    .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+    .map_err(|error| file.structural_error(error, None))?;
     changes.apply(&mut edit, &name, LayoutTarget::Row(at))?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
@@ -1512,7 +1509,7 @@ fn move_target(
             let name = sheet_name(file, position)?;
             let mut edit = file.leaf_edit()?;
             edit.move_sheet(&name, SheetPosition::Index(to))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Target::Row { sheet, index } => {
@@ -1551,7 +1548,7 @@ fn move_target(
                     to: to as usize,
                 }],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(
@@ -1577,9 +1574,9 @@ fn swap_targets(
             let second_name = sheet_name(file, second as u32)?;
             let mut edit = file.leaf_edit()?;
             edit.move_sheet(&second_name, SheetPosition::Index(first))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             edit.move_sheet(&first_name, SheetPosition::Index(second))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         (
@@ -1610,7 +1607,7 @@ fn swap_targets(
                     },
                 ],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(

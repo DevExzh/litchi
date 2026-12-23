@@ -486,3 +486,36 @@ fn splitting_indented_repetitions_keeps_sibling_paragraphs() {
         }
     }
 }
+
+#[test]
+fn structural_refusals_explain_how_to_clear_filter_ranges() {
+    let file = workbook()
+        .set("/Sheet1", props! {Key::wire("autoFilter")=>"A1:B4"})
+        .must();
+    let mut rename = set("/Sheet1", "NaMe", "Revenue");
+    rename
+        .props
+        .as_mut()
+        .unwrap()
+        .push(Key::wire("printTitleRows"), "1:1");
+    let error = file.apply(&rename).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("NaMe"));
+    assert!(error.message().contains("autoFilter=none"));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch_with([rename.clone()], &options.mode(mode))
+            .must();
+        assert_eq!(
+            prop(result.file(), "/Sheet1", "printTitleRows").as_deref(),
+            Some("1:1")
+        );
+    }
+    let error = file.remove("/Sheet1/row[2]").unwrap_err();
+    assert!(error.message().contains("autoFilter=none"), "{error:?}");
+    file.set("/Sheet1", props! {Key::wire("autoFilter")=>"none"})
+        .must()
+        .remove("/Sheet1/row[2]")
+        .must();
+}

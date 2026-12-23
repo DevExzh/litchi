@@ -32,6 +32,11 @@ impl LayoutIndex {
         }
     }
 
+    /// Whether any worksheet has filter buttons bound to a database range.
+    pub fn has_auto_filter(&self) -> bool {
+        !self.filters.is_empty()
+    }
+
     /// Unique auto-filter rectangle and whether a range alone could omit
     /// settings (multiple ranges or child elements).
     pub fn auto_filter(&self, sheet: &str) -> (Option<Rect>, bool) {
