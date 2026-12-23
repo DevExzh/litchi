@@ -9,8 +9,11 @@
 //! follows `DefColWidth`.  Axis shifts, which renumber rows and columns, are
 //! never staged together with a layout change of the same worksheet.
 
+mod default_width;
 mod edit;
 pub(super) mod patch;
+
+pub(crate) use default_width::{STANDARD_WIDTH, default_column_width};
 
 use super::{Error, Result};
 use litchi_biff::Records;

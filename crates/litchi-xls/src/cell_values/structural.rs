@@ -6894,7 +6894,7 @@ mod tests {
 
 mod name_refs;
 pub(crate) use name_refs::references_name_from;
-mod gutters;
+pub(crate) mod gutters;
 mod rules;
 mod sizes;
 
