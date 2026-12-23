@@ -1,7 +1,9 @@
 //! Binary Word paragraph properties in the DOCX wire vocabulary.
 
 use super::super::{marks, marks_write};
-use super::{ParagraphValue as V, PropValue, Result, boolean, color, invalid};
+use super::{
+    Code, Error, ParagraphValue as V, PropValue, Props, Result, boolean, color, conflict, invalid,
+};
 use crate::format::word_shading::SHADING_PATTERNS;
 use crate::node::Value;
 use litchi_doc::parts::pap::{
@@ -111,43 +113,54 @@ fn border(wire: &str, key: &'static str) -> Result<Border> {
         style,
         width,
         spacing,
-        color: channel(rgb)?,
+        color: channel(rgb, key)?,
         shadow: false,
         frame: false,
     })
 }
 
-fn channel(s: &str) -> Result<Option<(u8, u8, u8)>> {
+fn channel(s: &str, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
     if s.is_empty() {
         Ok(None)
     } else {
-        Ok(color(&PropValue::from(s))?.map(Into::into))
+        paragraph_color(&PropValue::from(s), key)
     }
 }
 
-fn pattern(token: &str) -> Result<ShadingPattern> {
+fn paragraph_color(value: &PropValue<'_>, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
+    color(value).map(|c| c.map(Into::into)).map_err(|err| {
+        Error::new(
+            err.code(),
+            "DOC paragraph colors require opaque RGB or auto",
+        )
+        .with_format(litchi_core::FileFormat::Doc)
+        .with_property_wire(key)
+    })
+}
+
+fn pattern(token: &str, key: &'static str) -> Result<ShadingPattern> {
     SHADING_PATTERNS
         .iter()
         .find(|(_, s)| *s == token)
         .and_then(|&(n, _)| ShadingPattern::from_u8(n as u8))
-        .ok_or_else(|| invalid("unknown shading pattern", "shading.val"))
+        .ok_or_else(|| invalid("unknown shading pattern", key))
 }
 
 fn shade(wire: &str) -> Result<Shading> {
     let mut fields = wire.split(';');
     let first = fields.next().unwrap_or_default();
     let (pattern, fill) = if let Some(fill) = fields.next() {
-        (pattern(first)?, fill)
+        (pattern(first, "shd")?, fill)
     } else {
         (ShadingPattern::Auto, first)
     };
-    let foreground_color = channel(fields.next().unwrap_or_default())?;
+    let foreground_color = channel(fields.next().unwrap_or_default(), "shd")?;
     if wire.is_empty() || fields.next().is_some() {
         return Err(invalid("expected a fill or PATTERN;FILL;FOREGROUND", "shd"));
     }
     Ok(Shading {
         pattern,
-        background_color: channel(fill)?,
+        background_color: channel(fill, "shd")?,
         foreground_color,
     })
 }
@@ -167,8 +180,8 @@ pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
             (if index < 31 { index - 25 } else { index - 53 }) as u8,
             border(text()?, key)?,
         ),
-        31 | 61 => V::Background(color(value)?.map(Into::into)),
-        32 | 62 => V::Foreground(color(value)?.map(Into::into)),
+        31 | 61 => V::Background(paragraph_color(value, key)?),
+        32 | 62 => V::Foreground(paragraph_color(value, key)?),
         33 => V::Pattern(
             u8::try_from(marks_write::int(value, key)?)
                 .ok()
@@ -176,7 +189,7 @@ pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
                 .ok_or_else(|| invalid("unknown DOC shading code", key))?,
         ),
         59 => V::Shading(shade(text()?)?),
-        60 => V::Pattern(pattern(text()?)?),
+        60 => V::Pattern(pattern(text()?, key)?),
         64 => V::SnapToGrid(boolean(value, key)?),
         65 => V::AdjustRightIndent(boolean(value, key)?),
         _ => return Ok(None),
@@ -212,6 +225,21 @@ pub(in crate::format::doc) fn tabs(value: &PropValue<'_>, layout: &mut Vec<V>) -
             || marks::tab_leader(leader) != token
         {
             return Err(bad());
+        }
+        if !(-31680..=31680).contains(&position) {
+            return Err(invalid(
+                "tab position must be between -31680 and 31680 twips",
+                "tabs",
+            ));
+        }
+        if kind == "bar" && leader != L::None {
+            return Err(invalid("a bar tab cannot have a leader", "tabs"));
+        }
+        if layout[start..]
+            .iter()
+            .any(|v| matches!(v,V::Tab(Some(t)) if t.position==position))
+        {
+            return Err(invalid("tab positions must be distinct", "tabs"));
         }
         layout.push(V::Tab(Some(TabStop {
             position,
@@ -275,4 +303,70 @@ pub(in crate::format::doc) fn read(
         65 => Value::Bool(p.adjust_right_indent?),
         _ => return None,
     })
+}
+
+// Use the registry order to distinguish different edges and individual
+// shading channels while keeping the spelling supplied by the caller.
+pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut seen = [None; 11];
+    for (key, _) in props.iter() {
+        let Some((index, spec)) = super::super::spec::PARAGRAPH_PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, p)| key.eq_ignore_ascii_case(p.name))
+        else {
+            continue;
+        };
+        let slots = match index {
+            25..=30 => &mut seen[index - 25..=index - 25],
+            53..=58 => &mut seen[index - 53..=index - 53],
+            31 | 52 | 61 => &mut seen[6..7],
+            32 | 62 => &mut seen[7..8],
+            33 | 60 => &mut seen[8..9],
+            59 => &mut seen[6..9],
+            64 | 65 => &mut seen[index - 55..=index - 55],
+            _ => continue,
+        };
+        for slot in slots {
+            if let Some(first) = slot.replace(spec.name) {
+                return Err(conflict(first, spec.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+// A source can already have these borders. Let the native editor test
+// equality before rejecting a change that cannot be written as Brc80.
+pub(in crate::format::doc) fn border_issue(setting: V) -> Option<&'static str> {
+    let V::Border(_, line) = setting else {
+        return None;
+    };
+    if matches!(line.style, B::Inset | B::Outset) {
+        Some("inset and outset have no Word 97 border encoding")
+    } else if line.style != B::None && !(2..=96).contains(&line.width) {
+        Some("DOC border width must be 2 to 96 eighths of a point")
+    } else {
+        None
+    }
+}
+
+#[cold]
+pub(super) fn layout_error(err: litchi_doc::package::edit::Error, props: &Props<'_>) -> Error {
+    let err = Error::from(err);
+    if err.code() == Code::InvalidValue {
+        for (key, value) in props.iter() {
+            if let Ok(Some(setting)) = parse(key.as_str(), value)
+                && let Some(message) = border_issue(setting)
+            {
+                return Error::new(Code::InvalidValue, message)
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(key.as_str());
+            }
+        }
+    }
+    err
 }

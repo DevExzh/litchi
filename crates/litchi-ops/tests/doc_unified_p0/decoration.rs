@@ -401,3 +401,33 @@ fn paragraph_fill_reports_the_background_of_a_pattern() {
         Some("#ABCDEF")
     );
 }
+
+#[test]
+fn invalid_decoration_names_the_authored_property_and_reason() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    for (key, value, reason) in [
+        ("shd", "foo;AABBCC", "pattern"),
+        ("shd", "accent1", "RGB"),
+        ("shading.fill", "accent1", "RGB"),
+        ("pbdr.left", "inset;4", "Word 97"),
+        ("border.top", "outset;4", "Word 97"),
+        ("tabs", "720:bar:dot", "leader"),
+        ("tabs", "720,720", "distinct"),
+    ] {
+        let err = file
+            .set(SECOND, Props::from_wire([(key, value)]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key), "{err}");
+        assert!(err.message().contains(reason), "{err}");
+    }
+    for (first, other) in [
+        (("pbdr.top", "single"), ("border.top", "double")),
+        (("shd", "ABCDEF"), ("shading.fill", "FF0000")),
+    ] {
+        for pair in [[first, other], [other, first]] {
+            let err = file.set(SECOND, Props::from_wire(pair)).unwrap_err();
+            assert_eq!(err.property_wire(), Some(pair[1].0));
+            assert!(err.message().contains(pair[0].0), "{err}");
+        }
+    }
+}
