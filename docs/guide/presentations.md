@@ -271,13 +271,22 @@ The delay is an integer from 0 through 2147483647 milliseconds.
 Set `advanceTime=none` to clear it and `advanceClick=false` to disable
 advancing by click. The transition and its timing share the slide path.
 Set a new effect and its timing together if you want to change both.
+A timing change updates the transition's compatibility fallback too.
+Litchi refuses timing changes when a transition contains a sound or
+extension data it cannot preserve.
 
 Set `background` on a slide, `/slidelayout[1]` or `/slidemaster[1]`.
 Use a color such as `#4466AA`, `#4466AA80` or `accent1`, a linear gradient
 such as `FF0000-0000FF-45`, or `image:` followed by a local file path
 or a base64 data URI. Use `none` to remove the local background and
-inherit again. Reads report the local paint. An embedded picture reads
-as `image` and is skipped with a warning in a slide dump.
+inherit again. Reads report the local paint. An explicit empty fill reads
+as `noFill`, and an embedded picture reads as `image`. A slide dump skips
+either with a warning.
+
+Solid colors use `RRGGBBAA` for eight-digit values. Use opaque colors
+for gradient stops on backgrounds and shapes. For linear backgrounds,
+the suffix `;scaled=0` keeps the angle independent of the slide's aspect
+ratio. The placeholder color `phClr` cannot supply a slide background.
 
 Set `background.alpha` from 0 to 100 percent on a solid or image fill.
 Use either an eight-digit color or a separate alpha setting. For an image,

@@ -45,6 +45,7 @@ pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
 pub use body_format::TextFrameFormat;
+pub(super) mod advance;
 pub(super) mod background;
 mod background_attributes;
 #[path = "character_format.rs"]

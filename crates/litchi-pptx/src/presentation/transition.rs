@@ -319,6 +319,17 @@ pub(crate) fn stage_with_limits(
         ));
     }
 
+    if let (Some(OwnerKind::AlternateContent), Some(old), Some(new)) =
+        (layout.owner, current.as_ref(), target)
+    {
+        output = crate::opened::sync_advance(
+            output,
+            at..at + replacement_len,
+            old,
+            new,
+            max_output_bytes,
+        )?;
+    }
     let published_layout = locate_with(&output, operation, ShapeMce::Tree, transition_limits)?;
     let published = if published_layout.transition.is_some() {
         validate_owner_for_read_with_limits(&output, &published_layout, transition_limits)?

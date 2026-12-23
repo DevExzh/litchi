@@ -113,3 +113,27 @@ fn unscaled_gradient_replays_with_its_angle_and_scaling() {
     assert_eq!(value(replay.file(), PATH, "background"), paint);
     assert!(slide_xml(replay.file()).contains(r#"scaled="0""#));
 }
+
+#[test]
+fn alternate_transitions_keep_their_effects_and_share_advance_settings() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    for file in owners(&bytes) {
+        let changed = file
+            .set(
+                PATH,
+                props! {Key::wire("advanceClick")=>false,Key::wire("advanceTime")=>4321},
+            )
+            .unwrap();
+        let xml = slide_xml(&changed);
+        assert_eq!(xml.matches(r#"advClick="0""#).count(), 2);
+        assert_eq!(xml.matches(r#"advTm="4321""#).count(), 2);
+        assert_eq!(xml.matches("<p:fade").count(), 2);
+        assert!(xml.contains(r#"p14:dur="700""#));
+        let cleared = changed
+            .set(PATH, props! {Key::wire("advanceTime")=>"none"})
+            .unwrap();
+        let xml = slide_xml(&cleared);
+        assert_eq!(xml.matches(r#"advClick="0""#).count(), 2);
+        assert!(!xml.contains("advTm="));
+    }
+}
