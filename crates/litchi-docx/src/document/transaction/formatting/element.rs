@@ -1177,6 +1177,17 @@ impl Edit {
         let current = properties::parse_table(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
+        if matches!(self.projected.conformance, Conformance::Strict)
+            && current.borders != target.borders
+            && let Some(borders) = &mut target.borders
+        {
+            if borders.left.is_some() && borders.left != current.borders.and_then(|b| b.left) {
+                borders.start = borders.left.take();
+            }
+            if borders.right.is_some() && borders.right != current.borders.and_then(|b| b.right) {
+                borders.end = borders.right.take();
+            }
+        }
         let Some(after) = properties::splice_table(&before, &current, &target, &inherited)
             .map_err(spliced(Position::new(0)))?
         else {

@@ -112,7 +112,15 @@ impl LayoutKey {
             },
             Self::Width => update.width = Some(table_width(string()?).ok_or_else(bad)?),
             Self::Indent => {
-                update.indent = Some(direct::Twips(table_twips(string()?).ok_or_else(bad)?))
+                let raw = string()?;
+                update.indent = table_twips(raw).map(direct::Twips);
+                update.preserve_indent_percent = if update.indent.is_some() {
+                    None
+                } else if let Some(direct::Width::Percent(n)) = table_width(raw) {
+                    Some(n)
+                } else {
+                    return Err(bad());
+                };
             },
             Self::CellSpacing => update.cell_spacing = Some(direct::Twips(number()?)),
             Self::RowBandSize | Self::ColumnBandSize => {

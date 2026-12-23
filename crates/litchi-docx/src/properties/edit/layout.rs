@@ -75,6 +75,9 @@ pub struct TablePropertyUpdate {
     pub width: Option<Width>,
     /// Indent from the leading margin, in twips.
     pub indent: Option<Twips>,
+    /// Preserve a matching percentage indent from the reader. Word ignores
+    /// percentage indents, so edits cannot introduce a new one.
+    pub preserve_indent_percent: Option<i64>,
     /// Space between cells, in twips.
     pub cell_spacing: Option<Twips>,
     /// Rows per band of a banded style.
@@ -250,6 +253,7 @@ impl TablePropertyUpdate {
     fn has_table_properties(&self) -> bool {
         self.width.is_some()
             || self.indent.is_some()
+            || self.preserve_indent_percent.is_some()
             || self.cell_spacing.is_some()
             || self.row_band_size.is_some()
             || self.column_band_size.is_some()
@@ -426,6 +430,14 @@ impl TablePropertyUpdate {
             {
                 return Err(unsupported(
                     "table width and cell spacing must be nonnegative or automatic",
+                ));
+            }
+            if let Some(n) = self.preserve_indent_percent
+                && (self.indent.is_some() || expected.indent != Some(Width::Percent(n)))
+            {
+                return Err(refused(
+                    Refusal::InvalidPropertyValue,
+                    "a new table indent requires twips",
                 ));
             }
             if let Some(bidi) = self.bidi_visual {

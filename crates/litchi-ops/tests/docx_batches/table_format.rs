@@ -630,3 +630,37 @@ fn dense_tables_omit_extra_edits_before_collecting_rows_and_merges() {
         1
     );
 }
+
+#[test]
+fn setting_a_reported_percentage_indent_keeps_its_original_bytes() {
+    let table = r#"<w:tbl><w:tblPr><w:tblInd w:type="pct" w:w="5678"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+    let file = litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", table))).unwrap();
+    let value = layout_value(&file, TABLE_PATH, "indent").unwrap();
+    assert_eq!(value, "113.56%");
+    let commit = file
+        .set(TABLE_PATH, props! {Key::wire("indent")=>value})
+        .unwrap();
+    assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn strict_table_borders_use_leading_and_trailing_edges() {
+    let table = "<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+    let xml = XML.replace("<w:sectPr/>", table).replace(
+        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "http://purl.oclc.org/ooxml/wordprocessingml/main",
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let saved = file
+        .set(
+            TABLE_PATH,
+            props! {Key::wire("border.all")=>"single;4;FF0000"},
+        )
+        .unwrap();
+    let result = main_document_xml(saved.file());
+    assert!(
+        result.contains("<w:start ") && result.contains("<w:end "),
+        "{result}"
+    );
+    assert!(!result.contains("<w:left ") && !result.contains("<w:right "));
+}
