@@ -3190,8 +3190,6 @@ pub(crate) fn remove_drawing(
                 .ok()
                 .flatten()
         });
-    let style = attribute(&xml, span, b"draw:style-name")?
-        .filter(|name| name.starts_with(LITCHI_SHAPE_STYLE));
     let parent = span
         .parent
         .ok_or_else(|| invalid_error("ODS drawing has no parent"))?;
@@ -3205,36 +3203,14 @@ pub(crate) fn remove_drawing(
         span.start..span.end
     };
     let mut edits = vec![(range, Vec::new())];
-    if let Some(style) = style {
-        let uses = xml
-            .matches(&format!("draw:style-name=\"{}\"", escape_xml(&style)))
-            .count();
-        let (container, _) = automatic_styles(&xml, &spans);
-        if let (1, Some(container)) = (uses, container) {
-            let all = spans
-                .iter()
-                .filter(|candidate| candidate.parent == Some(container))
-                .count();
-            for child in children(&spans, container, STYLE, "style") {
-                if attribute(&xml, &spans[child], b"style:name")?.as_deref() == Some(style.as_str())
-                {
-                    if all == 1 {
-                        // The container held only this editor's style.
-                        edits.push((spans[container].start..spans[container].end, Vec::new()));
-                    } else {
-                        edits.push((spans[child].start..spans[child].end, Vec::new()));
-                    }
-                }
-            }
-        }
-    }
+    drawing::release_styles(&xml, &spans, at, &mut edits);
     let shared = image.as_ref().is_some_and(|image| {
         xml.matches(&format!("xlink:href=\"{}\"", escape_xml(image)))
             .count()
             > 1
     });
     Ok((
-        splice_part(source, "content.xml", edits, max_output)?,
+        splice_sheet(source, edits, max_output)?,
         image.filter(|_| !shared),
     ))
 }

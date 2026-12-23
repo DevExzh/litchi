@@ -1,5 +1,8 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
+mod references;
+use references::References;
+
 use super::{
     DRAW, DrawingKind, FO, Features, OFFICE, STYLE, Span, Splice, TEXT, append_automatic_styles,
     attribute, bind, content, drawing_spans, invalid, invalid_error, is_element, read_spans, scan,
@@ -267,6 +270,7 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
 struct Editor<'a> {
     styles: Styles<'a>,
     used: BTreeSet<String>,
+    references: References,
     serial: usize,
     markup: String,
     edits: Vec<Splice>,
@@ -290,7 +294,7 @@ impl Editor<'_> {
         let name = loop {
             self.serial += 1;
             let candidate = format!("Litchi_Drawing_{}", self.serial);
-            if !self.used.contains(&candidate) {
+            if !self.used.contains(&candidate) && !self.references.contains(&candidate) {
                 break candidate;
             }
         };
@@ -315,6 +319,9 @@ impl Editor<'_> {
             return Ok(());
         }
         let span = &self.styles.spans[i];
+        for (key, _) in changes {
+            self.references.release(self.styles.xml, span, key);
+        }
         let raw = &self.styles.xml[span.start..span.tag_end];
         let tag = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
         self.edits
@@ -407,24 +414,14 @@ pub(crate) fn apply(
     limit: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
-    let mut used: BTreeSet<_> = super::automatic_styles(&xml, &spans)
+    let used: BTreeSet<_> = super::automatic_styles(&xml, &spans)
         .1
         .into_iter()
         .collect();
-    for s in &spans {
-        if s.namespace.as_deref() == Some(DRAW) || s.namespace.as_deref() == Some(TEXT) {
-            for key in ["draw:style-name", "draw:text-style-name", "text:style-name"] {
-                if let Some(name) = attribute(&xml, s, key.as_bytes())?
-                    && name.starts_with("Litchi_Drawing_")
-                {
-                    used.insert(name);
-                }
-            }
-        }
-    }
     let mut editor = Editor {
         styles: Styles::new(&xml, &spans),
         used,
+        references: References::count(&xml, &spans),
         serial: 0,
         markup: String::new(),
         edits: Vec::new(),
@@ -439,6 +436,9 @@ pub(crate) fn apply(
             editor.apply(i, &a.format)?;
         }
     }
+    editor
+        .references
+        .prune(&xml, &spans, &mut editor.edits, false);
     if !editor.markup.is_empty() {
         editor
             .edits
@@ -460,4 +460,15 @@ pub(super) fn insert(xml: &str, parent: &Span, at: usize, body: String) -> Resul
     } else {
         Ok((at..at, body.into_bytes()))
     }
+}
+
+pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Vec<Splice>) {
+    let mut references = References::count(xml, spans);
+    for key in ["draw:style-name", "draw:text-style-name"] {
+        references.release(xml, &spans[i], key);
+    }
+    for (_, s) in descendants(spans, i) {
+        references.release(xml, s, "text:style-name");
+    }
+    references.prune(xml, spans, edits, true);
 }

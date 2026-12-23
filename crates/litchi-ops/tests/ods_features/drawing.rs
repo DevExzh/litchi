@@ -357,3 +357,49 @@ fn font_face_references_resolve_to_families() {
         file.to_bytes().must()
     );
 }
+
+#[test]
+fn replacing_and_removing_drawings_releases_only_unused_styles() {
+    let mut file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "One")
+                .prop(Key::wire("fill"), "#112233")
+                .prop(Key::wire("shadow"), "true")
+                .prop(Key::wire("bold"), true),
+        )
+        .must()
+        .file;
+    for value in [false, true, false, true] {
+        file = file
+            .set(
+                SHAPE,
+                props! {Key::wire("bold")=>value,Key::wire("shadow")=>value.to_string()},
+            )
+            .must();
+        let xml = part(&file, "content.xml");
+        assert_eq!(xml.matches("style:name=\"Litchi_Drawing_").count(), 2);
+        assert!(!xml.contains("Litchi_Shape_"));
+        assert_eq!(prop(&file, SHAPE, "fill").as_deref(), Some("#112233"));
+    }
+    let removed = file.remove(SHAPE).must();
+    assert!(!part(&removed, "content.xml").contains("Litchi_Drawing_"));
+
+    let shared = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Litchi_Drawing_1" style:family="paragraph">
+        <style:paragraph-properties fo:text-align="end"/></style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Litchi_Drawing_1">A</text:p></draw:rect>
+           <draw:rect><text:p text:style-name='Litchi_Drawing_1'>B</text:p></draw:rect>"#,
+    );
+    let updated = shared
+        .set(SHAPE, props! {Key::wire("align")=>"left"})
+        .must();
+    assert_eq!(
+        prop(&updated, "/Sheet1/shape[2]", "align").as_deref(),
+        Some("right")
+    );
+    let removed = updated.remove(SHAPE).must();
+    assert_eq!(prop(&removed, SHAPE, "align").as_deref(), Some("right"));
+}
