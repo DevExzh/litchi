@@ -247,9 +247,10 @@ Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
 `background.mode` for `stretch` or `tile`. Reading a picture returns
 `image`. A slide following its master reports only the local solid
 color or `none`, when present. Picture placement and opacity edits use
-the visible fill. New tiles start at the top left. Use `none` to follow
-the master again on a slide or disable the fill on a master. The page
-needs a background rectangle.
+the visible fill. New tiles use a top-left origin. LibreOffice may
+center them when opening a PPT file. Use `none` to follow the master
+again on a slide or disable the fill on a master. The page needs a
+background rectangle.
 Earlier content remains recoverable in the incremental save.
 
 Use `name` to rename main or title masters. Without an embedded theme,
