@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for Keynote placeholder text owners.
+//! Strict hidden Buffa projection for Keynote placeholder text owners.
 //!
 //! A bounded raw-wire pass rejects ambiguous or non-canonical selected fields
 //! before Buffa observes them. Buffa then supplies a borrowed lazy-view
@@ -10,7 +10,7 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_placeholder_text_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_placeholder_text_generated::LitchiIwaProjection as projection;
 
 const PLACEHOLDER_SUPER_FIELD: u32 = 1;
 const PLACEHOLDER_KIND_FIELD: u32 = 2;
@@ -936,7 +936,7 @@ mod tests {
         DecodeLimitKind, DecodeOptions, PlaceholderKind, decode_placeholder_storage_reference,
         decode_placeholder_text_owner,
     };
-    use crate::{kn, tsd, tsp, tswp};
+    use litchi_iwa_protos::{kn, tsd, tsp, tswp};
 
     fn options(source: &[u8], recursion_limit: u32) -> DecodeOptions {
         DecodeOptions::new(

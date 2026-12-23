@@ -613,19 +613,16 @@ pub mod buffa_keynote_chart_axis_value_settings_generated {
     ));
 }
 
-/// Private strict Buffa lazy-view projection for Keynote placeholder text.
-///
-/// Generated code sees only the singular inheritance chain, optional kind,
-/// and optional owned-storage edge. Caller-owned bytes remain authoritative.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_placeholder_text_generated {
+pub mod buffa_keynote_placeholder_text_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -638,20 +635,16 @@ mod buffa_keynote_placeholder_text_generated {
     ));
 }
 
-/// Private strict Buffa lazy-view projection for focused Keynote slide owners.
-///
-/// Generated code sees only exact references, selector-facing slide scalars,
-/// semantic note/title/body edges, and required slide/note envelopes. Unknown
-/// bytes remain solely in caller-owned IWA and are never retained here.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_speaker_notes_generated {
+pub mod buffa_keynote_speaker_notes_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1425,16 +1418,6 @@ pub mod keynote_shape_creation_codec;
 /// Generated projection types remain private to this crate.
 #[doc(hidden)]
 pub mod keynote_build_creation_codec;
-
-/// Internal strict Keynote placeholder text-owner projection. Generated types
-/// remain inaccessible and source bytes stay authoritative.
-#[doc(hidden)]
-pub mod keynote_placeholder_text_codec;
-
-/// Internal strict Keynote speaker-note owner projection. Generated types
-/// remain inaccessible to downstream crates and source bytes stay authoritative.
-#[doc(hidden)]
-pub mod keynote_speaker_notes_codec;
 
 /// Internal strict Keynote movie-media data-reference projection. Generated
 /// values remain private and caller-owned source bytes remain authoritative.

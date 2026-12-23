@@ -22,14 +22,6 @@ mod tests {
             "keynote_movie_geometry",
             include_str!("keynote_movie_geometry_codec.rs"),
         ),
-        (
-            "keynote_placeholder_text",
-            include_str!("keynote_placeholder_text_codec.rs"),
-        ),
-        (
-            "keynote_speaker_notes",
-            include_str!("keynote_speaker_notes_codec.rs"),
-        ),
         ("keynote_media", include_str!("keynote_media_codec.rs")),
         (
             "keynote_media_lifecycle",

@@ -4,6 +4,9 @@
 pub mod document;
 
 #[doc(hidden)]
+pub mod placeholder_text;
+
+#[doc(hidden)]
 pub mod show;
 
 #[doc(hidden)]
@@ -20,6 +23,9 @@ pub mod slide_transition;
 
 #[doc(hidden)]
 pub mod soundtrack_settings;
+
+#[doc(hidden)]
+pub mod speaker_notes;
 
 #[doc(hidden)]
 pub mod theme;

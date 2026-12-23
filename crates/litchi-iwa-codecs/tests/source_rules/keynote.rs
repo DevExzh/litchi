@@ -109,7 +109,12 @@ fn slide_number_routing_and_encoding() {
 
 #[test]
 fn read_only_projections() {
-    for codec in ["keynote/document", "keynote/slide_drawables"] {
+    for codec in [
+        "keynote/document",
+        "keynote/slide_drawables",
+        "keynote/placeholder_text",
+        "keynote/speaker_notes",
+    ] {
         check_codec(codec, &[], &["try_encode", ".encode("]);
     }
 }

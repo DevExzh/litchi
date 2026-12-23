@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for Keynote speaker-note owners.
+//! Strict hidden Buffa projection for Keynote speaker-note owners.
 //!
 //! A bounded raw-wire pass rejects ambiguous or non-canonical selected fields
 //! before Buffa observes them. Buffa then supplies borrowed lazy-view
@@ -10,7 +10,7 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_speaker_notes_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_speaker_notes_generated::LitchiIwaProjection as projection;
 
 const SLIDE_STYLE_FIELD: u32 = 1;
 const SLIDE_TRANSITION_FIELD: u32 = 4;
@@ -1110,7 +1110,7 @@ mod tests {
         decode_note_owner, decode_note_storage_reference, decode_slide_note_reference,
         decode_slide_notes_owner,
     };
-    use crate::{kn, tsp};
+    use litchi_iwa_protos::{kn, tsp};
 
     fn options(source: &[u8], recursion_limit: u32) -> DecodeOptions {
         DecodeOptions::new(

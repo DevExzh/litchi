@@ -40,8 +40,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_placeholder_text_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_speaker_notes_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_shape_creation_codec.rs");
@@ -2367,16 +2365,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_media_properties_codec.rs",
             "crate::buffa_keynote_media_properties_generated::",
             "mod buffa_keynote_media_properties_generated {",
-        ),
-        (
-            "src/keynote_placeholder_text_codec.rs",
-            "crate::buffa_keynote_placeholder_text_generated::",
-            "mod buffa_keynote_placeholder_text_generated {",
-        ),
-        (
-            "src/keynote_speaker_notes_codec.rs",
-            "crate::buffa_keynote_speaker_notes_generated::",
-            "mod buffa_keynote_speaker_notes_generated {",
         ),
         (
             "src/keynote_media_codec.rs",
@@ -8883,8 +8871,6 @@ optional int32 kind = 2 [default = 0];\n\
             remainder.split_once("\n}\n\nmessage ConnectionLineArchive")
         })
         .map_or("", |(block, _suffix)| block);
-    let codec = fs::read_to_string("src/keynote_placeholder_text_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if reference_schema.matches(TSP_REFERENCE).count() != 1
         || drawable_schema.matches(TSD_DRAWABLE).count() != 1
         || shape_block.matches(TSD_SHAPE_SUPER).count() != 1
@@ -8897,13 +8883,9 @@ optional int32 kind = 2 [default = 0];\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote placeholder-text projection drifted from the canonical KN/TSWP/TSD/TSP owner chain, exceeded its 2 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Keynote placeholder-text projection drifted from the canonical KN/TSWP/TSD/TSP owner chain, exceeded its 2 KiB source budget, or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -8966,8 +8948,6 @@ required .LitchiIwaProjection.Reference contained_storage = 1;\n\
         .split_once("message SlideArchive {")
         .and_then(|(_prefix, remainder)| remainder.split_once("\n}\n\nmessage SlideNodeArchive"))
         .map_or("", |(block, _suffix)| block);
-    let codec = fs::read_to_string("src/keynote_speaker_notes_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || keynote.matches(KN_TRANSITION).count() != 1
         || keynote.matches(KN_NOTE).count() != 1
@@ -8977,13 +8957,9 @@ required .LitchiIwaProjection.Reference contained_storage = 1;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote speaker-notes projection drifted from TSP.Reference or the selected KN owner fields, exceeded its 2 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Keynote speaker-notes projection drifted from TSP.Reference or the selected KN owner fields, exceeded its 2 KiB source budget, or introduced generated repeated storage"
                 .into(),
         );
     }
