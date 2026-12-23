@@ -66,6 +66,8 @@ pub mod rtf;
     feature = "xlsb"
 ))]
 pub(crate) mod signature;
+#[cfg(any(feature = "odp", feature = "pptx"))]
+mod slide_transition;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod word_shading;
 #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
@@ -102,6 +104,7 @@ pub(crate) enum LegacyOpen<T> {
     feature = "xlsb",
     feature = "xls",
     feature = "ods",
+    feature = "rtf",
     feature = "keynote"
 ))]
 fn picture_bytes(

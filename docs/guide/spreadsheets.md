@@ -324,7 +324,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLSX pictures
+## XLS and XLSX pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -335,15 +335,25 @@ edges, use a named list such as `srcRect=l=10,r=5` or set `crop.l`, `crop.t`,
 aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
 must leave some of the picture visible.
 
-Set `opacity` to a fraction from 0 to 1 or a percentage such as `75%`.
-Reads return numeric crop percentages and an opacity fraction.
-Set `decorative` to `true` to mark the image as decorative. Set `hyperlink`
-to an external target or clear it with `none` or null. Litchi stores the
-target without opening it. An existing workbook jump can be left in place,
-replaced with an external link, or cleared.
+Set `hyperlink` to an external target or clear it with `none` or null.
+Litchi stores the target without opening it. An existing workbook jump can be
+left in place, replaced with an external link, or cleared. XLS picture links
+accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
-A dump skips pictures and warns once per sheet whose drawing references
-images. This includes images used for fills or fallbacks.
+Reads return numeric crop percentages. Setting `crop=0` removes the crop
+in XLS unless the picture needs to override a workbook default. A picture
+without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
+after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+percentage such as `75%`) and `decorative` (whether assistive technology
+should skip the image). XLSX reads return opacity as a fraction.
+
+An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
+If several pictures share an image, the first add embeds it. Later adds use a
+`cid:` reference to that image in the workbook. Keep those adds in order.
+The add command uses whole cells for position and size. The dump warns once
+per sheet when it omits pictures, offsets within cells, unsupported links or
+other formatting. An XLSX dump skips pictures and warns once per sheet whose
+drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 

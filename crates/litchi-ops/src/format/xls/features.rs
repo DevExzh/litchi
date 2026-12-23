@@ -81,6 +81,7 @@ pub(crate) enum Data {
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
+    Picture(Box<sf::PictureFrame>),
     Cf(Box<ConditionalFormat>),
     Validation(Box<Validation>, Option<Box<[String]>>),
     Autofilter(AutoFilter),
@@ -163,6 +164,7 @@ impl Feature {
                     .or_else(|| link.location())
                     .unwrap_or(""),
             ),
+            Data::Picture(frame) => Cow::Borrowed(frame.drawing.description.as_deref()?),
             Data::Drawing(drawing) => match drawing.kind {
                 DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
@@ -185,6 +187,7 @@ impl Feature {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
             Data::Hyperlink(link) => Cow::Owned(link_reference(link)),
+            Data::Picture(frame) => Cow::Borrowed(frame.drawing.name.as_deref()?),
             Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!("{} {}", rule_type(cf), ranges(&cf.ranges))),
             Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
@@ -225,10 +228,8 @@ impl Feature {
                 key => comment_value(note, key),
             },
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing) => match self.kind {
-                Kind::Picture => picture_value(drawing, *PICTURE_KEYS.get(index)?),
-                _ => shape_value(drawing, *SHAPE_KEYS.get(index)?),
-            },
+            Data::Picture(frame) => picture_value(frame, *PICTURE_KEYS.get(index)?),
+            Data::Drawing(drawing) => shape_value(drawing, *SHAPE_KEYS.get(index)?),
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
             Data::Validation(validation, items) => {
                 validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
@@ -369,6 +370,19 @@ pub(super) fn list_handle(
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
+    if kind == Kind::Picture {
+        let reader = file.owner().sheet_feature_reader()?;
+        return Ok(reader
+            .picture_frames(handle.position(), reader.pictures()?.as_ref())?
+            .into_iter()
+            .enumerate()
+            .map(|(index, frame)| Feature {
+                kind,
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                data: Data::Picture(Box::new(frame)),
+            })
+            .collect());
+    }
     if kind == Kind::Equation {
         let equations = file.owner().equations(handle.position())?;
         return Ok(equations
@@ -420,12 +434,8 @@ pub(super) fn project(features: sf::Features, kind: Kind) -> Vec<Feature> {
             .into_iter()
             .map(Data::Comment)
             .collect(),
-        Kind::Picture | Kind::Shape => {
-            let wanted = if kind == Kind::Picture {
-                DrawingKind::Picture
-            } else {
-                DrawingKind::Shape
-            };
+        Kind::Shape => {
+            let wanted = DrawingKind::Shape;
             features
                 .drawings
                 .into_iter()
@@ -642,18 +652,6 @@ const fn text_gap(key: &'static str) -> GapSpec {
     )
 }
 
-static PICTURE_TITLE_GAP: GapSpec = xls_gap(
-    "picture",
-    "title",
-    "wontfix (format)",
-    "a legacy OfficeArt picture has a name and alternative text but no title",
-);
-static PICTURE_CROP_GAP: GapSpec = effect_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = effect_gap("picture", "opacity");
-static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
-static PICTURE_GLOW_GAP: GapSpec = unsupported_effect("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = unsupported_effect("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = unsupported_effect("picture", "softEdge");
 static SHAPE_GRADIENT_GAP: GapSpec = effect_gap("shape", "gradientFill");
 static SHAPE_SHADOW_GAP: GapSpec = effect_gap("shape", "shadow");
 static SHAPE_GLOW_GAP: GapSpec = unsupported_effect("shape", "glow");
@@ -670,15 +668,17 @@ static SHAPE_VALIGN_GAP: GapSpec = text_gap("valign");
 static SHAPE_MARGIN_GAP: GapSpec = text_gap("margin");
 
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
+    (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
+    ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
+    (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        pub(crate) $storage $table: Table<
             $setter,
             { <[&str]>::len(&[$(stringify!($variant)),+]) },
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
         > =
             Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
-        const $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
+        pub(super) $storage $keys: &[$key] = &[$($key::$variant),+];
     };
 }
 
@@ -798,63 +798,9 @@ fn hyperlink_value(
     }
 }
 
-/// Picture keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureKey {
-    Name,
-    Alt,
-    Title,
-    Decorative,
-    Hyperlink,
-    X,
-    Y,
-    Width,
-    Height,
-    AnchorMode,
-    Rotation,
-    Flip,
-    ContentType,
-    FileSize,
-    Src,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Pending,
-}
-
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
-    clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    entry(write_only("title", TEXT), Access::Gap(&PICTURE_TITLE_GAP)) => Title,
-    entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
-    entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::SetAndAdd(PictureKey::AnchorMode)) => AnchorMode,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
-    entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
-    entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
-    entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
-], [
-    alias("alttext", 1),
-    alias("description", 1),
-    alias("image", 14),
-    alias("path", 14),
-]);
+mod picture;
+use picture::{PICTURE_KEYS, picture_value};
+pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey, picture_props};
 
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -989,31 +935,6 @@ pub(super) const fn geometry_name(shape_type: u16) -> Option<&'static str> {
         20 | 32 => "line",
         _ => return None,
     })
-}
-
-fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Value<'_>> {
-    match key {
-        PictureKey::Name => drawing.name.as_deref().map(text),
-        PictureKey::Alt => drawing.description.as_deref().map(text),
-        PictureKey::X => geometry(drawing, 0),
-        PictureKey::Y => geometry(drawing, 1),
-        PictureKey::Width => geometry(drawing, 2),
-        PictureKey::Height => geometry(drawing, 3),
-        PictureKey::AnchorMode => anchor_mode(drawing),
-        PictureKey::Rotation => rotation(drawing),
-        PictureKey::Flip => flip(drawing.flip_h, drawing.flip_v),
-        PictureKey::ContentType => drawing.image.map(|(content, _)| Value::Token(content)),
-        PictureKey::FileSize => drawing.image.map(|(_, size)| int(size)),
-        PictureKey::Title
-        | PictureKey::Decorative
-        | PictureKey::Hyperlink
-        | PictureKey::Src
-        | PictureKey::Anchor
-        | PictureKey::FlipH
-        | PictureKey::FlipV
-        | PictureKey::FlipBoth
-        | PictureKey::Pending => None,
-    }
 }
 
 fn shape_value(drawing: &sf::Drawing, key: ShapeKey) -> Option<Value<'_>> {

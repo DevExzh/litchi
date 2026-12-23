@@ -8,6 +8,9 @@
 
 use litchi_core::ExecutionContext;
 
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(crate) mod one_shot;
+
 /// How an opened input is held while it is read.
 ///
 /// ```
@@ -68,6 +71,8 @@ pub struct OpenOptions {
     /// Whether the handle retains the source its edit entry is built from
     /// (default `true`).
     pub(crate) retain_source: bool,
+    #[cfg(any(feature = "docx", feature = "pptx"))]
+    pub(crate) one_shot: Option<std::sync::Arc<one_shot::Revision>>,
     /// OOXML package read limits shared by DOCX, PPTX, XLSX and XLSB.
     #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
     pub(crate) ooxml_limits: Option<litchi_opc::SourceLimits>,
@@ -118,6 +123,8 @@ impl OpenOptions {
             execution: None,
             source_mode: SourceMode::Auto,
             retain_source: true,
+            #[cfg(any(feature = "docx", feature = "pptx"))]
+            one_shot: None,
             #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
             ooxml_limits: None,
             #[cfg(feature = "encryption")]

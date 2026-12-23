@@ -1850,6 +1850,11 @@ fn clone_style(
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
 ) -> Result<String> {
+    style
+        .source()
+        .1
+        .tags
+        .check(style.data().start as usize, style.data().end as usize)?;
     let source = style.xml();
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
@@ -1893,6 +1898,10 @@ fn clone_style(
         match event {
             Event::Start(_) | Event::Empty(_) => {
                 let empty = matches!(event, Event::Empty(_));
+                let raw = prefixes
+                    .tags
+                    .get(style.data().start as usize + start)
+                    .unwrap_or(raw);
                 let tag_name = xml::tag_name(raw);
                 if paragraph_children == Some(depth)
                     && tabs_pending.is_some()

@@ -135,34 +135,7 @@ pub(crate) const MERGE_WRITE_TABLE: Table<MergeSetter, 1, 0> = Table::new(
 /// Read/capability metadata derived from the merge setter registry.
 pub(crate) const MERGE_WRITE_PROPS: &[PropSpec] = &MERGE_WRITE_TABLE.readable();
 
-/// XLSX cell underline values.  `none` remains distinct from a JSON null:
-/// the former authors an explicit SpreadsheetML `<u val="none"/>`, while the
-/// latter removes the local underline element.  The textual boolean and short token
-/// spellings are the OfficeCLI cell aliases and are canonicalized here before
-/// native font admission.
-pub(super) static XLSX_UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "single",
-        "double",
-        "singleAccounting",
-        "doubleAccounting",
-        "none",
-    ],
-    &[
-        ("0", 4),
-        ("1", 0),
-        ("dbl", 1),
-        ("doubleacct", 3),
-        ("false", 4),
-        ("no", 4),
-        ("off", 4),
-        ("on", 0),
-        ("singleacct", 2),
-        ("true", 0),
-        ("yes", 0),
-    ],
-);
+use crate::format::workbook::runs::XLSX_UNDERLINE;
 
 /// Border line tokens accepted by the XLSX writer. The shared read table
 /// omits `none` because an absent side is represented by a missing value;

@@ -54,14 +54,14 @@ SCAFFOLD_DECISIONS = frozenset({
 # are listed for each exact public path.
 SEMANTIC_ROWS = {
     "WIRE_REQUEST": frozenset({
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::keynote_media_lifecycle_codec::SlideLifecycleEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::keynote_media_lifecycle_codec::BuildLifecycleEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::keynote_media_lifecycle_codec::BuildChunkLifecycleEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::keynote_media_lifecycle_codec::node_cache::SlideNodeBuildCacheEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::keynote::media_lifecycle::SlideLifecycleEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::keynote::media_lifecycle::BuildLifecycleEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::keynote::media_lifecycle::BuildChunkLifecycleEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::keynote::media_lifecycle::node_cache::SlideNodeBuildCacheEdit"),
         ("litchi-iwa-protos", "edit_type",
          "litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListEntryRefCountEdit"),
         ("litchi-iwa-protos", "edit_type",

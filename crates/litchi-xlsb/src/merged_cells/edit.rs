@@ -107,11 +107,12 @@ impl Edit {
         let original = self.staged.blob(&worksheet)?;
         let raw_limits = self.staged.raw_limits();
         let layout = Workbook::inspect_merge_block(original, raw_limits)?;
+        if ranges.is_empty() && layout.ranges.is_empty() {
+            return Ok(false);
+        }
         let normalized = Workbook::normalize_merge_ranges(ranges)?;
         let replacement = Workbook::serialize_merge_block(&normalized, raw_limits)?;
-        let (start, end) = layout
-            .block_span
-            .unwrap_or((layout.insertion_offset, layout.insertion_offset));
+        let (start, end) = layout.edit_span(original, raw_limits)?;
         let mut updated = Vec::new();
         updated
             .try_reserve_exact(original.len() - (end - start) + replacement.len())

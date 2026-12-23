@@ -276,6 +276,10 @@ impl<'f> Node<'f> {
     /// The node's text member.
     pub(crate) fn text_member(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match &self.item {
+            Item::Slide(page) => self
+                .scene
+                .page(*page)
+                .map(|p| Cow::Owned(super::slide::text(p))),
             Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
@@ -556,7 +560,9 @@ enum PropValues<'a> {
     },
     Slide {
         page: &'a litchi_odp::scene::Page,
+        file: &'a Odp,
         number: usize,
+        settings: std::cell::OnceCell<Option<litchi_odp::scene::PageSettings>>,
     },
     /// An object, with its text story for the shared character
     /// formatting read on demand.
@@ -616,7 +622,9 @@ impl<'a> Props<'a> {
             Item::Slide(page) => match scene.page(*page) {
                 Some(slide) => PropValues::Slide {
                     page: slide,
+                    file: node.file,
                     number: page + 1,
+                    settings: std::cell::OnceCell::new(),
                 },
                 None => PropValues::None,
             },
@@ -783,19 +791,34 @@ impl<'a> Props<'a> {
                     }
                 },
             },
-            PropValues::Slide { page, number } => match key {
+            PropValues::Slide {
+                page,
+                number,
+                file,
+                settings,
+            } => match key {
                 "name" => text(page.name()),
                 "slideNumber" => Some(count(*number)),
                 "title" => owned(page.title()),
                 "layout" => text(page.layout()),
                 "master" => text(page.master_page()),
-                _ => None,
+                "text" => owned(Some(super::slide::text(page))),
+                "notes" => owned(page.notes()?.text()),
+                _ => super::slide::read(file, page, settings, index),
+            },
+            PropValues::Object(object, _, file, _) if key == "link" => {
+                owned(super::picture::link(file, object))
             },
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
-                    && index >= super::spec::SHAPE_BASE.len() =>
+                    && index >= super::spec::SHAPE_BASE.len()
+                    || self.kind == Kind::Picture && key == "opacity" =>
             {
-                let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
+                let attr = if self.kind == Kind::Picture {
+                    litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                } else {
+                    super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0
+                };
                 if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
                     let vertical = file.scene().ok()?.vertical_text(
                         file.content_xml().ok()?,
@@ -1048,7 +1071,7 @@ fn link_values(node: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
                 return Ok((None, None));
             };
             if let Some(click) = litchi_odp::scene::parts::shape_click(xml, shape) {
-                (super::parts::click_link(scene, &click), None)
+                (super::parts::click_link(node.file, &click), None)
             } else {
                 shape
                     .story()
