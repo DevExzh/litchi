@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In ODT and FODT, `/` edits the first master page’s paper size, orientation, margins, columns, numbering format and writing direction. Hyperlink edits respect local XLink prefixes, and dumps keep the visible text of links without a usable URL.
 - XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
 - RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
 - ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. With `--unsupported warn`, run edits skip unsupported properties and apply the rest. XLSX to ODS conversion keeps run fonts and sizes in mixed-script text and phrases containing spaces. Dumps warn when they omit run formatting.

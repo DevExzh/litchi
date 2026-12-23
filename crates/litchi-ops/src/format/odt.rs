@@ -96,6 +96,9 @@ struct OdtState {
     /// shapes, objects and columns), its body fields and its equations,
     /// built on the first read of a part.
     parts: OnceLock<parts::Index>,
+    /// Project page attributes only when accessed. Dump consults the
+    /// same projection to decide what the root edit can reproduce.
+    page: OnceLock<Option<Box<document::Page>>>,
     origin: Option<Arc<Path>>,
     /// The flat single-XML document (`.fodt`) this handle reads, whose
     /// bytes it publishes; the package is its read projection.
@@ -227,6 +230,7 @@ impl Odt {
             tree: OnceLock::new(),
             kinds: OnceLock::new(),
             parts: OnceLock::new(),
+            page: OnceLock::new(),
             origin,
             flat,
         })))
@@ -322,6 +326,7 @@ impl Odt {
             tree: OnceLock::new(),
             kinds: OnceLock::new(),
             parts: OnceLock::new(),
+            page: OnceLock::new(),
             origin: None,
             flat: None,
         }))

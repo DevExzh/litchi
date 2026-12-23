@@ -8,7 +8,7 @@ use super::model::{Document, State};
 #[cfg(test)]
 use crate::core::PreparedPackage;
 use crate::core::{Content, Meta, OwnedPackage, Styles};
-use crate::elements::style::{StyleElements, StyleRegistry};
+use crate::elements::style::StyleRegistry;
 use litchi_core::{Error, Result};
 use litchi_odf_common::core::private::neutralize_prologue_doctype_bytes;
 use litchi_odf_common::leniency::ContentDefect;
@@ -17,6 +17,12 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
+    /// Geometry shared by the first master page and any masters referencing its layout.
+    #[must_use]
+    pub fn page_geometry(&self) -> Option<crate::page_layout::Geometry<'_>> {
+        self.state.pages.resolve(self.transaction_styles_xml()?)
+    }
+
     pub(crate) fn transaction_xml_limits(&self) -> XmlStreamLimits {
         self.state.xml_limits
     }
@@ -171,11 +177,12 @@ impl Document {
         };
 
         // Initialize style registry
+        let mut pages = Default::default();
         let mut style_registry = StyleRegistry::default();
 
         // Parse styles from styles.xml if available
         if let Some(ref styles_part) = styles {
-            style_registry = StyleElements::parse_styles(styles_part.xml_content())?;
+            style_registry = StyleRegistry::read(styles_part.xml_content(), &mut pages)?;
         }
 
         // Also parse styles from content.xml (automatic styles), collected by
@@ -190,6 +197,7 @@ impl Document {
                 content,
                 styles,
                 meta,
+                pages,
                 style_registry,
                 tolerance,
                 xml_limits,
@@ -391,6 +399,7 @@ mod tests {
                 content,
                 styles,
                 meta,
+                pages: Default::default(),
                 style_registry,
                 tolerance,
                 xml_limits: XmlStreamLimits::default(),
