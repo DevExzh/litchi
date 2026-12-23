@@ -32,7 +32,7 @@
 //! # Ok::<(), litchi_docx::Error>(())
 //! ```
 
-mod lang;
+use litchi_core::language as lang;
 mod model;
 mod notice;
 mod read;
