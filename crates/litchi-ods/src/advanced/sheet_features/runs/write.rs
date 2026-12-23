@@ -5,7 +5,9 @@ use super::super::{
     row_markup, row_runs, run_markup, select_sheet, set_attr, splice_sheet,
 };
 use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
-use crate::advanced::{OFFICE, TABLE, invalid, resolved_attribute, start_qname};
+use crate::advanced::{
+    CALCEXT, OFFICE, TABLE, attribute_field, invalid, resolved_attribute, start_qname,
+};
 use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
 #[cold]
@@ -103,12 +105,14 @@ pub(crate) fn edit(
         let s = &spans[c.span];
         let (tag, body) = if change.clear_cell {
             let mut tag = xml[s.start..s.tag_end].to_owned();
-            for key in [
-                "office:value-type",
-                "calcext:value-type",
-                "table:style-name",
+            for (ns, local) in [
+                (OFFICE, "value-type"),
+                (CALCEXT, "value-type"),
+                (TABLE, "style-name"),
             ] {
-                tag = set_attr(&tag, key, None)?;
+                if let Some(key) = attribute_field(xml, &spans, c.span, ns, local, true)? {
+                    tag = set_attr(&tag, &key, None)?;
+                }
             }
             if direct {
                 edits.push((s.start..s.tag_end, tag.into_bytes()));
@@ -347,6 +351,7 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
     let mut depth = 0;
     let mut in_cell = false;
     let mut paragraph = None;
+    let mut annotation = None;
     let mut copied = 0;
     let mut out = Vec::new();
     loop {
@@ -365,24 +370,36 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
                 depth += 1;
                 if tag.name().as_ref() == b"text:p" {
                     paragraph = Some(depth);
+                } else if tag.name().as_ref() == b"office:annotation" {
+                    annotation = Some(depth);
                 }
             },
             Event::End(_) => {
                 if paragraph == Some(depth) {
                     paragraph = None;
                 }
+                if annotation == Some(depth) {
+                    annotation = None;
+                }
                 depth -= 1;
             },
             Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {
-                if depth != 1 && !(depth == 2 && in_cell) && paragraph.is_none() {
+                if depth != 1
+                    && !(depth == 2 && in_cell)
+                    && paragraph.is_none()
+                    && annotation != Some(depth)
+                {
                     continue;
                 }
                 out.extend_from_slice(&markup.as_bytes()[copied..at]);
                 if paragraph.is_some() {
-                    for byte in t.iter() {
+                    // Normalize XML line endings before making them explicit.
+                    let text = t
+                        .xml_content(quick_xml::XmlVersion::Explicit1_0)
+                        .map_err(|_| super::invalid_error("invalid ODS split markup"))?;
+                    for byte in text.bytes() {
                         out.extend_from_slice(match byte {
                             b'\t' => b"&#9;".as_slice(),
-                            b'\r' => b"&#13;",
                             b'\n' => b"&#10;",
                             _ => b"&#32;",
                         });

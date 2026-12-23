@@ -6911,6 +6911,20 @@ fn resolved_attribute(
     namespace: &str,
     local: &str,
 ) -> Result<Option<String>> {
+    attribute_field(xml, spans, index, namespace, local, false)
+}
+
+// A source edit needs the actual qualified name, including any local
+// rebinding. Use the same namespace resolution as the value read.
+#[inline(never)]
+fn attribute_field(
+    xml: &str,
+    spans: &[Span],
+    index: usize,
+    namespace: &str,
+    local: &str,
+    name_only: bool,
+) -> Result<Option<String>> {
     let span = spans
         .get(index)
         .ok_or_else(|| invalid_error("ODS resolved attribute element is missing"))?;
@@ -7015,6 +7029,9 @@ fn resolved_attribute(
                         ResolveResult::Bound(Namespace(uri)) if uri == namespace.as_bytes()
                     ) && attribute_local.as_ref() == local.as_bytes()
                     {
+                        if name_only {
+                            return decode(raw.key.as_ref(), "attribute name").map(Some);
+                        }
                         return raw
                             .decoded_and_normalized_value(
                                 quick_xml::XmlVersion::Explicit1_0,

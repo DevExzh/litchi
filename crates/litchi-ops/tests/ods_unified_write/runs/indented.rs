@@ -10,6 +10,15 @@ fn indented(rows: &str) -> [Vec<u8>; 2] {
     let [package, flat] = styled_inputs("", rows);
     let indent = |xml: String| {
         xml.replace("gap marker", "  ")
+            .replace("line marker", "\r\n")
+            .replace(
+                "><office:annotation>",
+                ">\r\n   <office:annotation>\r\n    ",
+            )
+            .replace(
+                "</text:p></office:annotation>",
+                "</text:p>\r\n   </office:annotation>",
+            )
             .replace("><table:table-cell", ">\n    <table:table-cell")
             .replace("><text:p>", ">\n      <text:p>")
             .replace(
@@ -207,5 +216,55 @@ fn whitespace_between_spans_is_paragraph_data() {
             .must();
         assert_eq!(text(&changed, "/S/A1"), "one  two");
         assert_eq!(text(&changed, "/S/B1"), "one  two");
+    }
+}
+
+#[test]
+fn remove_resolves_value_and_style_attributes_at_the_cell() {
+    let rows = r#"<table:table-column/><table:table-row xmlns:v="urn:other" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><table:table-cell xmlns:v="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:ext="urn:other" xmlns:c="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" v:value-type="string" c:value-type="string" t:style-name="ce" ext:value-type="keep" ext:style-name="also"><text:p>a<text:span>b</text:span></text:p></table:table-cell></table:table-row>"#;
+    for bytes in styled_inputs("", rows) {
+        let file = open_bytes(bytes.clone()).must();
+        let edit = file.edit(|tx| tx.remove("/S/A1")).must();
+        let xml = content_xml(edit.file());
+        assert_eq!(edit.file().query("cell").must().count(), 0);
+        assert_eq!(xml.matches(":value-type=").count(), 1);
+        assert_eq!(xml.matches(":style-name=").count(), 1);
+        assert!(xml.contains(r#"ext:value-type="keep""#));
+        assert!(xml.contains(r#"ext:style-name="also""#));
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn splitting_preserves_comment_and_paragraph_line_endings() {
+    let rows = r#"<table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:number-columns-repeated="2" office:value-type="string"><office:annotation><text:p>memo</text:p></office:annotation><text:p><text:span>one</text:span>line marker<text:span>two</text:span></text:p></table:table-cell></table:table-row>"#;
+    for bytes in indented(rows) {
+        let file = open_bytes(bytes.clone()).must();
+        let edit = file
+            .edit(|tx| tx.set("/S/A1/run[1]", props! {Key::wire("italic")=>true}))
+            .must();
+        let xml = content_xml(edit.file());
+        assert_eq!(xml.matches("<text:p>memo</text:p>").count(), 2);
+        assert!(!xml.contains("&#13;"));
+        for at in ["A1", "B1"] {
+            assert_eq!(text(edit.file(), &format!("/S/{at}")), "one\ntwo");
+        }
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            bytes
+        );
     }
 }
