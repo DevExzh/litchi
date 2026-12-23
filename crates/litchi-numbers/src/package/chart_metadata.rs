@@ -10,10 +10,10 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::chart::metadata as codec;
+use litchi_iwa_codecs::chart::title as title_codec;
 use litchi_iwa_common::chart::kind::Kind;
 use litchi_iwa_common::chart::metadata::ChartMetadata;
-use litchi_iwa_protos::chart_metadata_codec as codec;
-use litchi_iwa_protos::keynote_chart_title_codec as title_codec;
 use thiserror::Error as ThisError;
 
 use super::Package;

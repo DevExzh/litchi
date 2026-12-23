@@ -8,12 +8,11 @@
 
 use std::fmt;
 
+use litchi_iwa_codecs::chart::axis_title as axis_codec;
+use litchi_iwa_codecs::chart::title as title_codec;
 use litchi_iwa_common::chart::axis::Axis;
 use litchi_iwa_common::wire::{WireView, patch_length_delimited_field};
 use litchi_iwa_common::{LimitKind as WireLimitKind, WireLimits};
-use litchi_iwa_protos::{
-    keynote_chart_axis_title_codec as axis_codec, keynote_chart_title_codec as title_codec,
-};
 use thiserror::Error as ThisError;
 
 const GENERATED_EXTENSION_FIELD: u32 = 10_000;
