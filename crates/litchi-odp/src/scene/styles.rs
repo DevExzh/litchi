@@ -11,146 +11,13 @@
 //! it.
 
 use std::ops::Range;
-use std::sync::Arc;
+
+mod text;
+pub(super) use text::StyleChanges;
+pub use text::{Strike, TextAttribute, TextProperties, TextPropertyUpdate};
 
 use litchi_core::{Error, Result};
-use litchi_odf_common::value::{
-    Length, LengthOrPercent, LengthUnit, RGBColor, TextAlign, parse_color,
-};
-
-litchi_odf_common::odf_keyword_enum! {
-    /// The line-through types of a presentation's text.
-    pub enum Strike("strikethrough") {
-        None => "none",
-        Single => "single",
-        Double => "double",
-    }
-}
-
-/// Character properties an automatic style sets locally
-/// (`style:text-properties`), as written.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-///
-/// Values are shared (`Arc<str>`), so resolving a style chain
-/// ([`AutomaticStyles::resolve`]) copies no text.
-pub struct TextProperties {
-    pub(crate) font_weight: Option<Arc<str>>,
-    pub(crate) font_style: Option<Arc<str>>,
-    pub(crate) underline: Option<Arc<str>>,
-    strike: Option<Strike>,
-    // Only resolved paragraphs carry alignment here. It is not a text attribute.
-    align: Option<TextAlign>,
-    pub(crate) font_size: Option<Arc<str>>,
-    pub(crate) color: Option<Arc<str>>,
-    pub(crate) font_name: Option<Arc<str>>,
-    pub(crate) font_family: Option<Arc<str>>,
-}
-
-impl TextProperties {
-    /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
-    #[must_use]
-    pub fn bold(&self) -> Option<bool> {
-        self.font_weight.as_deref().map(|weight| match weight {
-            "bold" => true,
-            "normal" => false,
-            numeric => numeric.parse::<u16>().is_ok_and(|weight| weight >= 600),
-        })
-    }
-
-    /// Whether the posture is italic or oblique (`fo:font-style`).
-    #[must_use]
-    pub fn italic(&self) -> Option<bool> {
-        self.font_style
-            .as_deref()
-            .map(|style| matches!(style, "italic" | "oblique"))
-    }
-
-    /// Whether text is underlined (`style:text-underline-style` other than
-    /// `none`).
-    #[must_use]
-    pub fn underline(&self) -> Option<bool> {
-        self.underline.as_deref().map(|style| style != "none")
-    }
-
-    /// The strikethrough type.
-    #[must_use]
-    pub fn strike(&self) -> Option<Strike> {
-        self.strike
-    }
-
-    /// The alignment of a resolved paragraph.
-    #[must_use]
-    pub fn align(&self) -> Option<TextAlign> {
-        self.align
-    }
-
-    /// `fo:font-size`: a length (`18pt`) or a percentage; `None` when
-    /// absent or malformed.
-    #[must_use]
-    pub fn size(&self) -> Option<LengthOrPercent> {
-        self.font_size.as_deref().and_then(|size| size.parse().ok())
-    }
-
-    /// `fo:color`; `None` when absent or not `#rrggbb`.
-    #[must_use]
-    pub fn color(&self) -> Option<RGBColor> {
-        self.color
-            .as_deref()
-            .and_then(|color| parse_color(color).ok())
-    }
-
-    /// The font: `fo:font-family` without its quotes, else the
-    /// `style:font-name` font-face reference.
-    #[must_use]
-    pub fn font(&self) -> Option<&str> {
-        self.font_family
-            .as_deref()
-            .map(|family| family.trim_matches(|character| character == '\'' || character == '"'))
-            .or(self.font_name.as_deref())
-    }
-
-    /// Fill each property this style leaves unset from `parent`, the style
-    /// it inherits from. The font is one property: a `style:font-name` or a
-    /// `fo:font-family` here hides both of the parent's.
-    pub fn inherit(&mut self, parent: &Self) {
-        let fill = |field: &mut Option<Arc<str>>, value: &Option<Arc<str>>| {
-            if field.is_none() {
-                field.clone_from(value);
-            }
-        };
-        fill(&mut self.font_weight, &parent.font_weight);
-        fill(&mut self.font_style, &parent.font_style);
-        fill(&mut self.underline, &parent.underline);
-        self.strike = self.strike.or(parent.strike);
-        self.align = self.align.or(parent.align);
-        fill(&mut self.font_size, &parent.font_size);
-        fill(&mut self.color, &parent.color);
-        if self.font_name.is_none() && self.font_family.is_none() {
-            self.font_name.clone_from(&parent.font_name);
-            self.font_family.clone_from(&parent.font_family);
-        }
-    }
-
-    /// Whether every property `edit` sets already has that value here.
-    pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        edit.strike.is_none_or(|v| self.strike == Some(v))
-            && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
-            && edit
-                .italic
-                .is_none_or(|italic| self.italic() == Some(italic))
-            && edit
-                .underline
-                .is_none_or(|underline| self.underline() == Some(underline))
-            && edit
-                .size
-                .is_none_or(|size| self.size() == Some(LengthOrPercent::Length(size)))
-            && edit.color.is_none_or(|color| self.color() == Some(color))
-            && edit
-                .font
-                .as_deref()
-                .is_none_or(|font| self.font_name.is_none() && self.font() == Some(font))
-    }
-}
+use litchi_odf_common::value::{LengthOrPercent, RGBColor, TextAlign, parse_color};
 
 /// One `style:style` of `office:automatic-styles` in `content.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +30,7 @@ pub struct AutomaticStyle {
     pub(crate) parent: Option<String>,
     /// The start tag of the style's `style:text-properties`.
     pub(crate) text_tag: Option<Range<usize>>,
+    pub(crate) paragraph_tag: Option<Range<usize>>,
     /// Where a new `style:text-properties` child goes: after the last
     /// other properties child, or after the start tag.
     pub(crate) text_insertion: usize,
@@ -362,6 +230,97 @@ impl AutomaticStyles {
         }
     }
 
+    // A nested span can override only properties set along its named chain.
+    fn nested<'a>(
+        &'a self,
+        common: &'a CommonStyles,
+        run: &'a super::Run,
+    ) -> impl Iterator<Item = TextProperties> {
+        run.nested_styles.iter().map(move |name| {
+            let mut inner = TextProperties::default();
+            for style in self.chain(common, "text", Some(name)) {
+                if !style.name.is_empty() {
+                    inner.inherit(&style.text);
+                }
+            }
+            inner
+        })
+    }
+
+    /// Resolve a run over its paragraph, omitting character properties that
+    /// an independently styled part of the run can override.
+    #[must_use]
+    pub fn resolve_run_in(
+        &self,
+        common: &CommonStyles,
+        run: &super::Run,
+        paragraph: &TextProperties,
+    ) -> TextProperties {
+        let mut resolved = self.resolve_run(common, run);
+        resolved.inherit(paragraph);
+        for inner in self.nested(common, run) {
+            if inner.strike.is_some() && inner.strike() != resolved.strike() {
+                resolved.strike = None;
+            }
+            if inner.font_weight.is_some() && inner.bold() != resolved.bold() {
+                resolved.font_weight = None;
+            }
+            if inner.font_style.is_some() && inner.italic() != resolved.italic() {
+                resolved.font_style = None;
+            }
+            if inner.underline.is_some() && inner.underline() != resolved.underline() {
+                resolved.underline = None;
+            }
+            if inner.font_size.is_some() && inner.size() != resolved.size() {
+                resolved.font_size = None;
+            }
+            if inner.color.is_some() && inner.color() != resolved.color() {
+                resolved.color = None;
+            }
+            if inner.font().is_some() && inner.font() != resolved.font() {
+                resolved.font_name = None;
+                resolved.font_family = None;
+            }
+            resolved
+                .attributes
+                .retain(|(key, value)| !inner.conflicts(*key, value));
+        }
+        resolved
+    }
+
+    /// Whether the update would be shadowed by a style inside the run.
+    #[must_use]
+    pub fn nested_override(
+        &self,
+        common: &CommonStyles,
+        run: &super::Run,
+        update: &TextPropertyUpdate,
+    ) -> bool {
+        self.nested(common, run).any(|inner| {
+            update.strike.is_some() && inner.strike.is_some() && inner.strike != update.strike
+                || update.bold.is_some()
+                    && inner.font_weight.is_some()
+                    && inner.bold() != update.bold
+                || update.italic.is_some()
+                    && inner.font_style.is_some()
+                    && inner.italic() != update.italic
+                || update.underline.is_some()
+                    && inner.underline.is_some()
+                    && inner.underline() != update.underline
+                || update.size.is_some()
+                    && inner.font_size.is_some()
+                    && inner.size() != update.size.map(LengthOrPercent::Length)
+                || update.color.is_some() && inner.color.is_some() && inner.color() != update.color
+                || update.font.is_some()
+                    && inner.font().is_some()
+                    && inner.font() != update.font.as_deref()
+                || update
+                    .attributes
+                    .iter()
+                    .any(|(key, value)| inner.conflicts(*key, value))
+        })
+    }
+
     /// Whether a style of any family has `name`.
     pub(crate) fn has_name(&self, name: &str) -> bool {
         self.styles.iter().any(|style| style.name == name)
@@ -464,7 +423,7 @@ pub(crate) fn parse(
     // the names beginning with a bare colon below cannot match a QName.
     let fo = prefixes.fo.as_deref().unwrap_or_default();
     let default_style = qualified(style, "default-style");
-    let names = [
+    let mut names = vec![
         qualified(style, "style"),
         qualified(style, "text-properties"),
         qualified(style, "name"),
@@ -480,6 +439,13 @@ pub(crate) fn parse(
         qualified(style, "text-line-through-style"),
         qualified(style, "text-line-through-type"),
     ];
+    let extra = names.len();
+    names.extend(
+        TextAttribute::ALL
+            .iter()
+            .map(|key| key.qualified(style, fo)),
+    );
+    let paragraph_tag = qualified(style, "paragraph-properties");
     let style_prefix = format!("{style}:");
     let decoder = quick_xml::Reader::from_str("").decoder();
     let attributes = |element: &BytesStart<'_>| -> Result<Vec<(usize, String)>> {
@@ -523,6 +489,7 @@ pub(crate) fn parse(
                         family: String::new(),
                         parent: None,
                         text_tag: None,
+                        paragraph_tag: None,
                         text_insertion: end,
                         text: TextProperties::default(),
                         stroke: None,
@@ -594,7 +561,17 @@ pub(crate) fn parse(
                                         }
                                         continue;
                                     },
-                                    _ => continue,
+                                    _ => {
+                                        if slot >= extra
+                                            && !TextAttribute::ALL[slot - extra].paragraph()
+                                        {
+                                            text.attributes.push((
+                                                TextAttribute::ALL[slot - extra],
+                                                value.into(),
+                                            ));
+                                        }
+                                        continue;
+                                    },
                                 };
                                 *field = Some(value.into());
                             }
@@ -603,6 +580,17 @@ pub(crate) fn parse(
                         && name.ends_with(b"-properties")
                         && current.text_tag.is_none()
                     {
+                        if name == paragraph_tag.as_bytes() {
+                            current.paragraph_tag = Some(start..end);
+                            for (slot, value) in attributes(&element)? {
+                                if slot >= extra && TextAttribute::ALL[slot - extra].paragraph() {
+                                    current
+                                        .text
+                                        .attributes
+                                        .push((TextAttribute::ALL[slot - extra], value.into()));
+                                }
+                            }
+                        }
                         if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
                             && let Some(prefix) = prefixes.draw.as_deref()
                         {
@@ -680,162 +668,45 @@ pub(crate) enum StylesInsertion {
     None,
 }
 
-/// Character properties to set on a run or paragraph. Each field left
-/// `None` keeps what the node's style had.
-#[derive(Debug, Clone, Default, PartialEq)]
-#[non_exhaustive]
-pub struct TextPropertyUpdate {
-    /// Bold (`fo:font-weight`, with its Asian and complex twins).
-    pub bold: Option<bool>,
-    /// Italic (`fo:font-style`, with its twins).
-    pub italic: Option<bool>,
-    /// Single underline, or none.
-    pub underline: Option<bool>,
-    /// The strikethrough type.
-    pub strike: Option<Strike>,
-    /// Paragraph alignment, for paragraph targets.
-    pub align: Option<TextAlign>,
-    /// The font size, a positive point length up to `4000pt`.
-    pub size: Option<Length>,
-    /// The colour.
-    pub color: Option<RGBColor>,
-    /// The font family name.
-    pub font: Option<String>,
-}
-
-impl TextPropertyUpdate {
-    /// An edit that changes nothing.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether the edit sets nothing.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// Merge `later` over this edit: its set fields win.
-    pub fn merge(&mut self, later: &Self) {
-        self.strike = later.strike.or(self.strike);
-        self.align = later.align.or(self.align);
-        if later.bold.is_some() {
-            self.bold = later.bold;
-        }
-        if later.italic.is_some() {
-            self.italic = later.italic;
-        }
-        if later.underline.is_some() {
-            self.underline = later.underline;
-        }
-        if later.size.is_some() {
-            self.size = later.size;
-        }
-        if later.color.is_some() {
-            self.color = later.color;
-        }
-        if later.font.is_some() {
-            self.font.clone_from(&later.font);
-        }
-    }
-
-    pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(size) = self.size {
-            let valid = size.unit() == LengthUnit::Point
-                && size.value().is_finite()
-                && size.value() > 0.0
-                && size.value() <= 4000.0;
-            if !valid {
-                return Err(Error::InvalidFormat(format!(
-                    "ODP font sizes are positive point lengths such as `18pt`, not `{size}`"
-                )));
-            }
-        }
-        if let Some(font) = &self.font {
-            let valid = !font.is_empty()
-                && font.len() <= 256
-                && !font
-                    .chars()
-                    .any(|character| character.is_control() || matches!(character, '\'' | '"'));
-            if !valid {
-                return Err(Error::InvalidFormat(
-                    "ODP font names hold 1 to 256 bytes without quotes or control characters"
-                        .to_string(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// The `(local name with its prefix, value)` attribute changes of a
-    /// `style:text-properties` start tag; `None` removes the attribute.
-    pub(crate) fn attributes(&self, style: &str, fo: &str) -> Vec<(String, Option<String>)> {
-        let mut out = Vec::new();
-        let mut set = |prefix: &str, local: &str, value: Option<String>| {
-            out.push((format!("{prefix}:{local}"), value));
-        };
-        if let Some(bold) = self.bold {
-            let value = if bold { "bold" } else { "normal" };
-            set(fo, "font-weight", Some(value.to_string()));
-            set(style, "font-weight-asian", Some(value.to_string()));
-            set(style, "font-weight-complex", Some(value.to_string()));
-        }
-        if let Some(italic) = self.italic {
-            let value = if italic { "italic" } else { "normal" };
-            set(fo, "font-style", Some(value.to_string()));
-            set(style, "font-style-asian", Some(value.to_string()));
-            set(style, "font-style-complex", Some(value.to_string()));
-        }
-        if let Some(strike) = self.strike {
-            let line = if strike == Strike::None {
-                "none"
-            } else {
-                "solid"
-            };
-            set(style, "text-line-through-style", Some(line.to_owned()));
-            set(
-                style,
-                "text-line-through-type",
-                Some(strike.as_str().to_owned()),
-            );
-        }
-        if let Some(underline) = self.underline {
-            if underline {
-                set(style, "text-underline-style", Some("solid".to_string()));
-                set(style, "text-underline-width", Some("auto".to_string()));
-                set(
-                    style,
-                    "text-underline-color",
-                    Some("font-color".to_string()),
-                );
-            } else {
-                set(style, "text-underline-style", Some("none".to_string()));
-            }
-        }
-        if let Some(size) = self.size {
-            set(fo, "font-size", Some(size.to_string()));
-            set(style, "font-size-asian", Some(size.to_string()));
-            set(style, "font-size-complex", Some(size.to_string()));
-        }
-        if let Some(color) = self.color {
-            set(fo, "color", Some(color.to_hex_string()));
-        }
-        if let Some(font) = &self.font {
-            let quoted = if font.contains(' ') {
-                format!("'{font}'")
-            } else {
-                font.clone()
-            };
-            set(fo, "font-family", Some(quoted));
-            // A font-face reference would win over the family.
-            set(style, "font-name", None);
-        }
-        out
-    }
-}
-
 impl super::Scene {
+    /// Text inherited from the drawing or presentation style and the object's paragraph style.
+    #[must_use]
+    pub fn shape_text(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> TextProperties {
+        let mut resolved = TextProperties::default();
+        if object.text_style_name().is_some() {
+            resolved = styles.resolve(common, "paragraph", object.text_style_name());
+        }
+        if let Some(family) = self.graphic_family(xml, object) {
+            resolved.inherit(&styles.resolve(common, family, object.style_name()));
+        }
+        resolved
+    }
+    /// The orientation of the whole text area in the drawing or presentation style.
+    #[must_use]
+    pub fn vertical_text(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> Option<bool> {
+        let family = self.graphic_family(xml, object)?;
+        let mode = styles
+            .chain(common, family, object.style_name())
+            .find_map(|s| s.text.attribute(TextAttribute::WritingMode))?;
+        match mode {
+            "lr" | "lr-tb" | "rl" | "rl-tb" => Some(false),
+            "tb" | "tb-rl" => Some(true),
+            _ => None,
+        }
+    }
+
     /// Whether an object's style chain already paints a solid or dashed outline.
     #[must_use]
     pub fn has_stroke(

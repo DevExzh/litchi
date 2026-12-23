@@ -2818,6 +2818,9 @@ fn rebuild_sheet(
         operations,
         predictable.then_some((worksheet, records.as_slice())),
     )?;
+    if layout.iter().any(|change| change.changes_outline()) {
+        gutters::sync_guts(&mut result)?;
+    }
     Ok(result)
 }
 
@@ -6276,7 +6279,7 @@ fn is_cell_record(kind: u16) -> bool {
 mod tests {
     use super::*;
 
-    fn raw_record(kind: u16, payload: &[u8]) -> Vec<u8> {
+    pub(super) fn raw_record(kind: u16, payload: &[u8]) -> Vec<u8> {
         let mut record = Vec::new();
         record.extend_from_slice(&kind.to_le_bytes());
         record.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_le_bytes());
@@ -6891,6 +6894,7 @@ mod tests {
 
 mod name_refs;
 pub(crate) use name_refs::references_name_from;
+mod gutters;
 mod rules;
 mod sizes;
 

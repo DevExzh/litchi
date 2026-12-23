@@ -94,7 +94,7 @@ libreoffice-core/sw/qa/core/data/rtf/pass/tdf116851.rtf	6:74eff9f05f0dbc35	=	=	=
 libreoffice-core/sw/qa/core/data/ww8/fail/redline-1.doc	!NotOfficeFile	=	=	=	=	=
 libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc	11432:0e89bfe8ba4adae7	=	11410:4191b6b9c03ebbff	=	11859:ef7efddbe3b83bdb	=
 libreoffice-core/sw/qa/core/header_footer/data/first-header-footer.odt	12:3a3f17aca65e10c5	=	=	=	219:ae9e5afad8c7cefc	=
-libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx	!Unsupported	=	=	=	=	=
+libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx	2335:6518e3896ee4e0d4	=	=	=	2540:5045dae6aa5c9f3d	=
 libreoffice-core/sw/qa/core/text/data/A011-charheight.rtf	4:591942d2de944f05	=	=	=	=	=
 libreoffice-core/sw/qa/extras/layout/data/A020-min.rtf	2:08547e07b5084555	=	=	=	=	=
 libreoffice-core/sw/qa/extras/odfexport/data/Formcontrol needs high z-index.odt	1574:ec963965b9f07327	=	=	=	1908:70bb9768d1339495	=

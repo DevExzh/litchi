@@ -1383,7 +1383,16 @@ impl Package {
         if !matches!(style.style_type, Kind::Paragraph | Kind::Character) {
             return Err(invalid());
         }
-        if patch.outline().is_some() || patch.highlight.is_some() {
+        if patch.outline().is_some()
+            || patch.highlight.is_some()
+            || patch.underline_color.is_some()
+            || patch.fill.is_some()
+            || patch.rtl().is_some()
+            || patch.no_proof().is_some()
+            || patch.emboss().is_some()
+            || patch.imprint().is_some()
+            || patch.shadow().is_some()
+        {
             return Err(Error::unsupported_operation(
                 "unsupported RTF style formatting",
             ));

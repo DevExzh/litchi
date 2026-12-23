@@ -518,6 +518,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "rtf")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
+                            edit.rtf_replay = true;
+                        }
                         #[cfg(feature = "doc")]
                         if index == 0
                             && verb == Verb::Meta

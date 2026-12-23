@@ -75,7 +75,7 @@ cell data. They are unavailable on sheets that expose only cached values.
 | `autofit` on a column | Set to `true` to estimate the width from the current cell text |
 | `numberformat` on a column | Excel format code, up to 255 UTF-16 code units |
 
-Autofit uses the longest line plus two characters of padding, up to 255.
+Autofit uses the longest line of formatted cell text plus two characters of padding, up to 255.
 It counts wide characters such as Japanese kana and Chinese ideographs
 as two and does not measure fonts. Choose either `width` or `autofit=true`.
 
@@ -91,6 +91,25 @@ In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
+
+## XLS outlines and column widths
+
+Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
+`/Sheet1/col[B]`. Levels run from 0 (ungrouped) through 7. Read the level
+as `outlineLevel`. Set `collapsed` on the summary row or column and
+`hidden` on the detail rows or columns separately. Use `null` to clear
+either the level or the collapsed marker.
+
+An XLS dump keeps row and column outline markers ahead of cell values.
+If the batch would exceed the replay item limit, the dump warns when it
+omits heights on empty rows. It also warns about omitted column widths
+and hidden columns.
+
+Set `autofit` to `true` on a column to estimate its width from the longest
+line of a formatted value or cached formula result. The estimate counts wide
+characters twice and adds two characters of padding, up to 255. Set
+`autofit` to `false` to keep the width and clear the best-fit marker.
+Choose either a fixed `width` or `autofit=true` in one edit.
 
 ## XLS cell formats and dates
 

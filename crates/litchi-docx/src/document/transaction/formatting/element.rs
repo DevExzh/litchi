@@ -40,11 +40,16 @@ use super::{
 };
 use crate::properties;
 
+mod cell_text;
 mod equation;
 mod equation_object;
 mod grid;
+mod inline;
 pub mod marks;
 mod picture;
+mod shape;
+
+use cell_text::is_plain_text_block;
 pub use equation::ParagraphEquation;
 pub(crate) use equation_object::{FontHint, object_numbers};
 #[cfg(feature = "equation")]
@@ -477,57 +482,6 @@ fn not_found() -> Error {
     Error::Refused {
         position: 0,
         reason: Refusal::BlockNotFound,
-    }
-}
-
-/// Whether `xml` is a paragraph whose removal loses only text: its
-/// properties and runs of text, tabs and breaks.
-fn is_plain_text_block(xml: &[u8]) -> bool {
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    // Depth inside a `w:pPr` or `w:rPr` subtree, whose content is formatting.
-    let mut properties = 0usize;
-    let mut depth = 0usize;
-    loop {
-        let (local, empty) = match reader.read_event() {
-            Ok(Event::Start(element)) => (element.local_name().as_ref().to_vec(), false),
-            Ok(Event::Empty(element)) => (element.local_name().as_ref().to_vec(), true),
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                if properties > depth {
-                    properties = 0;
-                }
-                continue;
-            },
-            Ok(Event::Eof) => return true,
-            Ok(_) => continue,
-            Err(_) => return false,
-        };
-        if properties == 0 {
-            let allowed = match depth {
-                0 => local == b"p",
-                1 => matches!(local.as_slice(), b"pPr" | b"r" | b"proofErr"),
-                _ => matches!(
-                    local.as_slice(),
-                    b"rPr"
-                        | b"t"
-                        | b"tab"
-                        | b"br"
-                        | b"cr"
-                        | b"noBreakHyphen"
-                        | b"softHyphen"
-                        | b"lastRenderedPageBreak"
-                ),
-            };
-            if !allowed {
-                return false;
-            }
-            if !empty && matches!(local.as_slice(), b"pPr" | b"rPr") {
-                properties = depth + 1;
-            }
-        }
-        if !empty {
-            depth += 1;
-        }
     }
 }
 
@@ -1274,6 +1228,7 @@ impl Edit {
         paragraph: &mut dyn FnMut(&mut properties::Paragraph),
         run: &mut dyn FnMut(&mut properties::Run),
         fit: Option<bool>,
+        allow_equations: bool,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_cell_text")?;
         let scope = properties::cell_scope(&self.projected, path)?;
@@ -1313,6 +1268,7 @@ impl Edit {
             paragraph,
             run: &mut apply,
             strict,
+            allow_equations,
         };
         let Some(after) =
             properties::cell_text(&before, &scope, mode).map_err(spliced(Position::new(0)))?
@@ -1550,7 +1506,18 @@ impl Edit {
             Some(index) => {
                 let (start, end, _) = &layout.children[index];
                 let paragraph = &before[*start..*end];
-                match scan_text_owner(paragraph, b"p") {
+                let owner = scan_text_owner(paragraph, b"p");
+                let single = layout.children.len() == first_block + 1;
+                if cell_text::unchanged(
+                    &before,
+                    paragraph,
+                    &inherited,
+                    owner.as_ref().ok().filter(|_| single),
+                    &text,
+                ) {
+                    return Ok(self);
+                }
+                match owner {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
                     Err(Refusal::ComplexRun)
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
@@ -1599,11 +1566,16 @@ impl Edit {
                         }
                     },
                     Err(_) if is_plain_text_block(paragraph) => {
-                        self.plain_paragraph(&layout, &text)?
+                        if let Some(owner) = cell_text::proofed_break(paragraph, &inherited) {
+                            rewrite_text_owner(paragraph, &owner, &text)?
+                        } else {
+                            self.plain_paragraph(&layout, &text)?
+                        }
                     },
                     Err(reason) => return Err(refusal(reason)),
                 }
             },
+            None if text.is_empty() && first_block == layout.children.len() => return Ok(self),
             None => self.plain_paragraph(&layout, &text)?,
         };
         let removed_start = layout
@@ -2245,18 +2217,6 @@ impl Edit {
         self.projected.xml_bytes()
     }
 
-    /// Insert one inline run's exact markup into the paragraph at
-    /// `paragraph` before its direct run `at` (after its last child for
-    /// `None`), and return its position among the paragraph's direct runs.
-    pub(crate) fn insert_run_markup_at(
-        &mut self,
-        paragraph: &ElementPath,
-        at: Option<Position>,
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-    ) -> Result<Position> {
-        self.insert_inline(paragraph, at, b"r", markup)
-    }
-
     /// Remove every direct run of every paragraph of the main story that
     /// holds a note reference (`footnoteReference` or `endnoteReference`,
     /// by `local`) to note `id`. Returns whether anything changed.
@@ -2326,84 +2286,6 @@ impl Edit {
             }
         }
         Ok(changed)
-    }
-
-    /// Insert inline markup (a run or a hyperlink) into a paragraph or
-    /// hyperlink before its direct run `at` (after its last child for
-    /// `None`), and return its position among the owner's direct `counted`
-    /// children.
-    fn insert_inline(
-        &mut self,
-        owner: &ElementPath,
-        at: Option<Position>,
-        counted: &[u8],
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-    ) -> Result<Position> {
-        self.insert_inline_counted(owner, at, counted, false, markup)
-            .map(|(position, _)| position)
-    }
-
-    /// As [`Self::insert_inline`]; with `images`, also return how many
-    /// inline pictures of the owner precede the insertion point.
-    fn insert_inline_counted(
-        &mut self,
-        owner: &ElementPath,
-        at: Option<Position>,
-        counted: &[u8],
-        images: bool,
-        markup: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-    ) -> Result<(Position, usize)> {
-        let local = owner
-            .steps()
-            .last()
-            .map(|step| step.local())
-            .filter(|local| matches!(*local, b"p" | b"hyperlink"))
-            .ok_or_else(not_found)?;
-        let located = locate(&self.projected, owner.steps())?;
-        let inherited = bindings_at(self.projected.xml_bytes(), located.start)?;
-        let before = self.element_bytes(located)?;
-        // An empty owner (`<w:p/>`) is opened first.
-        let base = match super::root_tag(&before)? {
-            (_, true) => {
-                let mut open = opened(&before)?;
-                open.extend_from_slice(b"</");
-                open.extend_from_slice(super::tag_name(&before)?);
-                open.push(b'>');
-                open
-            },
-            (_, false) => before.to_vec(),
-        };
-        let layout = element_children(&base, local, &inherited)?;
-        let runs = layout.count(b"r");
-        let child = match at {
-            None => layout.children.len(),
-            Some(position) if position.get() == runs => layout.children.len(),
-            Some(position) => layout
-                .index_of(b"r", position)
-                .ok_or_else(|| refusal(Refusal::RunNotFound))?,
-        };
-        let offset = layout
-            .insertion_offset(child)
-            .ok_or_else(|| refusal(Refusal::RunNotFound))?;
-        if local == b"p" && inside_complex_field(&base, offset, &inherited).map_err(refusal)? {
-            return Err(refusal(Refusal::FieldInterior));
-        }
-        let prefix = layout.prefix.clone().unwrap_or_default();
-        let xml = markup(&prefix)?;
-        let mut after = buffer(staging_add(base.len(), xml.len())?)?;
-        after.extend_from_slice(&base[..offset]);
-        after.extend_from_slice(&xml);
-        after.extend_from_slice(&base[offset..]);
-        let position = layout.count_before(counted, child);
-        let preceding = if images {
-            crate::image::parse_inline_images(&base[..offset])
-                .map_err(Error::Document)?
-                .len()
-        } else {
-            0
-        };
-        self.replace_element(owner, &before, &Arc::new(after))?;
-        Ok((Position::new(position), preceding))
     }
 
     /// Insert a paragraph into the body, a table cell or a block content

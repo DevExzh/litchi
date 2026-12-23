@@ -7,7 +7,7 @@ use crate::drawing::{AxisPosition, FloatingPosition};
 use crate::picture_spans::{PictureSpan, with_attribute};
 
 fn invalid() -> Error {
-    refusal(Refusal::InvalidPropertyValue)
+    refusal(Refusal::ComplexContent)
 }
 
 pub(super) fn namespaces(conformance: Conformance) -> (&'static str, &'static str, &'static str) {
@@ -141,6 +141,18 @@ pub(super) fn rewrite(
     let Some(pos) = change.floating else {
         return Ok(());
     };
+    placement(before, &tree, (base, anchor), pos, conformance, edits)
+}
+
+pub(super) fn placement(
+    before: &[u8],
+    tree: &crate::part_scan::Tree,
+    (base, anchor): (usize, usize),
+    pos: &FloatingPosition,
+    conformance: Conformance,
+    edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+) -> Result<()> {
+    let elements = &tree.elements;
     if !elements[anchor].is(b"anchor") {
         return Err(invalid());
     }
@@ -149,7 +161,12 @@ pub(super) fn rewrite(
     if pos.behind_text.is_some() || pos.relative_height.is_some() {
         let range = base + frame.start..base + frame.tag_end;
         let mut tag = before[range.clone()].to_vec();
-        if let Some(behind) = pos.behind_text {
+        if let Some(behind) = pos.behind_text
+            && frame
+                .attribute(b"behindDoc")
+                .and_then(litchi_drawingml::lexical::on_off)
+                != Some(behind)
+        {
             tag = with_attribute(&tag, "behindDoc", if behind { "1" } else { "0" })
                 .ok_or_else(invalid)?;
         }
@@ -171,7 +188,9 @@ pub(super) fn rewrite(
             return Err(invalid());
         }
         let parent = tree.child(anchor, name).ok_or_else(invalid)?;
-        if let Some(origin) = &axis.relative {
+        if let Some(origin) = &axis.relative
+            && elements[parent].attribute(b"relativeFrom") != Some(origin)
+        {
             let e = &elements[parent];
             let range = base + e.start..base + e.tag_end;
             let tag = with_attribute(&before[range.clone()], "relativeFrom", origin)
@@ -184,12 +203,27 @@ pub(super) fn rewrite(
                 .find(|&i| elements[i].is(b"align") || elements[i].is(b"posOffset"))
                 .ok_or_else(invalid)?;
             let e = &elements[i];
+            let current = before[base + e.tag_end..base + e.close].trim_ascii();
+            if e.is(b"align")
+                && axis
+                    .alignment
+                    .as_ref()
+                    .is_some_and(|v| v.as_bytes() == current)
+            {
+                continue;
+            }
             if let Some(n) = axis.offset
                 && axis.alignment.is_none()
                 && e.is(b"posOffset")
                 && !e.empty
             {
-                edits.push((base + e.tag_end..base + e.close, n.to_string().into_bytes()));
+                if std::str::from_utf8(current)
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    != Some(n)
+                {
+                    edits.push((base + e.tag_end..base + e.close, n.to_string().into_bytes()));
+                }
             } else {
                 edits.push((
                     base + e.start..base + e.end,

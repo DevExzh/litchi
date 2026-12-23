@@ -28,6 +28,8 @@ use crate::capabilities::{Capabilities, Support};
 use crate::node::{Node, Value, ViewOptions};
 use crate::{Code, Error, File, PropValue, Props, Result};
 
+mod sheet;
+
 /// A document as OfficeCLI v2 batch items.
 ///
 /// The first item declares `"command":"meta"` and `"dumpVersion":2`.
@@ -146,7 +148,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders, shapes and notes.
+    /// placeholders and shapes.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -375,27 +377,6 @@ impl Out {
         ));
     }
 
-    /// Reports once per document that `key` depends on the source tables.
-    fn skip_rtf_table_entry(&mut self, key: &'static str) {
-        if self
-            .warnings
-            .iter()
-            .any(|warning| warning.property_wire() == Some(key))
-        {
-            return;
-        }
-        self.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump skipped {key}: a new RTF document has no matching font or color table entry"
-                ),
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Rtf),
-        );
-    }
-
     /// The node's readable properties that `command` can write to its
     /// element, in property-table order, minus `exclude`.
     fn props(
@@ -450,7 +431,6 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
-        let mut table_entries: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && element == ElementKind::Cell
@@ -516,15 +496,6 @@ impl Out {
                 );
                 continue;
             }
-            // RTF selects fonts and colours from tables that a new document
-            // does not share, so the replay could not resolve them. The
-            // automatic values are the defaults of a new run.
-            if self.format == FileFormat::Rtf && matches!(key, "font" | "color" | "highlight") {
-                if !matches!(prop.to_string().as_str(), "auto" | "none") {
-                    table_entries.push(key);
-                }
-                continue;
-            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -544,6 +515,14 @@ impl Out {
                     let scheme_colour = self.format == FileFormat::Pptx
                         && matches!(property.ty, crate::value::ValueType::Color(_))
                         && !text.starts_with('#');
+                    #[cfg(feature = "rtf")]
+                    if self.format == FileFormat::Rtf
+                        && key == "font"
+                        && !litchi_rtf::edit::RunTables::can_append_font(&text)
+                    {
+                        dropped.push(key);
+                        continue;
+                    }
                     if scheme_colour || property.ty.coerce(&text).is_err() {
                         dropped.push(key);
                         continue;
@@ -567,9 +546,6 @@ impl Out {
                 }
             }
             props.push(crate::Key::wire(key), value);
-        }
-        for key in table_entries {
-            self.skip_rtf_table_entry(key);
         }
         for key in dropped {
             self.warnings.push(
@@ -848,7 +824,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
-    if out.format == FileFormat::Doc {
+    if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
             "text",
@@ -1487,6 +1463,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut blank_sheet = None;
     #[cfg(feature = "xls")]
     let mut sheet_settings = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut layout = sheet::XlsLayout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1511,6 +1489,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
+        }
+        #[cfg(feature = "xls")]
+        if let Some(node) = child.as_xls() {
+            layout.emit(out, node, sheets)?;
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xls")]
@@ -1602,6 +1584,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         for (path, settings) in sheet_settings {
             out.set(&path, settings);
         }
+        layout.finish(out);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -1769,28 +1752,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
-    for child in children(sheet) {
-        let child = child?;
-        match child.kind() {
-            ElementKind::Row => {
-                if !matches!(out.format, FileFormat::Ods | FileFormat::Xlsb) {
-                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
-                    let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                    out.set(&row_path, props);
-                }
-                for cell in children(&child) {
-                    let cell = cell?;
-                    if cell.kind() == ElementKind::Cell {
-                        cell_item(out, &cell, index, separate)?;
-                    } else {
-                        out.skip(&cell);
-                    }
-                }
-            },
-            ElementKind::Cell => cell_item(out, &child, index, separate)?,
-            _ => out.skip(&child),
-        }
-    }
+    sheet::rows_and_cells(out, sheet, index, separate)?;
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
     #[cfg(any(feature = "ods", feature = "xls"))]
