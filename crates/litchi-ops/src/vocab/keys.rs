@@ -414,10 +414,10 @@ pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
 /// `columnCount` (int): detectedtable, query, slicer, table in numbers, odb, xls, xlsb, xlsx.
 pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
 
-/// `columnSpace` (length): section in doc, docx, rtf.
+/// `columnSpace` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
 
-/// `columns` (int | string): detectedtable, drawing, placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `columns` (int | string): detectedtable, document, drawing, placeholder, section, shape, table in doc, docx, odm, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
 /// `comboSplit` (int): chart in docx, pptx, xlsx.
@@ -1101,7 +1101,7 @@ pub const MANUAL: PropKey<bool> = PropKey::new("manual");
 /// `margin` (string): placeholder, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const MARGIN: PropKey<Text> = PropKey::new("margin");
 
-/// `marginBottom` (length): document, section in doc, docx, rtf.
+/// `marginBottom` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
 /// `marginFooter` (length): document, section in doc, docx, rtf.
@@ -1113,13 +1113,13 @@ pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 /// `marginHeader` (length): document, section in doc, docx, rtf.
 pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
-/// `marginLeft` (length): document, paragraph, placeholder, section, shape in doc, docx, odp, ppt, pptx, rtf.
+/// `marginLeft` (length): document, paragraph, placeholder, section, shape in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
-/// `marginRight` (length): document, paragraph, placeholder, section, shape in doc, docx, odp, pptx, rtf.
+/// `marginRight` (length): document, paragraph, placeholder, section, shape in doc, docx, odm, odp, odt, oth, pptx, rtf.
 pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
-/// `marginTop` (length): document, section in doc, docx, rtf.
+/// `marginTop` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
 /// `mark` (string): endnote, footnote in pages.
@@ -1326,7 +1326,7 @@ pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
 /// `pageCount` (int, read only): drawing in odg.
 pub const PAGE_COUNT: PropKey<i64> = PropKey::new("pageCount");
 
-/// `pageHeight` (length): document, section in doc, docx, rtf.
+/// `pageHeight` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 
 /// `pageLayout` (string, read only): slideMaster in odp.
@@ -1335,7 +1335,7 @@ pub const PAGE_LAYOUT: PropKey<Text> = PropKey::new("pageLayout");
 /// `pageNumChapterStyle` (int): section in docx.
 pub const PAGE_NUM_CHAPTER_STYLE: PropKey<i64> = PropKey::new("pageNumChapterStyle");
 
-/// `pageNumFmt` (enum | string): section in doc, docx, rtf.
+/// `pageNumFmt` (enum | string): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_NUM_FMT: PropKey<Text> = PropKey::new("pageNumFmt");
 
 /// `pageNumbers` (bool): toc in doc, docx, odm, odt, oth, rtf.
@@ -1344,7 +1344,7 @@ pub const PAGE_NUMBERS: PropKey<bool> = PropKey::new("pageNumbers");
 /// `pageStart` (int): section in doc, docx, rtf.
 pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
 
-/// `pageWidth` (length): document, section in doc, docx, rtf.
+/// `pageWidth` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
 
 /// `paperSize` (int): sheet in xlsb, xlsx.
@@ -3689,7 +3689,7 @@ pub mod columns {
     /// `columns.equalWidth` (bool): document, section in docx.
     pub const EQUAL_WIDTH: PropKey<bool> = PropKey::new("columns.equalWidth");
 
-    /// `columns.separator` (bool): document, section in doc, docx, rtf.
+    /// `columns.separator` (bool): document, section in doc, docx, odm, odt, oth, rtf.
     pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
 }
 
@@ -4336,6 +4336,14 @@ pub mod document {
     /// Declared by docx.
     pub const CHAR_SPACING_CONTROL: PropKey<tokens::document::CharSpacingControl> = PropKey::new("charSpacingControl");
 
+    /// `columnSpace` (length), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
+
+    /// `columns` (int), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
+
     /// `created` (string), scoped to the `document` element.
     /// Declared by docx, odm, odt, oth.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
@@ -4347,6 +4355,10 @@ pub mod document {
     /// `description` (string), scoped to the `document` element.
     /// Declared by docx, odm, odt, oth.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `direction` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const DIRECTION: PropKey<tokens::document::Direction> = PropKey::new("direction");
 
     /// `displayBackgroundShape` (bool), scoped to the `document` element.
     /// Declared by docx.
@@ -4385,7 +4397,7 @@ pub mod document {
     pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
     /// `marginBottom` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
     /// `marginFooter` (length), scoped to the `document` element.
@@ -4401,15 +4413,15 @@ pub mod document {
     pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
     /// `marginLeft` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
     /// `marginRight` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
     /// `marginTop` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
@@ -4421,7 +4433,7 @@ pub mod document {
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
     /// `orientation` (enum), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ORIENTATION: PropKey<tokens::document::Orientation> = PropKey::new("orientation");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
@@ -4429,11 +4441,15 @@ pub mod document {
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageHeight` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 
+    /// `pageNumFmt` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const PAGE_NUM_FMT: PropKey<tokens::document::PageNumFmt> = PropKey::new("pageNumFmt");
+
     /// `pageWidth` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
 
     /// `paragraphCount` (int, read only), scoped to the `document` element.
@@ -4505,7 +4521,7 @@ pub mod document {
     pub const EQUAL_WIDTH: PropKey<bool> = PropKey::new("columns.equalWidth");
 
     /// `columns.separator` (bool), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
 
     /// `compatibility.mode` (string), scoped to the `document` element.

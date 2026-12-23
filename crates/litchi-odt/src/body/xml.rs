@@ -126,6 +126,28 @@ impl Prefixes {
         prefixes
     }
 
+    /// Collect only the names used by a page layout. With two aliases
+    /// for one attribute namespace a newly written side could duplicate it.
+    pub(crate) fn page(root: &str) -> Option<Self> {
+        use litchi_odf_common::namespace::{FONS, OFFICENS, STYLENS};
+        let mut names = Self::default();
+        for (name, raw) in attributes(root) {
+            let Some(prefix) = name.strip_prefix("xmlns:") else {
+                continue;
+            };
+            let ns = match unescape(raw).as_ref() {
+                OFFICENS => Ns::Office,
+                STYLENS => Ns::Style,
+                FONS => Ns::Fo,
+                _ => continue,
+            };
+            if names.bound[ns.slot()].replace(prefix.into()).is_some() && ns != Ns::Office {
+                return None;
+            }
+        }
+        Some(names)
+    }
+
     pub(super) fn styles(xml: &str) -> Self {
         let mut p = Self::of_root(xml);
         p.tags = litchi_odf_common::drawing::style::StyleTags::read(
@@ -161,6 +183,18 @@ impl Prefixes {
     /// Whether the part declares a prefix for `ns`.
     pub(crate) fn is_bound(&self, ns: Ns) -> bool {
         ns == Ns::Xml || self.bound[ns.slot()].is_some()
+    }
+
+    /// Select the actual prefix of a link whose binding is local to the body.
+    pub(super) fn with_xlink(&self, prefix: &str) -> Self {
+        // Scoped hyperlinks need the prefix spellings alone. Style tags
+        // may contain a copy of every style in the part.
+        let mut names = Self {
+            bound: self.bound.clone(),
+            ..Self::default()
+        };
+        names.bound[Ns::Xlink.slot()] = Some(prefix.into());
+        names
     }
 
     /// The namespace a prefix is bound to, if it is one of [`Ns`].
