@@ -1,0 +1,170 @@
+//! Direct character formatting over original UTF-16 spans.
+
+use super::{layout, open_bytes, prop, reopen, rich_doc};
+use litchi_doc::Builder;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, ItemResult, Key, NewNode, Props,
+    batch::{Options, Unsupported},
+};
+
+const RUN: &str = "/body/p[2]/r[2]";
+const VALUES: &[(&str, &str)] = &[
+    ("font.ascii", "Arial"),
+    ("font.hAnsi", "Courier New"),
+    ("font.hint", "eastAsia"),
+    ("lang.latin", "fr-FR"),
+    ("lang.ea", "ja-JP"),
+    ("lang.cs", "ar-SA"),
+    ("underline", "wavyDouble"),
+    ("underline.color", "#1155BB"),
+    ("scale", "124"),
+    ("shading", "pct25;FFFFFF;112233"),
+    ("bdr", "single;8;112233;2"),
+    ("em", "underDot"),
+    ("snapToGrid", "false"),
+];
+
+#[test]
+fn character_properties_are_local_and_reversible() {
+    let bytes = rich_doc();
+    let file = open_bytes(bytes.clone()).unwrap();
+    for reverse in [false, true] {
+        let mut values = VALUES.to_vec();
+        if reverse {
+            values.reverse()
+        }
+        let props = Props::from_wire(values);
+        let edit = file
+            .edit(|tx| {
+                tx.set(RUN, props.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = reopen(edit.file());
+        for &(k, v) in VALUES {
+            assert_eq!(prop(&saved, RUN, k).as_deref(), Some(v), "{k}");
+            for other in ["/body/p[2]/r[1]", "/body/p[2]/r[3]", "/body/p[3]/r[1]"] {
+                assert_eq!(prop(&saved, other, k), prop(&file, other, k), "{k} {other}");
+            }
+        }
+        assert_eq!(prop(&saved, RUN, "shading.val").as_deref(), Some("pct25"));
+        assert!(saved.to_bytes().unwrap() == saved.set(RUN, props).unwrap().to_bytes().unwrap());
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}
+
+#[test]
+fn character_add_and_replay() {
+    let mut builder = Builder::new();
+    builder.add_paragraph("one").unwrap();
+    let file = layout::built(builder);
+    let props = Props::from_wire(VALUES.iter().copied().skip(2));
+    let file = file.set("/body/p[1]/r[1]", props).unwrap();
+    let file = file
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .prop(Key::wire("text"), "two")
+                .prop(Key::wire("underline.color"), "123456")
+                .prop(Key::wire("lang.ea"), "zh-CN"),
+        )
+        .unwrap()
+        .file;
+    let copy = layout::replay(&file);
+    for &(k, v) in &VALUES[2..] {
+        assert_eq!(prop(&copy, "/body/p[1]/r[1]", k).as_deref(), Some(v), "{k}");
+    }
+    assert_eq!(
+        prop(&copy, "/body/p[2]/r[1]", "underline").as_deref(),
+        Some("single")
+    );
+}
+
+#[test]
+fn paragraph_shortcuts_format_every_run() {
+    let file = open_bytes(rich_doc()).unwrap();
+    let values = [
+        ("font.latin", "Arial"),
+        ("font.cs", "Courier New"),
+        ("bold.cs", "true"),
+        ("strike", "true"),
+        ("highlight", "yellow"),
+        ("underline.color", "#553311"),
+    ];
+    let props = Props::from_wire(values);
+    let after = reopen(&file.set("/body/p[2]", props.clone()).unwrap());
+    for (k, v) in values {
+        for n in 1..=3 {
+            assert_eq!(
+                prop(&after, &format!("/body/p[2]/r[{n}]"), k).as_deref(),
+                Some(v),
+                "{k} {n}"
+            );
+        }
+        assert_eq!(
+            prop(&after, "/body/p[1]/r[1]", k),
+            prop(&file, "/body/p[1]/r[1]", k)
+        );
+    }
+    assert!(
+        after.to_bytes().unwrap() == after.set("/body/p[2]", props).unwrap().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn unsupported_values_skip_only_the_named_key() {
+    let file = open_bytes(rich_doc()).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, value, expected) in [
+        ("Lang.EA", "en-XX", Code::UnsupportedProperty),
+        ("Underline.Color", "accent1", Code::UnsupportedProperty),
+        ("BDR", "outset;8", Code::UnsupportedProperty),
+        ("font.hAnsi", "missing typeface", Code::UnsupportedProperty),
+        ("scale", "601", Code::InvalidValue),
+        ("bdr", "double;119", Code::InvalidValue),
+        ("underline.color", "garbage", Code::InvalidValue),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(RUN.into());
+        item.props = Some(Props::from_wire([(key, value), ("italic", "true")]));
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), expected, "{key} {error}");
+        assert_eq!(error.property_wire(), Some(key));
+        if expected == Code::UnsupportedProperty {
+            let single = file.apply_with(&item, &options).unwrap();
+            assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch_with([&item], &options.mode(mode)).unwrap();
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("{key}")
+                };
+                assert_eq!(applied.warnings[0].property_wire(), Some(key));
+                assert_eq!(prop(result.file(), RUN, "italic").as_deref(), Some("true"));
+            }
+        } else {
+            assert_eq!(
+                file.apply_with(&item, &options).unwrap_err().code(),
+                expected
+            );
+            assert_eq!(
+                file.batch_with([&item], &options).unwrap_err().code(),
+                expected
+            );
+            let result = file
+                .batch_with([&item], &options.mode(BatchMode::BestEffort))
+                .unwrap();
+            assert_eq!(
+                prop(result.file(), RUN, "italic"),
+                prop(&file, RUN, "italic")
+            );
+        }
+    }
+}

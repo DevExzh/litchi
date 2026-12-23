@@ -1430,7 +1430,20 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         }
         // DOC's font assignment already preserves all script slots.
         let excluded: &[&str] = if out.format == FileFormat::Doc {
-            &["text", "direction", "font.latin", "font.ea", "font.cs"]
+            &[
+                "text",
+                "direction",
+                "font.latin",
+                "font.ea",
+                "font.cs",
+                "font.ascii",
+                "font.hAnsi",
+                "hidden",
+                "shading.fill",
+                "shading.val",
+                "shading.color",
+                "fill",
+            ]
         } else {
             &["text"]
         };

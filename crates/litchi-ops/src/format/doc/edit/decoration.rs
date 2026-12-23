@@ -160,7 +160,7 @@ fn pattern(token: &str, key: &'static str) -> Result<ShadingPattern> {
         .ok_or_else(|| invalid("unknown shading pattern", key))
 }
 
-fn shade(wire: &str) -> Result<Shading> {
+pub(super) fn shade(wire: &str) -> Result<Shading> {
     let mut fields = wire.split(';');
     let first = fields.next().unwrap_or_default();
     let (pattern, fill) = if let Some(fill) = fields.next() {

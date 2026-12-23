@@ -34,6 +34,9 @@ pub(super) enum Format {
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
+    Ascii(String),
+    HighAnsi(String),
+    Character(CharacterValue<'static>),
     FontSlots(Box<[String; 5]>),
     /// A character style, by stylesheet index.
     Style(u16),
@@ -46,6 +49,9 @@ impl Format {
 
     pub(super) fn run_only_key(&self) -> Option<&'static str> {
         Some(match self {
+            Self::Ascii(_) => "font.ascii",
+            Self::HighAnsi(_) => "font.hAnsi",
+            Self::Character(value) => value.property().wire_name(),
             Self::Effect(effect, _) => effect.wire_name(),
             Self::Highlight(_) => "highlight",
             Self::Script(..) => "vertAlign",
@@ -105,7 +111,8 @@ impl Format {
             Self::ComplexSize(value) => run.properties().font_size_bidi == Some(*value),
             Self::Kerning(value) => run.properties().kerning == Some(*value),
             Self::Position(value) => run.properties().position == *value,
-            Self::ScriptFont(..) => false,
+            Self::ScriptFont(..) | Self::HighAnsi(_) | Self::Ascii(_) => false,
+            Self::Character(value) => character_matches(*value, run.properties()),
             Self::Fill(rgb) => node::run_fill(run) == Some(*rgb),
             Self::Spacing(value) => run.properties().char_spacing == Some(*value),
             Self::Size(value) => run.font_size() == Some(*value),
@@ -132,6 +139,20 @@ impl Format {
         doc: &litchi_doc::Document,
         run: &litchi_doc::Run,
     ) -> Result<bool> {
+        if let Self::Character(value) = self {
+            return Ok(self.holds(run, None, false) && value.compatible(doc, run));
+        }
+        if let Self::HighAnsi(name) | Self::Ascii(name) = self {
+            let slot = if matches!(self, Self::Ascii(_)) {
+                run.properties().font_index
+            } else {
+                run.properties().font_index_other
+            };
+            return Ok(match slot {
+                Some(i) => doc.font_name(i)? == Some(name.as_str()),
+                None => false,
+            });
+        }
         if let Self::ScriptFont(slot, name) = self {
             return Ok(match slot.index(run.properties()) {
                 Some(index) => doc.font_name(index)? == Some(name.as_str()),
@@ -173,6 +194,9 @@ impl Format {
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
             },
+            Self::HighAnsi(name) => set_value(CharacterValue::HighAnsiFont(name)),
+            Self::Ascii(name) => set_value(CharacterValue::Font(name)),
+            Self::Character(value) => edit.stage_character_value(target, *value),
             Self::RightToLeft(v) => set_value(CharacterValue::RightToLeft(*v)),
             Self::ComplexBold(v) => set_value(CharacterValue::ComplexBold(*v)),
             Self::ComplexItalic(v) => set_value(CharacterValue::ComplexItalic(*v)),
@@ -280,7 +304,27 @@ pub(super) fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<(us
                 .ok_or_else(|| invalid("DOC requires a registered font name", key))?;
             Format::ScriptFont(slot, name.to_owned())
         },
-        11 | 12 => Format::Fill(fill(name, value)?),
+        11 => Format::Fill(fill(name, value)?),
+        12 => Format::Character(CharacterValue::Shading(match value.as_text() {
+            Some(text) if text.contains(';') => super::decoration::shade(text)?,
+            _ => litchi_doc::parts::pap::Shading {
+                background_color: super::decoration::shading_color(value, key)?.map(Into::into),
+                ..Default::default()
+            },
+        })),
+        13 | 14 => {
+            let face = value
+                .as_text()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| invalid("expected a font name", key))?
+                .to_owned();
+            if index == 13 {
+                Format::Ascii(face)
+            } else {
+                Format::HighAnsi(face)
+            }
+        },
+        15..=23 => Format::Character(character(index, key, spec.ty, value)?),
         10 => Format::RightToLeft(marks_write::token(value, spec.ty, key)? == "rtl"),
         _ => return Ok(None),
     };
@@ -407,4 +451,248 @@ fn unsupported_color() -> Error {
     )
     .with_property_wire("color")
     .with_format(FileFormat::Doc)
+}
+
+pub(super) fn unsupported(name: &str, message: &str) -> Error {
+    Error::new(Code::UnsupportedProperty, message.to_owned())
+        .with_property_wire(name)
+        .with_format(FileFormat::Doc)
+}
+
+fn character(
+    index: usize,
+    key: &'static str,
+    ty: ValueType,
+    value: &PropValue<'_>,
+) -> Result<CharacterValue<'static>> {
+    use CharacterValue as V;
+    let text = || {
+        value
+            .as_text()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| invalid("expected nonempty text", key))
+    };
+    Ok(match index {
+        15 | 21 => {
+            let name = marks_write::token(value, ty, key)?;
+            let ValueType::Token(tokens) = ty else {
+                unreachable!()
+            };
+            let code = tokens
+                .values()
+                .iter()
+                .position(|&s| s == name)
+                .ok_or_else(|| invalid("unknown character token", key))?
+                as u8;
+            if index == 15 {
+                V::FontHint(code)
+            } else {
+                V::Emphasis(code)
+            }
+        },
+        16 => V::UnderlineColor(super::decoration::shading_color(value, key)?),
+        17 => {
+            let n = marks_write::int(value, key)?;
+            if !(1..=600).contains(&n) {
+                return Err(invalid("scale must be 1 through 600 percent", key));
+            }
+            V::Scale(n as u16)
+        },
+        18..=20 => {
+            use litchi_core::language::{language_id, language_tag};
+            let tag = text()?;
+            let id = language_id(tag)
+                .filter(|&id| {
+                    !tag.contains(['-', '_'])
+                        || language_tag(id).is_some_and(|s| s.eq_ignore_ascii_case(tag))
+                })
+                .ok_or_else(|| {
+                    unsupported(
+                        key,
+                        "DOC requires a language with a Windows language identifier",
+                    )
+                })?;
+            V::Language(
+                [
+                    ScriptFont::Latin,
+                    ScriptFont::EastAsian,
+                    ScriptFont::Complex,
+                ][index - 18],
+                id,
+            )
+        },
+        22 => V::SnapToGrid(boolean(value, key)?),
+        23 => {
+            let line = super::decoration::border(text()?, key)?;
+            if let Some((code, message)) =
+                super::decoration::border_issue(super::ParagraphValue::Border(0, line))
+            {
+                return Err(Error::new(code, message)
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire(key));
+            }
+            V::Border(line)
+        },
+        _ => unreachable!(),
+    })
+}
+
+fn character_matches(
+    value: CharacterValue<'_>,
+    p: &litchi_doc::parts::chp::CharacterProperties,
+) -> bool {
+    use CharacterValue as V;
+    use litchi_doc::parts::chp::CharacterColor;
+    match value {
+        V::FontHint(n) => p.script_hint == Some(n.into()),
+        V::UnderlineColor(c) => {
+            p.underline_color
+                == Some(c.map_or(CharacterColor::Automatic, |[r, g, b]| {
+                    CharacterColor::Rgb(r, g, b)
+                }))
+        },
+        V::Scale(n) => p.char_scale == Some(n),
+        V::Emphasis(n) => p.emphasis == Some(n),
+        V::SnapToGrid(on) => p.snap_to_grid == Some(on),
+        V::Language(slot, id) => {
+            Some(id)
+                == match slot {
+                    ScriptFont::Latin => p.language_id,
+                    ScriptFont::EastAsian => p.language_id_fe,
+                    ScriptFont::Complex => p.language_id_bidi,
+                }
+        },
+        V::Border(line) => match p.border {
+            Some(actual) => actual.line().is_some_and(|mut b| {
+                b.shadow = false;
+                b.frame = false;
+                b == line
+            }),
+            None => line.style == litchi_doc::parts::pap::BorderStyle::None,
+        },
+        V::Shading(shade) => p.shading.and_then(|s| s.shading()).unwrap_or_default() == shade,
+        _ => false,
+    }
+}
+
+impl super::Assignment {
+    fn needs_underline(&self) -> bool {
+        !self
+            .formats
+            .iter()
+            .any(|f| matches!(f, Format::Underline(_)))
+    }
+
+    pub(super) fn default_underline(&mut self) {
+        if self.needs_underline()
+            && self
+                .formats
+                .iter()
+                .any(|f| matches!(f, Format::Character(CharacterValue::UnderlineColor(_))))
+        {
+            self.formats
+                .insert(0, Format::Underline(UnderlineStyle::Single));
+        }
+    }
+
+    pub(super) fn stage_run(
+        &self,
+        format: &Format,
+        edit: &mut litchi_doc::Edit<'static>,
+        span: TextTarget,
+        run: &litchi_doc::Run,
+        props: &crate::Props<'_>,
+        replay: bool,
+    ) -> Result<()> {
+        let p = run.properties();
+        let mut adjusted;
+        let next = match format {
+            Format::Character(CharacterValue::UnderlineColor(_))
+                if !replay && !p.underline_specified && self.needs_underline() =>
+            {
+                edit.stage_character_value(
+                    span,
+                    CharacterValue::Underline(UnderlineStyle::Single),
+                )?;
+                format
+            },
+            Format::Fill(rgb) if p.shading.is_some() => {
+                let mut shade = p.shading.and_then(|s| s.shading()).ok_or_else(|| {
+                    unsupported("fill", "DOC cannot preserve this shading pattern")
+                })?;
+                shade.background_color = Some((*rgb).into());
+                &Format::Character(CharacterValue::Shading(shade))
+            },
+            Format::Character(CharacterValue::Border(line)) if p.border.is_some() => {
+                adjusted = *line;
+                if let Some(b) = p.border {
+                    adjusted.shadow = b.has_shadow;
+                    adjusted.frame = b.has_frame;
+                }
+                &Format::Character(CharacterValue::Border(adjusted))
+            },
+            _ => format,
+        };
+        next.stage(edit, span, replay)
+            .map_err(|error| format.named_error(error, props))
+    }
+}
+
+impl Format {
+    pub(super) fn named_error(&self, error: Error, props: &crate::Props<'_>) -> Error {
+        let Some(key) = self.run_only_key() else {
+            return error;
+        };
+        if matches!(
+            self,
+            Self::Character(_) | Self::HighAnsi(_) | Self::Ascii(_) | Self::ScriptFont(..)
+        ) && matches!(
+            error.code(),
+            Code::UnsupportedCapability | Code::NotFound | Code::InvalidValue
+        ) {
+            let name = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map_or(key, |(k, _)| k.as_str());
+            return unsupported(name, error.message());
+        }
+        error
+    }
+}
+
+impl super::Assignment {
+    /// A paragraph shortcut covers the text of each original run, excluding the mark.
+    pub(super) fn format_runs(
+        &self,
+        doc: &super::Doc,
+        edit: &mut litchi_doc::Edit<'static>,
+        paragraph: litchi_core::Position,
+        runs: &[(litchi_doc::Run, Option<String>)],
+        props: &crate::Props<'_>,
+    ) -> Result<usize> {
+        let before = edit.changes()?.len();
+        let mut offset = 0u32;
+        for (run, _) in runs {
+            let len = run.cp_range().ok_or_else(super::effect_target_error)?.len();
+            let end = offset
+                .checked_add(len)
+                .ok_or_else(super::effect_target_error)?;
+            let span = TextTarget::BodySpan {
+                paragraph,
+                start: offset,
+                end,
+            };
+            offset = end;
+            let switching = self
+                .formats
+                .first()
+                .is_some_and(|f| matches!(f, Format::Style(_)) && !f.holds(run, None, false));
+            for format in &self.formats {
+                if switching || !format.matches_saved(doc.reader()?, run)? {
+                    self.stage_run(format, edit, span, run, props, false)?;
+                }
+            }
+        }
+        Ok(edit.changes()?.len() - before)
+    }
 }

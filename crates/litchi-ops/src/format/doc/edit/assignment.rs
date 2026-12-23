@@ -1,5 +1,5 @@
 //! Parse DOC character and paragraph assignments before resolving targets.
-use super::run::{Format, run_effect, run_script, size, underline};
+use super::run::{self, Format, run_effect, run_script, size, underline};
 use super::{
     Assignment, boolean, color, conflict, decoration, invalid, layout_twips, paragraph_value,
     style_value,
@@ -8,7 +8,7 @@ use crate::error::{Code, Error, Result};
 use crate::props::{PropValue, Props};
 use crate::value::ValueType;
 use litchi_core::{FileFormat, VerticalPosition};
-use litchi_doc::body_text::{ParagraphValue, ScriptFont};
+use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
@@ -33,6 +33,13 @@ impl Assignment {
                     .formats
                     .push(Format::Italic(boolean(value, "italic")?));
             } else if name.eq_ignore_ascii_case("underline") {
+                if assignment
+                    .formats
+                    .iter()
+                    .any(|v| matches!(v, Format::Underline(_)))
+                {
+                    return Err(run::unsupported(name, "repeated DOC underline assignment"));
+                }
                 assignment
                     .formats
                     .push(Format::Underline(underline(value)?));
@@ -76,7 +83,9 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
-            } else if let Some((index, format)) = run_script(name, value)? {
+            } else if let Some((index, format)) =
+                run_script(name, value).map_err(|e| e.with_property_wire(name))?
+            {
                 // Compare parsed values so equivalent spellings share one edit.
                 let slot = match index {
                     10 => 0,  // direction and rtl
@@ -85,6 +94,12 @@ impl Assignment {
                 };
                 let key = RUN_PROPS[RUN_SCRIPT + index].name;
                 if let Some((previous, position)) = seen[slot] {
+                    if index >= 11 || previous == key {
+                        return Err(run::unsupported(
+                            name,
+                            &format!("conflicting DOC assignments to `{previous}` and `{key}`"),
+                        ));
+                    }
                     if assignment.formats[position] != format {
                         return Err(conflict(previous, key));
                     }
@@ -124,6 +139,30 @@ impl Assignment {
                     .filter(|font| !font.is_empty())
                     .ok_or_else(|| invalid("DOC font requires a non-empty font name", "font"))?;
                 assignment.formats.push(Format::Font(font.to_owned()));
+            } else if name.eq_ignore_ascii_case("hidden") {
+                if props.get(crate::Key::wire("vanish")).is_some()
+                    || assignment.formats.iter().any(|v| {
+                        matches!(
+                            v,
+                            Format::Effect(litchi_doc::body_text::CharacterEffect::Vanish, _)
+                        )
+                    })
+                {
+                    return Err(run::unsupported(
+                        name,
+                        "hidden and vanish address the same DOC toggle",
+                    ));
+                }
+                assignment.formats.push(Format::Effect(
+                    litchi_doc::body_text::CharacterEffect::Vanish,
+                    boolean(value, "hidden")?,
+                ));
+            } else if name.eq_ignore_ascii_case("specVanish") {
+                boolean(value, "specVanish")?;
+                return Err(run::unsupported(
+                    name,
+                    "a DOC style separator requires a line break",
+                ));
             } else if let Some(effect) = run_effect(name, value)? {
                 assignment.formats.push(effect);
             } else {
@@ -144,6 +183,20 @@ impl Assignment {
         {
             return Err(conflict("font", "font.latin"));
         }
+        for i in [13, 14] {
+            if let Some((key, _)) = seen[i]
+                && (seen[7].is_some() || props.get(crate::Key::wire("font")).is_some())
+            {
+                let name = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map_or(key, |(k, _)| k.as_str());
+                return Err(run::unsupported(
+                    name,
+                    "a specific font slot overlaps the Latin font assignment",
+                ));
+            }
+        }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
             assignment
@@ -157,7 +210,13 @@ impl Assignment {
     // keys on runs change only their character properties.
     pub(super) fn paragraph_overrides(&mut self) {
         self.formats.retain(|format| {
-            if let Format::Fill(rgb) = format {
+            if let Format::Character(CharacterValue::Shading(shade)) = format {
+                self.layout.push(ParagraphValue::Shading(*shade));
+                false
+            } else if let Format::Character(CharacterValue::SnapToGrid(on)) = format {
+                self.layout.push(ParagraphValue::SnapToGrid(*on));
+                false
+            } else if let Format::Fill(rgb) = format {
                 self.layout
                     .push(ParagraphValue::Background(Some((*rgb).into())));
                 false

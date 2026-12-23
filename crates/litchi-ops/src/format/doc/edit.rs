@@ -23,7 +23,7 @@ use run::{Format, fill};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, ParagraphValue, ScriptFont, TextTarget};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
 
 use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
@@ -960,7 +960,17 @@ impl Doc {
             }
             let run_key = assignment.formats.iter().find_map(Format::run_only_key);
             if let Some(key) = run_key {
-                if matches!(targets.first(), Some(Target::Paragraph { .. })) {
+                if matches!(targets.first(), Some(Target::Paragraph { .. }))
+                    && let Some(key) = assignment
+                        .formats
+                        .iter()
+                        .filter_map(Format::run_only_key)
+                        .find(|&name| {
+                            !super::spec::PARAGRAPH_PROPS
+                                .iter()
+                                .any(|p| p.name == name && p.access.set)
+                        })
+                {
                     return Err(Error::new(
                         Code::UnsupportedCapability,
                         format!("DOC `{key}` requires a run target"),
@@ -994,7 +1004,10 @@ impl Doc {
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
             let mut view_positions = Vec::new();
-            if !assignment.layout.is_empty() || mixed_style.is_some() {
+            if !assignment.layout.is_empty()
+                || mixed_style.is_some()
+                || effects && matches!(targets.first(), Some(Target::Paragraph { .. }))
+            {
                 // CR-terminated edit slots exclude section marks. Resolve once,
                 // including for styles and text in the same assignment.
                 for target in &mut targets {
@@ -1005,7 +1018,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() || underline.is_some() {
+                    if mixed_style.is_some() || underline.is_some() || effects {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1072,6 +1085,13 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                if effects && let Target::Paragraph { position, runs } = target {
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
+                    operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
+                    operations +=
+                        assignment.format_runs(self, &mut edit, *position, runs, &props)?;
+                    continue;
+                }
                 // A matching value might be inherited from the outgoing style.
                 let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
                 let leaf = if effects {
@@ -1088,30 +1108,27 @@ impl Doc {
                         operations += usize::from(edit.changes()?.len() != before);
                         continue;
                     }
-                    if let (Format::Fill(_), Target::Run { run, .. }) = (format, target)
-                        && run.properties().shading.is_some()
-                        && super::node::run_fill(run).is_none()
-                    {
-                        return Err(Error::new(
-                            Code::UnsupportedCapability,
-                            "DOC plain fills cannot replace patterned shading",
-                        )
-                        .with_property_wire("fill")
-                        .with_format(FileFormat::Doc));
-                    }
+                    let saved = match (format, target) {
+                        (
+                            Format::Character(_)
+                            | Format::HighAnsi(_)
+                            | Format::Ascii(_)
+                            | Format::ScriptFont(..),
+                            Target::Run { run, .. },
+                        ) if !switching_style => format.matches_saved(self.reader()?, run)?,
+                        _ => target.holds(format, replay),
+                    };
                     if !switching_style
-                        && let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
-                        && format.matches_saved(self.reader()?, run)?
-                    {
-                        continue;
-                    }
-                    if !switching_style
-                        && target.holds(format, replay)
+                        && saved
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
                     }
-                    format.stage(&mut edit, leaf, replay)?;
+                    if let Target::Run { run, .. } = target {
+                        assignment.stage_run(format, &mut edit, leaf, run, &props, replay)?;
+                    } else {
+                        format.stage(&mut edit, leaf, replay)?;
+                    }
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
@@ -1308,6 +1325,7 @@ impl Doc {
         }
         limit(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut assignment = Assignment::parse(node.props(), false)?;
+        assignment.default_underline();
         // A character style precedes direct overrides in the CHPX.
         if let Some(name) = assignment.run_style.take() {
             let istd = resolve_style(self, &name, litchi_doc::parts::styles::StyleKind::Character)?;
@@ -1333,7 +1351,9 @@ impl Doc {
             end,
         };
         for format in &assignment.formats {
-            format.stage(&mut edit, span, false)?;
+            format
+                .stage(&mut edit, span, false)
+                .map_err(|e| format.named_error(e, node.props()))?;
         }
         let candidate = self.publish(edit, assignment.len(), limits)?;
 
@@ -1395,6 +1415,7 @@ impl Doc {
         }
         decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
+        assignment.default_underline();
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
@@ -1429,7 +1450,9 @@ impl Doc {
                     .map_err(|_| invalid("DOC text is too long", "text"))?,
             };
             for format in &assignment.formats {
-                format.stage(&mut edit, span, false)?;
+                format
+                    .stage(&mut edit, span, false)
+                    .map_err(|e| format.named_error(e, props))?;
             }
         }
         let candidate = self.publish(edit, operations, limits)?;

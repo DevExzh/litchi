@@ -1,6 +1,7 @@
 //! Word underline names and the corresponding binary patterns.
 
 use super::*;
+use crate::format::word;
 use litchi_doc::parts::chp::UnderlineStyle as U;
 
 static PATTERNS: &[U] = &[
@@ -60,7 +61,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop("rStyle", ValueType::Text, READ_SET_ADD),
     prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET_ADD),
     prop("vanish", ValueType::Bool, READ_SET_ADD),
-    read("hidden", ValueType::Bool),
+    prop("hidden", ValueType::Bool, READ_SET_ADD),
     prop("dstrike", ValueType::Bool, READ_SET_ADD),
     prop("outline", ValueType::Bool, READ_SET_ADD),
     prop("shadow", ValueType::Bool, READ_SET_ADD),
@@ -88,9 +89,27 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop("font.cs", ValueType::Text, READ_SET_ADD),
     prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
     prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("shading", ValueType::Text, READ_SET_ADD),
+    prop("font.ascii", ValueType::Text, READ_SET_ADD),
+    prop("font.hAnsi", ValueType::Text, READ_SET_ADD),
     prop(
-        "shading",
-        ValueType::Color(ColorContext::Word),
-        SET_ADD_ONLY,
+        "font.hint",
+        ValueType::Token(&word::FONT_HINT),
+        READ_SET_ADD,
     ),
+    prop(
+        "underline.color",
+        ValueType::Color(ColorContext::Word),
+        READ_SET_ADD,
+    ),
+    prop("scale", ValueType::Int, READ_SET_ADD),
+    prop("lang.latin", ValueType::Text, READ_SET_ADD),
+    prop("lang.ea", ValueType::Text, READ_SET_ADD),
+    prop("lang.cs", ValueType::Text, READ_SET_ADD),
+    prop("em", ValueType::Token(&word::EMPHASIS), READ_SET_ADD),
+    prop("snapToGrid", ValueType::Bool, READ_SET_ADD),
+    prop("bdr", ValueType::Text, READ_SET_ADD),
+    read("shading.val", ValueType::Text),
+    read("shading.fill", ValueType::Color(ColorContext::Word)),
+    read("shading.color", ValueType::Color(ColorContext::Word)),
 ];
