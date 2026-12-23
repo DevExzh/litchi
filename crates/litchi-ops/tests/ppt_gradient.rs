@@ -87,3 +87,6 @@ fn gradient_batch_preserves_equal_fills_and_refuses_conflicting_paint() {
         Some("linear;112233;123456;270")
     );
 }
+
+#[path = "ppt_gradient/transitions.rs"]
+mod transitions;

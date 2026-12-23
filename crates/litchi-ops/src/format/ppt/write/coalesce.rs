@@ -41,7 +41,7 @@ pub(crate) struct SceneCache {
     shapes: Box<[usize]>,
     placeholders: Box<[usize]>,
     pictures: Box<[usize]>,
-    fills: Option<Arc<std::collections::HashMap<u32, DrawingChange>>>,
+    fills: Option<Arc<std::collections::HashMap<u32, Option<DrawingChange>>>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
 }
 
@@ -467,13 +467,19 @@ pub(crate) fn shape_plan(
                     && let Some(fill) = DrawingChange::read_gradient(props, &defaults)
                         .or_else(|| DrawingChange::read_bitmap(props, &defaults, &mut pictures))
                 {
-                    map.insert(entry.id(), fill);
+                    map.insert(entry.id(), Some(fill));
+                } else if defaults.uniform_opacity(props).is_none() {
+                    map.insert(entry.id(), None);
                 }
             }
             cached.fills = Some(Arc::new(map));
         }
         fill = Some(Box::new(shade.clone()));
-        fill_changed = cached.fills.as_ref().and_then(|g| g.get(&shape.id())) != Some(shade);
+        fill_changed = match cached.fills.as_ref().and_then(|g| g.get(&shape.id())) {
+            Some(None) => return Ok(None),
+            Some(Some(current)) => current != shade,
+            None => true,
+        };
     } else if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
@@ -490,6 +496,8 @@ pub(crate) fn shape_plan(
         let Some(id) = frame.blip_id() else {
             return Ok(None);
         };
+        litchi_ppt::writer::blip::replacement_kind(&data)
+            .map_err(|e| native_edit_error(litchi_ppt::slide_order::Error::Refused(e).into()))?;
         let index = match &mut cached.images {
             Some(index) => index,
             slot @ None => slot.insert(Arc::new(litchi_ppt::presentation::PictureIndex::new(
@@ -762,10 +770,6 @@ fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Resu
 }
 
 fn stage_one(edit: &mut litchi_ppt::package::edit::Edit, plan: &Plan) -> Result<()> {
-    if let Some(data) = plan.picture.as_deref() {
-        edit.set_picture_sources(&[(plan.target, data)])
-            .map_err(native_edit_error)?;
-    }
     if let Some(text) = plan.text.as_deref() {
         edit.set_shape_text(plan.target, text.to_owned())
             .map_err(native_edit_error)?;
@@ -779,7 +783,10 @@ fn stage_one(edit: &mut litchi_ppt::package::edit::Edit, plan: &Plan) -> Result<
 
 fn replay_prefix(source: &litchi_ppt::Package, items: &[Item]) -> Result<()> {
     let mut edit = source.edit().map_err(native_edit_error)?;
-    if items.first().is_some_and(|i| i.plan.fill.is_some()) {
+    if items
+        .first()
+        .is_some_and(|i| i.plan.picture.is_some() || i.plan.fill.is_some())
+    {
         stage_all(&mut edit, items)?;
     } else {
         for item in items {

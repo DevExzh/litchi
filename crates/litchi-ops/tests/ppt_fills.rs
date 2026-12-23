@@ -240,3 +240,14 @@ fn equal_stops_repair_a_stale_fallback_once() {
         .unwrap();
     assert!(batch.file().to_bytes().unwrap() == rewritten);
 }
+
+#[test]
+fn three_colors_default_to_even_spacing_and_a_horizontal_shade() {
+    let shade = source()
+        .set(RECT, wire_entries(&["gradient=FF0000-00FF00-0000FF"][..]))
+        .unwrap();
+    assert_eq!(
+        value(&shade, RECT, "gradient").as_deref(),
+        Some("linear;FF0000;00FF00;0000FF;0")
+    );
+}

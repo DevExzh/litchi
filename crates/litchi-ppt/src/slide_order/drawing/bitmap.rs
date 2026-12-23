@@ -2,18 +2,19 @@
 use super::{
     DrawingChange, DrawingDefaults, Field, Fields, Id, Props, Result, Value, invalid, unsupported,
 };
-use crate::writer::blip::{bitmap_payload, detect};
+use crate::writer::blip::{bitmap_payload, replacement_kind};
 use litchi_odraw::image::{self, Blip, Kind, builder::BlipBuilder};
 
 impl DrawingChange {
     /// A stretched picture or tiled texture from a PNG, JPEG, BMP or TIFF file.
-    pub fn image_fill(data: &[u8], tiled: bool) -> Option<Self> {
-        let kind = detect(data).filter(|k| !k.is_meta())?;
+    ///
+    /// # Errors
+    ///
+    /// Refuses a malformed or unsupported image.
+    pub fn image_fill(data: &[u8], tiled: bool) -> std::result::Result<Self, super::Refusal> {
+        let kind = replacement_kind(data)?;
         let data = bitmap_payload(data);
-        if kind == Kind::Dib && data.len() < 12 {
-            return None;
-        }
-        Some(Self::Image {
+        Ok(Self::Image {
             kind,
             tiled,
             data: data.into(),

@@ -344,10 +344,12 @@ pub(super) fn admit(
         ("keepAspect", crate::value::Scalar::Bool(b)) => LockAspect(b),
         ("autoFit", crate::value::Scalar::Token(t)) => FitShapeToText(t == "shape"),
         ("shadow", crate::value::Scalar::Text(s)) => shadow(changes, s)?,
+        ("gradient", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
+            ClearGradient
+        },
         ("gradient", crate::value::Scalar::Text(s)) => gradient::parse(s)?,
         ("image", crate::value::Scalar::Text(s)) => bitmap::image(s, limit)?,
         ("pattern", crate::value::Scalar::Text(s)) => bitmap::pattern(s)?,
-
         ("fill", crate::value::Scalar::Text(s)) => Fill(paint(s)?),
         ("line" | "color", crate::value::Scalar::Text(s)) => Line(paint(s)?),
         ("geometry", crate::value::Scalar::Text(s)) => {
@@ -498,7 +500,12 @@ pub(super) fn read(
         values.push(("gradient", Value::Text(value.into())));
     }
     for (key, id, unit) in PROPERTIES {
-        let Some(n) = props.get_int(*id).or_else(|| defaults.scalar(*id)) else {
+        let raw = if *id == Id::FillOpacity {
+            defaults.uniform_opacity(props)
+        } else {
+            props.get_int(*id).or_else(|| defaults.scalar(*id))
+        };
+        let Some(n) = raw else {
             continue;
         };
         let v = match unit {

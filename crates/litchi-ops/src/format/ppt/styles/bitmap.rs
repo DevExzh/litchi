@@ -1,5 +1,5 @@
 //! Presentation pattern presets and embedded picture fill values.
-use super::{Change, Result, invalid, paint};
+use super::{Change, Code, Error, Result, invalid, paint};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_ppt::writer::PictureKind;
 
@@ -41,7 +41,7 @@ pub(super) fn pattern(text: &str) -> Result<Change> {
         PATTERNS
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .ok_or_else(invalid)?
+            .ok_or_else(|| Error::new(Code::UnsupportedProperty, "unknown PPT bitmap pattern"))?
             .1
     };
     let fg = paint(parts.next().unwrap_or("000000"))?.ok_or_else(invalid)?;
@@ -62,7 +62,15 @@ pub(super) fn image(text: &str, limit: usize) -> Result<Change> {
         (text.strip_prefix("stretch:").unwrap_or(text), false)
     };
     let bytes = super::super::write::picture::read(path, limit)?;
-    Change::image_fill(&bytes, tiled).ok_or_else(invalid)
+    Change::image_fill(&bytes, tiled).map_err(|e| match e {
+        litchi_ppt::slide_order::Refusal::UnsupportedElement { reason, .. } => {
+            Error::new(Code::UnsupportedProperty, reason)
+        },
+        litchi_ppt::slide_order::Refusal::InvalidElementValue { reason, .. } => {
+            Error::new(Code::InvalidValue, reason)
+        },
+        _ => invalid(),
+    })
 }
 
 pub(in crate::format::ppt) fn format(fill: &Change, key: &str) -> Option<String> {

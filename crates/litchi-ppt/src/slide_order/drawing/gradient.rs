@@ -1,7 +1,7 @@
 //! OfficeArt shades in the clockwise DrawingML angle convention.
 use super::{
-    DrawingChange, DrawingDefaults, Fields, Id, Props, Result, ShapeEnum, Transaction, invalid,
-    rewrite, unsupported, wire,
+    DrawingChange, DrawingDefaults, Fields, Id, Props, Refusal, Result, ShapeEnum, Transaction,
+    invalid, rewrite, wire,
 };
 use crate::slide_order::{Position, blank, effective::Defaults, records::Replacement};
 use std::collections::HashMap;
@@ -21,7 +21,7 @@ impl LinearGradient {
     pub fn read(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<Self> {
         let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
         let (angle, swap) = Self::direction(props, defaults)?;
-        if props.get(Id::FillShadeColors).is_some() {
+        if defaults.shade_stops || props.get(Id::FillShadeColors).is_some() {
             return None;
         }
         let mut colors = [
@@ -35,7 +35,10 @@ impl LinearGradient {
     }
     pub(super) fn direction(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<(u16, bool)> {
         let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
-        if !matches!(scalar(Id::FillType), Some(4 | 7)) || !defaults.filled(props) {
+        if !matches!(scalar(Id::FillType), Some(4 | 7))
+            || !defaults.filled(props)
+            || defaults.uniform_opacity(props).is_none()
+        {
             return None;
         }
         let angle = scalar(Id::FillAngle).unwrap_or(0);
@@ -59,6 +62,19 @@ impl DrawingDefaults {
         }) != Some(false)
     }
 
+    /// The fill opacity when a single number can describe the entire shade.
+    pub fn uniform_opacity(&self, props: &Props<'_>) -> Option<i32> {
+        let scalar = |id| props.get_int(id).or_else(|| self.scalar(id));
+        let front = scalar(Id::FillOpacity)?;
+        if matches!(scalar(Id::FillType), Some(4 | 7))
+            && (scalar(Id::FillBackOpacity) != Some(front)
+                || (self.shade_stops && props.get(Id::FillShadeColors).is_none()))
+        {
+            return None;
+        }
+        Some(front)
+    }
+
     // The drawing group's default FOPT precedes master and direct values.
     // A delayed picture store can be large, so skip it by record length.
     pub(super) fn gradient_defaults(&mut self, group: &[u8]) {
@@ -79,6 +95,7 @@ impl DrawingDefaults {
         }
         for f in data.as_chunks::<6>().0 {
             let id = u16::from_le_bytes([f[0], f[1]]) & !0x4000;
+            self.shade_stops |= id & 0x3fff == Id::FillShadeColors.raw();
             if matches!(id, 0x180..=0x184 | 0x186 | 0x18b | 0x18c | 0x1bf) {
                 self.values
                     .insert(id, i32::from_le_bytes([f[2], f[3], f[4], f[5]]));
@@ -87,7 +104,75 @@ impl DrawingDefaults {
     }
 }
 
+// Drop only shade-specific descriptors and their complex payloads. In
+// particular fillOpacity still applies to the new solid paint.
+pub(super) fn shade_field(id: u16) -> bool {
+    matches!(id, 0x183 | 0x184 | 0x18b..=0x190 | 0x196 | 0x197 | 0x19c)
+}
+
 impl Fields<'_> {
+    // Resolve both ends before applying any key, independent of wire order.
+    pub(super) fn prepare_shade(
+        &mut self,
+        defaults: &DrawingDefaults,
+        changes: &[DrawingChange],
+    ) -> Result<bool> {
+        use DrawingChange::{ClearGradient, Fill, Gradient, GradientStops, Scalar};
+        let scalar = |id: Id| {
+            self.0
+                .get(&id.raw())
+                .map(|f| f.value)
+                .or_else(|| defaults.scalar(id))
+        };
+        let current = scalar(Id::FillType);
+        let shade = matches!(current, Some(4 | 7));
+        if changes.iter().any(DrawingChange::is_bitmap) {
+            if shade {
+                self.0.retain(|&id, _| !shade_field(id));
+            }
+            return Ok(true);
+        }
+        let solid = changes.iter().any(|c| matches!(c, Fill(_)));
+        let clear = changes.contains(&ClearGradient);
+        if (solid && shade) || (clear && matches!(current, Some(4..=8))) {
+            // The master can keep its own gradient. Override the type here.
+            self.set(Id::FillType, 0)?;
+            if !solid {
+                self.bit(0x01bf, 16, false)?;
+            }
+            return Ok(true);
+        }
+        let gradient = changes
+            .iter()
+            .any(|c| matches!(c, Gradient(_) | GradientStops { .. }));
+        let opacity = changes.iter().find_map(|c| {
+            if let Scalar(Id::FillOpacity, n) = c {
+                Some(*n)
+            } else {
+                None
+            }
+        });
+        if !gradient && (!shade || opacity.is_none()) {
+            return Ok(false);
+        }
+        let alpha = scalar(Id::FillOpacity).unwrap_or(65536);
+        let element = if gradient { "gradient" } else { "opacity" };
+        let refuse =
+            |reason| super::Error::Refused(Refusal::UnsupportedElement { element, reason });
+        if defaults.shade_stops && !changes.iter().any(|c| matches!(c, GradientStops { .. })) {
+            return Err(refuse(
+                "the gradient has inherited stops. Supply a complete stop list",
+            ));
+        }
+        if shade && scalar(Id::FillBackOpacity) != Some(alpha) {
+            return Err(refuse(
+                "the gradient has different endpoint opacities. Set a solid fill first",
+            ));
+        }
+        self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;
+        Ok(true)
+    }
+
     pub(super) fn gradient(&mut self, shade: LinearGradient) -> Result<()> {
         if shade.angle >= 360 {
             return Err(invalid("expected a gradient angle below 360 degrees"));
@@ -192,6 +277,9 @@ impl Transaction {
     }
 }
 
-fn missing() -> super::Error {
-    unsupported("a fill needs an unambiguous top-level shape")
+pub(super) fn missing() -> super::Error {
+    super::Error::Refused(Refusal::UnsupportedElement {
+        element: "gradient",
+        reason: "a gradient needs an unambiguous top-level shape",
+    })
 }

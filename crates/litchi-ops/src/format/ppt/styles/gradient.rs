@@ -1,11 +1,18 @@
 //! Linear OfficeArt shades in the same notation as presentation shape gradients.
-use super::{Change, Result, invalid, paint};
+use super::{Change, Code, Error, Result, paint};
 use litchi_ppt::odraw::prop::{
     ColorRef,
     gradient::{MAX_STOPS, Position, Stop},
 };
 use litchi_ppt::slide_order::LinearGradient;
 use std::fmt::Write as _;
+
+fn unsupported() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "PPT gradients require ordered RGB stops and a whole-degree linear angle",
+    )
+}
 
 pub(super) fn parse(text: &str) -> Result<Change> {
     let mut parts = text
@@ -17,7 +24,7 @@ pub(super) fn parse(text: &str) -> Result<Change> {
     if linear {
         parts.remove(0);
     }
-    let last = parts.last().copied().ok_or_else(invalid)?;
+    let last = parts.last().copied().ok_or_else(unsupported)?;
     let angle = if linear
         || last.starts_with("angle=")
         || (parts.len() > 2 && last.len() < 3 && last.parse::<u16>().is_ok())
@@ -27,14 +34,17 @@ pub(super) fn parse(text: &str) -> Result<Change> {
             .unwrap_or(last)
             .trim_end_matches("deg")
             .parse::<u16>()
-            .map_err(|_| invalid())?
+            .map_err(|_| unsupported())?
             % 360
     } else {
         0
     };
     let count = parts.len();
+    if !linear && count > 2 && last.len() == 3 && last.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(unsupported());
+    }
     if !(2..=MAX_STOPS).contains(&count) {
-        return Err(invalid());
+        return Err(unsupported());
     }
     let positioned = parts[0].contains('@');
     let mut stops = Vec::with_capacity(count);
@@ -46,28 +56,30 @@ pub(super) fn parse(text: &str) -> Result<Change> {
                 .strip_suffix('%')
                 .unwrap_or(pos)
                 .parse::<f64>()
-                .map_err(|_| invalid())?;
+                .map_err(|_| unsupported())?;
             if !positioned || !(0.0..=100.0).contains(&pct) {
-                return Err(invalid());
+                return Err(unsupported());
             }
             (color, (pct * 65536. / 100.).round() as i32)
         } else {
             if positioned {
-                return Err(invalid());
+                return Err(unsupported());
             }
             (part, even(i, count))
         };
         if raw <= previous || (i == 0 && raw != 0) || (i == count - 1 && raw != 65536) {
-            return Err(invalid());
+            return Err(unsupported());
         }
         previous = raw;
-        let [r, g, b] = paint(name)?.ok_or_else(invalid)?;
+        let [r, g, b] = paint(name)
+            .map_err(|_| unsupported())?
+            .ok_or_else(unsupported)?;
         if count == 2 {
             end_colors[i] = [r, g, b];
         }
         stops.push(Stop::new(
             ColorRef::from_raw(u32::from_le_bytes([r, g, b, 0])),
-            Position::new(raw).ok_or_else(invalid)?,
+            Position::new(raw).ok_or_else(unsupported)?,
         ));
     }
     Ok(if count == 2 {

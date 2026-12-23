@@ -66,6 +66,8 @@ pub enum DrawingChange {
         /// Repeat the image instead of stretching it.
         tiled: bool,
     },
+    /// Clear a gradient, preserving other fill types.
+    ClearGradient,
     /// A solid RGB stroke or no stroke.
     Line(Option<[u8; 3]>),
     /// Restyle existing lines on this table or cell edge. A stroke gives
@@ -240,6 +242,9 @@ impl Transaction {
                 },
             };
             if !allowed {
+                if matches!(change, Gradient(_) | GradientStops { .. } | ClearGradient) {
+                    return Err(gradient::missing());
+                }
                 return Err(unsupported(
                     "this property does not apply to the selected frame",
                 ));
@@ -302,6 +307,7 @@ struct Fields<'a>(BTreeMap<u16, Field<'a>>);
 pub struct DrawingDefaults {
     scheme: Option<crate::ColorScheme>,
     values: BTreeMap<u16, i32>,
+    shade_stops: bool,
 }
 
 impl crate::Presentation {
@@ -350,6 +356,7 @@ impl DrawingDefaults {
             let mut stack = drawing.shapes().iter().collect::<Vec<_>>();
             while let Some(shape) = stack.pop() {
                 if shape.id() == id as u32 {
+                    result.shade_stops |= shape.props().get(Id::FillShadeColors).is_some();
                     for prop in shape.props().iter() {
                         if let Value::Simple(value) = prop.value() {
                             result.values.insert(prop.raw_id(), *value);
@@ -381,7 +388,9 @@ impl DrawingDefaults {
     pub fn scalar(&self, id: Id) -> Option<i32> {
         self.values.get(&id.raw()).copied().or(match id {
             Id::LineWidth => Some(9525),
-            Id::LineOpacity | Id::FillOpacity | Id::PictureContrast => Some(65536),
+            Id::LineOpacity | Id::FillOpacity | Id::FillBackOpacity | Id::PictureContrast => {
+                Some(65536)
+            },
             Id::LineMiterLimit => Some(8 << 16),
             Id::TextLeft | Id::TextRight => Some(91440),
             Id::TextTop | Id::TextBottom => Some(45720),
@@ -573,7 +582,7 @@ impl Fields<'_> {
             TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
                 Err(unsupported("a table border needs a grid"))
             },
-            Preset(_) => Ok(()),
+            Preset(_) | ClearGradient => Ok(()),
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,
@@ -612,24 +621,24 @@ impl Fields<'_> {
             },
         }
     }
-    fn encode(&self) -> Result<Vec<u8>> {
-        if self.0.len() > 4095 {
-            return Err(invalid("the OfficeArt property count exceeds 4095"));
-        }
+    fn encode(&self, clear_shade: bool) -> Result<Vec<u8>> {
+        let kept = self
+            .0
+            .iter()
+            .filter(|&(&id, _)| !clear_shade || !gradient::shade_field(id));
         let mut data = Vec::new();
-        for (&id, f) in &self.0 {
+        for (&id, f) in kept.clone() {
             data.extend_from_slice(&(id | f.flags).to_le_bytes());
             data.extend_from_slice(&f.value.to_le_bytes());
         }
-        for f in self.0.values() {
+        let count = data.len() / 6;
+        if count > 4095 {
+            return Err(invalid("the OfficeArt property count exceeds 4095"));
+        }
+        for (_, f) in kept {
             data.extend_from_slice(&f.data);
         }
-        Ok(wire::encode(
-            RecordKind::Opt.raw(),
-            3,
-            self.0.len() as u16,
-            &data,
-        )?)
+        Ok(wire::encode(RecordKind::Opt.raw(), 3, count as u16, &data)?)
     }
 }
 
@@ -688,7 +697,7 @@ fn rewrite(
                     },
                 );
             }
-            if fields.encode()? != child {
+            if fields.encode(false)? != child {
                 return Err(unsupported(
                     "the property table cannot be reproduced exactly",
                 ));
@@ -708,6 +717,7 @@ fn rewrite(
     } else {
         DrawingDefaults::default()
     };
+    let repaint = fields.prepare_shade(&inherited, changes)?;
     for change in changes {
         if let DrawingChange::Preset(kind) = change {
             if *kind == preset {
@@ -724,25 +734,6 @@ fn rewrite(
             preset = *kind;
         }
         fields.apply(change, &inherited)?;
-    }
-    let gradient = changes.iter().any(|c| c.is_shape_fill() && !c.is_bitmap())
-        || changes
-            .iter()
-            .any(|c| matches!(c, DrawingChange::Scalar(Id::FillOpacity, _)))
-            && matches!(
-                fields
-                    .0
-                    .get(&Id::FillType.raw())
-                    .map(|f| f.value)
-                    .or(inherited.scalar(Id::FillType)),
-                Some(4 | 7)
-            );
-    if gradient {
-        let alpha = fields
-            .get(Id::FillOpacity)?
-            .or(inherited.scalar(Id::FillOpacity))
-            .unwrap_or(65536);
-        fields.set(Id::FillBackOpacity, alpha)?;
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
@@ -816,7 +807,7 @@ fn rewrite(
             return Err(unsupported("rotation requires an explicit client anchor"));
         }
     }
-    let table = fields.encode()?;
+    let table = fields.encode(repaint && fields.get(Id::FillType)? == Some(0))?;
     let mut data = Vec::with_capacity(shape.len());
     for child in wire::children(shape)? {
         let child = child?;
@@ -837,7 +828,7 @@ fn rewrite(
         }
     }
     let mut result = wire::rebuild(shape, &data)?;
-    if gradient || changes.iter().any(DrawingChange::is_bitmap) {
+    if repaint {
         wire::finish_drawing_edit(shape, &mut result, 0)?;
     }
     Ok(result)

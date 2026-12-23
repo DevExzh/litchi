@@ -192,3 +192,6 @@ fn bitmap_file_header_is_outside_the_stored_dib() {
         .unwrap();
     assert!(same.patch().is_noop());
 }
+
+#[path = "ppt_picture_source/validation.rs"]
+mod validation;
