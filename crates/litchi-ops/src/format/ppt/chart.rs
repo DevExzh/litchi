@@ -125,9 +125,7 @@ fn series(plot: &Plot) -> Vec<Series> {
             let mut join = |role, count| {
                 let (index, source) = binding(role)?;
                 let mut out = String::new();
-                if count == 0 {
-                    return None;
-                }
+                let mut present = false;
                 for i in 0..count {
                     let point = if selection.is_empty() {
                         i + 1
@@ -138,9 +136,16 @@ fn series(plot: &Plot) -> Vec<Series> {
                         out.push(',');
                     }
                     if source == Source::Automatic && role == Role::Categories {
+                        present = true;
                         out.push_str(&point.to_string());
                     } else {
-                        match cells.get(&(index, point))? {
+                        // Graph omits empty cells. Keep the separator for
+                        // every position, including leading and trailing gaps.
+                        let Some(value) = cells.get(&(index, point)) else {
+                            continue;
+                        };
+                        present = true;
+                        match value {
                             ValueRef::Number(v) => out.push_str(&v.to_string()),
                             ValueRef::Text(v) => out.push_str(v),
                             ValueRef::Blank => {},
@@ -151,8 +156,8 @@ fn series(plot: &Plot) -> Vec<Series> {
                         return None;
                     }
                 }
-                remaining -= out.len();
-                Some(out)
+                remaining = remaining.checked_sub(out.len())?;
+                present.then_some(out)
             };
             Series {
                 name: name.map(str::to_owned),
@@ -417,5 +422,33 @@ impl ChartSummary {
                 _ => self.settings.get(i.checked_sub(14)?).cloned().flatten(),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_omits_cells_without_collapsing_the_remaining_points() {
+        let deck = litchi_ppt::Package::from_bytes(include_bytes!(
+            "../../../../../test-data/ole/ppt/graph-freeform.ppt"
+        ))
+        .unwrap();
+        let ppt = deck.presentation().unwrap();
+        for (missing, values, labels) in [
+            (1, ",3,7.25", ",South,West"),
+            (2, "5.5,,7.25", "North,,West"),
+            (3, "5.5,3,", "North,South,"),
+        ] {
+            let mut plot = litchi_ppt::chart::graph_plot(&ppt, 4).unwrap();
+            plot.cells
+                .retain(|c| !matches!(c, Cache::Graph { col, .. } if col.get()==missing));
+            let data = series(&plot);
+            assert_eq!(data[0].points[1].as_deref(), Some(values));
+            assert_eq!(data[0].points[0].as_deref(), Some(labels));
+            plot.cells.clear();
+            assert_eq!(series(&plot)[0].points, [None, None]);
+        }
     }
 }
