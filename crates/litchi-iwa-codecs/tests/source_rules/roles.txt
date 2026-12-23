@@ -86,7 +86,11 @@ src/drawable/image_adjustments/rewrite.rs raw
 src/drawable/image_adjustments/scan.rs raw
 src/drawable/image_adjustments/tests.rs test
 src/drawable/mod.rs structural
-src/drawable/movie_caption.rs lazy buffa_pages_movie_caption_generated
+src/drawable/movie_caption.rs wire
+src/drawable/movie_caption/read.rs lazy buffa_pages_movie_caption_generated
+src/drawable/movie_caption/rewrite.rs wire
+src/drawable/movie_caption/tests.rs test
+src/drawable/movie_caption/wire.rs wire
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/movie_playback/rewrite.rs raw
 src/drawable/movie_playback/scan.rs raw
