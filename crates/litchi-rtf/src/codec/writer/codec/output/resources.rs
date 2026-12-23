@@ -226,7 +226,9 @@ impl<W: Write> Writer<W> {
         self.write_str("{\\pict")?;
         match picture.image_type {
             ImageType::Emf => self.write_control_word("emfblip", None)?,
-            ImageType::Wmf => self.write_control_word("wmetafile", Some(8))?,
+            ImageType::Wmf => {
+                self.write_control_word("wmetafile", Some(picture.metafile_mode.unwrap_or(8)))?
+            },
             ImageType::Png => self.write_control_word("pngblip", None)?,
             ImageType::Jpeg => self.write_control_word("jpegblip", None)?,
             ImageType::Dib if picture.bitmap.windows_bitmap => {

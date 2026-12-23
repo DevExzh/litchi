@@ -138,7 +138,7 @@ impl History {
 
 mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
-pub use marks::SectionValue;
+pub use marks::{SectionValue, picture::PicturePatch};
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.
 const PARAGRAPH_SPLIT_BYTES: &[u8] = br"\par ";
@@ -566,8 +566,15 @@ impl HeaderFooterParagraph {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Error {
+    /// Failure associated with a zero-based input in a native update batch.
+    Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
     Refused(Refusal),
+    /// The crop or drawn extent cannot be represented on the indicated axis.
+    PictureCrop {
+        vertical: bool,
+        reason: &'static str,
+    },
     /// The edit engine violated a checked internal invariant.
     Internal(&'static str),
     /// The finite operation bound was exceeded.
@@ -709,6 +716,13 @@ pub enum Error {
 pub use litchi_core::edit::{Refusal, RefusalKind};
 
 impl Error {
+    fn at_update(self, index: usize) -> Self {
+        Self::Update {
+            index,
+            source: Box::new(self),
+        }
+    }
+
     pub(crate) const fn unsupported_source(reason: &'static str) -> Self {
         Self::Refused(Refusal::new(
             RefusalKind::UnsupportedContent,
@@ -730,6 +744,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(refusal) => refusal.fmt(formatter),
+            Self::PictureCrop { reason, .. } => formatter.write_str(reason),
             Self::Internal(reason) => write!(formatter, "internal RTF edit error: {reason}"),
             Self::Limit {
                 kind,
@@ -924,6 +939,7 @@ impl fmt::Display for Error {
             Self::History(reason) => write!(formatter, "RTF history refused commit: {reason}"),
             Self::Rtf(error) => error.fmt(formatter),
             Self::Write(error) => write!(formatter, "RTF candidate construction failed: {error}"),
+            Self::Update { index, source } => write!(formatter, "RTF update {index}: {source}"),
             Self::PatchConflict => {
                 formatter.write_str("RTF patch source does not match its expected snapshot")
             },
@@ -8781,7 +8797,7 @@ fn mapped_run_sources(
     if let Some(view) = transport.as_deref() {
         byte_offsets(
             view,
-            result
+            &mut result
                 .iter_mut()
                 .flat_map(|run| [&mut run.source.start, &mut run.source.end]),
         )?;
@@ -8873,7 +8889,7 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
         ));
     }
     if let Some(view) = transport.as_deref() {
-        byte_offsets(view, boundaries.iter_mut())?;
+        byte_offsets(view, &mut boundaries.iter_mut())?;
     }
     Ok(boundaries)
 }
@@ -12057,7 +12073,10 @@ fn body_opaque_source_offsets(source: &Package) -> Result<Vec<usize>, Error> {
         source.options(),
     )?;
     if let Some(view) = transport.as_deref() {
-        byte_offsets(view, [&mut body_span.start, &mut body_span.end].into_iter())?;
+        byte_offsets(
+            view,
+            &mut [&mut body_span.start, &mut body_span.end].into_iter(),
+        )?;
     }
     let mut search_start = body_span.start;
     let mut offsets = Vec::new();

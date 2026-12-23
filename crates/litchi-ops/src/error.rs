@@ -3023,6 +3023,8 @@ impl Classify for litchi_rtf::Error {
 impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::Update { source, .. } => source.classify(),
+            Self::PictureCrop { .. } => Class::of(Code::UnsupportedProperty),
             Self::Refused(refusal) => refusal.kind().classify(),
             // The input bound is the source limit of `OpenOptions::rtf_options`.
             Self::InputTooLarge { limit, .. } if *limit != usize::MAX => {

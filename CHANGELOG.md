@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
@@ -492,6 +493,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
 - The release `litchi` CLI strips symbols. `cargo build-cli-small` builds for the host by default and drops unwind tables on x86-64 and AArch64 Linux with glibc or musl and a compatible linker. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
+- **Breaking:** `litchi_rtf::Picture` gains `metafile_mode` and is now `#[non_exhaustive]`. Replace struct literals with `Picture::new` and assign the fields you need. `computed_width` and `computed_height` return the drawn size in twips after cropping and scaling. For missing goals, these methods previously treated raw `\picw` and `\pich` values as twips. They now use the physical image size or return `None` if it is unknown.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
   compile. Start from `PageSetup::default()` or a setup read through

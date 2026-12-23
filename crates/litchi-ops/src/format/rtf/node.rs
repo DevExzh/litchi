@@ -811,12 +811,19 @@ impl<'a> Props<'a> {
                 }
             },
             Self::Picture(picture) => match index {
-                0 => picture_extent(picture.goal_width, picture.scale_x)
-                    .or_else(|| picture_extent(picture.width, None))
+                0 | 1 => picture.display_twips()[index]
+                    .map(Length::from_twips)
                     .map(Value::Length),
-                1 => picture_extent(picture.goal_height, picture.scale_y)
-                    .or_else(|| picture_extent(picture.height, None))
-                    .map(Value::Length),
+                3 => picture
+                    .alt_text()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| Value::Text(Cow::Borrowed(s))),
+                4 => Some(Value::Text(Cow::Owned(
+                    picture
+                        .crop_percentages()?
+                        .map(|n| (f64::from(n) / 1000.0).to_string())
+                        .join(","),
+                ))),
                 2 => Some(Value::Token(match picture.image_type {
                     litchi_rtf::ImageType::Png => "png",
                     litchi_rtf::ImageType::Jpeg => "jpeg",
@@ -1002,18 +1009,6 @@ const fn merge_name(role: litchi_rtf::table::TableCellMergeRole) -> crate::node:
         litchi_rtf::table::TableCellMergeRole::First => "restart",
         litchi_rtf::table::TableCellMergeRole::Continuation => "continue",
     })
-}
-
-/// A picture extent from twips and an optional percentage scale.
-fn picture_extent(twips: Option<i32>, scale: Option<i32>) -> Option<crate::value::Length> {
-    let twips = i64::from(twips?);
-    let scaled = match scale {
-        Some(percent) => twips.checked_mul(i64::from(percent))?.checked_div(100)?,
-        None => twips,
-    };
-    i32::try_from(scaled)
-        .ok()
-        .map(crate::value::Length::from_twips)
 }
 
 const fn number_format(kind: litchi_rtf::list::ListLevelType) -> &'static str {

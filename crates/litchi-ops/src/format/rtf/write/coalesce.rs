@@ -299,6 +299,8 @@ struct Item {
 
 pub(crate) struct Run {
     base: Rtf,
+    pictures: Option<Box<super::picture::Batch>>,
+    sections: Option<Box<super::marks::section::Batch>>,
     tables: Option<Box<super::RunTables>>,
     /// Built on the first plan that reads it; admitted when the run opens.
     source: std::sync::OnceLock<SourceIndex>,
@@ -327,7 +329,9 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
     if path_arg.raw {
         return Ok(false);
     }
-    Ok(text_or_body_target(path_arg.path(), props).is_some())
+    Ok(text_or_body_target(path_arg.path(), props).is_some()
+        || super::removal::picture_path(path_arg.path()).is_some()
+        || super::marks::section::path(path_arg.path(), props).is_some())
 }
 
 impl Run {
@@ -352,6 +356,8 @@ impl Run {
         }
         Ok(Some(Self {
             base: base.clone(),
+            pictures: None,
+            sections: None,
             tables: None,
             // Index storage has its own check against the staging bound;
             // it is not authored payload/action charge (nor a heap budget).
@@ -379,6 +385,36 @@ impl Run {
         props: &Props<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
+        if let Some(section) = target
+            .path()
+            .and_then(|p| super::marks::section::path(p.path(), props))
+        {
+            if !self.items.is_empty() || self.pictures.is_some() {
+                return Ok(None);
+            }
+            let batch = self.sections.get_or_insert_with(|| {
+                Box::new(super::marks::section::Batch::new(&self.base, index))
+            });
+            return batch.push(index, &self.base, section, props, &self.limits);
+        }
+        if self.sections.is_some() {
+            return Ok(None);
+        }
+        if let Some(path) = target
+            .path()
+            .and_then(|p| super::removal::picture_path(p.path()))
+        {
+            if !self.items.is_empty() {
+                return Ok(None);
+            }
+            let batch = self
+                .pictures
+                .get_or_insert_with(|| Box::new(super::picture::Batch::new(&self.base, index)));
+            return batch.push(index, &self.base, path, props, &self.limits);
+        }
+        if self.pictures.is_some() {
+            return Ok(None);
+        }
         let Some(target) = target
             .path()
             .and_then(|p| text_or_body_target(p.path(), props))
@@ -477,7 +513,11 @@ impl Run {
     }
 
     pub(crate) fn first_index(&self) -> Option<usize> {
-        self.items.first().map(|item| item.index)
+        self.pictures
+            .as_ref()
+            .map(|batch| batch.first)
+            .or_else(|| self.sections.as_ref().map(|b| b.first))
+            .or_else(|| self.items.first().map(|item| item.index))
     }
 
     fn stage(&mut self, plan: Plan, index: usize, props: &Props<'_>) -> Result<bool> {
@@ -542,6 +582,12 @@ impl Run {
     }
 
     pub(crate) fn commit(self) -> Result<(Rtf, Commit)> {
+        if let Some(batch) = self.sections {
+            return batch.commit(&self.base, &self.limits);
+        }
+        if let Some(batch) = self.pictures {
+            return batch.commit(&self.base, &self.limits);
+        }
         let Self {
             base,
             tables,
@@ -595,7 +641,7 @@ pub(super) fn direct_target(path: &Path<'_>) -> Option<Target> {
         return None;
     }
     let steps = path.steps();
-    if let Some(destination) = destination_path(steps) {
+    if let Some(destination) = super::destination::destination_path(steps) {
         return Some(Target::DestinationPath(destination));
     }
     if !(steps.len() == 2 || steps.len() == 3) {
@@ -620,50 +666,6 @@ pub(super) fn direct_target(path: &Path<'_>) -> Option<Target> {
     })
 }
 
-/// An exact, purely positional destination-story path.
-fn destination_path(steps: &[Step<'_>]) -> Option<super::destination::DirectPath> {
-    use super::destination::DirectPath;
-    let named = |step: &Step<'_>, names: &[&str]| names.iter().any(|name| name_is(step, name));
-    match steps {
-        [body, table, row, cell]
-            if body_step(body)
-                && named(table, &["tbl", "table"])
-                && named(row, &["tr", "row"])
-                && named(cell, &["tc", "cell"]) =>
-        {
-            Some(DirectPath::Cell(
-                table.index()?.get(),
-                row.index()?.get(),
-                cell.index()?.get(),
-            ))
-        },
-        [story] | [story, _] if named(story, &["header", "footer"]) => {
-            let paragraph = match steps.get(1) {
-                Some(step) if named(step, &["p", "paragraph"]) => Some(step.index()?.get()),
-                Some(_) => return None,
-                None => None,
-            };
-            Some(DirectPath::Story {
-                headers: name_is(story, "header"),
-                story: story.index()?.get(),
-                paragraph,
-            })
-        },
-        [note] if named(note, &["footnote", "endnote"]) => Some(DirectPath::Note {
-            footnotes: name_is(note, "footnote"),
-            ordinal: note.index()?.get(),
-        }),
-        [comments, comment] if bare(comments, "comments") && name_is(comment, "comment") => {
-            Some(DirectPath::Comment(comment.index()?.get()))
-        },
-        _ => None,
-    }
-}
-
-fn bare(step: &Step<'_>, name: &str) -> bool {
-    name_is(step, name) && step.predicates().is_empty()
-}
-
 pub(super) fn body_step(step: &Step<'_>) -> bool {
     name_is(step, "body")
         && match step.predicates() {
@@ -673,7 +675,7 @@ pub(super) fn body_step(step: &Step<'_>) -> bool {
         }
 }
 
-fn name_is(step: &Step<'_>, name: &str) -> bool {
+pub(super) fn name_is(step: &Step<'_>, name: &str) -> bool {
     super::name_eq(step.name(), name)
 }
 

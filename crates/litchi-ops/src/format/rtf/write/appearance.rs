@@ -50,6 +50,8 @@ pub(super) fn key<'a>(fields: &ParagraphProperties<'a>) -> &'a str {
         .map_or("style", |&(_, name, _)| name)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn unsupported(name: &str, reason: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, reason)
         .with_property_wire(name)

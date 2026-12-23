@@ -95,7 +95,7 @@ pub(super) fn run_format_patch(
         if name.eq_ignore_ascii_case("text") {
             continue;
         }
-        patch = run_property(file, patch, current, name, value, Some(tables))?;
+        patch = run_property(file, patch, current, name, value, tables)?;
     }
     Ok(patch)
 }
@@ -106,7 +106,7 @@ pub(super) fn run_property(
     current: Resources<'_>,
     name: &str,
     value: &PropValue<'_>,
-    tables: Option<&mut RunTables>,
+    tables: &mut RunTables,
 ) -> Result<RunFormatPatch> {
     use litchi_rtf::edit::Script;
     let unsupported = || {
@@ -124,16 +124,8 @@ pub(super) fn run_property(
         .ok_or_else(unsupported)?;
     let flag = || run_bool(value, spec.name);
     let source = &file.0.package;
-    match index {
-        21 => return Ok(patch.with_shadow(flag()?)),
-        22 => return Ok(patch.with_emboss(flag()?)),
-        23 => return Ok(patch.with_imprint(flag()?)),
-        24 => return Ok(patch.with_no_proof(flag()?)),
-        25 => return Ok(patch.with_rtl(flag()?)),
-        _ => {},
-    }
-    Ok(match spec.name {
-        "font" => {
+    Ok(match index {
+        1 => {
             let name = value.as_text().ok_or_else(|| {
                 Error::new(Code::InvalidValue, "expected an RTF font name")
                     .with_property_wire(spec.name)
@@ -143,21 +135,11 @@ pub(super) fn run_property(
             if current.font == Some(name) && patch.font_name(source).is_none() {
                 return Ok(patch);
             }
-            if let Some(tables) = tables {
-                return tables
-                    .font(patch, name)
-                    .map_err(|e| Error::from(e).with_property_wire(spec.name));
-            }
-            patch.with_font(source, name).ok_or_else(|| {
-                Error::new(
-                    Code::UnsupportedCapability,
-                    "use a unique primary font name from the RTF font table",
-                )
-                .with_property_wire(spec.name)
-                .with_format(FileFormat::Rtf)
-            })?
+            tables
+                .font(patch, name)
+                .map_err(|e| Error::from(e).with_property_wire(spec.name))?
         },
-        "color" | "highlight" | "underline.color" | "fill" => value
+        5 | 18..=20 => value
             .with_coerced(spec.ty, |v| {
                 use crate::value::{Base, Color};
                 use litchi_rtf::color::{Color as Rgb, Value};
@@ -176,64 +158,44 @@ pub(super) fn run_property(
                         ));
                     },
                 };
-                if index == 19 || index == 20 {
-                    let tables = tables.ok_or_else(unsupported)?;
-                    if index == 19 {
-                        if current.underline == Some(paint) {
-                            return Ok(patch);
-                        }
-                        return tables.underline(patch, paint).map_err(Error::from);
-                    }
-                    if current.fill == Some(paint) {
-                        return Ok(patch);
-                    }
-                    return tables.fill(patch, paint).map_err(Error::from);
+                let already = match index {
+                    5 => current.color == Some(paint) && patch.foreground(source).is_none(),
+                    18 => current.highlight == Some(paint) && patch.highlight(source).is_none(),
+                    19 => current.underline == Some(paint),
+                    _ => current.fill == Some(paint),
+                };
+                if already {
+                    return Ok(patch);
                 }
-                if spec.name == "color" {
-                    if current.color == Some(paint) && patch.foreground(source).is_none() {
-                        return Ok(patch);
-                    }
-                    if let Some(tables) = tables {
-                        return tables.foreground(patch, paint).map_err(Error::from);
-                    }
-                    patch.with_foreground(source, paint)
-                } else {
-                    if current.highlight == Some(paint) && patch.highlight(source).is_none() {
-                        return Ok(patch);
-                    }
-                    if let Some(tables) = tables {
-                        return tables.highlight(patch, paint).map_err(Error::from);
-                    }
-                    patch.with_highlight(source, paint)
+                match index {
+                    5 => tables.foreground(patch, paint),
+                    18 => tables.highlight(patch, paint),
+                    19 => tables.underline(patch, paint),
+                    _ => tables.fill(patch, paint),
                 }
-                .ok_or_else(|| {
-                    Error::new(
-                        Code::UnsupportedCapability,
-                        "use a color from the RTF color table",
-                    )
-                })
+                .map_err(Error::from)
             })
             .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
-        "size" => patch.with_size(run_size(value)?),
-        "bold" => patch.with_bold(flag()?),
-        "italic" => patch.with_italic(flag()?),
-        "underline" => patch.with_underline(run_underline(value)?),
-        "strike" => patch.with_strike(flag()?),
-        "dstrike" => patch.with_double_strike(flag()?),
-        "vanish" => patch.with_hidden(flag()?),
-        "caps" => patch.with_all_caps(flag()?),
-        "smallcaps" => patch.with_small_caps(flag()?),
-        "outline" => patch.with_outline(flag()?),
-        "superscript" | "subscript" | "vertAlign" => {
-            let script = match spec.name {
-                "superscript" => {
+        2 => patch.with_size(run_size(value)?),
+        3 => patch.with_bold(flag()?),
+        4 => patch.with_italic(flag()?),
+        6 => patch.with_underline(run_underline(value)?),
+        7 => patch.with_strike(flag()?),
+        8 => patch.with_double_strike(flag()?),
+        9 => patch.with_hidden(flag()?),
+        10 => patch.with_all_caps(flag()?),
+        11 => patch.with_small_caps(flag()?),
+        12 => patch.with_outline(flag()?),
+        14..=16 => {
+            let script = match index {
+                14 => {
                     if flag()? {
                         Script::Super
                     } else {
                         Script::ClearSuper
                     }
                 },
-                "subscript" => {
+                15 => {
                     if flag()? {
                         Script::Sub
                     } else {
@@ -266,7 +228,7 @@ pub(super) fn run_property(
                 patch.with_script(script)
             }
         },
-        "charSpacing" => {
+        17 => {
             let twips = length_twips(value, spec.name, spec.ty, "run character spacing")?;
             let spacing = i16::try_from(twips)
                 .ok()
@@ -281,6 +243,11 @@ pub(super) fn run_property(
                 })?;
             patch.with_expansion(litchi_rtf::text::Expansion::Twips(spacing))
         },
+        21 => patch.with_shadow(flag()?),
+        22 => patch.with_emboss(flag()?),
+        23 => patch.with_imprint(flag()?),
+        24 => patch.with_no_proof(flag()?),
+        25 => patch.with_rtl(flag()?),
         _ => return Err(unsupported()),
     })
 }
@@ -457,7 +424,7 @@ pub(super) fn paragraph_fields<'a>(
                     Resources::default(),
                     key.as_str(),
                     value,
-                    Some(tables),
+                    tables,
                 )?;
                 continue;
             }
