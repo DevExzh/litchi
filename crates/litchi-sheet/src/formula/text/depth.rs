@@ -3,10 +3,14 @@
 
 use super::{ParseError, Parser};
 
+// The grouping pass consumes a larger frame than the text parser on a
+// default Rust worker stack. Count nodes along a path, not across arguments.
+const MAX_HEIGHT: usize = 512;
+
 impl Parser {
     pub(super) fn extend_tree(&mut self, other: usize) -> Result<(), ParseError> {
         self.height = self.height.max(other) + 1;
-        if self.height > 4096 {
+        if self.height > MAX_HEIGHT {
             return Err(self.error());
         }
         Ok(())
@@ -15,11 +19,13 @@ impl Parser {
 
 #[test]
 fn bounded_text_and_tree_depth() {
-    use super::parse;
+    use super::{clean_rendered, parse, print};
     for (prefix, suffix) in [("(", ")"), ("SUM(", ")"), ("-", ""), ("1+", ""), ("", "%")] {
         let input = format!("{}1{}", prefix.repeat(100_000), suffix.repeat(100_000));
         assert!(parse(&input).is_err(), "{prefix} {suffix}");
     }
+    let chain = format!("{}1", "1+".repeat(MAX_HEIGHT));
+    assert_eq!(print(&clean_rendered(parse(&chain).unwrap())), chain);
     let wide = format!("SUM({}1)", "1,".repeat(10_000));
     assert!(parse(&wide).is_ok());
 }

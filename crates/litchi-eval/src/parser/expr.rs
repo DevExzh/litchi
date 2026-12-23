@@ -416,3 +416,19 @@ fn nesting_limits_apply_to_the_evaluated_tree() {
         ));
     }
 }
+
+#[test]
+fn the_deepest_admitted_expressions_can_be_evaluated() {
+    use crate::engine::{evaluate_expression, test_helpers::TestEngine};
+
+    let engine = TestEngine::new();
+    for (prefix, suffix, count) in [
+        ("SUM(", ")", MAX_DEPTH / CALL_COST),
+        ("-", "", MAX_DEPTH),
+        ("1+", "", MAX_DEPTH),
+    ] {
+        let input = format!("{}1{}", prefix.repeat(count), suffix.repeat(count));
+        let expr = checked_expression("Sheet1", &input).unwrap().unwrap();
+        evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+    }
+}
