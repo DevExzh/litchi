@@ -4261,7 +4261,7 @@ pub mod document {
     use super::*;
 
     /// `author` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `autoHyphenation` (bool), scoped to the `document` element.
@@ -4297,7 +4297,7 @@ pub mod document {
     pub const CHAR_SPACING_CONTROL: PropKey<tokens::document::CharSpacingControl> = PropKey::new("charSpacingControl");
 
     /// `created` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `defaultTabStop` (string), scoped to the `document` element.
@@ -4305,7 +4305,7 @@ pub mod document {
     pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
     /// `description` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `displayBackgroundShape` (bool), scoped to the `document` element.
@@ -4333,7 +4333,7 @@ pub mod document {
     pub const GUTTER_AT_TOP: PropKey<bool> = PropKey::new("gutterAtTop");
 
     /// `keywords` (list), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `kinsoku` (bool), scoped to the `document` element.
@@ -4341,7 +4341,7 @@ pub mod document {
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lastModifiedBy` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
@@ -4349,7 +4349,7 @@ pub mod document {
     pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
     /// `modified` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
@@ -4385,7 +4385,7 @@ pub mod document {
     pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePersonalInformation");
 
     /// `revisionNumber` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
     /// `saveSubsetFonts` (bool), scoped to the `document` element.
@@ -4397,7 +4397,7 @@ pub mod document {
     pub const SECTION_COUNT: PropKey<i64> = PropKey::new("sectionCount");
 
     /// `subject` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
     /// `tableCount` (int, read only), scoped to the `document` element.
@@ -4405,7 +4405,7 @@ pub mod document {
     pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
     /// `title` (string), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `trackRevisions` (bool), scoped to the `document` element.
