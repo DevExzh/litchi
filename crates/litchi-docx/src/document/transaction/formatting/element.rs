@@ -1185,7 +1185,11 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
-    pub(crate) fn format_cell_at(
+    /// Edit direct cell formatting at a verified row and cell position.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets, incompatible merges and unsafe spans.
+    pub fn format_cell_at(
         &mut self,
         path: &ElementPath,
         change: &mut dyn FnMut(&mut properties::Cell),
@@ -1318,7 +1322,11 @@ impl Edit {
         )
     }
 
-    pub(crate) fn set_table_properties_at(
+    /// Apply direct table or cell layout to a body or isolated story.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets and incompatible properties.
+    pub fn set_table_properties_at(
         &mut self,
         path: &ElementPath,
         update: &properties::TablePropertyUpdate,

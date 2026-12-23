@@ -262,3 +262,58 @@ fn nested_layout_does_not_change_the_containing_table() {
         Some("nil")
     );
 }
+
+#[test]
+fn story_tables_keep_separate_owners() {
+    use litchi_ops::NewNode;
+    let initial = open(false)
+        .add(
+            "/",
+            NewNode::wire("header").prop(Key::wire("text"), "Header"),
+        )
+        .unwrap()
+        .into_file();
+    let note = initial
+        .add(
+            "/body/p[1]",
+            NewNode::wire("footnote").prop(Key::wire("text"), "Note"),
+        )
+        .unwrap();
+    let note_path = note.path.to_string();
+    let file = note.into_file();
+    let mut edited = file.clone();
+    for parent in ["/header[1]", &note_path] {
+        let result = edited
+            .add(
+                parent,
+                NewNode::wire("table")
+                    .prop(Key::wire("data"), "A,B")
+                    .prop(Key::wire("padding"), 20),
+            )
+            .unwrap();
+        let path = result.path.to_string();
+        let edited_table = result
+            .file
+            .set(&path, props! {Key::wire("tblLook")=>"0420"})
+            .unwrap();
+        let edited_row = edited_table
+            .set(&format!("{path}/tr[1]"), props! {Key::wire("header")=>true})
+            .unwrap();
+        edited = edited_row
+            .set(
+                &format!("{path}/tr[1]/tc[2]"),
+                props! {Key::wire("width")=>"45%"},
+            )
+            .unwrap();
+        let saved = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            layout_value(&saved, &path, "tblLook").as_deref(),
+            Some("0420")
+        );
+        assert_eq!(
+            layout_value(&saved, &format!("{path}/tr[1]/tc[2]"), "width").as_deref(),
+            Some("45%")
+        );
+    }
+    assert_eq!(main_document_xml(&edited), main_document_xml(&file));
+}

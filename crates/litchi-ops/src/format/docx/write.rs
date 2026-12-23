@@ -628,7 +628,10 @@ impl Docx {
         let kind = match stories[0].1 {
             Kind::Paragraph => TargetKind::Paragraph,
             Kind::Run => TargetKind::Run,
-            _ => return Err(unsupported("story paragraphs and runs are set")),
+            Kind::Table => TargetKind::Table,
+            Kind::Row => TargetKind::Row,
+            Kind::Cell => TargetKind::Cell,
+            _ => return Err(unsupported("this story element cannot be formatted")),
         };
         if stories.iter().any(|(_, other)| *other != stories[0].1) {
             return Err(unsupported("one DOCX mutation cannot mix target kinds"));
@@ -667,6 +670,10 @@ impl Docx {
             let group = &stories[index..end];
             eager.edit_story(super::story::target(&key), |story| -> Result<()> {
                 for ((_, path), _) in group {
+                    if matches!(kind, TargetKind::Table | TargetKind::Row | TargetKind::Cell) {
+                        table::format_story(story, path, kind, &assignments)?;
+                        continue;
+                    }
                     for assignment in &assignments {
                         apply_story(story, path, kind, assignment)
                             .map_err(|error| property_error(error, &assignment.key))?;

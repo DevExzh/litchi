@@ -733,7 +733,7 @@ pub(super) fn order_key(path: &ElementPath) -> Vec<(u8, usize)> {
 /// A new table from the add properties: `rows`, `cols`, `data`, `style` and
 /// `colWidths`, and the borders `border.*` ask for, which are
 /// written once the table is inserted.
-fn new_table(
+pub(super) fn new_table(
     props: &Props<'_>,
     layout: &mut litchi_docx::properties::TablePropertyUpdate,
 ) -> Result<(NewTable, Option<litchi_docx::properties::TableBorders>)> {

@@ -38,3 +38,49 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
     }
     Ok(())
 }
+
+pub(super) fn format_story(
+    story: &mut litchi_docx::document::raw::Tree,
+    path: &litchi_docx::document::ElementPath,
+    kind: super::TargetKind,
+    assignments: &[super::Assignment<'_>],
+) -> Result<()> {
+    use super::{Operation, Setter, TargetKind};
+    if let Some(update) = super::table_layout(assignments, kind == TargetKind::Cell)? {
+        story.set_table_properties_at(path, &update)?;
+    }
+    let mut result = Ok(());
+    let mut apply =
+        |change: &mut dyn FnMut(Setter, Option<crate::value::Scalar<'_>>) -> Result<()>| {
+            for a in assignments {
+                if matches!(a.setter(), Setter::TableLayout(_)) {
+                    continue;
+                }
+                result = a.entry.prepare(Operation::Set, &a.value, &mut *change);
+                if result.is_err() {
+                    break;
+                }
+            }
+        };
+    match kind {
+        TargetKind::Row => {
+            story.format_row_at(path, |row| apply(&mut |s, v| s.apply_row(row, v)))?;
+        },
+        TargetKind::Table
+            if !assignments
+                .iter()
+                .any(|a| matches!(a.setter(), Setter::TableLayout(_))) =>
+        {
+            story.format_table_at(path, |t| apply(&mut |s, v| s.apply_table(t, v)))?;
+        },
+        TargetKind::Cell
+            if assignments
+                .iter()
+                .any(|a| !matches!(a.setter(), Setter::TableLayout(_))) =>
+        {
+            story.format_cell_at(path, &mut |c| apply(&mut |s, v| s.apply_cell(c, v)))?;
+        },
+        _ => {},
+    }
+    result
+}
