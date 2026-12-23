@@ -698,13 +698,16 @@ crate::registry::registry! {
 }
 
 /// Keep the metadata indexes and append the document settings in registry order.
-pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
+pub(crate) static DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
     let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
         crate::format::metadata::root_capability(DOCUMENT_PROPS);
-    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::PROPS.len()];
+    let mut all = [metadata[0];
+        DOCUMENT_PROPS.len() + super::settings::PROPS.len() + super::layout::PROPS.len()];
     let (head, tail) = all.split_at_mut(metadata.len());
     head.copy_from_slice(&metadata);
-    tail.copy_from_slice(super::settings::PROPS);
+    let (settings, layout) = tail.split_at_mut(super::settings::PROPS.len());
+    settings.copy_from_slice(super::settings::PROPS);
+    layout.copy_from_slice(super::layout::PROPS);
     all
 };
 
@@ -1289,23 +1292,6 @@ pub(crate) const COMMENT_REGISTRY: crate::registry::Table<Setter, 10, 1> =
 /// The comment element's properties.
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &COMMENT_REGISTRY.readable();
 
-static SDT_LOCK: Tokens = Tokens::new(
-    "content control lock",
-    &["unlocked", "sdtLocked", "contentLocked", "sdtContentLocked"],
-    &[],
-);
-
-// `SdtBlockToNode`: the content control's identity.
-crate::registry::registry! {
-    pub(crate) SDT_PROPS, SDT_REGISTRY: () {
-    crate::registry::Entry::read(PropSpec::new("type", ValueType::Text)),
-    crate::registry::Entry {spec: PropSpec::new("lock", ValueType::Token(&SDT_LOCK)), access:crate::registry::Access::Set(()), constraint:Constraint::None, clear:false},
-    crate::registry::Entry::read(PropSpec::new("alias", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("tag", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("sdtId", ValueType::Int)),
-    }
-}
-
 /// An equation's `mode`: OfficeCLI writes `display` for block equations.
 pub(crate) static EQUATION_MODE: Tokens = Tokens::new("equation mode", &["display", "inline"], &[]);
 
@@ -1613,7 +1599,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     CONTAINERS,
                     BLOCKS,
                     &["/body/sdt[N]", "/body/sdt[@sdtId=X]"],
-                    SDT_PROPS,
+                    super::control::SDT_PROPS,
                 ),
                 &["sdtId"],
             ),

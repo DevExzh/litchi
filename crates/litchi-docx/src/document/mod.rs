@@ -86,7 +86,7 @@ pub(crate) use transaction::{ManagedAdmission, ManagedNamespaceAdmission, Manage
 pub(crate) use transaction::{TransferPart, TransferRelationship, durable_transfer_operations};
 pub(crate) use transaction::{is_revision_range_marker, validate_paragraph_text};
 
-pub use blocks::{BlockContentControl, BlockKind, Blocks, IndexedBlock};
+pub use blocks::{BlockContentControl, BlockKind, Blocks, ControlDetails, IndexedBlock};
 pub(crate) use blocks::{BlockIndex, ContainerRoot, index as index_blocks};
 pub use model::{Block, Document, Element, ImageWatermarkPart, OpaqueBlock};
 
