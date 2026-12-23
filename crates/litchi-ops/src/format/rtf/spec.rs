@@ -792,15 +792,18 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("tgtFrame", ValueType::Text, Access::READ),
 ];
 
-/// Picture properties: the displayed extent and the native media format.
-pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), Access::READ),
-    prop(
-        "height",
-        ValueType::Length(LengthSpec::EXTENT),
-        Access::READ,
-    ),
+/// Inline pictures and their Word compatibility copies.
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET),
+    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_SET),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
+    prop("alt", ValueType::Text, READ_SET),
+    prop("crop", ValueType::Text, READ_SET),
+    prop("cropLeft", ValueType::Text, SET_ONLY),
+    prop("cropTop", ValueType::Text, SET_ONLY),
+    prop("cropRight", ValueType::Text, SET_ONLY),
+    prop("cropBottom", ValueType::Text, SET_ONLY),
+    prop("src", ValueType::Text, SET_ONLY),
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
@@ -1430,7 +1433,7 @@ const fn read_gap(element: &'static str) -> GapSpec {
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
     "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
-    "bookmark", "field", "toc", "tab", "style",
+    "bookmark", "field", "toc", "tab", "style", "picture",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1469,7 +1472,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
     operation_gap(
         "get",
         "metadata",
@@ -1650,14 +1653,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "picture",
         "native-picture-insertion",
         PICTURE_EDITOR,
-        "the native RTF editor cannot insert `\\pict` groups; existing payloads can be replaced natively at equal size only",
-    ),
-    operation_gap(
-        "set",
-        "picture",
-        "native-picture-properties",
-        PICTURE_EDITOR,
-        "picture extent and format are read-only",
+        "the native RTF editor cannot insert inline pictures",
     ),
     operation_gap(
         "remove",

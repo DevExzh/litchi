@@ -290,6 +290,7 @@ struct Item {
 
 pub(crate) struct Run {
     base: Rtf,
+    pictures: Option<Box<super::picture::Batch>>,
     tables: Option<Box<super::RunTables>>,
     /// Built on the first plan that reads it; admitted when the run opens.
     source: std::sync::OnceLock<SourceIndex>,
@@ -318,7 +319,8 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
     if path_arg.raw {
         return Ok(false);
     }
-    Ok(text_or_body_target(path_arg.path(), props).is_some())
+    Ok(text_or_body_target(path_arg.path(), props).is_some()
+        || super::removal::picture_path(path_arg.path()).is_some())
 }
 
 impl Run {
@@ -343,6 +345,7 @@ impl Run {
         }
         Ok(Some(Self {
             base: base.clone(),
+            pictures: None,
             tables: None,
             // Index storage has its own check against the staging bound;
             // it is not authored payload/action charge (nor a heap budget).
@@ -370,6 +373,21 @@ impl Run {
         props: &Props<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
+        if let Some(path) = target
+            .path()
+            .and_then(|p| super::removal::picture_path(p.path()))
+        {
+            if !self.items.is_empty() {
+                return Ok(None);
+            }
+            let batch = self
+                .pictures
+                .get_or_insert_with(|| Box::new(super::picture::Batch::new(&self.base, index)));
+            return batch.push(&self.base, path, props, &self.limits);
+        }
+        if self.pictures.is_some() {
+            return Ok(None);
+        }
         let Some(target) = target
             .path()
             .and_then(|p| text_or_body_target(p.path(), props))
@@ -468,7 +486,10 @@ impl Run {
     }
 
     pub(crate) fn first_index(&self) -> Option<usize> {
-        self.items.first().map(|item| item.index)
+        self.pictures
+            .as_ref()
+            .map(|batch| batch.first)
+            .or_else(|| self.items.first().map(|item| item.index))
     }
 
     fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
@@ -524,6 +545,9 @@ impl Run {
     }
 
     pub(crate) fn commit(self) -> Result<(Rtf, Commit)> {
+        if let Some(batch) = self.pictures {
+            return batch.commit(&self.base, &self.limits);
+        }
         let Self {
             base,
             tables,

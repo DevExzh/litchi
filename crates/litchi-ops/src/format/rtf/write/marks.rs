@@ -142,7 +142,7 @@ fn scalar<T>(
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
-fn twips(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i32> {
+pub(super) fn twips(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i32> {
     scalar(specs, key, value, |value| match value {
         Scalar::Length(length) => length.checked_twips(),
         _ => None,

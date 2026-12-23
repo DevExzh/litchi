@@ -1,0 +1,233 @@
+//! Main-story picture assignments and positional batches.
+
+use super::super::spec::PICTURE_PROPS;
+use super::{Commit, Rtf, bound, marks, native_edit, publish_format};
+use crate::error::{Code, Error, Result};
+use crate::props::Props;
+use crate::transaction::{LimitKind, SemanticLimits};
+use litchi_core::FileFormat;
+use litchi_rtf::edit::PicturePatch;
+
+static ALIASES: [(&str, usize); 5] = [
+    ("w", 0),
+    ("h", 1),
+    ("altText", 3),
+    ("description", 3),
+    ("path", 9),
+];
+
+fn invalid() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "invalid or conflicting RTF picture properties",
+    )
+    .with_format(FileFormat::Rtf)
+}
+
+fn percentage(raw: &str, signed: bool) -> Result<i32> {
+    let raw = raw.trim();
+    let percent;
+    let value = if raw.ends_with('%') {
+        raw
+    } else {
+        percent = format!("{raw}%");
+        &percent
+    };
+    let (min, max) = if signed {
+        (i32::MIN, i32::MAX)
+    } else {
+        (0, 100_000)
+    };
+    litchi_drawingml::lexical::percentage_in(value, min, max).map_err(|_| invalid())
+}
+
+fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
+    let check = |n| bound(LimitKind::StagedBytes, n, maximum);
+    if let Some(uri) = src.strip_prefix("data:") {
+        use base64::Engine as _;
+        let (header, data) = uri.split_once(',').ok_or_else(invalid)?;
+        if !header.ends_with(";base64") {
+            return Err(invalid());
+        }
+        check(data.len() / 4 * 3)?;
+        return base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .map_err(|_| invalid());
+    }
+    crate::format::picture_bytes(src, maximum, check)
+}
+
+fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
+    let mut patch = PicturePatch::default();
+    let mut seen = 0_u16;
+    let mut src = None;
+    for (key, value) in props.iter() {
+        let index = PICTURE_PROPS
+            .iter()
+            .position(|p| p.access.set && key.eq_ignore_ascii_case(p.name))
+            .or_else(|| {
+                ALIASES
+                    .iter()
+                    .find(|(name, _)| key.eq_ignore_ascii_case(name))
+                    .map(|a| a.1)
+            })
+            .ok_or_else(|| {
+                Error::new(
+                    Code::UnsupportedCapability,
+                    "the requested RTF picture property is not writable",
+                )
+                .with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Rtf)
+            })?;
+        let name = PICTURE_PROPS[index].name;
+        let mask = if index == 4 { 0b1111 << 5 } else { 1 << index };
+        if seen & mask != 0 {
+            return Err(invalid().with_property_wire(name));
+        }
+        seen |= mask;
+        let text = || value.as_text().ok_or_else(invalid);
+        match index {
+            0 | 1 => {
+                let n = marks::twips(PICTURE_PROPS, name, value)?;
+                if n <= 0 {
+                    return Err(invalid().with_property_wire(name));
+                }
+                patch.extent[index] = Some(n);
+            },
+            3 => patch.alt = Some(text()?.to_owned()),
+            4 => {
+                let s = text()?;
+                if s.contains(',') {
+                    let mut parts = s.split(',');
+                    for edge in &mut patch.crop {
+                        *edge = Some(percentage(parts.next().ok_or_else(invalid)?, true)?);
+                    }
+                    if parts.next().is_some() {
+                        return Err(invalid());
+                    }
+                } else {
+                    patch.crop = [Some(percentage(s, false)?); 4];
+                }
+            },
+            5..=8 => patch.crop[index - 5] = Some(percentage(text()?, false)?),
+            _ => src = Some(text()?),
+        }
+    }
+    if seen == 0 {
+        return Err(invalid());
+    }
+    if let Some(src) = src {
+        patch.data = Some(read_source(src, limit).map_err(|e| e.with_property_wire("src"))?);
+    }
+    Ok(patch)
+}
+
+fn charge(patch: &PicturePatch) -> usize {
+    size_of::<PicturePatch>()
+        .saturating_add(patch.alt.as_ref().map_or(0, String::len))
+        .saturating_add(patch.data.as_ref().map_or(0, Vec::len).saturating_mul(2))
+}
+
+fn publish(
+    file: &Rtf,
+    updates: &[(usize, PicturePatch)],
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let native = native_edit(file, limits)?
+        .commit_pictures(updates)
+        .map_err(Error::from)?;
+    publish_format(file, native, limits)
+}
+
+pub(super) fn set(
+    file: &Rtf,
+    indices: &[usize],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    bound(
+        LimitKind::Operations,
+        indices.len(),
+        limits.max_operations(),
+    )?;
+    let patch = parse(props, limits.max_staged_bytes())?;
+    bound(
+        LimitKind::StagedBytes,
+        charge(&patch).saturating_mul(indices.len()),
+        limits.max_staged_bytes(),
+    )?;
+    let updates: Vec<_> = indices
+        .iter()
+        .copied()
+        .zip(std::iter::repeat_n(patch, indices.len()))
+        .collect();
+    publish(file, &updates, limits)
+}
+
+/// Picture edits never renumber paragraphs or pictures. Index the original
+/// anchors once, flushing before a second command touches the same picture.
+pub(super) struct Batch {
+    pub(super) first: usize,
+    starts: Vec<usize>,
+    indices: Vec<usize>,
+    seen: Vec<bool>,
+    bytes: usize,
+    updates: Vec<(usize, PicturePatch)>,
+}
+
+impl Batch {
+    pub(super) fn new(file: &Rtf, first: usize) -> Self {
+        let package = &file.0.package;
+        let mut pictures = package.inline_pictures_from(0, 0).peekable();
+        let mut indices = Vec::new();
+        let mut starts = vec![0];
+        for p in package.body().paragraphs() {
+            let anchors = super::super::stories::anchor_range(p);
+            while let Some((index, _)) = pictures.next_if(|(_, pos)| anchors.contains(pos)) {
+                indices.push(index);
+            }
+            starts.push(indices.len());
+        }
+        Self {
+            first,
+            starts,
+            seen: vec![false; indices.len()],
+            indices,
+            bytes: 0,
+            updates: Vec::new(),
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        file: &Rtf,
+        (paragraph, ordinal): (usize, usize),
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<bool>> {
+        let Some(&start) = self.starts.get(paragraph) else {
+            return Ok(None);
+        };
+        let i = start.saturating_add(ordinal);
+        if self.starts.get(paragraph + 1).is_none_or(|end| i >= *end)
+            || self.seen[i]
+            || self.updates.len() >= limits.max_expanded_targets()
+        {
+            return Ok(None);
+        }
+        let index = self.indices[i];
+        let patch = parse(props, limits.max_staged_bytes())?;
+        let bytes = self.bytes.saturating_add(charge(&patch));
+        bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+        let changed = patch.changes(&file.0.package.pictures()[index]);
+        self.seen[i] = true;
+        self.bytes = bytes;
+        self.updates.push((index, patch));
+        Ok(Some(changed))
+    }
+
+    pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        let commit = publish(file, &self.updates, limits)?;
+        Ok((commit.after.clone(), commit))
+    }
+}

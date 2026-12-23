@@ -1387,7 +1387,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -1402,14 +1402,14 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "type": {
@@ -1429,6 +1429,48 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropTop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropRight": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "cropBottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "src": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2739,16 +2781,7 @@
       "context": "native-picture-insertion",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "the native RTF editor cannot insert `\\pict` groups; existing payloads can be replaced natively at equal size only"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "picture",
-      "context": "native-picture-properties",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture extent and format are read-only"
+      "reason": "the native RTF editor cannot insert inline pictures"
     },
     {
       "subject": "operation",
