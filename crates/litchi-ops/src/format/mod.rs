@@ -66,6 +66,8 @@ pub mod rtf;
     feature = "xlsb"
 ))]
 pub(crate) mod signature;
+#[cfg(feature = "pptx")]
+mod slide_transition;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod word_shading;
 #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]

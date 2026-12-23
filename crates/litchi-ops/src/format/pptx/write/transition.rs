@@ -15,67 +15,8 @@ use litchi_pptx::transition::{
 };
 
 use super::error;
+use crate::format::slide_transition::{DIRECTIONS, PRESETS};
 use crate::{Code, Error, Result};
-
-/// The direction words OfficeCLI accepts after the type token.
-const DIRECTIONS: &[&str] = &[
-    "l",
-    "left",
-    "r",
-    "right",
-    "u",
-    "up",
-    "d",
-    "down",
-    "lu",
-    "leftup",
-    "upleft",
-    "ru",
-    "rightup",
-    "upright",
-    "ld",
-    "leftdown",
-    "downleft",
-    "rd",
-    "rightdown",
-    "downright",
-    "in",
-    "out",
-    "h",
-    "horiz",
-    "horz",
-    "horizontal",
-    "v",
-    "vert",
-    "vertical",
-    "byobject",
-    "object",
-    "bypage",
-    "byword",
-    "word",
-    "bychar",
-    "char",
-    "character",
-    "byletter",
-];
-
-/// PowerPoint 2013 "Exciting" presets (`p15:prstTrans`), OfficeCLI token to
-/// native preset name.
-const PRESETS: &[&str] = &[
-    "box",
-    "fallOver",
-    "drape",
-    "curtains",
-    "wind",
-    "prestige",
-    "fracture",
-    "crush",
-    "peelOff",
-    "pageCurlDouble",
-    "pageCurlSingle",
-    "airplane",
-    "origami",
-];
 
 fn invalid(message: &'static str) -> Error {
     error(Code::InvalidValue, message)
