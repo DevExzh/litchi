@@ -63,32 +63,89 @@ fn added_table_columns_fill_the_frame() {
     assert_eq!(width, 1_000_001);
 }
 
+fn slide_xml(file: &File) -> String {
+    use std::io::{Cursor, Read as _};
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut xml = String::new();
+    zip.by_name("ppt/slides/slide1.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
+}
+
 #[test]
 fn command_add_preserves_line_breaks_in_shape_text() {
-    use litchi_ops::{BatchItem, BatchMode, Key};
+    use litchi_ops::{BatchItem, BatchMode};
 
     let source = slide();
-    let expected = "first\nsecond & third";
-    let native = source
-        .add("/slide[1]", shape().prop(Key::wire("text"), expected))
+    let expected = "first\nsecond & third\nlast";
+    let set = source
+        .add("/slide[1]", shape())
         .unwrap()
         .file
-        .to_bytes()
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("text") => expected },
+        )
         .unwrap();
-    for (kind, value) in [("shape", expected), ("textbox", "first\r\nsecond & third")] {
+    for kind in ["shape", "textbox"] {
         let mut add = BatchItem::new("add");
         add.parent = Some("/slide[1]".into());
         add.kind = Some(kind.into());
         add.props = Some(litchi_ops::Props::from_wire([
-            ("text", value),
+            ("text", expected),
             ("width", "2in"),
             ("height", "1in"),
         ]));
         let result = source.batch([add], BatchMode::Atomic).unwrap();
-        let bytes = result.file().to_bytes().unwrap();
-        assert!(bytes == native, "{kind} command and native add differ");
-        let file = litchi_ops::open_bytes(bytes).unwrap();
-        assert_eq!(text(&file, "/slide[1]/shape[1]"), expected);
+        let file = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(slide_xml(&file), slide_xml(&set));
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        for doc in [&file, replay.file()] {
+            assert_eq!(text(doc, "/slide[1]/shape[1]"), expected);
+            assert_eq!(
+                text(doc, "/slide[1]/shape[1]/paragraph[2]"),
+                "second & third"
+            );
+            assert_eq!(doc.get("/slide[1]/shape[1]").unwrap().children().count(), 3);
+            #[cfg(all(feature = "conversion", feature = "ppt"))]
+            {
+                let converted = doc.convert_to(FileFormat::Ppt).unwrap();
+                let ppt = litchi_ops::open_bytes(converted.output).unwrap();
+                assert_eq!(
+                    text(&ppt, "/slide[1]/shape[1]/paragraph[2]"),
+                    "second & third"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn command_add_and_replay_keep_soft_breaks_in_one_paragraph() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/slide[1]".into());
+    add.kind = Some("shape".into());
+    add.props = Some(litchi_ops::Props::from_wire([
+        ("text", "one\u{b}two\nthree"),
+        ("width", "2in"),
+        ("height", "1in"),
+    ]));
+    let file = slide().apply(add).unwrap().into_file();
+    let replay = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for doc in [&file, replay.file()] {
+        assert_eq!(doc.get("/slide[1]/shape[1]").unwrap().children().count(), 2);
+        assert_eq!(text(doc, "/slide[1]/shape[1]/paragraph[1]"), "one\ntwo");
+        doc.get("/slide[1]/shape[1]/paragraph[1]/linebreak[1]")
+            .unwrap();
     }
 }
 
@@ -488,5 +545,25 @@ fn preset_shapes_are_ordinary_shapes_on_source_and_eager_slides() {
         let shape = scene.roots().next().unwrap();
         let bytes = shape.view().xml().unwrap();
         assert!(!bytes.windows(6).any(|b| b == b"txBox="));
+    }
+}
+
+#[test]
+fn command_add_allows_notes_and_placeholder_paragraphs() {
+    use litchi_ops::{BatchItem, Props};
+    for (kind, target) in [("notes", "notes"), ("placeholder", "shape[1]")] {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some(kind.into());
+        let mut props = Props::from_wire([("text", "first\nsecond")]);
+        if kind == "placeholder" {
+            props.push(litchi_ops::Key::wire("phType"), "body");
+        }
+        add.props = Some(props);
+        let file = slide().apply(add).unwrap().into_file();
+        assert_eq!(
+            text(&file, &format!("/slide[1]/{target}/paragraph[2]")),
+            "second"
+        );
     }
 }

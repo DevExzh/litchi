@@ -11,9 +11,12 @@ pub(super) fn add_text_props<'a>(
     props: &'a Props<'a>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
     if format == Some(FileFormat::Pptx)
-        && (kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox"))
+        && ["shape", "textbox", "notes", "placeholder", "ph"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        return Ok(inline_text_props(props));
+        // Keep the distinction between a paragraph and a soft break for the PPTX writers.
+        return Ok(std::borrow::Cow::Borrowed(props));
     }
     // A SmartArt's `text` is an outline: its line breaks separate nodes.
     if kind.eq_ignore_ascii_case("smartart") {

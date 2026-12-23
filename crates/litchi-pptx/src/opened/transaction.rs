@@ -1255,6 +1255,7 @@ impl Edit {
     }
 
     /// Add a plain `DrawingML` text box without rebuilding the surrounding slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// # Errors
     ///
@@ -1270,6 +1271,7 @@ impl Edit {
     }
 
     /// Append a preset DrawingML shape and its text to the selected slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// # Errors
     ///

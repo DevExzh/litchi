@@ -166,7 +166,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             ),
                         ).with_property_wire("x"));
                     }
-                    let text = text(&shape)?;
+                    let text = shape_text(&shape)?;
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
                     }
@@ -204,7 +204,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             out.add(&path, ElementKind::Shape, props);
             count += 1;
             // Text goes through `set`, whose `\n` separates paragraphs.
-            let text = text(&shape)?;
+            let text = shape_text(&shape)?;
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
@@ -225,6 +225,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
     }
     Ok(())
+}
+
+fn shape_text(shape: &Node<'_>) -> Result<String> {
+    let flat = text(shape)?;
+    #[cfg(feature = "pptx")]
+    if flat.contains('\n')
+        && let Some(node) = shape.as_pptx()
+    {
+        return Ok(node.replay_text(flat));
+    }
+    Ok(flat)
 }
 
 /// A placeholder's `phType`, `None` for other shapes.
