@@ -225,6 +225,23 @@ fn keys(axis: Option<usize>) -> (&'static [PropSpec], &'static [Key]) {
     }
 }
 
+// Use the same namespace and grid defaults for reads and writes.
+#[inline(never)]
+fn chart_attr<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+    element.attribute(Some(ns::CHARTNS), name)
+}
+
+#[inline(never)]
+fn child(element: &Element, kind: Kind) -> Option<&Element> {
+    element.children_of_kind(kind).next()
+}
+
+#[inline(never)]
+fn grid_index(axis: &Element, class: &str) -> Option<usize> {
+    axis.children_of_kind(Kind::Grid)
+        .position(|g| chart_attr(g, "class").unwrap_or("major") == class)
+}
+
 pub(crate) struct Model {
     root: Element,
     axes: Vec<&'static str>,
@@ -237,17 +254,15 @@ impl Model {
         let mut axes = Vec::new();
         if let Some(plot) = root.plot_area() {
             for axis in plot.axes() {
-                axes.push(
-                    match axis.element().attribute(Some(ns::CHARTNS), "dimension") {
-                        Some("x") => "category",
-                        Some("y") if !y => {
-                            y = true;
-                            "value"
-                        },
-                        Some("y") => "value2",
-                        _ => "series",
+                axes.push(match chart_attr(axis.element(), "dimension") {
+                    Some("x") => "category",
+                    Some("y") if !y => {
+                        y = true;
+                        "value"
                     },
-                );
+                    Some("y") => "value2",
+                    _ => "series",
+                });
             }
         }
         Ok(Self { root, axes })
@@ -269,8 +284,8 @@ impl Model {
     #[inline(never)]
     fn element(&self, axis: Option<usize>, k: Key) -> Option<&Element> {
         match k {
-            Title | Font | Size | Bold | Color => self.root.children_of_kind(Kind::Title).next(),
-            Legend => self.root.children_of_kind(Kind::Legend).next(),
+            Title | Font | Size | Bold | Color => child(&self.root, Kind::Title),
+            Legend => child(&self.root, Kind::Legend),
             _ => Some(
                 self.root
                     .plot_area()?
@@ -298,23 +313,19 @@ impl Model {
         let el = self.element(axis, k);
         if k == Legend {
             let position = el
-                .and_then(|e| e.attribute(Some(ns::CHARTNS), "legend-position"))
+                .and_then(|e| chart_attr(e, "legend-position"))
                 .unwrap_or(if el.is_some() { "end" } else { "" });
             return Some(LEGENDS.iter().find(|pair| pair.1 == position)?.0.into());
         }
         let el = el?;
-        let grid = |name| {
-            el.children_of_kind(Kind::Grid)
-                .any(|g| g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == name)
-        };
         let attr = |key| style_value(doc, el, key);
         let flag = |key| attr(key).is_some_and(|s| s == "true" || s == "1");
         Some(match k {
             Role => self.axes[axis?].into(),
             Title => el.all_text().into(),
-            AxisTitle | CatTitle => el.children_of_kind(Kind::Title).next()?.all_text().into(),
+            AxisTitle | CatTitle => child(el, Kind::Title)?.all_text().into(),
             Grid | MinorGrid => {
-                let show = grid(if k == Grid { "major" } else { "minor" });
+                let show = grid_index(el, if k == Grid { "major" } else { "minor" }).is_some();
                 if axis.is_some() {
                     Value::Bool(show)
                 } else {
@@ -411,9 +422,7 @@ fn set_legend(xml: &mut Vec<u8>, elem: Option<&Element>, v: &str) -> Result<()> 
             ),
         )?;
     } else {
-        if v == "top-end"
-            && elem.is_some_and(|e| e.attribute(Some(ns::CHARTNS), "legend-align").is_some())
-        {
+        if v == "top-end" && elem.is_some_and(|e| chart_attr(e, "legend-align").is_some()) {
             return Err(unsupported(
                 "topRight conflicts with the existing legend alignment",
             ));
@@ -649,17 +658,14 @@ impl Model {
                 &mut draft.xml,
                 &path()?,
                 target,
-                elem.and_then(|e| e.children_of_kind(Kind::Title).next()),
+                elem.and_then(|e| child(e, Kind::Title)),
                 v,
             )?,
             Legend => set_legend(&mut draft.xml, elem, v)?,
             Grid | MinorGrid => {
                 let class = if k == Grid { "major" } else { "minor" };
                 let grids = elem.ok_or_else(|| unsupported("gridlines need an axis"))?;
-                let index = grids.children_of_kind(Kind::Grid).position(|g| {
-                    g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == class
-                });
-                match (index, v) {
+                match (grid_index(grids, class), v) {
                     (Some(i), "false") => {
                         // Removing the major grid may have moved the minor grid.
                         let selector = if k == MinorGrid {
@@ -691,7 +697,7 @@ impl Model {
                 };
                 if !title {
                     if matches!(k, Gap | Overlap)
-                        && self.root.attribute(Some(ns::CHARTNS), "class") != Some("chart:bar")
+                        && chart_attr(&self.root, "class") != Some("chart:bar")
                     {
                         return Err(unsupported("bar spacing requires a bar chart"));
                     }

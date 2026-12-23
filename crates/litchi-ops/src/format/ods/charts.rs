@@ -52,20 +52,22 @@ pub(super) type Inventory = Box<[(String, Option<String>)]>;
 fn discover(file: &Ods) -> Result<Inventory> {
     let mut out = Vec::new();
     if file.flat_bytes().is_none() && file.content_xml()?.contains(":object") {
-        for object in file
+        let mut objects = file
             .materialized()?
             .workbook()
             .map_err(odf_error)?
             .embedded_objects()
-            .map_err(odf_error)?
-        {
+            .map_err(odf_error)?;
+        // Keep the objects in their original buffer. Only move the two
+        // strings the inventory needs out of each matching object.
+        for object in &mut objects {
             if object.part != litchi_odf_common::drawing::Part::Content {
                 continue;
             }
-            let Some(sheet) = object.frame.and_then(|f| f.sheet_name) else {
+            let Some(sheet) = object.frame.as_mut().and_then(|f| f.sheet_name.take()) else {
                 continue;
             };
-            let path = match object.source {
+            let path = match &mut object.source {
                 Source::PackageSubdocument {
                     content_path,
                     manifest_media_type: Some(media),
@@ -75,7 +77,7 @@ fn discover(file: &Ods) -> Result<Inventory> {
                     constants::ODF_CHART | constants::ODF_CHART_TEMPLATE
                 ) =>
                 {
-                    Some(content_path)
+                    Some(std::mem::take(content_path))
                 },
                 Source::InlineXml { xml, .. } if xml.contains(constants::ODF_CHART) => None,
                 _ => continue,
@@ -156,14 +158,17 @@ pub(super) fn lookup<'f>(
         Select::Ordinal(pos) => Some(pos.get()),
         Select::Last => roles.len().checked_sub(1),
         Select::Identity(ids) => ids.iter().next().and_then(|(_, v)| {
-            let lower = v.trim().to_ascii_lowercase();
-            let wanted = match lower.as_str() {
-                "x" | "cat" => "category",
-                "y" | "val" => "value",
-                "z" | "ser" => "series",
-                other => other,
+            let name = v.trim();
+            let wanted = if name.eq_ignore_ascii_case("x") || name.eq_ignore_ascii_case("cat") {
+                "category"
+            } else if name.eq_ignore_ascii_case("y") || name.eq_ignore_ascii_case("val") {
+                "value"
+            } else if name.eq_ignore_ascii_case("z") || name.eq_ignore_ascii_case("ser") {
+                "series"
+            } else {
+                name
             };
-            roles.iter().position(|&r| r == wanted)
+            roles.iter().position(|r| r.eq_ignore_ascii_case(wanted))
         }),
         _ => return Ok(Lookup::NotApplicable),
     };
