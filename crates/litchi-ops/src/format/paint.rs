@@ -179,3 +179,35 @@ pub(super) fn shadow_text((c, b, d, a, n): Shadow) -> String {
         pct(n)
     )
 }
+
+// Compound paints can encode one alpha but no other color transforms.
+pub(super) fn project(value: &litchi_drawingml::color::Value) -> Option<(Color, Option<u32>)> {
+    use litchi_drawingml::color::{Base, Rgb, Transform, Value};
+    let preset = |name: &str| {
+        let v = crate::value::Rgba::preset(name)?;
+        Some(Color::Rgb(Rgb::new(v.red(), v.green(), v.blue())))
+    };
+    let mut alpha = None;
+    let color = match value {
+        Value::Rgb(v) => Color::Rgb(*v),
+        Value::Scheme(v) => Color::Scheme(*v),
+        Value::System(v) => Color::Rgb(v.last_rgb()?),
+        Value::Preset(v) => preset(v.token())?,
+        Value::Transformed(t) => {
+            if let [Transform::Alpha(a)] = t.transforms() {
+                alpha = Some(a.value());
+            } else if !t.transforms().is_empty() {
+                return None;
+            }
+            match t.base() {
+                Base::Rgb(v) => Color::Rgb(*v),
+                Base::Scheme(v) => Color::Scheme(*v),
+                Base::System(v) => Color::Rgb(v.last_rgb()?),
+                Base::Preset(v) => preset(v.token())?,
+                _ => return None,
+            }
+        },
+        _ => return None,
+    };
+    Some((color, alpha))
+}

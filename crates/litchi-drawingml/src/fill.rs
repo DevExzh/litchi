@@ -1,4 +1,5 @@
 //! `DrawingML` fill primitives.
+pub mod direct;
 
 /// Write a stretch fill covering the complete rectangle.
 #[inline]
