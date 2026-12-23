@@ -29,7 +29,8 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && node.props().get(Key::wire("align")).is_some()
         && node.props().get(Key::wire("text")).is_none()
         && !node.props().iter().any(|(key, _)| {
-            super::super::paragraph::canonical(key.as_str()).eq_ignore_ascii_case("style")
+            matches!(key.as_str().len(), 5 | 7 | 9)
+                && super::super::paragraph::canonical(key.as_str()).eq_ignore_ascii_case("style")
         })
 }
 
@@ -65,9 +66,8 @@ impl Appends {
         let path = if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
-            if super::appearance::requested(node.props()) {
-                let patch =
-                    super::appearance::parse(&self.base, node.props(), &fields, &mut self.tables)?;
+            if !fields.appearance.is_empty() {
+                let patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
                 self.bytes = self
                     .bytes
                     .saturating_add(super::appearance::staged_bytes(&patch));

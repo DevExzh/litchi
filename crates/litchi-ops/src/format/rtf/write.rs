@@ -222,8 +222,8 @@ pub(crate) fn add_command(
     let mut run = RunFormatPatch::new();
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
-    let styled = appearance::requested(props);
-    let appearance = appearance::parse(file, props, &properties, &mut tables)?;
+    let styled = !properties.appearance.is_empty();
+    let appearance = appearance::parse(file, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -603,14 +603,16 @@ pub(crate) fn set_with_limits<'p, 'v>(
         MutationTargets::Paragraph(positions) => positions,
     };
     let positions = positions.as_slice();
-    if appearance::requested(&props) {
-        return appearance::set(file, positions, &props, limits);
+    let properties = paragraph_properties(&props)?;
+    if !properties.appearance.is_empty() {
+        return appearance::set(file, positions, &properties, limits);
     }
     let ParagraphProperties {
         text,
         alignment,
         layout,
-    } = paragraph_properties(&props)?;
+        ..
+    } = properties;
 
     let property_count = usize::from(text.is_some())
         .checked_add(usize::from(alignment.is_some()))

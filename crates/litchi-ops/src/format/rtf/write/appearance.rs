@@ -3,17 +3,17 @@
 use super::super::spec;
 use super::{
     Commit, LimitKind, ParagraphProperties, Position, Rtf, RunTables, SemanticLimits, bound,
-    paragraph_properties, publish_format,
+    publish_format,
 };
 use crate::{Code, Error, Props, Result};
 use litchi_rtf::edit::ParagraphAppearance;
 
-fn field(key: &str) -> Option<(usize, &'static crate::node::spec::PropSpec)> {
+pub(super) fn field(key: &str) -> Option<(usize, &'static crate::node::spec::PropSpec)> {
     let name = super::super::paragraph::canonical(key);
     spec::PARAGRAPH_PROPS
         .iter()
         .enumerate()
-        .find(|(_, p)| super::super::paragraph::named(name, p.name))
+        .find(|(_, p)| name.len() == p.name.len() && super::super::paragraph::named(name, p.name))
 }
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
@@ -31,7 +31,6 @@ fn invalid() -> Error {
 
 pub(super) fn parse(
     file: &Rtf,
-    props: &Props<'_>,
     fields: &ParagraphProperties<'_>,
     tables: &mut RunTables,
 ) -> Result<ParagraphAppearance> {
@@ -40,25 +39,16 @@ pub(super) fn parse(
         layout: fields.layout.unwrap_or_default(),
         ..Default::default()
     };
-    if !requested(props) {
-        return Ok(patch);
-    }
-    if let Some(line) = props.get(crate::Key::wire("lineSpacing"))
-        && let Some(rule) = props.get(crate::Key::wire("lineRule"))
-        && line.is_null() != rule.is_null()
-    {
-        return Err(invalid());
-    }
-    let mut seen = 0u64;
-    for (key, value) in props.iter() {
-        let Some((index, field)) = field(key.as_str()) else {
+    let mut clear_line = None;
+    for &(index, value) in &fields.appearance {
+        let field = spec::PARAGRAPH_PROPS.get(index).ok_or_else(invalid)?;
+        if matches!(index, 29 | 30)
+            && clear_line
+                .replace(value.is_null())
+                .is_some_and(|prev| prev != value.is_null())
+        {
             return Err(invalid());
-        };
-        let bit = 1u64 << index;
-        if seen & bit != 0 {
-            return Err(invalid().with_property_wire(field.name));
         }
-        seen |= bit;
         if (19..=30).contains(&index) {
             value
                 .with_coerced(field.ty, |v| {
@@ -125,10 +115,9 @@ pub(super) fn refusal(error: litchi_rtf::edit::Error) -> Error {
 pub(super) fn set(
     file: &Rtf,
     positions: &[Position],
-    props: &Props<'_>,
+    fields: &ParagraphProperties<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let fields = paragraph_properties(props)?;
     if fields.text.is_some() {
         return Err(Error::new(
             Code::UnsupportedCapability,
@@ -136,7 +125,7 @@ pub(super) fn set(
         ));
     }
     let mut tables = RunTables::new(&file.0.package);
-    let patch = parse(file, props, &fields, &mut tables)?;
+    let patch = parse(file, fields, &mut tables)?;
     bound(
         LimitKind::Operations,
         positions.len(),
