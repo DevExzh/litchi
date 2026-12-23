@@ -1402,7 +1402,12 @@ pub(crate) fn add_with_limits<'p, 'n>(
             }
         }
     }
-    let direct = kind == Kind::Paragraph && paragraph::has_layout(node.props());
+    // The append renderer can continue the last body ordinal. Other
+    // placements need the actual predecessor after insertion.
+    let direct = kind == Kind::Paragraph
+        && parent.kind == Kind::Body
+        && matches!(node.placement(), None | Some(Placement::End))
+        && paragraph::has_layout(node.props());
     let mut new = if direct {
         coalesce::append_node(kind, &node, body)?
     } else {

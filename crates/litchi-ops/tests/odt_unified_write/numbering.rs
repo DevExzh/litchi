@@ -315,3 +315,27 @@ fn dump_warns_once_for_each_unrepresentable_collection() {
         .unwrap();
     assert_eq!(text(replay.file(), "/body/p[1]"), "kept");
 }
+
+#[test]
+fn inserting_before_a_list_does_not_continue_the_last_item() {
+    use litchi_ops::{NewNode, Placement};
+    let source = document("", "<text:p>last</text:p>")
+        .set("/body/p[1]", props! {Key::wire("start")=>7})
+        .unwrap();
+    let added = source
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .prop(Key::wire("listStyle"), "ordered")
+                .at(Placement::Start),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&added.file, "/body/p[1]", "start").as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        prop(&added.file, "/body/p[2]", "start").as_deref(),
+        Some("7")
+    );
+}
