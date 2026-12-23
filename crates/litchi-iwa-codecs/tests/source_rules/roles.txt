@@ -112,7 +112,14 @@ src/keynote/movie_caption/read.rs lazy buffa_keynote_movie_caption_generated
 src/keynote/movie_caption/rewrite.rs wire
 src/keynote/movie_caption/tests.rs test
 src/keynote/movie_caption/wire.rs wire
-src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
+src/keynote/movie_geometry.rs wire
+src/keynote/movie_geometry/emit.rs raw
+src/keynote/movie_geometry/limits.rs raw
+src/keynote/movie_geometry/measure.rs raw
+src/keynote/movie_geometry/read.rs lazy buffa_keynote_movie_geometry_generated
+src/keynote/movie_geometry/rewrite.rs raw
+src/keynote/movie_geometry/tests.rs test
+src/keynote/movie_geometry/wire.rs raw
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
 src/keynote/placeholder_text/tests.rs test
 src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
