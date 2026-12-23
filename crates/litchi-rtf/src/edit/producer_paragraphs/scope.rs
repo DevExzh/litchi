@@ -10,18 +10,6 @@ pub(super) struct Active {
     pub aligned: bool,
 }
 
-impl Active {
-    fn update(&mut self, raw: &[u8]) {
-        match control_name(raw) {
-            b"pard" => *self = Self::default(),
-            b"ql" | b"qr" | b"qc" | b"qj" => self.aligned = true,
-            b"qd" | b"qt" | b"qk" | b"qnatural" | b"hyphpar" | b"level" | b"collapsed" | b"spv"
-            | b"subdocument" => self.unsafe_reset = true,
-            _ => {},
-        }
-    }
-}
-
 pub(super) struct Scope {
     pub at: usize,
     pub close: Option<usize>,
@@ -66,9 +54,13 @@ impl History {
             match token {
                 Token::OpenBrace => self.stack.push(self.active),
                 Token::CloseBrace => self.active = self.stack.pop().unwrap_or_default(),
-                Token::Control(word) if sets_state(raw) => {
-                    self.active.update(raw);
-                    self.active.unsafe_reset |= matches!(word, C::Unknown(..));
+                Token::Control(C::Pard) => self.active = Active::default(),
+                Token::Control(C::Center | C::LeftAlign | C::RightAlign | C::Justify) => {
+                    self.active.aligned = true
+                },
+                Token::Control(C::ParagraphHyphenation(_)) => self.active.unsafe_reset = true,
+                Token::Control(C::Unknown(..)) if sets_state(raw) => {
+                    self.active.unsafe_reset = true
                 },
                 _ => {},
             }
@@ -115,7 +107,7 @@ impl History {
                     mark = Some(span.end);
                     break;
                 },
-                Token::Control(_) if matches!(control_name(raw), b"sect" | b"sectd") => {
+                Token::Control(C::Section | C::SectionDefault) => {
                     if !lead.text && groups.is_empty() {
                         lead.at = span.end;
                         continue;

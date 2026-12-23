@@ -39,6 +39,7 @@
 //! unchanged.
 
 pub(super) mod appearance;
+mod control_names;
 mod controls;
 mod insert;
 mod scope;
@@ -2859,49 +2860,7 @@ fn control_name(raw: &[u8]) -> &[u8] {
 /// paragraph formatting) rather than producing text or a break.
 fn sets_state(raw: &[u8]) -> bool {
     let word = control_name(raw);
-    !word.is_empty()
-        && !matches!(
-            word,
-            b"par"
-                | b"line"
-                | b"lbr"
-                | b"tab"
-                | b"u"
-                | b"bin"
-                | b"page"
-                | b"column"
-                | b"sect"
-                | b"cell"
-                | b"row"
-                | b"nestcell"
-                | b"nestrow"
-                | b"emdash"
-                | b"endash"
-                | b"emspace"
-                | b"enspace"
-                | b"qmspace"
-                | b"bullet"
-                | b"lquote"
-                | b"rquote"
-                | b"ldblquote"
-                | b"rdblquote"
-                | b"zwj"
-                | b"zwnj"
-                | b"zwbo"
-                | b"zwnbo"
-                | b"ltrmark"
-                | b"rtlmark"
-                | b"chdate"
-                | b"chdpl"
-                | b"chdpa"
-                | b"chtime"
-                | b"chpgn"
-                | b"sectnum"
-                | b"chftn"
-                | b"chatn"
-                | b"chftnsep"
-                | b"chftnsepc"
-        )
+    !word.is_empty() && !control_names::produces_content(word)
 }
 
 /// The end of a paragraph boundary whose `\par` (or closing brace) ends at
@@ -2927,67 +2886,7 @@ fn boundary_end(input: &str, end: usize) -> usize {
 /// another story or to no story.
 pub(super) fn opens_destination(after: &[u8]) -> bool {
     let after = after.trim_ascii_start();
-    let Some(rest) = after.strip_prefix(b"\\") else {
-        return false;
-    };
-    if rest.starts_with(b"*") {
-        return true;
-    }
-    let word: Vec<u8> = rest
-        .iter()
-        .take_while(|byte| byte.is_ascii_alphabetic())
-        .copied()
-        .collect();
-    matches!(
-        word.as_slice(),
-        b"header"
-            | b"headerl"
-            | b"headerr"
-            | b"headerf"
-            | b"footer"
-            | b"footerl"
-            | b"footerr"
-            | b"footerf"
-            | b"footnote"
-            | b"annotation"
-            | b"atnid"
-            | b"pict"
-            | b"object"
-            | b"shp"
-            | b"shpgrp"
-            | b"shptxt"
-            | b"field"
-            | b"fldinst"
-            | b"fldrslt"
-            | b"info"
-            | b"fonttbl"
-            | b"colortbl"
-            | b"stylesheet"
-            | b"listtable"
-            | b"listoverridetable"
-            | b"revtbl"
-            | b"nonshppict"
-            | b"shppict"
-            | b"txe"
-            | b"xe"
-            | b"tc"
-            | b"bkmkstart"
-            | b"bkmkend"
-            | b"do"
-            | b"result"
-            | b"mmathPr"
-            | b"rsidtbl"
-            | b"pgdsctbl"
-            | b"filetbl"
-            | b"latentstyles"
-            | b"themedata"
-            | b"colorschememapping"
-            | b"datastore"
-            | b"xmlnstbl"
-            | b"wgrffmtfilter"
-            | b"defchp"
-            | b"defpap"
-    )
+    after.starts_with(br"\*") || control_names::destination(control_name(after))
 }
 
 /// Whether the source between the last `\par` and the root's closing brace
