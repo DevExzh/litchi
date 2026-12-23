@@ -793,26 +793,21 @@ fn rewrite_fill(
     };
     // A stored name, origin or scaling belongs to the original bitmap.
     // Leave them alone when reapplying the same image with another edit.
-    let filtered;
-    let changes = if slot != 0
+    let keep_image = slot != 0
         && changes
             .iter()
-            .any(|c| fields.same_image(c, &inherited, slot))
-    {
-        filtered = changes
-            .iter()
-            .filter(|c| !c.is_bitmap())
-            .cloned()
-            .collect::<Vec<_>>();
-        if filtered.is_empty() {
-            return Ok(shape.to_vec());
-        }
-        &filtered
-    } else {
+            .any(|c| fields.same_image(c, &inherited, slot));
+    let repaint = if keep_image {
         changes
+            .iter()
+            .any(|c| matches!(c, DrawingChange::Scalar(Id::FillOpacity, _)))
+    } else {
+        fields.prepare_shade(&inherited, changes)?
     };
-    let repaint = fields.prepare_shade(&inherited, changes)?;
     for change in changes {
+        if keep_image && change.is_bitmap() {
+            continue;
+        }
         if let DrawingChange::Preset(kind) = change {
             if *kind == preset {
                 continue;
