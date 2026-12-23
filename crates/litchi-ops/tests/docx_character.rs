@@ -407,3 +407,60 @@ fn refused_paragraph_formatting_names_the_paragraph() {
         assert!(!error.contains("cell"), "{error}");
     }
 }
+
+#[test]
+fn control_properties_are_direct_and_locked_or_bound_writes_fail() {
+    let file = document(
+        r#"
+        <w:sdt><w:sdtPr><w:dropDownList w:lastValue="D"><w:listItem w:displayText="Draft" w:value="D"/><w:listItem w:value="X"/></w:dropDownList></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Draft</w:t></w:r></w:p></w:sdtContent></w:sdt>
+        <w:sdt><w:sdtPr><w:lock w:val="contentLocked"/><w:date w:fullDate="2026-01-01T00:00:00Z"><w:dateFormat w:val="yyyy"/><w:lid w:val="en-US"/><w:calendar w:val="gregorian"/></w:date></w:sdtPr></w:sdt>
+        <w:sdt><w:sdtPr><w:dataBinding w:xpath="/n" w:storeItemID="{00000000-0000-0000-0000-000000000000}"/></w:sdtPr></w:sdt>"#,
+        "",
+    );
+    let path = "/body/sdt[1]";
+    assert_value(&file, path, "dropDown.lastValue", "D");
+    assert_value(&file, path, "items", "Draft|D,X");
+    assert_value(&file, "/body/sdt[2]", "editable", "false");
+    assert_value(&file, "/body/sdt[2]", "date.lid", "en-US");
+    let attrs = props(&[("tag", "a&b"), ("alias", "Label")]);
+    let edit = file.set(path, attrs.clone()).unwrap();
+    assert_value(&edit, path, "tag", "a&b");
+    assert_value(&edit, path, "alias", "Label");
+    assert_eq!(
+        edit.set(path, attrs.clone()).unwrap().to_bytes().unwrap(),
+        edit.to_bytes().unwrap()
+    );
+    for (target, reason) in [("/body/sdt[2]", "locked"), ("/body/sdt[3]", "data-bound")] {
+        assert!(
+            file.set(target, attrs.clone())
+                .unwrap_err()
+                .message()
+                .contains(reason)
+        );
+    }
+}
+
+#[test]
+fn control_warnings_keep_supported_properties_in_either_order() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = document(
+        "<w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+        "",
+    );
+    let mut keys = [("alias", "Label"), ("unknownName", "value")];
+    for _ in 0..2 {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some("/body/sdt[1]".into());
+        item.props = Some(props(&keys));
+        let commit = file
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(commit.value().warnings.len(), 1);
+        assert_eq!(
+            commit.value().warnings[0].property_wire(),
+            Some("unknownName")
+        );
+        assert_value(commit.file(), "/body/sdt[1]", "alias", "Label");
+        keys.reverse();
+    }
+}

@@ -679,7 +679,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Kind::Paragraph],
             SHAPE_IDS,
             &["/slide[N]/placeholder[N]", "/slide[N]/placeholder[TYPE]"],
-            super::registry::PLACEHOLDER_CAPABILITY_PROPS
+            super::registry::SHAPE_CAPABILITY_PROPS
                 .split_at(SHAPE_PROPS.len())
                 .0,
         ),

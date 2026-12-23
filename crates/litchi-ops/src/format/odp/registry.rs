@@ -456,15 +456,16 @@ pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_C
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
 pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE.specs;
-pub(super) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
-    let mut props = SHAPE.specs;
-    let mut i = 0;
-    while i < props.len() {
-        props[i].access.add = false;
-        i += 1;
-    }
-    props
-};
+// Shapes and placeholders share their read and set keys. Only the
+// capability report needs a view without shape insertion permissions.
+static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Box<[PropSpec]>> =
+    std::sync::LazyLock::new(|| {
+        let mut props = SHAPE_CAPABILITY_PROPS.to_vec();
+        for prop in &mut props {
+            prop.access.add = false;
+        }
+        props.into_boxed_slice()
+    });
 pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE.specs;
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
@@ -482,7 +483,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
         "slide" => SLIDE_CAPABILITY_PROPS,
         "shape" => SHAPE_CAPABILITY_PROPS,
-        "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
+        "placeholder" => &PLACEHOLDER_CAPABILITY_PROPS,
         "picture" => &PICTURE.specs,
         "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,

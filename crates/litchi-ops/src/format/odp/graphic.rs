@@ -168,7 +168,11 @@ pub(super) fn stage(
     value: Scalar<'_>,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
-    let mut put = |attr, value: &str| changes.push((attr, value.to_owned()));
+    #[inline(never)]
+    fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
+        out.push((attr, value.to_owned()));
+    }
+    let mut put = |attr, value: &str| assign(changes, attr, value);
     match (key, value) {
         (Attr::Fill | Attr::Stroke | Attr::Shadow, Scalar::Text(s)) => {
             let (color, on, off) = paint(key);
