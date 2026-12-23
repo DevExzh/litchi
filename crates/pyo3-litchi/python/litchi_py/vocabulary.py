@@ -882,6 +882,7 @@ PropertyKey: TypeAlias = Literal[
     "keepLines",
     "keepNext",
     "kern",
+    "kerning",
     "keywords",
     "kinsoku",
     "label",
@@ -2988,6 +2989,7 @@ ParagraphProps = TypedDict(
         "keepLines": bool,
         "keepNext": bool,
         "kinsoku": bool,
+        "lang": str,
         "lang.cs": str,
         "lang.ea": str,
         "lang.latin": str,
@@ -2995,6 +2997,8 @@ ParagraphProps = TypedDict(
         "lineRule": Literal["atLeast", "auto", "exact"],
         "lineSpacing": str,
         "listStyle": str,
+        "marginLeft": Union[int, float, str, Length],
+        "marginRight": Union[int, float, str, Length],
         "markRPr.bold": bool,
         "markRPr.bold.cs": bool,
         "markRPr.charSpacing": Union[int, float, str, Length],
@@ -3416,6 +3420,7 @@ ShapeProps = TypedDict(
         "innerShadow": str,
         "italic": bool,
         "kern": int,
+        "kerning": bool,
         "lang": str,
         "left": Union[int, float, str, Length],
         "line": str,
@@ -3456,7 +3461,7 @@ ShapeProps = TypedDict(
         "strike": Literal["dblstrike", "double", "none", "nostrike", "single", "sngstrike"],
         "tailEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
         "text": str,
-        "textDirection": Literal["eaVert", "horizontal", "horz", "mongolianVert", "stacked", "vert", "vert270", "vertical270", "vertical90", "wordArtVertRtl", "wordartvert"],
+        "textDirection": Literal["eaVert", "horizontal", "horz", "mongolianVert", "stacked", "vert", "vert270", "vertical", "vertical270", "vertical90", "wordArtVertRtl", "wordartvert"],
         "tooltip": str,
         "top": Union[int, float, str, Length],
         "underline": Union[bool, str],
@@ -3892,10 +3897,11 @@ RtfRunProps = TypedDict(
 OdfParagraphProps = TypedDict(
     "OdfParagraphProps",
     {
-        "align": Literal["center", "justify", "left", "right"],
+        "align": Literal["center", "end", "justify", "left", "right", "start"],
         "bold": bool,
         "caps": bool,
         "color": Union[str, RGBColor],
+        "direction": Literal["ltr", "rtl"],
         "firstLineIndent": Union[int, float, str, Length],
         "font": str,
         "highlight": Union[str, RGBColor],
@@ -3903,7 +3909,10 @@ OdfParagraphProps = TypedDict(
         "italic": bool,
         "keepLines": bool,
         "keepNext": bool,
+        "lang": str,
         "lineSpacing": str,
+        "marginLeft": Union[int, float, str, Length],
+        "marginRight": Union[int, float, str, Length],
         "pageBreakBefore": bool,
         "rightIndent": Union[int, float, str, Length],
         "shading": Union[str, RGBColor],
@@ -3921,7 +3930,7 @@ OdfParagraphProps = TypedDict(
     },
     total=False,
 )
-"""The properties ``add`` takes for ``ElementKind.Paragraph in ODT, ODM and OTH``."""
+"""The properties ``add`` takes for ``ElementKind.Paragraph in ODT, ODM, OTH and ODP``."""
 
 OdfRunProps = TypedDict(
     "OdfRunProps",
