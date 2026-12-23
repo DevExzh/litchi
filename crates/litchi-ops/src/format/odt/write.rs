@@ -49,6 +49,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 mod formatting;
 mod metadata;
+mod page;
 pub(crate) mod refresh;
 mod styles;
 mod table;
@@ -73,6 +74,9 @@ fn refusal(code: Code, message: &'static str) -> Error {
 /// A leaf staging refusal: the caller's request, not the file, is at fault.
 pub(crate) fn staging_error(error: litchi_odf_common::Error) -> Error {
     match error {
+        litchi_odf_common::Error::Refused(ref r) if r.operation() == "odf.style" => {
+            odf_error(error)
+        },
         litchi_odf_common::Error::Core(error) => {
             core_error(error).caused_by_argument(Code::InvalidValue)
         },
@@ -178,6 +182,7 @@ pub(crate) struct Staged {
     text_properties: TextPropertyUpdate,
     paragraph_properties: ParagraphPropertyUpdate,
     attributes: Vec<(Attribute, Option<String>)>,
+    url_name: Option<Box<str>>,
 }
 
 impl Staged {
@@ -391,10 +396,16 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                     .attributes
                     .push((Attribute::OutlineLevel, Some(level.to_string())));
             },
-            "url" => staged.attributes.push((
-                Attribute::Href,
-                Some(required(text_of(coerced, key)?, key)?),
-            )),
+            "url" => {
+                if staged.url_name.replace(name.into()).is_some() {
+                    return Err(refusal(Code::InvalidArgument, "repeated hyperlink URL")
+                        .with_property_wire(name));
+                }
+                staged.attributes.push((
+                    Attribute::Href,
+                    Some(required(text_of(coerced, key)?, key)?),
+                ));
+            },
             "tooltip" => staged
                 .attributes
                 .push((Attribute::Title, text_of(coerced, key)?)),
@@ -454,7 +465,24 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     }
     for (attribute, value) in &staged.attributes {
         edit.set_attribute(id, *attribute, value.as_deref())
-            .map_err(staging_error)?;
+            .map_err(|err| {
+                if *attribute == Attribute::Href
+                    && let Some(key) = staged.url_name.as_deref()
+                {
+                    if matches!(
+                        err,
+                        litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_))
+                    ) {
+                        return refusal(
+                            Code::UnsupportedProperty,
+                            "the hyperlink has no XLink namespace binding",
+                        )
+                        .with_property_wire(key);
+                    }
+                    return staging_error(err).with_property_wire(key);
+                }
+                staging_error(err)
+            })?;
     }
     if let Some(update) = &staged.table {
         update.stage(edit, id)?;

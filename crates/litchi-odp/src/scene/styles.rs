@@ -19,6 +19,18 @@ pub use text::{Strike, TextAttribute, TextProperties, TextPropertyUpdate};
 use litchi_core::{Error, Result};
 use litchi_odf_common::value::{LengthOrPercent, RGBColor, TextAlign, parse_color};
 
+// Keep construction of a qualified override shared across text,
+// drawing and page styles.
+#[inline(never)]
+pub(super) fn push_property(
+    out: &mut Vec<(String, Option<String>)>,
+    prefix: &str,
+    local: &str,
+    value: Option<&str>,
+) {
+    out.push((format!("{prefix}:{local}"), value.map(str::to_owned)));
+}
+
 /// One `style:style` of `office:automatic-styles` in `content.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutomaticStyle {
@@ -35,6 +47,8 @@ pub struct AutomaticStyle {
     /// other properties child, or after the start tag.
     pub(crate) text_insertion: usize,
     pub(crate) text: TextProperties,
+    /// A read-only projection of an aliased drawing properties tag.
+    pub(crate) projected: Option<Box<str>>,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
     cell_solid: Option<bool>,
@@ -81,6 +95,7 @@ impl AutomaticStyle {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomaticStyles {
     pub(crate) styles: Vec<AutomaticStyle>,
+    pub(crate) tags: litchi_odf_common::drawing::style::StyleTags,
     /// Positions into `styles`, sorted by family and name.
     pub(crate) order: Vec<usize>,
 }
@@ -297,7 +312,10 @@ impl AutomaticStyles {
         update: &TextPropertyUpdate,
     ) -> bool {
         self.nested(common, run).any(|inner| {
-            update.strike.is_some() && inner.strike.is_some() && inner.strike != update.strike
+            inner.overrides_scripts(update)
+                || update.strike.is_some()
+                    && inner.strike.is_some()
+                    && inner.strike != update.strike
                 || update.bold.is_some()
                     && inner.font_weight.is_some()
                     && inner.bold() != update.bold
@@ -422,6 +440,15 @@ pub(crate) fn parse(
     // Graphic styles can exist without any XSL-FO binding. In that case
     // the names beginning with a bare colon below cannot match a QName.
     let fo = prefixes.fo.as_deref().unwrap_or_default();
+    let tags = litchi_odf_common::drawing::style::StyleTags::read(
+        &xml[..range.end],
+        [
+            style,
+            prefixes.draw.as_deref().unwrap_or("draw"),
+            fo,
+            prefixes.presentation.as_deref().unwrap_or("presentation"),
+        ],
+    );
     let default_style = qualified(style, "default-style");
     let mut names = vec![
         qualified(style, "style"),
@@ -478,6 +505,17 @@ pub(crate) fn parse(
         match event {
             Event::Start(element) | Event::Empty(element) => {
                 let empty = end > start && xml.as_bytes().get(end - 2) == Some(&b'/');
+                let projected = tags.get(start);
+                let raw = projected.unwrap_or(&xml[start..end]);
+                let element = if projected.is_some() {
+                    let mut r = quick_xml::Reader::from_str(raw);
+                    match r.read_event() {
+                        Ok(Event::Start(tag) | Event::Empty(tag)) => tag,
+                        _ => element,
+                    }
+                } else {
+                    element
+                };
                 let name = element.name();
                 let name = name.as_ref();
                 if depth == 0 && (name == names[0].as_bytes() || name == default_style.as_bytes()) {
@@ -492,6 +530,7 @@ pub(crate) fn parse(
                         paragraph_tag: None,
                         text_insertion: end,
                         text: TextProperties::default(),
+                        projected: None,
                         stroke: None,
                         cell_solid: None,
                         cell_color: None,
@@ -514,8 +553,16 @@ pub(crate) fn parse(
                 } else if depth == 1
                     && let Some(current) = &mut open
                 {
+                    if let Some(tag) = projected {
+                        if matches!(
+                            name.strip_prefix(style_prefix.as_bytes()),
+                            Some(b"graphic-properties" | b"drawing-page-properties")
+                        ) {
+                            current.projected = Some(tag.into());
+                        }
+                    }
                     if current.family == "table-cell" {
-                        let tag = &xml[start..end];
+                        let tag = raw;
                         if let Some(prefix) = prefixes.loext.as_deref()
                             && name.strip_prefix(prefix.as_bytes()) == Some(b":graphic-properties")
                             && let Some(draw) = prefixes.draw.as_deref()
@@ -594,15 +641,14 @@ pub(crate) fn parse(
                         if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
                             && let Some(prefix) = prefixes.draw.as_deref()
                         {
-                            current.stroke =
-                                super::parts::property_value(&xml[start..end], prefix, "stroke")
-                                    .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                            current.stroke = super::parts::property_value(raw, prefix, "stroke")
+                                .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
                         }
                         if name.strip_prefix(style_prefix.as_bytes())
                             == Some(b"paragraph-properties")
                         {
                             current.paragraph_align = prefixes.fo.as_deref().and_then(|prefix| {
-                                super::parts::property_value(&xml[start..end], prefix, "text-align")
+                                super::parts::property_value(raw, prefix, "text-align")
                                     .and_then(|v| TextAlign::parse(&v))
                             });
                         }
@@ -651,7 +697,11 @@ pub(crate) fn parse(
         (left.family.as_str(), left.name.as_str())
             .cmp(&(right.family.as_str(), right.name.as_str()))
     });
-    Ok(AutomaticStyles { styles, order })
+    Ok(AutomaticStyles {
+        styles,
+        order,
+        tags,
+    })
 }
 
 /// Where new automatic styles go in `content.xml`.
@@ -669,6 +719,21 @@ pub(crate) enum StylesInsertion {
 }
 
 impl super::Scene {
+    /// Whether the graphic style can be edited by qualified name.
+    #[must_use]
+    pub fn can_edit_graphic_style(
+        &self,
+        xml: &str,
+        styles: &AutomaticStyles,
+        object: &super::Object,
+    ) -> bool {
+        self.prefixes.style.is_some()
+            && object
+                .style_name()
+                .and_then(|name| styles.get(self.graphic_family(xml, object)?, name))
+                .is_none_or(|s| styles.tags.check(s.range.start, s.range.end).is_ok())
+    }
+
     /// Text inherited from the drawing or presentation style and the object's paragraph style.
     #[must_use]
     pub fn shape_text(

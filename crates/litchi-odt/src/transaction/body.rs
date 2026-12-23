@@ -8,6 +8,21 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    pub(crate) fn set_page_properties(
+        &mut self,
+        changes: &[(crate::page_layout::Property, String)],
+    ) -> FamilyResult<&mut Self> {
+        let document = self.source.document()?;
+        self.stage_body(|edits, body| {
+            let page = document.page_geometry().ok_or_else(|| {
+                litchi_core::Error::Unsupported(
+                    "cannot resolve the first master page layout".into(),
+                )
+            })?;
+            edits.set_page(body, page, changes)
+        })
+    }
+
     /// Stage one structural body edit against the source's body index.
     pub(super) fn stage_body(
         &mut self,

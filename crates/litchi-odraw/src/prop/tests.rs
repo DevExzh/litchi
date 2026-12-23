@@ -245,6 +245,16 @@ fn reads_arrays_whose_length_excludes_their_header_as_powerpoint_writes_them() {
         Some(Value::Complex(b"a\0"))
     ));
 
+    let mut builder = crate::builder::PropertyBuilder::new();
+    for prop in props.iter() {
+        builder.add_preserved(prop);
+    }
+    let mut encoded = Vec::new();
+    builder
+        .write(&mut encoded, crate::Limits::default())
+        .unwrap();
+    assert_eq!(&encoded[8..], data);
+
     // An `op` that is neither form is still refused.
     let mut wrong = Vec::new();
     push_property(&mut wrong, IS_COMPLEX | Id::Vertices.raw(), 20);

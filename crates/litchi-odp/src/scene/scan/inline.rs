@@ -1,11 +1,38 @@
 //! Scan styled runs, links, fields and explicit whitespace.
 use super::{
-    Child, Frame, MAX_SPACES, RunBuilder, Scanner, TEXT_NS, XLINK_NS, invalid, is_opaque,
-    push_text_item,
+    Child, Frame, MAX_SPACES, Projection, RunBuilder, Scanner, TEXT_NS, XLINK_NS, invalid,
+    is_opaque, push_text_item,
 };
 use crate::scene::{Run, RunKind, WrappedField};
 use litchi_core::Result;
 use quick_xml::events::BytesStart;
+
+impl Projection {
+    // Plain text with single interior spaces needs the same bytes in the
+    // paragraph and run, even when their preceding whitespace differs.
+    pub(super) fn push_pair(&mut self, run: &mut Self, text: &str) {
+        let mut space = true;
+        for byte in text.bytes() {
+            match byte {
+                b'!'..=b'~' => space = false,
+                b' ' if !space => space = true,
+                _ => {
+                    space = true;
+                    break;
+                },
+            }
+        }
+        if space {
+            self.push_text(text);
+            run.push_text(text);
+        } else {
+            self.value.push_str(text);
+            run.value.push_str(text);
+            self.trailing_collapsible_space = false;
+            run.trailing_collapsible_space = false;
+        }
+    }
+}
 
 impl Scanner<'_> {
     pub(super) fn open_run_child(
@@ -265,6 +292,42 @@ impl Scanner<'_> {
                         inner_span,
                     },
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Projection;
+
+    #[test]
+    fn paired_text_preserves_independent_whitespace_state() {
+        for text in [
+            "",
+            "A",
+            "a b c",
+            "a  b",
+            "a ",
+            " a",
+            "\ta",
+            "a\nb",
+            "日\u{3000}本",
+        ] {
+            for (left, right) in [("", ""), ("a ", "b"), ("a", "b ")] {
+                let mut paragraph = Projection::default();
+                let mut run = Projection::default();
+                paragraph.push_text(left);
+                run.push_text(right);
+                paragraph.push_pair(&mut run, text);
+                for (mut actual, start) in [(paragraph, left), (run, right)] {
+                    actual.push_text(" end");
+                    let mut expected = Projection::default();
+                    expected.push_text(start);
+                    expected.push_text(text);
+                    expected.push_text(" end");
+                    assert_eq!(actual.finish(), expected.finish());
+                }
             }
         }
     }
