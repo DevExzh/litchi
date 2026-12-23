@@ -104,18 +104,18 @@ pub(super) struct Steps {
 
 #[cfg(feature = "ppt")]
 impl super::Edit {
-    /// Inspect the current command's patch, including after an earlier
-    /// command has been folded into the first endpoint.
-    pub(crate) fn changed_graph_storage(&self) -> bool {
+    /// Warning about a stale slide picture after the latest native edit.
+    /// A deferred operation only replaces this result once it runs.
+    #[must_use]
+    pub fn preview_warning(&self) -> Option<&'static str> {
         use crate::format::ppt::write::{SidePatch, StepPatch};
-        let Some(step) = &self.steps.last else {
-            return false;
-        };
+        let step = self.steps.last.as_ref()?;
         let leaf = match &step.leaf {
             Leaf::Ends(ends) => &ends.1,
             single => single,
         };
         matches!(leaf, Leaf::Ppt(patch) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
+            .then_some("The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
     }
 }
 

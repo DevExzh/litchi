@@ -30,11 +30,15 @@ pub(super) fn apply_item(
         .with_matched(edit.take_matched())
     };
     #[cfg(feature = "ppt")]
-    if result.changed && edit.changed_graph_storage() {
+    if result.changed
+        && let Some(message) = edit.preview_warning()
+    {
         let mut warnings = result.warnings.into_vec();
-        warnings.push(Error::new(Code::UnsupportedCapability,
-            "The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
-            .with_format(litchi_core::FileFormat::Ppt).with_item(index));
+        warnings.push(
+            Error::new(Code::StalePreview, message)
+                .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index),
+        );
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
             ..result
