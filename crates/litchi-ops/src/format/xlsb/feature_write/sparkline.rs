@@ -146,6 +146,14 @@ fn format_group(group: Group, c: Change) -> Result<Group> {
         .empty_cells
         .map_or(group.empty_cells(), |v| v.unwrap_or(EmptyCells::Zero));
     let date = c.flags[8].map_or(group.date_axis(), |v| v.unwrap_or(false));
+    // [MS-XLSB] 2.4.228 identifies the date source in FRTHeader. Preserve
+    // existing flags, including a producer's flag without a date formula.
+    if date && !group.date_axis() && group.date_formula().is_none() {
+        return Err(invalid(
+            "dateAxis",
+            "enabling a sparkline date axis requires an existing date range",
+        ));
+    }
     let weight = c
         .line_weight
         .map_or(group.line_weight(), |v| v.unwrap_or(0.75));

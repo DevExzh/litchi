@@ -272,10 +272,10 @@ Use null to reset an individual group setting. XLSB stores a colour for
 every marker, so resetting a colour restores its default. Removing a
 member leaves the rest of its group in place.
 
-`dateAxis` toggles use of an existing date range. Setting it to true has
-no visible effect until the group has a date range. Litchi preserves that
-range but cannot create or change it. A batch dump omits sparklines and
-warns once for each affected worksheet.
+`dateAxis` toggles use of an existing date range. Litchi preserves the
+range but cannot create or change it. Without a range, XLSB refuses to
+enable the date axis and XLSX stores the flag without a visible effect.
+A batch dump omits sparklines and warns once for each affected worksheet.
 
 ## XLSX cell selection
 

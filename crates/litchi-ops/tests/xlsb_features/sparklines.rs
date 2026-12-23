@@ -84,7 +84,6 @@ fn sparkline_insert_reset_remove_and_refused_edits() {
         "negative",
         "displayXAxis",
         "rightToLeft",
-        "dateAxis",
     ];
     let colors = [
         "negativeColor",
@@ -242,4 +241,64 @@ fn add_next_to_excel_extensions_preserves_existing_features() {
             removed.query("sparkline").unwrap().count()
         );
     }
+}
+
+#[test]
+fn date_axis_needs_a_date_source_and_keeps_it_when_disabled() {
+    use litchi_xlsb::sparkline::{Groups, Limits};
+
+    let source = workbook();
+    let node = || {
+        NewNode::wire("sparkline")
+            .prop(Key::wire("data"), "A1:A4")
+            .prop(Key::wire("location"), "C1")
+    };
+    let err = source
+        .add("/Sheet1", node().prop(Key::wire("dateAxis"), true))
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), Code::InvalidValue);
+    let file = source.add("/Sheet1", node()).unwrap().file;
+    let path = "/Sheet1/sparkline[1]";
+    let err = file
+        .set(path, props! {Key::wire("dateAxis") => true})
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert!(err.message().contains("date range"));
+
+    let pkg = litchi_xlsb::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let mut native = pkg.edit_sparklines().unwrap();
+    let mut groups = native.groups(0).unwrap().unwrap().into_vec();
+    let dates = native.data_range(0, "B1:B4").unwrap();
+    groups[0] = groups[0].clone().with_date_axis(dates);
+    native
+        .set(0, Groups::new(groups, Limits::DEFAULT).unwrap())
+        .unwrap();
+    let bytes = native.commit().unwrap().package().to_bytes().unwrap();
+    let mut file = litchi_ops::open_bytes(bytes).unwrap();
+    for flag in [false, true] {
+        file = file
+            .set(path, props! {Key::wire("dateAxis") => flag})
+            .unwrap();
+        assert_eq!(prop(&file, path, "dateAxis").unwrap(), flag.to_string());
+    }
+}
+
+#[test]
+fn filtered_sparkline_mutation_explains_the_supported_target() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb")
+            .to_vec(),
+    )
+    .unwrap();
+    let err = file
+        .set(
+            "/Sheet3/sparkline[location=F3]",
+            props! {Key::wire("markers") => true},
+        )
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("sparkline"));
 }
