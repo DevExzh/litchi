@@ -83,6 +83,7 @@ impl<'a> Style<'a> {
     pub fn inherited_text_properties(self) -> TextProperties<'a> {
         TextProperties {
             fields: Cow::Borrowed(&self.effective().text.fields),
+            extra: Cow::Borrowed(&self.effective().text.extra),
         }
     }
 

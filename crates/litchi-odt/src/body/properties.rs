@@ -12,7 +12,9 @@ use litchi_odf_common::value::{
 use super::xml::{self, Ns, Prefixes};
 
 mod effective;
+pub(super) mod scripts;
 pub(super) use effective::Resolved;
+pub use scripts::ScriptUpdate;
 
 type Slots<'a> = [Option<Field<'a>>; 12];
 
@@ -51,10 +53,27 @@ fn shared(raw: &str) -> Field<'static> {
     Field::Shared(xml::unescape(raw).as_ref().into())
 }
 
+fn bold(weight: &str) -> bool {
+    weight == "bold" || weight.parse::<u16>().is_ok_and(|weight| weight >= 600)
+}
+
+fn italic(style: &str) -> bool {
+    matches!(style, "italic" | "oblique")
+}
+
+fn family(font: &str) -> String {
+    if font.contains(' ') {
+        format!("'{font}'")
+    } else {
+        font.to_owned()
+    }
+}
+
 /// Character properties a style sets (`style:text-properties`), as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
     fields: Cow<'a, Slots<'a>>,
+    extra: Cow<'a, [(usize, Field<'a>)]>,
 }
 
 impl<'a> TextProperties<'a> {
@@ -67,6 +86,7 @@ impl<'a> TextProperties<'a> {
     fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut local_font = false;
+        let mut seen = 0;
         let mut size = None;
         let mut color = None;
         for (name, raw) in xml::attributes(tag) {
@@ -94,16 +114,21 @@ impl<'a> TextProperties<'a> {
                 (Ns::Fo, b"font-variant") => 11,
                 // A relative size and an automatic color displace absolute values.
                 (Ns::Style, b"font-size-rel") => {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
                     fields[4] = None;
                     continue;
                 },
                 (Ns::Style, b"use-window-font-color")
                     if matches!(&*xml::unescape(raw), "true" | "1") =>
                 {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
                     fields[5] = None;
                     continue;
                 },
-                _ => continue,
+                _ => {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
+                    continue;
+                },
             };
             if !local_font && matches!(slot, 6 | 7) {
                 fields[6] = None;
@@ -125,19 +150,13 @@ impl<'a> TextProperties<'a> {
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
     #[must_use]
     pub fn bold(&self) -> Option<bool> {
-        self.fields[0].as_deref().map(|weight| match weight {
-            "bold" => true,
-            "normal" => false,
-            numeric => numeric.parse::<u16>().is_ok_and(|weight| weight >= 600),
-        })
+        self.fields[0].as_deref().map(bold)
     }
 
     /// Whether the posture is italic or oblique.
     #[must_use]
     pub fn italic(&self) -> Option<bool> {
-        self.fields[1]
-            .as_deref()
-            .map(|style| matches!(style, "italic" | "oblique"))
+        self.fields[1].as_deref().map(italic)
     }
 
     /// Whether text is underlined (`style:text-underline-style` other than
@@ -478,6 +497,8 @@ pub struct TextPropertyUpdate {
     pub caps: Option<bool>,
     /// Small capitals, or normal.
     pub small_caps: Option<bool>,
+    /// Script overrides and letter spacing.
+    pub scripts: Option<Box<ScriptUpdate>>,
 }
 
 // The same token assignments are emitted for automatic and named styles.
@@ -508,6 +529,9 @@ impl TextPropertyUpdate {
                 }
             )*};
         }
+        if self.scripts.is_some() || later.scripts.is_some() {
+            self.scripts.get_or_insert_with(Box::default).merge(later);
+        }
         take!(
             bold,
             italic,
@@ -525,6 +549,9 @@ impl TextPropertyUpdate {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(scripts) = &self.scripts {
+            scripts.validate()?;
+        }
         if let Some(size) = self.size {
             check_length(size, "font size", false)?;
         }
@@ -542,17 +569,32 @@ impl TextPropertyUpdate {
     /// The `(namespace, local, value)` attributes this edit writes.
     pub(crate) fn attributes(&self) -> Vec<(Ns, &'static str, String)> {
         let mut out = Vec::new();
+        let scripts = self.scripts.as_deref();
         if let Some(bold) = self.bold {
             let value = if bold { "bold" } else { "normal" };
             push_token(&mut out, Ns::Fo, "font-weight", value);
             push_token(&mut out, Ns::Style, "font-weight-asian", value);
-            push_token(&mut out, Ns::Style, "font-weight-complex", value);
+        }
+        if let Some(bold) = scripts.and_then(|s| s.bold).or(self.bold) {
+            push_token(
+                &mut out,
+                Ns::Style,
+                "font-weight-complex",
+                if bold { "bold" } else { "normal" },
+            );
         }
         if let Some(italic) = self.italic {
             let value = if italic { "italic" } else { "normal" };
             push_token(&mut out, Ns::Fo, "font-style", value);
             push_token(&mut out, Ns::Style, "font-style-asian", value);
-            push_token(&mut out, Ns::Style, "font-style-complex", value);
+        }
+        if let Some(italic) = scripts.and_then(|s| s.italic).or(self.italic) {
+            push_token(
+                &mut out,
+                Ns::Style,
+                "font-style-complex",
+                if italic { "italic" } else { "normal" },
+            );
         }
         if let Some(underline) = self.underline {
             if underline {
@@ -570,18 +612,18 @@ impl TextPropertyUpdate {
         if let Some(size) = self.size {
             out.push((Ns::Fo, "font-size", size.to_string()));
             out.push((Ns::Style, "font-size-asian", size.to_string()));
+        }
+        if let Some(size) = scripts.and_then(|s| s.size).or(self.size) {
             out.push((Ns::Style, "font-size-complex", size.to_string()));
         }
         if let Some(color) = self.color {
             out.push((Ns::Fo, "color", color.to_hex_string()));
         }
         if let Some(font) = &self.font {
-            let quoted = if font.contains(' ') {
-                format!("'{font}'")
-            } else {
-                font.clone()
-            };
-            out.push((Ns::Fo, "font-family", quoted));
+            out.push((Ns::Fo, "font-family", family(font)));
+        }
+        if let Some(scripts) = scripts {
+            scripts.attributes(&mut out);
         }
         if let Some(highlight) = self.highlight {
             out.push((Ns::Fo, "background-color", highlight.to_string()));

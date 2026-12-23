@@ -1943,7 +1943,7 @@ fn clone_style(
                     && prefixes.is(tag_name.as_bytes(), Ns::Style, "text-properties")
                 {
                     seen_text = true;
-                    rewrite_tag(raw, prefixes, &changes(text))
+                    rewrite_tag(raw, prefixes, &named::property_changes(text))
                 } else if depth == 1
                     && prefixes.is(tag_name.as_bytes(), Ns::Style, "paragraph-properties")
                 {

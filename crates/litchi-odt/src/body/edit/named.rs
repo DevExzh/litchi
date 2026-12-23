@@ -1,4 +1,5 @@
 //! Lossless edits of the common paragraph and character styles.
+use super::super::properties::scripts::{FONTS as FONT_KEYS, LANGUAGE};
 use super::{
     AutomaticInsert, Body, BodyEdits, Ns, ParagraphPropertyUpdate, Result, Splice, Style,
     TextPropertyUpdate, direct_children, end_tag, invalid, open_form, push_property, rewrite_tag,
@@ -82,10 +83,46 @@ impl<'a> Style<'a> {
         }
     }
 }
-static FONT_KEYS: [(&str, &str); 2] = [
-    ("font-name-asian", "font-family-asian"),
-    ("font-name-complex", "font-family-complex"),
-];
+
+/// Remove declarations that would override an assignment in the copied style.
+pub(super) fn property_changes(
+    attrs: &[(Ns, &'static str, String)],
+) -> Vec<(Ns, &'static str, Option<String>)> {
+    let mut changes = Vec::new();
+    for &(ns, key, ref value) in attrs {
+        // Drop attributes that take precedence over the new value.
+        let override_key = match key {
+            "font-family" => Some("font-name"),
+            "font-family-asian" => Some("font-name-asian"),
+            "font-family-complex" => Some("font-name-complex"),
+            "line-height" => {
+                changes.push((Ns::Style, "line-spacing", None));
+                Some("line-height-at-least")
+            },
+            "color" => Some("use-window-font-color"),
+            "font-size" => Some("font-size-rel"),
+            "font-size-asian" => Some("font-size-rel-asian"),
+            "font-size-complex" => Some("font-size-rel-complex"),
+            "rfc-language-tag" | "rfc-language-tag-asian" | "rfc-language-tag-complex" => {
+                if let Some(keys) = LANGUAGE.iter().find(|ks| ks[3].1 == key) {
+                    for &(ns, local) in &keys[..3] {
+                        if !attrs.iter().any(|(_, k, _)| *k == local) {
+                            changes.push((ns, local, None));
+                        }
+                    }
+                }
+                None
+            },
+            "writing-mode" => Some("writing-mode-automatic"),
+            _ => None,
+        };
+        if let Some(key) = override_key {
+            changes.push((Ns::Style, key, None));
+        }
+        changes.push((ns, key, Some(value.clone())));
+    }
+    changes
+}
 
 impl BodyEdits {
     #[cold]
@@ -243,27 +280,7 @@ impl BodyEdits {
             }
             if let Some(range) = range {
                 let range = range.start as usize..range.end as usize;
-                let mut changes = Vec::new();
-                for (ns, key, value) in attrs {
-                    // Drop attributes that take precedence over the new value.
-                    let override_key = match key {
-                        "font-family" => Some("font-name"),
-                        "font-family-asian" => Some("font-name-asian"),
-                        "font-family-complex" => Some("font-name-complex"),
-                        "line-height" => {
-                            changes.push((Ns::Style, "line-spacing", None));
-                            Some("line-height-at-least")
-                        },
-                        "color" => Some("use-window-font-color"),
-                        "font-size" => Some("font-size-rel"),
-                        "writing-mode" => Some("writing-mode-automatic"),
-                        _ => None,
-                    };
-                    if let Some(key) = override_key {
-                        changes.push((Ns::Style, key, None));
-                    }
-                    changes.push((ns, key, Some(value)));
-                }
+                let changes = property_changes(&attrs);
                 let original = p
                     .tags
                     .get(range.start)

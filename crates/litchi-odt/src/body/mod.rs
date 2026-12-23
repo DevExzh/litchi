@@ -60,8 +60,8 @@ pub use fields::{TextField, fields, text_fields};
 pub use links::check_href;
 pub use parts::{Parts, PartsView};
 pub use properties::{
-    CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,
-    TextPropertyUpdate,
+    CellProperties, ParagraphProperties, ParagraphPropertyUpdate, ScriptUpdate, TabStopSpec,
+    TextProperties, TextPropertyUpdate,
 };
 #[doc(hidden)]
 pub use size::authored_size;
