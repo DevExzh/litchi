@@ -7,6 +7,8 @@
 
 #[path = "doc/codec.rs"]
 mod codec;
+#[path = "doc/drawing_ids.rs"]
+mod drawing_ids;
 #[path = "doc/model.rs"]
 mod model;
 #[path = "doc/package.rs"]

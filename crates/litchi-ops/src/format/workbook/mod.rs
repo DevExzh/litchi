@@ -1,10 +1,12 @@
 //! Shared spreadsheet vocabulary and allocation-free coordinate labels.
 
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+pub(crate) mod autofit;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod cell_add;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod detected;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod dimensions;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod fill;

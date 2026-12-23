@@ -652,15 +652,7 @@ impl Xlsb {
                         "choose either width or autofit",
                     ));
                 }
-                let mut width = 0;
-                for (_, cell) in col.grid.cells(super::children::column_rect(index)?)? {
-                    for line in super::node::display_text(cell).lines() {
-                        width = width.max(super::autofit::line_width(line));
-                    }
-                    if width == 253 {
-                        break;
-                    }
-                }
+                let width = col.grid.fitted_width(self, index)?;
                 if width > 0 {
                     change.size = Some(Some(((width + 2) * 256) as u16));
                 }

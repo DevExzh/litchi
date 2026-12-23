@@ -175,7 +175,7 @@ pub(super) struct ImageBudget {
     /// Resolved part names span all stories. A failed decode is cached too.
     #[cfg(all(feature = "docx", feature = "markdown-equations"))]
     pub(super) equations: RefCell<HashMap<litchi_opc::PackURI, Option<Rc<str>>>>,
-    warned: Cell<bool>,
+    pub(super) warnings: super::ExportWarnings,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
     /// Distinct sources can produce identical files after conversion.
@@ -206,7 +206,7 @@ impl ImageBudget {
             remaining: Cell::new(limit),
             #[cfg(all(feature = "docx", feature = "markdown-equations"))]
             equations: RefCell::default(),
-            warned: Cell::new(false),
+            warnings: super::ExportWarnings::default(),
             export: None,
             assets: RefCell::default(),
             asset_indices: RefCell::default(),
@@ -222,7 +222,7 @@ impl ImageBudget {
 
     #[cold]
     pub(super) fn exhausted(&self) {
-        if !self.warned.replace(true)
+        if !self.warnings.image_limit.replace(true)
             && let Some(warn) = self.export.and_then(|e| e.on_image_limit)
         {
             warn();
