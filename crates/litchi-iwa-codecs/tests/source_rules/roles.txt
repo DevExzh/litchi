@@ -189,6 +189,7 @@ src/pages/media.rs lazy buffa_pages_media_generated
 src/pages/mod.rs structural
 src/pages/page_layout.rs lazy buffa_pages_body_generated
 src/pages/section.rs lazy buffa_pages_section_generated
+src/pages/section/tests.rs test
 src/pages/section_background.rs lazy buffa_pages_section_background_generated
 src/table/hidden_state.rs lazy buffa_pages_hidden_state_generated
 src/table/mod.rs structural
