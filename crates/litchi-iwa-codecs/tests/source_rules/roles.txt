@@ -107,7 +107,11 @@ src/keynote/media_lifecycle/tests.rs test
 src/keynote/media_properties.rs lazy buffa_keynote_media_properties_generated
 src/keynote/media_properties/tests/group_depth.rs raw
 src/keynote/mod.rs structural
-src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
+src/keynote/movie_caption.rs wire
+src/keynote/movie_caption/read.rs lazy buffa_keynote_movie_caption_generated
+src/keynote/movie_caption/rewrite.rs wire
+src/keynote/movie_caption/tests.rs test
+src/keynote/movie_caption/wire.rs wire
 src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
 src/keynote/placeholder_text/tests.rs test
