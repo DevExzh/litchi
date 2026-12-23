@@ -4,16 +4,25 @@ use super::super::{edit::decoration, parts, spec::SECTION_PROPS};
 use super::{PropValue, Result, boolean, int, invalid, text, token};
 use crate::node::Value;
 use litchi_doc::body_text::SectionValue as V;
+use litchi_doc::parts::numbering::NumberFormat;
 use litchi_doc::parts::pap::{Border, BorderStyle};
-use litchi_doc::parts::{
-    document_properties::{EndnotePlacement, FootnotePlacement, NoteNumberingRestart},
-    numbering::NumberFormat,
-};
+use litchi_doc::section::LayoutField as F;
 use litchi_doc::section::{
     FootnotePosition, LineNumberRestart, NoteNumberRestart as Restart, Protection, Section,
     TextFlow,
     borders::{ApplyTo, Borders, Depth, Offset},
 };
+
+static NOTE_FIELDS: [F; 8] = [
+    F::FootnoteFormat,
+    F::FootnoteRestart,
+    F::FootnotePosition,
+    F::EndnoteFormat,
+    F::EndnoteRestart,
+    F::FootnoteStart,
+    F::EndnoteStart,
+    F::EndnotePosition,
+];
 
 type Lines = [Option<Border>; 4];
 
@@ -25,40 +34,22 @@ pub(in crate::format::doc) fn read(
 ) -> Option<Value<'static>> {
     let b = &s.page_borders;
     let n = &s.notes;
-    let dop = || doc.parsed().document_properties().ok().flatten();
-    // Through Word 2000 these are document-wide fields, even when an
-    // imported file also has modern section overrides.
-    if (35..=41).contains(&index)
-        && let Some(d) = dop().filter(|d| d.version().byte_len() <= 544)
-    {
-        let b = d.base();
+    let reader = doc.parsed();
+    if (35..=41).contains(&index) && reader.document_wide_notes() {
+        let value = reader.layout_value(NOTE_FIELDS[index - 35])?;
         return Some(match index {
-            35 | 38 => {
-                let offset = if index == 35 { 408 } else { 410 };
-                let code = d.extension_bytes().get(offset..offset + 2)?;
-                if code[1] != 0 {
-                    return None;
-                }
-                Value::Token(parts::number_format(NumberFormat::try_from(code[0]).ok()?))
+            35 | 38 => Value::Token(parts::number_format(
+                NumberFormat::try_from(u8::try_from(value).ok()?).ok()?,
+            )),
+            36 | 39 => {
+                Value::Token(*["continuous", "eachSect", "eachPage"].get(usize::from(value))?)
             },
-            36 | 39 => Value::Token(
-                match if index == 36 {
-                    b.footnote_numbering_restart()
-                } else {
-                    b.endnote_numbering_restart()
-                } {
-                    NoteNumberingRestart::Continuous => "continuous",
-                    NoteNumberingRestart::EachSection => "eachSect",
-                    NoteNumberingRestart::EachPage => "eachPage",
-                },
-            ),
-            37 => Value::Token(match b.footnote_placement() {
-                FootnotePlacement::BeneathText => "beneath",
-                FootnotePlacement::PageBottom => "pageBottom",
-                FootnotePlacement::SectionEnd => return None,
+            37 => Value::Token(match value {
+                1 => "pageBottom",
+                2 => "beneath",
+                _ => return None,
             }),
-            40 => Value::Int(b.footnote_start().into()),
-            _ => Value::Int(b.endnote_start().into()),
+            _ => Value::Int(value.into()),
         });
     }
     let restart = |mode| {
@@ -111,9 +102,9 @@ pub(in crate::format::doc) fn read(
         41 if n.endnote_restart == Restart::Continuous => {
             Value::Int(n.endnote_offset_operand.into())
         },
-        42 => Value::Token(match dop()?.base().endnote_placement() {
-            EndnotePlacement::DocumentEnd => "docEnd",
-            EndnotePlacement::SectionEnd if n.show_endnotes_at_section_end => "sectEnd",
+        42 => Value::Token(match reader.layout_value(F::EndnotePosition)? {
+            3 => "docEnd",
+            0 if n.show_endnotes_at_section_end => "sectEnd",
             _ => return None,
         }),
         43 => Value::Bool(s.columns.equal().is_some()),

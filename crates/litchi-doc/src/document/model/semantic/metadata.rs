@@ -1,6 +1,22 @@
 use super::prelude::*;
 
 impl Document {
+    /// Read a layout operand even if an unrelated field or a producer
+    /// extension prevents strict validation of the complete DOP.
+    #[must_use]
+    pub fn layout_value(&self, field: crate::section::LayoutField) -> Option<u16> {
+        self.0.layout.get(field)
+    }
+
+    /// Whether note numbering and footnote placement apply to the whole
+    /// document, as in Word 97 and Word 2000.
+    #[must_use]
+    pub fn document_wide_notes(&self) -> bool {
+        self.fib()
+            .table_pointer_count()
+            .is_some_and(crate::section::dop::document_notes)
+    }
+
     /// Versioned document and compatibility settings (`Dop`, MS-DOC 2.7.1).
     ///
     /// The base record is validated when this accessor is used. Call

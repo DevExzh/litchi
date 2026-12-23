@@ -379,3 +379,79 @@ fn compatible_page_line_fallbacks_survive_equal_edits() {
         assert_eq!(prop(&replay(&imported), FIRST, "pgBorders.top"), Some(line));
     }
 }
+
+#[test]
+fn legacy_note_defaults_do_not_create_section_overrides() {
+    for (bytes, key, expected, count) in [
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/161786.doc").as_slice(),
+            "footnotePr.numRestart",
+            "eachPage",
+            3,
+        ),
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/798311.doc").as_slice(),
+            "endnotePr.numFmt",
+            "decimal",
+            2,
+        ),
+        (
+            include_bytes!("../../../../test-data/poi/test-data/document/test.doc").as_slice(),
+            "footnotePr.numFmt",
+            "lowerLetter",
+            1,
+        ),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        for i in 1..=count {
+            let path = format!("/section[{i}]");
+            assert_eq!(prop(&file, &path, key).as_deref(), Some(expected));
+            let copy = file
+                .set(path.as_str(), Props::from_wire([(key, expected)]))
+                .unwrap();
+            assert_eq!(copy.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn producer_dop_extension_survives_field_edits() {
+    use litchi_cfb::{OleFile, OleFileLimits};
+    fn dop(bytes: &[u8]) -> Vec<u8> {
+        let ole = OleFile::open(std::io::Cursor::new(bytes), OleFileLimits::default()).unwrap();
+        let word = ole.open_stream(&["WordDocument"]).unwrap();
+        let table = ole
+            .open_stream(&[if word[11] & 2 != 0 {
+                "1Table"
+            } else {
+                "0Table"
+            }])
+            .unwrap();
+        let dword = |at: usize| u32::from_le_bytes(word[at..at + 4].try_into().unwrap()) as usize;
+        let offset = dword(154 + 31 * 8);
+        table[offset..offset + dword(158 + 31 * 8)].to_vec()
+    }
+    let bytes = include_bytes!("../../../../test-data/ole/doc/documentProperties.doc");
+    let mut expected = dop(bytes);
+    assert_eq!(expected.len(), 610);
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let changed = file
+        .set("/", Props::from_wire([("defaultTabStop", "501")]))
+        .unwrap()
+        .set(
+            FIRST,
+            Props::from_wire([("footnotePr.numFmt", "upperRoman")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&changed, "/", "defaultTabStop").as_deref(),
+        Some("501")
+    );
+    assert_eq!(
+        prop(&changed, FIRST, "footnotePr.numFmt").as_deref(),
+        Some("upperRoman")
+    );
+    expected[10..12].copy_from_slice(&501u16.to_le_bytes());
+    expected[492..494].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(dop(&changed.to_bytes().unwrap()), expected);
+}

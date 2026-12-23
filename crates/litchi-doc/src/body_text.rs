@@ -567,6 +567,12 @@ pub enum Refusal {
     StyleNotFound,
     /// A property value is outside what the DOC structure can store.
     InvalidProperty,
+    /// The stored DOP does not contain this setting.
+    MissingLayoutField(crate::section::LayoutField),
+    /// A document-wide note setting would also change another section.
+    DocumentWideNote(crate::section::LayoutField),
+    /// The section ignores this offset when note numbering restarts.
+    InactiveNoteStart(crate::section::LayoutField),
     /// No main-story field begins at the requested position.
     FieldNotFound,
     /// A bookmark name is empty, too long, holds other characters than
@@ -639,6 +645,9 @@ impl Refusal {
             | Self::StructuralContent
             | Self::DrawingDependency { .. }
             | Self::TrackedText
+            | Self::MissingLayoutField(_)
+            | Self::DocumentWideNote(_)
+            | Self::InactiveNoteStart(_)
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
             | Self::CharacterFormattingCapacity
@@ -799,6 +808,9 @@ impl std::fmt::Display for Refusal {
             ),
             Self::StyleNotFound => formatter
                 .write_str("the DOC stylesheet has no style of the required kind at that index"),
+            Self::MissingLayoutField(_) => formatter.write_str("the document properties do not contain this field"),
+            Self::DocumentWideNote(_) => formatter.write_str("this note setting affects all sections in this document"),
+            Self::InactiveNoteStart(_) => formatter.write_str("a section note start requires continuous numbering"),
             Self::InvalidProperty => {
                 formatter.write_str("the DOC property value is outside its stored range")
             },

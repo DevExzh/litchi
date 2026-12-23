@@ -122,10 +122,7 @@ use std::borrow::Cow;
 /// stream must not prevent inspecting the document body.
 pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
     if index >= 22 {
-        let [s] = doc.parsed().sections() else {
-            return None;
-        };
-        let grid = &s.page_grid;
+        let grid = &doc.parsed().sections().last()?.page_grid;
         return Some(match index {
             22 => Value::Token(match grid.mode {
                 litchi_doc::section::PageGridMode::Disabled => "default",
@@ -138,12 +135,18 @@ pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
         });
     }
     if index >= 18 {
-        let b = doc.parsed().document_properties().ok()??.base();
-        return Some(match index {
-            18 => Value::Bool(b.mirror_margins()),
-            19 => Value::Bool(b.auto_hyphenation()),
-            20 => Value::Bool(b.facing_pages()),
-            _ => Value::Text(b.default_tab_stop_twips().to_string().into()),
+        use litchi_doc::section::LayoutField as F;
+        let field = [
+            F::MirrorMargins,
+            F::AutoHyphenation,
+            F::FacingPages,
+            F::TabStop,
+        ][index - 18];
+        let n = doc.parsed().layout_value(field)?;
+        return Some(if field == F::TabStop {
+            Value::Text(n.to_string().into())
+        } else {
+            Value::Bool(n != 0)
         });
     }
     let m = doc.0.metadata.as_ref().ok()?;
