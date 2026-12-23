@@ -57,7 +57,8 @@ impl NewNode {
             bytes = bytes.saturating_add(size(p, name, &Default::default(), &Default::default()));
             // Deriving from an automatic style also copies its markup.
             if properties.is_some()
-                && let Some(base) = body.automatic_style(name)
+                && let Some(base) =
+                    body.family_style(&body.tree().automatic_names, name, "paragraph")
             {
                 bytes = bytes.saturating_add(base.xml().len());
             }
@@ -164,6 +165,37 @@ mod tests {
         }
         // Ordinary prose costs about its own length.
         assert!(escaped(&plain, ITEM) < plain.len() + 2 * ITEM);
+    }
+
+    #[test]
+    fn paragraph_appends_charge_the_cloned_base_and_direct_formatting() {
+        let padding = " ".repeat(2048);
+        let content = format!(
+            r#"<office:document-content xmlns:office="{}" xmlns:style="{}">
+            <office:automatic-styles>
+              <style:style style:name="P" style:family="text"/>
+              <style:style style:name="P" style:family="paragraph">{padding}</style:style>
+            </office:automatic-styles><office:body><office:text/></office:body></office:document-content>"#,
+            Ns::Office.uri(),
+            Ns::Style.uri(),
+        );
+        let tree = crate::body::Tree::build(&content, None).unwrap();
+        let body = tree.view(&content, None);
+        let character = TextPropertyUpdate {
+            bold: Some(true),
+            ..Default::default()
+        };
+        let paragraph = ParagraphPropertyUpdate {
+            keep_lines: Some(true),
+            ..Default::default()
+        };
+        let direct = authored_size(body, "x", &character, &paragraph);
+        let add = NewNode::FormattedParagraph {
+            text: "x".into(),
+            style: Some("P".into()),
+            properties: Box::new((character, paragraph)),
+        };
+        assert!(add.append_size(body).unwrap() >= direct + padding.len());
     }
 
     #[test]

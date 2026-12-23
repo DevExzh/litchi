@@ -27,12 +27,44 @@ impl BodyEdits {
         }
         let name = self.styles.derive(
             body,
-            StyleFamily::Paragraph,
+            StyleFamily::AppendedParagraph,
             base,
             Some(character),
             Some(paragraph),
         )?;
         render_paragraph(out, body.prefixes(), Some(&name), text);
         Ok(())
+    }
+}
+
+impl super::StyleAllocator {
+    pub(super) fn register_flat_paragraph(
+        &mut self,
+        body: Body<'_>,
+        definition: String,
+    ) -> Result<String> {
+        // A separate flat edit searches from P1 for an identical declaration.
+        // Remember the occupied names we passed, including ones that a later
+        // paragraph may want to reuse. The allocator then scans each name once.
+        if let Some(name) = self.keys.get(&definition) {
+            return Ok(name.clone());
+        }
+        let first = self.counter + 1;
+        let name = self.register(body, definition.clone(), "P", definition)?;
+        if first < self.counter {
+            let attr = format!("{}:name", body.prefixes().prefix(xml::Ns::Style));
+            for number in first..self.counter {
+                let id = format!("litchi_P{number}");
+                if let Some(style) = body.automatic_style(&id)
+                    && let Some((_, slot)) = xml::attribute_span(style.start_tag(), &attr)
+                    && style.start_tag()[slot.clone()] == id
+                {
+                    let mut markup = style.xml().to_owned();
+                    markup.replace_range(slot, "");
+                    self.keys.entry(markup).or_insert(id);
+                }
+            }
+        }
+        Ok(name)
     }
 }

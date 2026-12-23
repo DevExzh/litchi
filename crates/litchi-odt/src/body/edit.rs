@@ -1674,6 +1674,7 @@ fn direct_children(content: &str) -> Result<Vec<(String, Range<usize>)>> {
 enum StyleFamily {
     Text,
     Paragraph,
+    AppendedParagraph,
 }
 
 /// Derived automatic styles, deduplicated by base and edit.
@@ -1746,7 +1747,7 @@ impl StyleAllocator {
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
         let (family_name, prefix) = match family {
             StyleFamily::Text => ("text", "T"),
-            StyleFamily::Paragraph => ("paragraph", "P"),
+            StyleFamily::Paragraph | StyleFamily::AppendedParagraph => ("paragraph", "P"),
         };
         // Key the edit by the exact property markup, also used verbatim
         // below when the base is a common style or absent.
@@ -1792,6 +1793,9 @@ impl StyleAllocator {
                 out
             },
         };
+        if self.shared && family == StyleFamily::AppendedParagraph {
+            return self.register_flat_paragraph(body, definition);
+        }
         self.register(body, key, prefix, definition)
     }
 }

@@ -183,3 +183,18 @@ fn inherited_formatting_replays_many_incompressible_paragraphs() {
         Some("#223344")
     );
 }
+
+#[test]
+fn flat_appends_reuse_an_earlier_declaration_after_allocating_a_new_one() {
+    let color = add("paragraph", &[("text", "same"), ("color", "#ff1100")]);
+    let file = document("", "")
+        .batch(std::slice::from_ref(&color), BatchMode::Atomic)
+        .unwrap()
+        .file()
+        .clone();
+    let items = [add("paragraph", &[("bold", "true")]), color];
+    let grouped = file.batch(&items, BatchMode::Atomic).unwrap();
+    let individual = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(grouped.diagnostics().commits(), 1);
+    assert!(grouped.file().to_bytes().unwrap() == individual.file().to_bytes().unwrap());
+}
