@@ -38,3 +38,24 @@ fn the_paragraph_mark_keeps_its_original_properties() {
         assert_ne!(second.paragraph, Paragraph::default(), "{words}");
     }
 }
+
+#[test]
+fn trailing_revision_metadata_applies_to_the_current_paragraph_only() {
+    let tree = Tree::parse(
+        r"{\rtf1\pard first\par second\pararsid45\par}",
+        OpenOptions::default(),
+    )
+    .unwrap();
+    let mark = tree
+        .blocks()
+        .iter()
+        .find(|b| b.text.contains('\n'))
+        .unwrap();
+    let text = tree
+        .blocks()
+        .iter()
+        .find(|b| b.text.contains("second"))
+        .unwrap();
+    assert_eq!(mark.paragraph.paragraph_rsid, None);
+    assert_eq!(text.paragraph.paragraph_rsid, Some(45));
+}

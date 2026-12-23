@@ -366,6 +366,20 @@ impl<'a> Parser<'a> {
                     self.current_state_mut()?.revision_event_id = Some(id);
                 }
             },
+            ControlWord::ParagraphRsid(_)
+            | ControlWord::ParagraphRevisionAuthor(_)
+            | ControlWord::ParagraphRevisionDate(_) => {
+                // Revision metadata may follow the text it describes. Only
+                // a buffered mark from the previous paragraph must be sealed.
+                if self.body_after_last_paragraph_break > self.body_text_len
+                    && text_buffer.first() == Some(&b'\n')
+                {
+                    self.flush_text_buffer(&mut SmallVec::from_slice(b"\n"))?;
+                    text_buffer.remove(0);
+                }
+                self.pos += 1;
+                self.apply_control_word(control)?;
+            },
             _ => {
                 // Flush only controls that change retained properties. In
                 // particular a pending paragraph mark still belongs to the
@@ -376,9 +390,6 @@ impl<'a> Parser<'a> {
                         | ControlWord::OutlineLevel(_)
                         | ControlWord::ParagraphNoLineNumbering(_)
                         | ControlWord::ParagraphNoAutoTabIndent(_)
-                        | ControlWord::ParagraphRsid(_)
-                        | ControlWord::ParagraphRevisionAuthor(_)
-                        | ControlWord::ParagraphRevisionDate(_)
                         | ControlWord::TabPosition(_)
                         | ControlWord::TabBar(_)
                         | ControlWord::BorderTop
