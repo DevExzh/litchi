@@ -3650,7 +3650,7 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Keynote chart-caption projection/router drifted from canonical TSCH/TSD/TSP fields, exposed chart extensions, or introduced generated/production encoding"
+            "derived Keynote chart-caption projection drifted from canonical TSCH/TSD/TSP fields or lost its hidden module"
                 .into(),
         );
     }
@@ -4058,7 +4058,7 @@ optional string tschchartinfodefaulttitle = 23;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Keynote chart-title projection/router drifted from TSCH.Generated.ChartNonStyleArchive fields 21/23, exposed the outer chart transaction, or introduced production encoding"
+            "derived Keynote chart-title projection drifted from TSCH.Generated.ChartNonStyleArchive fields 21/23 or lost its hidden module"
                 .into(),
         );
     }
@@ -4109,7 +4109,7 @@ optional bool tschchartinfodefaultshowlegend = 20;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Keynote chart-legend projection/router drifted from TSCH.Generated.ChartNonStyleArchive field 20, exposed the outer chart transaction, or introduced production encoding"
+            "derived Keynote chart-legend projection drifted from TSCH.Generated.ChartNonStyleArchive field 20 or lost its hidden module"
                 .into(),
         );
     }
@@ -4170,7 +4170,7 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived chart-arrangement projection/router drifted from TSCH.ChartDrawableArchive.super and TSD.DrawableArchive fields 5/7, exposed generated ownership, or introduced production encoding".into(),
+            "derived chart-arrangement projection drifted from TSCH.ChartDrawableArchive.super and TSD.DrawableArchive fields 5/7 or lost its hidden module".into(),
         );
     }
     Ok(())
@@ -4252,7 +4252,7 @@ fn enforce_chart_metadata_projection_provenance(
             .all(|marker| lib.matches(marker).count() == 1)
     {
         return Err(
-            "derived chart-metadata projection/router drifted from canonical TSCH modern/legacy chart messages or introduced generated production encoding".into(),
+            "derived chart-metadata projection drifted from canonical TSCH modern/legacy chart messages or lost its hidden module".into(),
         );
     }
     Ok(())
@@ -4307,7 +4307,7 @@ fn enforce_chart_data_projection_provenance(
             .all(|marker| lib.matches(marker).count() == 1)
     {
         return Err(
-            "derived chart-data projection/router drifted from the canonical modern chart grid or exposed generated/encoding ingress"
+            "derived chart-data projection drifted from the canonical modern chart grid or lost its hidden module"
                 .into(),
         );
     }
@@ -4365,7 +4365,7 @@ optional string tschchartaxisvaluetitle = 16;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Keynote chart-axis-title projection/router drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 13-16, exposed the outer chart transaction, or introduced production encoding"
+            "derived Keynote chart-axis-title projection drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 13-16 or lost its hidden module"
                 .into(),
         );
     }
@@ -4432,7 +4432,7 @@ optional double number_archive = 1;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-                "derived Keynote chart value-axis settings projection/router drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 4-8/17-18, lost strict preflight before the private borrowed decode_view, exposed the outer chart transaction, or introduced production encoding"
+                "derived Keynote chart value-axis settings projection drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 4-8/17-18 or lost its hidden module"
                 .into(),
         );
     }
