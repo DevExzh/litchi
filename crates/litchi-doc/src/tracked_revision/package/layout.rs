@@ -1,5 +1,7 @@
 //! Physical ownership checks for run and paragraph formatting, and copy-on-write PAPX pages.
 
+mod direct;
+
 use super::{
     PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
     build_papx_pages, corrupted, fib_pair, slice, u16_at, u32_at,
