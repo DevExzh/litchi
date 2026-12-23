@@ -15,6 +15,7 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
+pub(crate) mod decoration;
 mod run;
 pub(super) use run::color;
 use run::{Format, fill, run_effect, run_script, size, underline};
@@ -128,6 +129,8 @@ impl Assignment {
                 }
                 seen[slot] = Some((key, assignment.formats.len()));
                 assignment.formats.push(format);
+            } else if name.eq_ignore_ascii_case("tabs") {
+                decoration::tabs(name, value, &mut assignment.layout)?;
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
@@ -192,7 +195,8 @@ impl Assignment {
     fn paragraph_overrides(&mut self) {
         self.formats.retain(|format| {
             if let Format::Fill(rgb) = format {
-                self.layout.push(ParagraphValue::Fill(*rgb));
+                self.layout
+                    .push(ParagraphValue::Background(Some((*rgb).into())));
                 false
             } else if let Format::RightToLeft(rtl) = format {
                 self.layout.push(ParagraphValue::Flag(
@@ -245,14 +249,15 @@ impl Assignment {
         edit: &mut litchi_doc::Edit<'static>,
         position: Position,
         style: Option<u16>,
+        props: &Props<'_>,
     ) -> Result<()> {
         match (style, self.layout.as_slice()) {
-            (Some(istd), []) => edit.set_paragraph_style(position, istd)?,
-            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values)?,
-            (None, []) => {},
-            (None, values) => edit.set_paragraph_values(position, values)?,
+            (Some(istd), []) => edit.set_paragraph_style(position, istd),
+            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values),
+            (None, []) => return Ok(()),
+            (None, values) => edit.set_paragraph_values(position, values),
         }
-        Ok(())
+        .map_err(|err| decoration::layout_error(err, props))
     }
 
     /// A mixed style assignment is accepted only if the serialized candidate
@@ -318,7 +323,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             )? == "rtl",
         )
     } else if name.eq_ignore_ascii_case("fill") {
-        ParagraphValue::Fill(fill(value)?)
+        ParagraphValue::Background(Some(fill(name, value)?.into()))
     } else if name.eq_ignore_ascii_case("lineRule") {
         use litchi_doc::parts::pap::LineSpacingType;
         ParagraphValue::LineRule(match value.as_text() {
@@ -366,7 +371,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             .zip(FLAGS)
             .find(|(spec, _)| spec.name.eq_ignore_ascii_case(name))
         else {
-            return Ok(None);
+            return decoration::parse(name, value).map_err(|err| err.with_property_wire(name));
         };
         ParagraphValue::Flag(flag, boolean(value, spec.name)?)
     };
@@ -1111,12 +1116,7 @@ impl Doc {
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
             )?;
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
-                if props
-                    .iter()
-                    .any(|(key, _)| key.eq_ignore_ascii_case("shading"))
-                {
-                    return Err(effect_target_error());
-                }
+                decoration::check_keys(&props)?;
                 assignment.paragraph_overrides();
             }
             let run_key = assignment.formats.iter().find_map(Format::run_only_key);
@@ -1203,7 +1203,7 @@ impl Doc {
                 let mut preview = self.native_edit(limits)?;
                 for target in &targets {
                     if let Target::Paragraph { position, .. } = target {
-                        assignment.stage_paragraph(&mut preview, *position, Some(style))?;
+                        assignment.stage_paragraph(&mut preview, *position, Some(style), &props)?;
                         for format in &assignment.formats {
                             if matches!(format, Format::Style(_)) {
                                 format.stage(&mut preview, target.leaf(), replay)?;
@@ -1276,7 +1276,7 @@ impl Doc {
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
-                    assignment.stage_paragraph(&mut edit, *position, paragraph_style)?;
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
@@ -1554,6 +1554,7 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
         }
+        decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
@@ -1580,7 +1581,7 @@ impl Doc {
             self.edit_position(view)?
         };
         edit.insert_paragraph(slot, text)?;
-        assignment.stage_paragraph(&mut edit, slot, style)?;
+        assignment.stage_paragraph(&mut edit, slot, style, props)?;
         if !assignment.formats.is_empty() {
             let span = TextTarget::BodySpan {
                 paragraph: slot,
