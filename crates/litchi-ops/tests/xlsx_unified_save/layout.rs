@@ -737,3 +737,47 @@ fn autofit_skips_unmeasurable_columns_even_inside_a_span() {
         }
     }
 }
+
+#[test]
+fn column_edits_order_the_effective_spans_and_preserve_interleaved_markup() {
+    let cols = r#"<cols><col min="8" max="8" width="8"/><!--keep--><col min="2" max="5" width="12" z:keep="yes"/><col min="3" max="3" width="7" hidden="1"/></cols>"#;
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}" xmlns:z="urn:test">{cols}<sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>"#
+    );
+    let bytes = package_with(false, &xml);
+    for eager in [true, false] {
+        let book = open_bytes_owner(bytes.clone(), eager);
+        let cell = book
+            .set("/Data/A1", props! {Key::wire("value") => 43})
+            .unwrap();
+        assert!(text(&cell.to_bytes().unwrap(), GRID).contains(cols));
+        let commands = [
+            item("/Data/col[F]", Props::new().with(Key::wire("width"), 10.0)),
+            item("/Data/col[D]", Props::new().with(Key::wire("outline"), 1)),
+            item(
+                "/Data/col[A]",
+                Props::new().with(Key::wire("autofit"), true),
+            ),
+        ];
+        let commit = book.batch(&commands, BatchMode::Atomic).unwrap();
+        let out = text(&commit.file().to_bytes().unwrap(), GRID);
+        let sequence: Vec<_> = out
+            .split(" min=\"")
+            .skip(1)
+            .map(|s| &s[..s.find('"').unwrap()])
+            .collect();
+        assert_eq!(sequence, ["1", "2", "3", "4", "5", "6", "8"], "{out}");
+        assert_eq!(out.matches("<!--keep-->").count(), 1);
+        assert_eq!(out.matches("z:keep=\"yes\"").count(), 3);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
