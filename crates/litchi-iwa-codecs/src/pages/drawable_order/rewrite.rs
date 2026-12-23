@@ -1,10 +1,9 @@
 use super::{
     Budget, DRAWABLES_FIELD, DecodeError, DecodeOptions, DrawableOrderWrite, IdentifierIter,
     ROOT_DEPTH, ReferenceIter, RewriteReport, WireResourceLimit, decode_drawable_order,
-    find_reference_field, next_field, parse_unmetered_field, scan_order, validate_input,
+    find_reference_field, next_field, parse_unmetered_field, reserve_output, scan_order,
+    validate_input,
 };
-#[cfg(test)]
-use std::cell::Cell;
 
 /// Rewrite the complete order using an exact identifier permutation.
 pub fn rewrite_drawable_order(
@@ -276,32 +275,4 @@ impl IdentifierSourceExt for [u8] {
             },
         }
     }
-}
-
-fn reserve_output(amount: usize) -> Result<Vec<u8>, DecodeError> {
-    #[cfg(test)]
-    OUTPUT_ALLOCATIONS.with(|count| count.set(count.get().saturating_add(1)));
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(amount)
-        .map_err(|_| DecodeError::allocation(amount))?;
-    if output.capacity() != amount {
-        return Err(DecodeError::allocation(amount));
-    }
-    Ok(output)
-}
-
-#[cfg(test)]
-thread_local! {
-    static OUTPUT_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn reset_output_allocations() {
-    OUTPUT_ALLOCATIONS.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-pub(super) fn output_allocations() -> usize {
-    OUTPUT_ALLOCATIONS.with(Cell::get)
 }

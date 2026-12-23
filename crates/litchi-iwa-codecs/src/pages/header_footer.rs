@@ -15,19 +15,24 @@ mod read;
 pub use read::{
     decode_section_template, decode_section_template_archive, decode_section_template_with_report,
 };
-use read::{scan_reference, scan_template, scan_template_expected, validate_input};
+use read::{scan_reference, scan_template, scan_template_expected};
 
 mod rewrite;
-#[cfg(test)]
-use rewrite::{output_allocations, reset_output_allocations};
 pub use rewrite::{
     rewrite_section_template, rewrite_section_template_archive,
     rewrite_section_template_with_report,
 };
+#[cfg(test)]
+use wire::{output_allocations, reset_output_allocations};
 
+mod budget;
+use budget::encoded_varint_len as canonical_varint_len;
+use budget::{Budget, encoded_varint_len};
+
+#[path = "reference_wire.rs"]
 mod wire;
 use wire::{
-    Budget, encoded_varint_len, next_field, require_canonical_bool, require_canonical_int32,
+    next_field, require_canonical_bool, require_canonical_int32, reserve_output, validate_input,
 };
 
 mod iter;

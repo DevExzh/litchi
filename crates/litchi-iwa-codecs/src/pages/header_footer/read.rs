@@ -1,9 +1,9 @@
 use super::{
     Budget, DecodeError, DecodeOptions, DecodeReport, FOOTERS_FIELD, HEADERS_FIELD,
-    MAX_RECURSION_LIMIT, REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD,
-    REFERENCE_DEPTH, REFERENCE_IDENTIFIER_FIELD, ROOT_DEPTH, ReferenceSnapshot,
-    SectionTemplateSnapshot, SectionTemplateWrite, WireResourceLimit, next_field,
-    require_canonical_bool, require_canonical_int32,
+    REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD, REFERENCE_DEPTH,
+    REFERENCE_IDENTIFIER_FIELD, ROOT_DEPTH, ReferenceSnapshot, SectionTemplateSnapshot,
+    SectionTemplateWrite, WireResourceLimit, next_field, require_canonical_bool,
+    require_canonical_int32, validate_input,
 };
 use litchi_iwa_protos::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
 
@@ -39,28 +39,6 @@ pub fn decode_section_template_archive(
     options: DecodeOptions,
 ) -> Result<SectionTemplateSnapshot<'_>, DecodeError> {
     decode_section_template(source, options)
-}
-
-pub(super) fn validate_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeError> {
-    if options.max_input_bytes > buffa::MAX_MESSAGE_BYTES as usize {
-        return Err(DecodeError::limit(WireResourceLimit::InputBytes {
-            observed: options.max_input_bytes,
-            maximum: buffa::MAX_MESSAGE_BYTES as usize,
-        }));
-    }
-    if source.len() > options.max_input_bytes {
-        return Err(DecodeError::limit(WireResourceLimit::InputBytes {
-            observed: source.len(),
-            maximum: options.max_input_bytes,
-        }));
-    }
-    if options.recursion_limit == 0 || options.recursion_limit > MAX_RECURSION_LIMIT {
-        return Err(DecodeError::limit(WireResourceLimit::Nesting {
-            observed: options.recursion_limit,
-            maximum: MAX_RECURSION_LIMIT,
-        }));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]

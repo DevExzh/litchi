@@ -108,10 +108,10 @@ src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
 src/fill.rs raw
+src/input.rs wire
 src/keynote/build_creation.rs bounded buffa_keynote_build_creation_generated
 src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/document/tests.rs test
-src/keynote/input.rs wire
 src/keynote/media.rs lazy buffa_data_reference_generated
 src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
 src/keynote/media_creation/tests.rs test
@@ -189,11 +189,11 @@ src/pages/body/wire.rs wire
 src/pages/document_settings.rs lazy buffa_pages_body_generated
 src/pages/document_settings/tests.rs test
 src/pages/drawable_order.rs wire
+src/pages/drawable_order/budget.rs raw
 src/pages/drawable_order/iter.rs raw
 src/pages/drawable_order/read.rs lazy buffa_pages_drawable_order_generated
 src/pages/drawable_order/rewrite.rs raw
 src/pages/drawable_order/tests.rs test
-src/pages/drawable_order/wire.rs wire
 src/pages/footnote.rs lazy buffa_pages_footnote_generated
 src/pages/footnote/tests.rs test
 src/pages/footnote_graph.rs raw
@@ -206,15 +206,17 @@ src/pages/footnote_graph/table.rs raw
 src/pages/footnote_graph/tests.rs test
 src/pages/footnote_graph/wire.rs raw
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
+src/pages/footnote_wire.rs wire
 src/pages/header_footer.rs wire
+src/pages/header_footer/budget.rs raw
 src/pages/header_footer/iter.rs raw
 src/pages/header_footer/read.rs lazy buffa_pages_drawable_order_generated
 src/pages/header_footer/rewrite.rs raw
 src/pages/header_footer/tests.rs test
-src/pages/header_footer/wire.rs wire
 src/pages/media.rs lazy buffa_pages_media_generated
 src/pages/mod.rs structural
 src/pages/page_layout.rs lazy buffa_pages_body_generated
+src/pages/reference_wire.rs wire
 src/pages/section.rs lazy buffa_pages_section_generated
 src/pages/section/tests.rs test
 src/pages/section_background.rs wire

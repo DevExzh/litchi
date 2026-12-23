@@ -1,8 +1,9 @@
 use super::{
     Budget, DRAWABLES_FIELD, DecodeError, DecodeOptions, DecodeReport, DrawableOrderSnapshot,
-    MAX_RECURSION_LIMIT, REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD,
-    REFERENCE_DEPTH, REFERENCE_IDENTIFIER_FIELD, ROOT_DEPTH, ReferenceSnapshot, WireResourceLimit,
+    REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD, REFERENCE_DEPTH,
+    REFERENCE_IDENTIFIER_FIELD, ROOT_DEPTH, ReferenceSnapshot, WireResourceLimit,
     has_identifier_before, next_field, require_canonical_bool, require_canonical_int32,
+    validate_input,
 };
 use litchi_iwa_protos::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
 
@@ -42,28 +43,6 @@ pub fn decode_drawables_z_order_with_report(
     options: DecodeOptions,
 ) -> Result<(DrawableOrderSnapshot<'_>, DecodeReport), DecodeError> {
     decode_drawable_order_with_report(source, options)
-}
-
-pub(super) fn validate_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeError> {
-    if options.max_input_bytes > buffa::MAX_MESSAGE_BYTES as usize {
-        return Err(DecodeError::limit(WireResourceLimit::InputBytes {
-            observed: options.max_input_bytes,
-            maximum: buffa::MAX_MESSAGE_BYTES as usize,
-        }));
-    }
-    if source.len() > options.max_input_bytes {
-        return Err(DecodeError::limit(WireResourceLimit::InputBytes {
-            observed: source.len(),
-            maximum: options.max_input_bytes,
-        }));
-    }
-    if options.recursion_limit == 0 || options.recursion_limit > MAX_RECURSION_LIMIT {
-        return Err(DecodeError::limit(WireResourceLimit::Nesting {
-            observed: options.recursion_limit,
-            maximum: MAX_RECURSION_LIMIT,
-        }));
-    }
-    Ok(())
 }
 
 pub(super) fn scan_order(

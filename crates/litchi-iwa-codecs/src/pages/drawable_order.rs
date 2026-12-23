@@ -12,24 +12,28 @@ use core::fmt;
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
 mod read;
+use read::scan_order;
 pub use read::{
     decode_drawable_order, decode_drawable_order_with_report, decode_drawables_z_order,
     decode_drawables_z_order_with_report,
 };
-use read::{scan_order, validate_input};
 
 mod rewrite;
 use rewrite::has_identifier_before;
-#[cfg(test)]
-use rewrite::{output_allocations, reset_output_allocations};
 pub use rewrite::{
     rewrite_drawable_order, rewrite_drawable_order_with_report, rewrite_drawables_z_order,
     rewrite_drawables_z_order_with_report,
 };
+#[cfg(test)]
+use wire::{output_allocations, reset_output_allocations};
 
+mod budget;
+use budget::{Budget, canonical_varint_len};
+
+#[path = "reference_wire.rs"]
 mod wire;
 use wire::{
-    Budget, canonical_varint_len, next_field, require_canonical_bool, require_canonical_int32,
+    next_field, require_canonical_bool, require_canonical_int32, reserve_output, validate_input,
 };
 
 mod iter;

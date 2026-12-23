@@ -1,6 +1,6 @@
 #![expect(
     clippy::duplicate_mod,
-    reason = "Each Keynote codec supplies its own error type for these wire reads."
+    reason = "Each codec supplies its own error type for these wire reads."
 )]
 
 use super::DecodeError;
