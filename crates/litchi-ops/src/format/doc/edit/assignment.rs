@@ -32,7 +32,7 @@ impl Assignment {
             } else if name.eq_ignore_ascii_case("italic") {
                 Format::Italic(boolean(value, "italic")?)
             } else if name.eq_ignore_ascii_case("underline") {
-                Format::Underline(underline(value)?)
+                Format::Underline(underline(value).map_err(|e| e.with_property_wire(name))?)
             } else if name.eq_ignore_ascii_case("charSpacing") {
                 Format::Spacing(layout_twips(value, "charSpacing", true)?)
             } else if ["superscript", "subscript", "vertAlign"]
@@ -124,7 +124,9 @@ impl Assignment {
                     name,
                     "a DOC style separator requires a line break",
                 ));
-            } else if let Some(effect) = run_effect(name, value)? {
+            } else if let Some(effect) =
+                run_effect(name, value).map_err(|e| e.with_property_wire(name))?
+            {
                 effect
             } else {
                 return Err(Error::new(
