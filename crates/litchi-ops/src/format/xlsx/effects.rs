@@ -68,7 +68,7 @@ pub(super) fn set(
                 .with_property_wire(key));
             }
             fx.gradient = Some(
-                text.map(|s| paint::gradient(s).ok_or_else(bad))
+                text.map(|s| paint::gradient(s, false).ok_or_else(bad))
                     .transpose()?,
             );
         },

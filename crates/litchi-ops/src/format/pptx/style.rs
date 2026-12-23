@@ -1,7 +1,8 @@
 //! Shape fill and effect values in the PowerPoint property vocabulary.
 use super::spec::ShapeKey as Key;
 use crate::format::chart::formatting::{color, color_name};
-use crate::format::paint::{self, gradient, points, shadow};
+pub(super) use crate::format::paint::gradient;
+use crate::format::paint::{self, points, shadow};
 use crate::{Code, Error, Result, value::Scalar};
 use litchi_pptx::{backgrounds::PatternType, opened::ShapeStyle};
 
@@ -73,7 +74,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t)?),
+                    Some(t) => Some(gradient(t, false)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);

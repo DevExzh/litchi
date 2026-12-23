@@ -22,7 +22,16 @@ fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
+pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let a = u8::from_str_radix(&hex[6..], 16).ok()?;
+    Some((&hex[..6], u32::from(a) * 100_000 / 255))
+}
+
+pub(super) fn gradient(text: &str, background: bool) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -59,6 +68,11 @@ pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
         } else {
             stop
         };
+        // Backgrounds use trailing alpha, which a bare DrawingML ARGB
+        // stop could silently reinterpret. Shapes accept opaque ARGB.
+        if background && rgba(name).is_some() {
+            return None;
+        }
         colors.push(color(name)?);
     }
     if !positions.is_empty() && positions.len() != colors.len() {

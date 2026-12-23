@@ -641,13 +641,43 @@
         },
         "background": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
           "get": true
         },
         "transition": {
           "type": "string",
           "add": false,
+          "set": true,
+          "get": true
+        },
+        "advanceTime": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2188,6 +2218,36 @@
           "get": true
         },
         "border.vertical": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
           "type": "string",
           "add": true,
           "set": true,
@@ -5622,6 +5682,30 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "background": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -5775,6 +5859,30 @@
           "type": "bool",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "background": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
