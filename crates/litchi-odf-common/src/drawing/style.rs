@@ -184,8 +184,7 @@ fn compact_style(xml: String) -> Result<String> {
                 structural.pop();
             },
             Event::Text(text)
-                if structural.last() == Some(&true)
-                    && text.iter().all(u8::is_ascii_whitespace) =>
+                if structural.last() == Some(&true) && text.iter().all(u8::is_ascii_whitespace) =>
             {
                 continue;
             },
@@ -231,6 +230,21 @@ pub struct StyleSource<'a> {
 }
 
 type Property = (String, Option<String>);
+
+/// Set the Western, Asian and complex-script variants of font weight,
+/// style or size on a drawing text style, using the document's prefixes.
+pub fn set_script_property(
+    properties: &mut Vec<Property>,
+    style: &str,
+    fo: &str,
+    local: &str,
+    value: &str,
+) {
+    properties.push((format!("{fo}:{local}"), Some(value.to_owned())));
+    for script in ["asian", "complex"] {
+        properties.push((format!("{style}:{local}-{script}"), Some(value.to_owned())));
+    }
+}
 
 /// Derive a named automatic style from a local style or a common parent.
 ///
