@@ -30,6 +30,32 @@ pub use litchi_spreadsheet_drawing::shape::{
     Anchor as DrawingAnchor, CellMarker, EditAs, Emu, EmuExtent, EmuOffset,
 };
 
+/// Media and chart relationships attached to a worksheet drawing. Image
+/// relationships can also supply a shape fill or fallback image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DrawingLinks {
+    /// The drawing refers to an image.
+    pub images: bool,
+    /// The drawing refers to an ordinary or extended chart.
+    pub charts: bool,
+}
+
+impl DrawingLinks {
+    pub(crate) fn inspect(relationships: &litchi_opc::Relationships) -> Self {
+        use litchi_opc::constants::relationship_type as rt;
+        let mut links = Self::default();
+        for link in relationships.iter() {
+            links.images |= matches!(link.reltype(), rt::IMAGE | rt::STRICT_IMAGE);
+            links.charts |= crate::chart::edit::is_chart_relationship(link.reltype());
+            if links.images && links.charts {
+                break;
+            }
+        }
+        links
+    }
+}
+
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]

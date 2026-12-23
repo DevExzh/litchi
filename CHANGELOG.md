@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPTX users can edit slide, layout and master backgrounds, set slide advance timing and apply table borders across merged cells.
-- DOCX users can add and edit DrawingML shapes and text boxes directly in body paragraphs. Drawings Word wraps in alternate content, VML shapes, groups and drawings in tables, headers, hyperlinks or tracked insertions cannot yet be edited. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
+- DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
+- Find and replace text in Pages, Numbers and Keynote, including shapes and text boxes. Match case or whole words and undo all replacements in one step.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
@@ -28,6 +29,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
+- XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
@@ -37,6 +39,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
+- DOC users can set text direction and solid fills on paragraphs and runs, change line spacing rules, and preserve direct alignment and indents when changing style and direction together. Runs support automatic text color over a style, script-specific fonts from the document, complex-script bold, italic and size, proofing, kerning and baseline position.
 - DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
@@ -55,6 +58,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can group rows and columns and mark groups as collapsed. Column autofit in XLS and XLSB now measures formatted cell text.
 - XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS users can set cell borders and diagonal lines with palette colors, rotate or stack text, and choose the reading order.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
@@ -452,6 +456,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Moved `litchi_iwa_protos::hyperlink_codec` to `litchi_iwa_codecs::text::hyperlink` and `litchi_iwa_protos::number_attachment_codec` to `litchi_iwa_codecs::text::number_attachment`.
 - **Breaking:** Rust date APIs use `jiff` types in place of `chrono` types. In `litchi-core`, `Timestamp::Utc`, `utc()` and `From` use `jiff::Timestamp`; `Timestamp::Unzoned`, `unzoned()` and `From` use `jiff::civil::DateTime`; `naive()` returns `Option<jiff::civil::DateTime>`; and the new `Timestamp::Extended` holds leap seconds, local years outside −9999 to 9999 and UTC instants outside `jiff::Timestamp` (from 9999-12-30T22:00:01Z on, for example), for which `utc()` and `unzoned()` return `None` and `clock()` returns every field; `naive()` returns `None` only for leap seconds and years outside −9999 to 9999. In `litchi-odf-common`, `datatype::Date` uses `jiff::civil::Date` (years −9999 to 9999 only), `datatype::DateTime` uses `litchi_core::metadata::OffsetDateTime`, `datatype::Duration` uses `jiff::SignedDuration`, and `DurationValue::to_chrono()` is now `to_signed_duration()`. In `litchi-odt`, `DateValue::Date` and `DateValue::DateTime` follow those types and the new `DateValue::ExtendedDate` holds wider years. In `litchi-ole-common`, the `Metadata` times and `FileTime::{date_time, from_date_time}` use `jiff::Timestamp`, and `Metadata::edit_time` and `FileTime::{duration, from_duration}` use `jiff::SignedDuration`. In `litchi-ooxml-common`, `custom::Value::Time` and the conversions into `Value`, `W3c` and `DateTime` use `jiff::Timestamp`, and the new `Value::ExtendedTime` holds leap seconds and later instants.
 - Debug builds of this repository are faster and smaller: they keep only file names and lines for backtraces, and generated iWork sources are reused. A `release-fast` profile and an opt-in sccache setup are described in `docs/development.md`; the `profiling` profile now keeps line tables only.
 - Spreadsheet `ENCODEURL`, DOCX, OPC and ODT integer parsing, and Markdown superscript and subscript conversion now build with fewer dependencies.
@@ -803,6 +808,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
+- DOCX cells accept formatting after closed fields and alignment or direction changes beside equations. Replacing a carriage return between proofing marks keeps the run formatting, and new drawings receive unique IDs.
 - DOCX Markdown export preserves nested targets and links across paragraphs, accepts proofing marks and target frames, and shows cached text for bare or `MERGEFORMAT`-only `HYPERLINK` fields. Hyperlink node operations refuse nested links.
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
 - DOCX Markdown keeps unnumbered paragraph styles and literal labels, supplies decimal numbers for undefined list levels and renders Heading 7–9 as level-six headings.

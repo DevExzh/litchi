@@ -448,6 +448,9 @@ class InventoryOwnerCoverageTests(unittest.TestCase):
         )
 
     def test_generated_wire_schema_names_are_not_staging_types(self):
+        self.assertFalse(inventory.is_generated({
+            "span": {"filename": "crates/litchi-iwa-codecs/src/text/hyperlink.rs"}
+        }))
         generated = ("/w/target/debug/build/litchi-iwa-protos-0123/out/tswp.rs")
         self.assertEqual(self._rows(single_type_fixture(
             "tswp", "UndoTransaction", span_file=generated)), [])

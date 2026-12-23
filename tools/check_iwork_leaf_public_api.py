@@ -57,10 +57,10 @@ def semantic_module(crate_name: str) -> str:
     return SEMANTIC_MODULES[crate_name.replace("-", "_")]
 
 
-DEFAULT_JSON = {
-    crate_name: ROOT / "target" / "doc" / f"{crate_name}.json"
-    for crate_name in LEAF_CRATE_NAMES.values()
-}
+def rustdoc_json_path(crate_name: str, env: Mapping[str, str]) -> Path:
+    """Resolve relative Cargo output paths from the rustdoc working directory."""
+    target = ROOT / env.get("CARGO_TARGET_DIR", "target")
+    return target / "doc" / f"{crate_name}.json"
 
 
 # The semantic readers may publish these focused value crates.  In particular,
@@ -85,6 +85,7 @@ FORBIDDEN_CRATES = frozenset(
     {
         "buffa",
         "litchi_iwa_archive",
+        "litchi_iwa_codecs",
         "litchi_iwa_common",
         "litchi_iwa_core",
         "litchi_iwa_detect",
@@ -611,17 +612,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     packages = (args.crate,) if args.crate is not None else LEAF_PACKAGES
+    env = environment()
     for package in packages:
         completed = subprocess.run(
             rustdoc_command(package),
             cwd=ROOT,
-            env=environment(),
+            env=env,
             check=False,
         )
         if completed.returncode != 0:
             return completed.returncode
         crate_name = LEAF_CRATE_NAMES[package]
-        failures = violations(load_document(DEFAULT_JSON[crate_name]), crate_name)
+        failures = violations(load_document(rustdoc_json_path(crate_name, env)), crate_name)
         if failures:
             print(f"{package} semantic public API violations:", file=sys.stderr)
             for failure in failures:

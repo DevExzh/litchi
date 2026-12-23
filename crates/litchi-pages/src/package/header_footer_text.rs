@@ -7,6 +7,8 @@
 //! intentionally shared by several logical slots; all aliases are read back
 //! before publication.
 
+mod replacements;
+
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -397,6 +399,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     #[error("the Pages header/footer selector did not match a logical slot")]
     NotFound,
     #[error("the Pages header/footer selector is ambiguous")]
@@ -419,6 +424,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::NotFound { .. } => RefusalKind::NotFound,
             Self::AmbiguousSelector { .. }
             | Self::PositionOutOfBounds { .. }
@@ -457,6 +463,10 @@ impl fmt::Debug for Edit<'_> {
 
 impl Edit<'_> {
     fn resolve(&mut self) -> Result<(), Error> {
+        self.resolve_for(SlotUse::Edit)
+    }
+
+    fn resolve_for(&mut self, usage: SlotUse<'_>) -> Result<(), Error> {
         if self.resolved.is_none() {
             let mut budget = TransactionBudget::new(self.source)?;
             budget.charge(LimitKind::Allocations, self.selector.retained_allocations())?;
@@ -469,7 +479,7 @@ impl Edit<'_> {
                 selector.kind(),
                 selector.slot_index(),
             );
-            let records = discover_slots_with_budget(self.source, &mut budget)?;
+            let records = discover_slots(self.source, &mut budget, usage)?;
             let selected = select_record(&records, canonical, &mut budget)?;
             if self.before.is_none() {
                 budget.charge(LimitKind::Allocations, 2)?;
@@ -531,9 +541,20 @@ impl Edit<'_> {
     }
 
     /// Validate and publish the staged replacement.
-    pub fn commit(mut self) -> Result<Commit, Error> {
+    pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(mut self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         self.resolve()?;
-        commit_edit(self)
+        commit_edit(self, matches)
     }
 }
 
@@ -1066,7 +1087,7 @@ impl Package {
             });
         }
         let mut budget = TransactionBudget::new(self)?;
-        let current = discover_slots_with_budget(self, &mut budget)?;
+        let current = discover_slots(self, &mut budget, SlotUse::Attachment)?;
         budget.charge(LimitKind::WireWork, current.len())?;
         let selected = current
             .iter()
@@ -1094,7 +1115,7 @@ impl Package {
         if candidate.source_bytes() != patch.target.as_ref() {
             return Err(Error::Verification);
         }
-        let candidate_records = discover_slots_with_budget(&candidate, &mut budget)?;
+        let candidate_records = discover_slots(&candidate, &mut budget, SlotUse::Attachment)?;
         for alias in patch.aliases.iter() {
             budget.charge(LimitKind::WireWork, candidate_records.len())?;
             let found = candidate_records
@@ -1142,11 +1163,16 @@ fn source_preview_count(source: &Package) -> usize {
         .count()
 }
 
-fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[Range<usize>]) -> Result<Commit, Error> {
     let mut budget = TransactionBudget::new(edit.source)?;
     budget.charge(LimitKind::Allocations, edit.selector.retained_allocations())?;
     edit.source.validate().map_err(map_package_error)?;
-    let records = discover_slots_with_budget(edit.source, &mut budget)?;
+    let usage = if matches.is_empty() {
+        SlotUse::Edit
+    } else {
+        SlotUse::Attachment
+    };
+    let records = discover_slots(edit.source, &mut budget, usage)?;
     budget.charge(LimitKind::WireWork, 1)?;
     let selector = edit.resolved.ok_or(Error::InvalidSource)?;
     let before = edit.before.ok_or(Error::InvalidSource)?;
@@ -1184,6 +1210,7 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         &edit.after,
         &aliases,
         &mut budget,
+        matches,
     )
 }
 
@@ -1194,8 +1221,13 @@ fn publish_rewrite(
     after: &str,
     aliases: &[ResolvedSelector],
     budget: &mut TransactionBudget,
+    matches: &[Range<usize>],
 ) -> Result<Commit, Error> {
-    validate_authored(after)?;
+    if matches.is_empty() {
+        validate_authored(after)?;
+    } else {
+        validate_size(after)?;
+    }
     let selected_component = component_name_for_object(source, selector.storage_id, budget)?;
     let metadata_member_name = "Index/Metadata.iwa";
     budget.preflight_physical(
@@ -1207,7 +1239,7 @@ fn publish_rewrite(
     )?;
     let metadata = rewrite_metadata_tokens(source, &selected_component, budget)?;
     let rewritten_storage =
-        rewrite_storage_component(source, selector.storage_id, before, after, budget)?;
+        rewrite_storage_component(source, selector.storage_id, before, after, budget, matches)?;
     let package_output_bound = precharge_candidate_catalog(
         source,
         [
@@ -1287,7 +1319,7 @@ fn publish_rewrite(
         budget,
     )?;
     verify_member_bytes(&candidate, &metadata.member, &metadata.compressed, budget)?;
-    let candidate_records = discover_slots_with_budget(&candidate, budget)?;
+    let candidate_records = discover_slots(&candidate, budget, SlotUse::Attachment)?;
     for alias in aliases {
         budget.charge(LimitKind::WireWork, candidate_records.len())?;
         let found = candidate_records
@@ -1326,13 +1358,6 @@ fn publish_rewrite(
         },
         diagnostics: Diagnostics::modified(changed_components.len(), aliases.len(), previews.len()),
     })
-}
-
-fn discover_slots_with_budget(
-    source: &Package,
-    budget: &mut TransactionBudget,
-) -> Result<Vec<SlotRecord>, Error> {
-    discover_slots(source, budget, SlotUse::Edit)
 }
 
 enum SlotUse<'a> {
@@ -2185,6 +2210,7 @@ fn rewrite_storage_component(
     before: &str,
     after: &str,
     budget: &mut TransactionBudget,
+    matches: &[Range<usize>],
 ) -> Result<ComponentRewrite, Error> {
     let component_name = component_name_for_object(source, storage_id, budget)?;
     let component = source
@@ -2246,12 +2272,13 @@ fn rewrite_storage_component(
             ),
     )?;
     budget.charge(LimitKind::Allocations, 3)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         &message.data,
         0..units,
         after,
         litchi_iwa_text_wire::RewriteBehavior::PreserveOnEqualText,
         limits,
+        matches,
     )
     .map_err(map_text_error)?;
     let requirements = prepared.execution_requirements();
@@ -2296,14 +2323,10 @@ fn rewrite_storage_component(
     {
         return Err(Error::Verification);
     }
-    if !rewritten.removed_object_references().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(Refusal::UnsupportedDependency));
-    }
     let message_type = message.type_;
-    let rewritten = rewritten.into_bytes();
+    let (rewritten, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::UnsupportedDependency)?;
     let compressed_source_len = source
         .state
         .source
@@ -2320,12 +2343,13 @@ fn rewrite_storage_component(
     archive
         .object_mut(storage_id)
         .ok_or(Error::InvalidSource)?
-        .replace_message_preserving_header(
+        .replace_message_pruning_object_references_preserving_header(
             message_index,
             RawMessage {
                 type_: message_type,
                 data: rewritten,
             },
+            &removed,
             source
                 .state
                 .source
@@ -2747,6 +2771,10 @@ fn validate_authored(value: &str) -> Result<(), Error> {
     if value.contains('\u{000e}') || value.contains('\u{fffc}') {
         return Err(Error::Refused(Refusal::StructuralMarker));
     }
+    validate_size(value)
+}
+
+fn validate_size(value: &str) -> Result<(), Error> {
     let bytes = value.len();
     let units = value.encode_utf16().count();
     if units > u32::MAX as usize {
@@ -2872,6 +2900,12 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
+        litchi_iwa_text_wire::RewriteError::SmartField => {
+            Error::Refused(Refusal::UnsupportedDependency)
+        },
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,

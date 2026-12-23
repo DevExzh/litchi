@@ -8,12 +8,12 @@
 //! adds the table entry ([`anchor`]), reads the anchors ([`anchors`]) and
 //! reads, encodes and patches the attachment payload.
 
+use litchi_iwa_codecs::text::number_attachment as number_attachment_codec;
 use litchi_iwa_common::wire::{
     patch_length_delimited_field, patch_nested_length_delimited_field, patch_nested_varint_field,
     patch_varint_field, rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_common::{LimitKind, WireLimits};
-use litchi_iwa_protos::number_attachment_codec;
 use litchi_iwa_text::number_attachment::{
     TextNumberAttachmentFormat, TextNumberAttachmentKind, TextNumberAttachmentSettings,
     TextNumberAttachmentText,
