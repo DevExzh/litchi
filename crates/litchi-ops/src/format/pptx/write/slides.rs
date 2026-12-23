@@ -5,7 +5,7 @@ use super::{
 };
 use crate::format::pptx::Nav;
 use crate::format::pptx::node::Item;
-use crate::format::pptx::spec::{SLIDE_WRITE_TABLE, SlideProperty};
+use crate::format::pptx::spec::{Kind, SLIDE_WRITE_TABLE, SlideProperty};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -16,25 +16,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 pub(super) fn accepts(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
-    target.path().is_some_and(|path| {
-        path.path()
-            .steps()
-            .last()
-            .is_some_and(|step| step.name().eq_ignore_ascii_case("slide"))
-    }) || props.iter().any(|(key, _)| {
-        [
-            "name",
-            "hidden",
-            "advanceTime",
-            "advanceClick",
-            "background",
-            "background.mode",
-            "background.scale",
-            "background.alpha",
-        ]
-        .iter()
-        .any(|k| key.as_str().eq_ignore_ascii_case(k))
-    })
+    super::request::target_kind(target) == Some(Kind::Slide)
+        || props.iter().any(|(key, _)| {
+            key.as_str().eq_ignore_ascii_case("name") || key.as_str().eq_ignore_ascii_case("hidden")
+        })
 }
 
 impl Pptx {

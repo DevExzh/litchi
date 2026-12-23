@@ -511,3 +511,44 @@ fn background_controls_use_the_requested_fill_in_both_key_orders() {
         }
     }
 }
+
+#[test]
+fn unsupported_slide_keys_on_shapes_keep_the_supported_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, Props};
+    let bytes = std::fs::read("../../test-data/ooxml/pptx/shapes.pptx").unwrap();
+    let file = open(&bytes, false);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (path, first) in [
+        (SHAPE, SHAPE),
+        ("/slide[1] shape", SHAPE),
+        ("/slide[4] table", "/slide[4]/table[1]"),
+        ("/slide[1] picture", "/slide[1]/picture[1]"),
+        ("/slide[1] connector", "/slide[1]/connector[1]"),
+    ] {
+        for (key, value) in [("background", "FF0000"), ("advanceTime", "5")] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire([("alt", "hello"), (key, value)]));
+            let refused = file.apply_with(&item, &Options::new()).unwrap_err();
+            assert_eq!(refused.code(), Code::UnsupportedProperty, "{path} {key}");
+            let changed = file.apply_with(&item, &warn).unwrap();
+            assert!(
+                changed
+                    .value()
+                    .warnings
+                    .iter()
+                    .any(|w| w.property_wire() == Some(key))
+            );
+            if path == "/slide[1] picture" {
+                assert_eq!(changed.file().to_bytes().unwrap(), bytes);
+                continue;
+            }
+            assert_eq!(
+                prop(changed.file(), first, "alt").as_deref(),
+                Some("hello"),
+                "{path}"
+            );
+        }
+    }
+}
