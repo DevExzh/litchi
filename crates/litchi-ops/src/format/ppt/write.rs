@@ -16,6 +16,7 @@ pub(crate) mod coalesce;
 mod elements;
 mod equations;
 pub(crate) mod find;
+mod picture;
 mod table;
 mod text;
 
@@ -94,6 +95,7 @@ pub(crate) struct WriteCommit {
 
 #[derive(Debug, Clone, Default)]
 struct ShapeValues {
+    source: Option<std::sync::Arc<str>>,
     order: Option<Position>,
     drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     text: Option<String>,
@@ -176,6 +178,7 @@ struct SlideTextPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
         replacement: ShapeTextReplacement,
@@ -954,6 +957,12 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
+        if kind == Kind::Picture
+            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src"))
+        {
+            mask |= 1 << i;
+            continue;
+        }
         let Some(spec) = table
             .iter()
             .find(|s| s.access.set && key.eq_ignore_ascii_case(s.name))
@@ -1567,6 +1576,9 @@ fn build_plans(
             } else {
                 None
             };
+            if let Some(source) = &values.source {
+                plans.push(Plan::Picture(target, source.clone()));
+            }
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
@@ -1870,6 +1882,14 @@ fn admit_shape_props(
     match kind {
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
         Kind::Picture => {
+            if props.iter().any(|(k, _)| k.eq_ignore_ascii_case("opacity")) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "PPT 97–2003 picture frames cannot store picture opacity",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire("opacity"));
+            }
             admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
         },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
@@ -1916,6 +1936,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Source => {
+                    let Some(Scalar::Text(src)) = value else {
+                        return Err(invalid_geometry("expected a picture source"));
+                    };
+                    values.source = Some(src.into());
+                    Ok(())
+                },
                 ShapeSetter::Graph(_) => {
                     Err(unsupported_target("set chart properties on a chart frame"))
                 },
@@ -1997,6 +2024,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         }
     }
     if values.drawing.is_empty()
+        && values.source.is_none()
         && values.order.is_none()
         && values.text.is_none()
         && !values.has_geometry()
@@ -2371,7 +2399,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Paragraphs { .. } => 1,
+            Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
@@ -2404,6 +2432,7 @@ fn stage_plans(
     }
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
+    picture::stage(&mut edit, &plans, limits)?;
     for &(target, start, length, format) in spans {
         edit.set_text_style(target, None, start..start + length, &format)
             .map_err(native_edit_error)?;
@@ -2464,6 +2493,7 @@ fn stage_plans(
                     "set paragraph text separately from formatting",
                 ));
             },
+            Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {

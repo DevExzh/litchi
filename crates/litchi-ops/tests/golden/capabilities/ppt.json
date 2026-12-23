@@ -1678,6 +1678,12 @@
           "set": true,
           "type": "string"
         },
+        "src": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
         "tooltip": {
           "add": false,
           "get": true,

@@ -1566,6 +1566,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Order,
+    Source,
     Graph(crate::format::biff_chart::ChartKey),
     Drawing,
     Border(litchi_ppt::slide_order::TableEdge),
@@ -1889,9 +1890,26 @@ pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
 
 pub(super) static PICTURE_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
-    { PICTURE_PROPS.len() },
-    0,
-> = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, Kind::Picture), []);
+    { PICTURE_PROPS.len() + 1 },
+    1,
+> = {
+    let mut entries = shape_write_entries(PICTURE_PROPS, Kind::Picture);
+    let mut src = PropSpec::new("src", ValueType::Text);
+    src.access.get = false;
+    entries[PICTURE_PROPS.len()] = crate::registry::Entry {
+        spec: src,
+        access: crate::registry::Access::Set(ShapeSetter::Source),
+        constraint: crate::registry::Constraint::NotEmpty,
+        clear: false,
+    };
+    crate::registry::Table::new(
+        entries,
+        [crate::registry::Alias {
+            name: "path",
+            entry: PICTURE_PROPS.len(),
+        }],
+    )
+};
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &link_capabilities(PICTURE_WRITE_TABLE.readable());
 

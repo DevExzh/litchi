@@ -217,8 +217,12 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         };
     }
     #[cfg(feature = "ppt")]
-    if adapter == Adapter::Ppt && canonical == "chart" {
-        return crate::format::ppt::CHART_ALIASES;
+    if adapter == Adapter::Ppt {
+        return match canonical {
+            "picture" => crate::format::ppt::PICTURE_ALIASES,
+            "chart" => crate::format::ppt::CHART_ALIASES,
+            _ => &[],
+        };
     }
     #[cfg(feature = "xls")]
     if adapter == Adapter::Xls {
