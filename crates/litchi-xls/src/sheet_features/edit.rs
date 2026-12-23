@@ -45,6 +45,9 @@ mod page;
 pub use page::{PageChange, PrintSettings};
 mod priority;
 mod settings;
+mod workbook;
+pub use workbook::WorkbookSettings;
+pub(crate) use workbook::inherit_calculation;
 
 #[path = "objects.rs"]
 mod objects;

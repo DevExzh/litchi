@@ -24,6 +24,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
+mod blobs;
+pub use blobs::BlobChange;
 mod content_types;
 mod metadata_fragments;
 mod preservation;
@@ -3145,6 +3147,10 @@ impl OpcPackage {
     /// * `part` - The part to add
     pub fn add_part(&mut self, part: Box<dyn Part + Send + Sync>) {
         self.revoke_exact_source();
+        self.insert_blob_part(part);
+    }
+
+    fn insert_blob_part(&mut self, part: Box<dyn Part + Send + Sync>) {
         self.content_types_source_state.reset();
         self.signature = self.signature.graph_edited(false);
         self.mark_content_types_invalid_if_uncovered(&*part);
@@ -3695,6 +3701,10 @@ impl OpcPackage {
     /// Remove a part by name, returning whether it existed.
     pub fn remove_part(&mut self, partname: &PackURI) -> bool {
         self.revoke_exact_source();
+        self.discard_part(partname)
+    }
+
+    fn discard_part(&mut self, partname: &PackURI) -> bool {
         self.signature = self.signature.graph_edited(false);
         self.content_types_source_state.reset();
         self.source_xml_parts.remove(partname);
@@ -4828,7 +4838,7 @@ mod tests {
         writer.finish_to_bytes().unwrap()
     }
 
-    fn create_two_part_source() -> Vec<u8> {
+    pub(super) fn create_two_part_source() -> Vec<u8> {
         let mut package =
             OpcPackage::from_bytes(&create_minimal_docx(), SourceLimits::default()).unwrap();
         package.add_part(Box::new(BlobPart::new(

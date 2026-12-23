@@ -2,11 +2,14 @@
 //! the scalar commands between them on the same sheet. Leave a trailing
 //! atomic cell run intact if another command could extend it.
 
+#[cfg(feature = "xlsx")]
+use super::xlsx::Input;
 use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, TransactionError, Verb,
     set_fields,
 };
-use std::iter::Peekable;
+#[cfg(not(feature = "xlsx"))]
+type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = Indexed<'i>>>;
 
 type Indexed<'i> = (usize, BatchItem<'i>);
 
@@ -59,7 +62,7 @@ fn cell(item: &BatchItem<'_>) -> bool {
 impl<'i> Groups<'i> {
     pub(super) fn next(
         &mut self,
-        source: &mut Peekable<impl Iterator<Item = Indexed<'i>>>,
+        source: &mut Input<'_, 'i>,
         edit: &mut Edit,
         options: &Options,
         results: &mut Vec<ItemResult>,
