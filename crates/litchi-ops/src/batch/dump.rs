@@ -627,6 +627,10 @@ impl Out {
             }
             props.push(crate::Key::wire(key), value);
         }
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
+            odt::omitted(node, &props, &mut dropped);
+        }
         for key in dropped {
             self.warnings.push(
                 Error::new(

@@ -52,6 +52,12 @@ impl<'a> Node<'a> {
             .map_or_else(|| self.range(), |w| w.start as usize..w.end as usize)
     }
 
+    /// Whether a numbered paragraph or a structured list item owns this node.
+    #[must_use]
+    pub fn is_numbered(self) -> bool {
+        self.wrapper().is_some() || self.parent().is_some_and(|n| n.kind() == Kind::ListItem)
+    }
+
     /// The paragraph's bullet or decimal label and its level. List headers and
     /// additional paragraphs of the same item do not have a separate label.
     #[must_use]

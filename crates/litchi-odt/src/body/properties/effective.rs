@@ -90,6 +90,12 @@ impl<'a> Style<'a> {
         }
     }
 
+    /// Whether this style or an ancestor declares a tab collection.
+    #[must_use]
+    pub fn has_tab_stops(self) -> bool {
+        self.effective().tabs.is_some()
+    }
+
     /// Tab stops from the closest style that declares them.
     #[must_use]
     pub fn inherited_tab_stops(self) -> Option<Vec<crate::body::parts::TabStop<'a>>> {

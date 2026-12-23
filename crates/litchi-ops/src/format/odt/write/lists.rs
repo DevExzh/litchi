@@ -39,7 +39,10 @@ pub(super) fn request(props: &Props<'_>, node: Option<&Node<'_>>) -> Result<Opti
                 if depth.is_some() || first.is_some() {
                     return Err(wrong("listStyle"));
                 }
-                return Ok((original != Numbering::None).then_some(Numbering::None));
+                return Ok(node
+                    .and_then(Node::leaf)
+                    .is_some_and(|p| p.is_numbered())
+                    .then_some(Numbering::None));
             },
             "bullet" | "ul" | "unordered" => bullet = true,
             "ordered" | "ol" | "numbered" | "decimal" => bullet = false,

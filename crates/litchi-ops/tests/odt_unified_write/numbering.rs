@@ -275,3 +275,43 @@ fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
         .unwrap_err();
     assert_eq!(error.item(), Some(1));
 }
+
+#[test]
+fn adjacent_numbers_preserve_unknown_markup_and_whitespace() {
+    let raw = r#"<text:p>One<text:span text:style-name='Odd'>payload</text:span>
+  <!--keep--> tail</text:p><text:p>Two</text:p>"#;
+    let source = document("", raw);
+    let file = source
+        .set(
+            litchi_ops::QueryArg::parse("/body/p").unwrap(),
+            props! {Key::wire("listStyle")=>"ordered"},
+        )
+        .unwrap();
+    let out = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+    assert!(out.contains(raw.split_once("</text:p>").unwrap().0));
+    assert_eq!(prop(&file, "/body/p[2]", "start").as_deref(), Some("2"));
+}
+
+#[test]
+fn dump_warns_once_for_each_unrepresentable_collection() {
+    let source = document(
+        r#"<style:style style:family="paragraph" style:name="Body"><style:paragraph-properties><style:tab-stops><style:tab-stop style:position="300cm"/></style:tab-stops></style:paragraph-properties></style:style>"#,
+        r#"<text:numbered-paragraph text:list-id="Missing"><text:p text:style-name="Body">kept</text:p></text:numbered-paragraph>"#,
+    );
+    let dump = source.dump().unwrap();
+    for key in ["tabs", "listStyle"] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|e| e.property_wire() == Some(key))
+                .count(),
+            1,
+            "{key}"
+        );
+    }
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/body/p[1]"), "kept");
+}
