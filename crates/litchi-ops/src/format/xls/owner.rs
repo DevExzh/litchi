@@ -86,22 +86,28 @@ impl<'f> SheetHandle<'f> {
     }
 
     pub(super) fn grid(&self) -> Result<Grid> {
-        self.cells(
+        self.read_grid::<true>()
+    }
+
+    fn read_grid<const FORMULA_TEXT: bool>(&self) -> Result<Grid> {
+        self.cells::<FORMULA_TEXT, _>(
             |cell| CellData {
                 formula: cell.is_formula(),
-                formula_text: cell.formula().map(Arc::from),
+                formula_text: FORMULA_TEXT.then(|| cell.display_formula_arc()).flatten(),
                 xf: cell.xf_index(),
                 sst: cell.shared_string_index().unwrap_or(u32::MAX),
                 value: cell.into_value(),
             },
-            CellData::from_eager,
+            |cell| CellData::from_eager(cell, FORMULA_TEXT),
             |eager, cells| {
+                if !FORMULA_TEXT {
+                    return;
+                }
                 for ((row, column), cell) in cells {
                     if cell.formula && cell.formula_text.is_none() {
                         cell.formula_text = eager
                             .get_cell(*row, *column)
-                            .and_then(litchi_xls::Cell::formula)
-                            .map(Arc::from);
+                            .and_then(litchi_xls::Cell::display_formula_arc);
                     }
                 }
             },
@@ -109,17 +115,32 @@ impl<'f> SheetHandle<'f> {
         .map(|cells| Grid::from_cells(cells, self.package))
     }
 
+    /// The grid for views that print values and whether a cell holds a
+    /// formula, but never the formula: its cells have no `formula_text`.
+    pub(super) fn value_grid(&self) -> Result<Grid> {
+        self.read_grid::<false>()
+    }
+
     /// Text views need the same cells in the same order, but retain only
     /// their cached values. An empty cell still establishes a stored row.
     pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
-        self.cells(
+        self.cells::<false, _>(
             litchi_xls::SourceBackedCell::into_value,
             |cell| cell.value().clone(),
             |_, _| {},
         )
     }
 
-    fn cells<T>(
+    /// A depth-zero view needs only the number of stored rows. The
+    /// value projection already orders coordinates and validates the
+    /// formula fallback, without retaining a formula string per cell.
+    pub(super) fn stored_row_count(&self) -> Result<usize> {
+        let cells = self.text_cells()?;
+        Ok(cells.chunk_by(|((a, _), _), ((b, _), _)| a == b).count())
+    }
+
+    /// `FORMULA_TEXT` tells whether `source_cell` reads the formula's text.
+    fn cells<const FORMULA_TEXT: bool, T>(
         &self,
         source_cell: impl Fn(litchi_xls::SourceBackedCell) -> T,
         eager_cell: impl Fn(&litchi_xls::Cell) -> T,
@@ -138,11 +159,16 @@ impl<'f> SheetHandle<'f> {
                 .worksheet_by_index(position)?
                 .ok_or_else(|| missing_sheet(position))?;
             let mut fallback = false;
-            worksheet.visit_cells(|cell| {
+            let visit = |cell: litchi_xls::SourceBackedCell| {
                 fallback |= cell.is_formula() && cell.formula().is_none();
                 cells.push(((cell.row(), cell.column()), source_cell(cell)));
                 Ok(())
-            })?;
+            };
+            if FORMULA_TEXT {
+                worksheet.visit_cells(visit)?;
+            } else {
+                worksheet.visit_cell_values(visit)?;
+            }
             // Retain the eager fallback and its validation errors even
             // when a projection has no use for the rendered formula.
             if fallback {
@@ -351,7 +377,7 @@ pub(crate) struct ColumnLayout {
 pub(super) struct CellData {
     pub(super) value: CellValue,
     pub(super) formula: bool,
-    /// Rendered formula text with its leading `=`, when the cell is a formula
+    /// Rendered formula text without its leading `=`, when the cell is a formula
     /// whose tokens render.
     pub(super) formula_text: Option<Arc<str>>,
     /// The record's cell format index.
@@ -361,11 +387,11 @@ pub(super) struct CellData {
 }
 
 impl CellData {
-    pub(super) fn from_eager(cell: &litchi_xls::Cell) -> Self {
+    fn from_eager(cell: &litchi_xls::Cell, formula_text: bool) -> Self {
         Self {
             value: cell.value().clone(),
             formula: cell.is_formula(),
-            formula_text: cell.formula().map(Arc::from),
+            formula_text: formula_text.then(|| cell.display_formula_arc()).flatten(),
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
         }
@@ -380,15 +406,14 @@ impl CellData {
         worksheet: usize,
         cell: &litchi_xls::SourceBackedCell,
     ) -> Result<Self> {
-        let formula_text = match cell.formula() {
-            Some(text) => Some(Arc::from(text)),
+        let formula_text = match cell.display_formula_arc() {
+            Some(text) => Some(text),
             None if cell.is_formula() => package
                 .reader_ref()?
                 .xls_worksheet(worksheet)
                 .map_err(|error| worksheet_error(error.to_string()))?
                 .get_cell(cell.row(), cell.column())
-                .and_then(litchi_xls::Cell::formula)
-                .map(Arc::from),
+                .and_then(litchi_xls::Cell::display_formula_arc),
             None => None,
         };
         Ok(Self {

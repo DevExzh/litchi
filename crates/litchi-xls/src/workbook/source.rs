@@ -672,7 +672,7 @@ pub struct SourceBackedCell {
     // fits in the padding beside the XF and formula flag.
     sst: u32,
     formula: bool,
-    formula_text: Option<Arc<str>>,
+    formula_text: Option<crate::formula::Rendered>,
     xf: u16,
     row: u32,
     column: u32,
@@ -709,7 +709,23 @@ impl SourceBackedCell {
     /// workbook context.
     #[must_use]
     pub fn formula(&self) -> Option<&str> {
-        self.formula_text.as_deref()
+        self.formula_text.as_ref().map(|f| f.native().as_ref())
+    }
+
+    /// Formula with native literal spelling and written grouping, without the leading equals sign.
+    #[must_use]
+    pub fn display_formula(&self) -> Option<&str> {
+        self.formula_text
+            .as_ref()
+            .map(crate::formula::Rendered::display)
+    }
+
+    /// [`display_formula`](Self::display_formula) as shared text.
+    #[must_use]
+    pub fn display_formula_arc(&self) -> Option<Arc<str>> {
+        self.formula_text
+            .as_ref()
+            .map(crate::formula::Rendered::display_arc)
     }
 
     /// Zero-based row.
@@ -2635,7 +2651,34 @@ impl SourceBackedWorksheet {
         F: FnMut(SourceBackedCell) -> Result<()>,
     {
         let owner = self.effective_owner()?;
-        let result = visit_worksheet_cells(&owner, self.sheet_index, None, visitor);
+        let result =
+            visit_worksheet_cells(&owner, self.sheet_index, None, Default::default(), visitor);
+        self.finish_projection(result)
+    }
+
+    /// Reports the same cells as [`visit_cells`](Self::visit_cells) for a
+    /// caller that uses their values but not the text of their formulas.
+    ///
+    /// [`SourceBackedCell::formula`] is unchanged.
+    /// [`SourceBackedCell::display_formula`] keeps the redundant parentheses
+    /// of the native spelling, which saves building a second text for every
+    /// formula.
+    ///
+    /// # Errors
+    ///
+    /// As [`visit_cells`](Self::visit_cells).
+    pub fn visit_cell_values<F>(&self, visitor: F) -> Result<()>
+    where
+        F: FnMut(SourceBackedCell) -> Result<()>,
+    {
+        let owner = self.effective_owner()?;
+        let result = visit_worksheet_cells(
+            &owner,
+            self.sheet_index,
+            None,
+            crate::formula::StreamRenderer::native_only(),
+            visitor,
+        );
         self.finish_projection(result)
     }
 
@@ -2657,7 +2700,13 @@ impl SourceBackedWorksheet {
         F: FnMut(SourceBackedCell) -> Result<()>,
     {
         let owner = self.effective_owner()?;
-        let result = visit_worksheet_cells(&owner, self.sheet_index, Some(execution), visitor);
+        let result = visit_worksheet_cells(
+            &owner,
+            self.sheet_index,
+            Some(execution),
+            Default::default(),
+            visitor,
+        );
         self.finish_projection(result)
     }
 
@@ -4487,7 +4536,7 @@ fn target_cell_value(
     Ok(Some(SelectedCell {
         sst: cell.shared_string_index().unwrap_or(u32::MAX),
         value,
-        formula: cell.formula_arc(),
+        formula: cell.rendered_formula().cloned(),
     }))
 }
 
@@ -4495,13 +4544,13 @@ fn target_cell_value(
 struct SelectedCell {
     sst: u32,
     value: litchi_core::sheet::CellValue,
-    formula: Option<Arc<str>>,
+    formula: Option<crate::formula::Rendered>,
 }
 
-/// The whole-sheet sink: reports every stored cell in stream order and retains
-/// nothing of its own.
+/// Report every stored cell in order, with formula scratch scoped to this scan.
 struct VisitCells<F> {
     visitor: F,
+    formulas: crate::formula::StreamRenderer,
 }
 
 impl<F> CellSink for VisitCells<F>
@@ -4517,7 +4566,6 @@ where
     ) -> Result<()> {
         scan.owner
             .check_cell_xf(scan.formatting, cell_xf_index(record), record.row());
-        // Only a formula needs a semantic cell to render its tokens.
         // Resolve SST references directly, without constructing a temporary
         // missing-SST error and discarding it for each string cell.
         let (value, formula_text) = match record {
@@ -4525,15 +4573,12 @@ where
                 resolve_shared_string(scan.owner, *sst_index, scan.execution, strings)?,
                 None,
             ),
-            CellRecord::Formula { .. } => {
-                let cell = Cell::from_record_with_formula_context(
-                    record,
-                    None,
-                    None,
-                    Some(scan.formatting),
-                );
-                (cell.value().clone(), cell.formula_arc())
-            },
+            // A streamed formula needs its value and both spellings only
+            // once. Decode the borrowed tokens without building a lazy Cell.
+            CellRecord::Formula { formula, .. } => (
+                value_from_record(record, Some(scan.formatting)).expect("a formula has a value"),
+                self.formulas.render(formula),
+            ),
             _ => (
                 value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),
                 None,
@@ -5351,6 +5396,7 @@ fn visit_worksheet_cells<F>(
     owner: &Arc<SourceInner>,
     sheet_index: usize,
     execution: Option<&ExecutionContext>,
+    formulas: crate::formula::StreamRenderer,
     visitor: F,
 ) -> Result<()>
 where
@@ -5360,7 +5406,7 @@ where
         context.check().map_err(SourceBackedError::from)?;
     }
     owner.ensure_current()?;
-    let mut sink = VisitCells { visitor };
+    let mut sink = VisitCells { visitor, formulas };
     scan_worksheet(owner, sheet_index, execution, &mut sink)
 }
 

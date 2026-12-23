@@ -72,6 +72,19 @@ pub(super) fn admitted_text(
     text.ok_or_else(|| error(Code::InvalidArgument, "no notes text was assigned"))
 }
 
+pub(in crate::format::pptx) fn notes_error(
+    source: litchi_pptx::Error,
+    props: &Props<'_>,
+) -> crate::Error {
+    let error = native_error(source);
+    if error.code() == Code::InvalidValue
+        && let Some((key, _)) = props.iter().next()
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}
+
 impl Pptx {
     pub(super) fn set_notes(
         &self,
@@ -107,7 +120,9 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(native_error)?;
-        let changed = edit.set_notes_text(slide as usize, &text)?;
+        let changed = edit
+            .set_notes_text(slide as usize, &text)
+            .map_err(|e| notes_error(e, props))?;
         let (target, patch) = edit.commit()?.into_parts();
         let changed = changed && !patch.is_noop();
         let target = Arc::new(target);

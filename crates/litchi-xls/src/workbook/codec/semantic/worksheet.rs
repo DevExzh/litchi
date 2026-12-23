@@ -6,7 +6,7 @@ use super::super::wire::{SharedFormulaTemplate, parse_shared_formula_template};
 use super::cells::{CellSlot, CellStore};
 use crate::cell::{Cell, Scalar};
 use crate::error::{Error, Result};
-use crate::formula::{FormulaContext, ptg_exp_anchor, render_formula};
+use crate::formula::{FormulaContext, ptg_exp_anchor, render_cell};
 use crate::formula_metadata::array::{self, Owner as ArrayFormula};
 use crate::formula_metadata::{Cell as FormulaCell, Defect as FormulaDefect, FlagDefect};
 use crate::leniency::{EncodingDefect, RecordRepairs, ToleranceReport, WorksheetDefect};
@@ -1189,7 +1189,7 @@ impl<R: Read + Seek> Reader<R> {
             // Rendered once per owner, on the first kept cell that takes it.
             // Rendering is pure, so a store that keeps none of this range's
             // cells skips it unobservably.
-            let mut rendered: Option<Option<Arc<str>>> = None;
+            let mut rendered = None;
             for coordinate in owner.cells() {
                 let position = (coordinate.row(), u16::from(coordinate.col()));
                 let link = ptg_exp_cells
@@ -1227,9 +1227,8 @@ impl<R: Read + Seek> Reader<R> {
                     });
                 }
                 if let Some(cell) = cell {
-                    let rendered = rendered.get_or_insert_with(|| {
-                        render_formula(owner.tokens(), formula_context).map(Arc::from)
-                    });
+                    let rendered = rendered
+                        .get_or_insert_with(|| render_cell(owner.tokens(), formula_context));
                     cell.set_rendered_formula_arc(rendered.clone());
                     let attached = cell.set_array_formula(Arc::clone(owner));
                     debug_assert!(attached, "a Formula slot holds a Formula cell");
