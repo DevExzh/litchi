@@ -118,6 +118,7 @@ pub(crate) mod create;
 mod element;
 mod equation;
 mod few;
+mod layout;
 mod lists;
 mod main_part;
 mod marks;
@@ -149,6 +150,7 @@ mod story;
 mod structure;
 mod theme;
 pub(crate) mod views;
+pub(crate) mod warnings;
 pub(crate) mod write;
 
 pub(crate) use children::Children;
