@@ -6,6 +6,8 @@ mod batches;
 mod boundaries;
 #[path = "rtf_paragraph_style/preservation.rs"]
 mod preservation;
+#[path = "rtf_paragraph_style/warnings.rs"]
+mod warnings;
 
 use litchi_ops::{File, Key, NewNode, PropValue, open_bytes, props};
 
