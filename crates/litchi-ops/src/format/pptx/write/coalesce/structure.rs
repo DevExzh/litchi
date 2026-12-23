@@ -1,0 +1,192 @@
+//! Consecutive direct adds or removals. The caller retains the wire items
+//! until publication so a declined splice can use ordinary item dispatch.
+use super::{
+    Commit, DirectKind, NativeEdit, Pptx, SemanticLimits, commit_native, direct_path, index_of,
+    new_native_edit_with_snapshot_budget,
+};
+use crate::batch::{BatchItem, BatchOp};
+use crate::format::pptx::shape_add::Addition;
+use litchi_core::Position;
+use litchi_core::selector::{Path, Predicate, Step};
+use litchi_pptx::opened::{ShapeAddition, ShapeBatch, TextAssignment, TextTarget};
+
+type Paths = Vec<Option<Box<Path<'static>>>>;
+
+fn slide(op: &BatchOp<'_>) -> Option<usize> {
+    match op {
+        BatchOp::Add { parent, node }
+            if parent.path().is_absolute()
+                && ["shape", "textbox"]
+                    .iter()
+                    .any(|k| node.kind_name().eq_ignore_ascii_case(k)) =>
+        {
+            let [step] = parent.path().steps() else {
+                return None;
+            };
+            index_of(step, &["slide"])
+        },
+        BatchOp::Remove { target } => Some(direct_path(target.path()?.path())?.0),
+        _ => None,
+    }
+}
+
+impl Pptx {
+    /// Decline an invalid first item before buffering the rest of a group.
+    /// The ordinary command supplies its precise refusal or warning.
+    pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {
+        match BatchOp::try_from(item) {
+            Ok(BatchOp::Add { node, .. }) => Addition::parse(&node, limits).is_ok(),
+            Ok(BatchOp::Remove { target }) => {
+                let Some((slide, DirectKind::Shape, ordinal, None)) =
+                    target.path().and_then(|p| direct_path(p.path()))
+                else {
+                    return false;
+                };
+                if self.0.revision.is_none()
+                    && let crate::format::pptx::PptxOwner::Source(owner) = &self.0.owner
+                {
+                    return owner.slide(slide).is_some_and(|s| {
+                        s.may_have_shape(Position::new(ordinal)).unwrap_or(false)
+                    });
+                }
+                true
+            },
+            _ => false,
+        }
+    }
+
+    pub(crate) fn direct_shapes(
+        &self,
+        items: &[BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, Paths)> {
+        if !self.supports_shape_add() || !self.supports_shape_removal() {
+            return None;
+        }
+        self.check_source_for_write().ok()?;
+        let source = self.editable_owner().ok()?;
+        // As for one add, a custom name selects the eager editor.
+        let mut ops = items.iter().map(BatchOp::try_from).peekable();
+        let promoted;
+        let owner = if matches!(ops.peek()?.as_ref().ok()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
+        {
+            promoted = super::Editable::Eager(
+                crate::format::pptx::smartart::eager(&source, self.0.ooxml_limits).ok()?,
+            );
+            &promoted
+        } else {
+            &source
+        };
+        let mut edit =
+            new_native_edit_with_snapshot_budget(self, owner, limits.max_snapshot_bytes()).ok()?;
+        let mut paths = Vec::new();
+        let mut operations = 0;
+        let mut charge = 0usize;
+        // Admit one slide at a time. On a malformed add, commit the
+        // already admitted prefix before dispatching the bad item alone.
+        let mut refused = false;
+        while let Some(Ok(first)) = ops.peek() {
+            let pos = Position::new(slide(first)?);
+            let mut additions = Vec::new();
+            let mut ordinals = Vec::new();
+            while let Some(Ok(op)) =
+                ops.next_if(|next| next.as_ref().is_ok_and(|op| slide(op) == Some(pos.get())))
+            {
+                match op {
+                    BatchOp::Add { node, .. } => {
+                        let Ok(add) = Addition::parse(&node, limits) else {
+                            refused = true;
+                            break;
+                        };
+                        if (add.name.is_some() && matches!(edit, NativeEdit::Source(_)))
+                            || add
+                                .click
+                                .for_add(self.slides_in_catalog().ok()?)
+                                .ok()?
+                                .is_some()
+                        {
+                            return None;
+                        }
+                        charge = charge
+                            .checked_add(add.name.as_ref().map_or(0, String::len))?
+                            .checked_add(add.format.charge())?
+                            .checked_add(add.text.as_ref().map_or(0, String::len))?;
+                        if charge > limits.max_staged_bytes() {
+                            return None;
+                        }
+                        additions.push(add);
+                    },
+                    BatchOp::Remove { target } => {
+                        let (_, DirectKind::Shape, ordinal, None) =
+                            direct_path(target.path()?.path())?
+                        else {
+                            return None;
+                        };
+                        ordinals.push(ordinal);
+                    },
+                    _ => return None,
+                }
+            }
+            if additions.is_empty() && ordinals.is_empty() {
+                break;
+            }
+            let mut shapes = Vec::new();
+            for a in &mut additions {
+                operations += usize::from(a.name.is_some());
+                shapes.push(ShapeAddition {
+                    name: a.name.as_deref(),
+                    preset: a.format.take_geometry(),
+                    text: a.text.as_deref().unwrap_or(""),
+                    bounds: a.bounds,
+                });
+            }
+            let batch = if shapes.is_empty() {
+                ShapeBatch::Remove(&ordinals)
+            } else {
+                ShapeBatch::Append(&shapes)
+            };
+            let (scene, first) = match &mut edit {
+                NativeEdit::Source(e) => e.edit_direct_shapes(pos, batch),
+                NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch),
+            }
+            .ok()?;
+            paths.extend(ordinals.iter().map(|_| None));
+            let mut formats = Vec::new();
+            for (i, a) in additions.iter().enumerate() {
+                let path = Path::from_steps([
+                    Step::new("slide").with(Predicate::Index(pos)),
+                    Step::new("shape").with(Predicate::Index(Position::new(first + i))),
+                ]);
+                paths.push(Some(Box::new(path)));
+                if !a.format.is_empty() {
+                    formats.push(TextAssignment::new(
+                        TextTarget::Shape {
+                            shape: Position::new(scene + i),
+                        },
+                        a.format.properties(),
+                    ));
+                }
+            }
+            if !formats.is_empty() {
+                operations += formats.len();
+                let chunks: Vec<_> = formats
+                    .chunks(litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS)
+                    .collect();
+                match &mut edit {
+                    NativeEdit::Source(e) => e.set_text_property_chunks(pos, &chunks),
+                    NativeEdit::Eager(e) => e.set_text_property_chunks(pos.get(), &chunks),
+                }
+                .ok()?;
+            }
+            if refused {
+                break;
+            }
+        }
+        if paths.is_empty() {
+            return None;
+        }
+        let (_, commit) = commit_native(self, source, edit, operations + paths.len()).ok()?;
+        self.check_source_for_write().ok()?;
+        Some((commit, paths))
+    }
+}

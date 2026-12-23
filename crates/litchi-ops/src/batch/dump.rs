@@ -478,6 +478,25 @@ impl Out {
         } else {
             format
         };
+        #[cfg(feature = "xlsb")]
+        let format = if let Node::Xlsb(sheet) = node
+            && element == ElementKind::Sheet
+        {
+            let mut omitted = false;
+            let props = sheet.dump_sheet_props(&mut omitted)?;
+            if omitted {
+                self.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped XLSB worksheet setup on {}",
+                        node.positional_path()
+                    ),
+                ));
+            }
+            Some(props)
+        } else {
+            format
+        };
         let format = match format {
             Some(format) => format,
             None => node.view().format()?,
@@ -1868,6 +1887,12 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(sheet) = child {
+        return Ok(sheet
+            .props_for(Some("hidden"))?
+            .any(|p| p.key() == "hidden" && matches!(p.value(), Value::Bool(true))));
+    }
     #[cfg(feature = "xlsx")]
     if let Some(node) = child.as_xlsx() {
         return node.dump_hidden();

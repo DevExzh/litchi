@@ -1119,7 +1119,7 @@ where
         })
     }
 
-    pub(super) fn sheet_protection_flags(protection: &SheetProtection) -> [bool; 16] {
+    pub(crate) fn sheet_protection_flags(protection: &SheetProtection) -> [bool; 16] {
         [
             protection.locked,
             protection.allow_edit_objects,
@@ -1140,7 +1140,7 @@ where
         ]
     }
 
-    pub(super) fn parse_strong_sheet_protection(
+    pub(crate) fn parse_strong_sheet_protection(
         data: &[u8],
     ) -> Result<(StrongProtection, [bool; 16])> {
         if data.len() < 83 {
