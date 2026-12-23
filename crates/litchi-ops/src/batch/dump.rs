@@ -731,6 +731,11 @@ impl Out {
             odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
         }
         for key in dropped {
+            #[cfg(feature = "odt")]
+            if self.format == FileFormat::Odt && key == "listStyle" {
+                self.warnings.push(Error::new(Code::UnsupportedProperty, "dump cannot preserve the original list numbering. Replay may restart or omit the list.").with_property_wire(key));
+                continue;
+            }
             self.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
