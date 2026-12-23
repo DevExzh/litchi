@@ -3088,7 +3088,7 @@ fn write_row_bounded(
     )
 }
 
-fn write_row_with_calcext_bounded(
+pub(super) fn write_row_with_calcext_bounded(
     output: &mut String,
     row: &Row,
     repeat: usize,

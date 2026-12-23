@@ -5,6 +5,8 @@
 //! replacement unsafe, so the operation rejects them instead of silently
 //! discarding producer data.
 
+mod wrapped;
+
 use super::{Cell, CellValue, Sheet, codec, validation};
 use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -622,7 +624,7 @@ fn validate_ignorable_table_gap(xml: &str, start: usize, end: usize) -> Result<(
 /// The scanned element layout of one immutable `content.xml` projection.
 ///
 /// Spans are owned offsets into the scanned XML, and `tables`/`rows` are the
-/// spreadsheet's direct table children and each table's sorted direct
+/// spreadsheet's direct table children and each table's ordered
 /// table-row children, derived deterministically from the spans. A layout
 /// computed for one document must only be reused with byte-identical input.
 /// The `SourceBackedSpreadsheet` owner satisfies this by construction: its
@@ -849,6 +851,21 @@ fn changed_row_edits(
             )));
         }
 
+        if rows
+            .iter()
+            .any(|&i| spans[i].parent != Some(layout.tables[sheet_index]))
+        {
+            edits.extend(wrapped::changes(
+                xml,
+                spans,
+                rows,
+                before,
+                after,
+                mode,
+                max_output_bytes,
+            )?);
+            continue;
+        }
         let prefix = before
             .rows
             .iter()
@@ -881,7 +898,10 @@ fn changed_row_edits(
                         child.namespace.as_deref() == Some(TABLE_NAMESPACE)
                             && matches!(
                                 child.local.as_str(),
-                                "table-column" | "table-columns" | "table-header-columns"
+                                "table-column"
+                                    | "table-columns"
+                                    | "table-header-columns"
+                                    | "table-column-group"
                             )
                     });
                     (!span.empty && only_columns).then_some(span.close_start)
@@ -1030,9 +1050,7 @@ fn build_layout(spans: Vec<Span>) -> Result<ContentLayout> {
     tables.sort_unstable_by_key(|index| spans[*index].start);
     let mut rows = Vec::with_capacity(tables.len());
     for table in &tables {
-        let mut table_rows = direct_children(&spans, *table, TABLE_NAMESPACE, "table-row");
-        table_rows.sort_unstable_by_key(|index| spans[*index].start);
-        rows.push(table_rows);
+        rows.push(wrapped::rows(&spans, *table));
     }
     Ok(ContentLayout {
         spans,
