@@ -105,6 +105,8 @@ fn apply_skipping(
         } else {
             error
         };
+        #[cfg(any(feature = "xls", feature = "xlsb"))]
+        let error = formula_warning(format, attempt, error);
         let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
@@ -175,4 +177,51 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )
+}
+
+// Only inspect a formula after the binary writer has refused it. Preserve
+// strict caller errors for malformed input, including numeric overflow.
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+fn formula_warning(
+    format: Option<litchi_core::FileFormat>,
+    item: &BatchItem<'_>,
+    error: Error,
+) -> Error {
+    use litchi_core::FileFormat;
+    let Some(format @ (FileFormat::Xls | FileFormat::Xlsb)) = format else {
+        return error;
+    };
+    if !error
+        .property_wire()
+        .is_some_and(|name| name.eq_ignore_ascii_case("formula"))
+    {
+        return error;
+    }
+    let Some((key, value)) = item.props.as_ref().and_then(|props| {
+        props
+            .iter()
+            .find(|(key, _)| key.as_str().eq_ignore_ascii_case("formula"))
+    }) else {
+        return error;
+    };
+    let valid = |text: &str| {
+        use litchi_sheet::formula::Expr;
+        !text.starts_with('=')
+            && text.encode_utf16().count() <= 8192
+            && litchi_sheet::formula::text::parse(text)
+                .is_ok_and(|expr| !matches!(expr, Expr::Number(_) | Expr::Text(_)))
+    };
+    if matches!(
+        error.code(),
+        Code::InvalidValue | Code::UnsupportedCapability
+    ) && value.as_text().is_some_and(valid)
+    {
+        return Error::new(
+            Code::UnsupportedProperty,
+            "this formula cannot be encoded by the binary workbook writer",
+        )
+        .with_format(format)
+        .with_property_wire(key.as_str());
+    }
+    error.with_property_wire(key.as_str())
 }
