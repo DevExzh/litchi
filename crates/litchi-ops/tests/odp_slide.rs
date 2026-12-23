@@ -222,3 +222,33 @@ fn picture_metadata_and_clicks_are_independent_of_the_image_source() {
         check(&cleared, path, "source", "Pictures/one.png");
     }
 }
+
+#[test]
+fn blank_slide_names_and_agreeing_font_keys_are_accepted() {
+    let source = FLAT.replace(r#"p:class="title""#, "");
+    let target = "/slide[1]/shape[1]";
+    for file in presentations(&source) {
+        let added = file
+            .add("/", NewNode::wire("slide").prop(Key::wire("name"), ""))
+            .unwrap()
+            .file;
+        check(&added, "/slide[3]", "name", "");
+        check(&added, "/slide[3]", "background", "#ABCDEF");
+        for reverse in [false, true] {
+            let fonts = |other: &'static str| {
+                if reverse {
+                    props! {Key::wire("font.latin")=>other,Key::wire("font")=>"Courier"}
+                } else {
+                    props! {Key::wire("font")=>"Courier",Key::wire("font.latin")=>other}
+                }
+            };
+            let edited = file.set(target, fonts("Courier")).unwrap();
+            for key in ["font", "font.ea", "font.cs"] {
+                check(&edited, target, key, "Courier");
+            }
+            let same = edited.set(target, fonts("Courier")).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+            assert!(edited.set(target, fonts("Arial")).is_err());
+        }
+    }
+}

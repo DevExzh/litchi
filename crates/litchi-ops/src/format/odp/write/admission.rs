@@ -49,7 +49,11 @@ pub(super) fn admit(
             | Kind::Run
             | Kind::Table
             | Kind::Cell => match super::super::registry::property_entry(kind, key) {
-                Ok((index, entry)) => {
+                Ok((index, mut entry)) => {
+                    // A new slide can have an empty name. A rename cannot.
+                    if target.is_none() && kind == Kind::Slide && entry.spec.name == "name" {
+                        entry.constraint = crate::registry::Constraint::None;
+                    }
                     property_entry = entry;
                     Ok((index, &property_entry))
                 },
@@ -132,11 +136,11 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
-                        all_scripts = entry.spec.name == "font";
-                        if values.format.font.is_some() {
+                        all_scripts |= entry.spec.name == "font";
+                        if values.format.font.as_deref().is_some_and(|old| old != font) {
                             return Err(Error::new(
                                 Code::InvalidArgument,
-                                "font and font.latin both set the Latin font",
+                                "font and font.latin disagree",
                             ));
                         }
                         values.format.font = Some(font.to_owned());
