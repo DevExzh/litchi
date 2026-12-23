@@ -1,4 +1,8 @@
-// Each codec supplies its own error type for these wire reads.
+#![expect(
+    clippy::duplicate_mod,
+    reason = "Each Keynote codec supplies its own error type for these wire reads."
+)]
+
 use super::DecodeError;
 
 pub(super) fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {

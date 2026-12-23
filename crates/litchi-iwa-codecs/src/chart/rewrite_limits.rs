@@ -1,3 +1,8 @@
+#![expect(
+    clippy::duplicate_mod,
+    reason = "Arrangement and legend rewrites use distinct report and limit types."
+)]
+
 use super::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, RewriteExecutionLimits,
     RewriteExecutionRequirements,

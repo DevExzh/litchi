@@ -1,4 +1,8 @@
-// Each codec supplies its own error type for these wire reads.
+#![expect(
+    clippy::duplicate_mod,
+    reason = "Movie geometry and media properties use distinct decode error types."
+)]
+
 use super::DecodeError;
 
 pub(super) fn read_varint(

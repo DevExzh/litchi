@@ -1,3 +1,8 @@
+#![expect(
+    clippy::duplicate_mod,
+    reason = "Chart and axis titles use distinct budget and error types for the same wire format."
+)]
+
 use super::{Budget, DecodeError, DecodeErrorKind, DecodeLimit};
 
 pub(super) fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
