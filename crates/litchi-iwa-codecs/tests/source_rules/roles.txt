@@ -34,8 +34,10 @@ src/chart/grid_creation/parity_tests.rs test
 src/chart/grid_creation/plan.rs raw
 src/chart/grid_creation/tests.rs test
 src/chart/legend.rs lazy buffa_keynote_chart_legend_generated
-src/chart/metadata.rs lazy buffa_chart_metadata_generated
+src/chart/metadata.rs wire
+src/chart/metadata/read.rs lazy buffa_chart_metadata_generated
 src/chart/metadata/tests.rs test
+src/chart/metadata/wire.rs wire
 src/chart/mod.rs structural
 src/chart/style.rs raw
 src/chart/style/extension.rs raw
