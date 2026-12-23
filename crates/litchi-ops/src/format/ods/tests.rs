@@ -403,3 +403,39 @@ fn chart_warning_does_not_materialize_the_source_package() {
     );
     assert!(package.get().is_none());
 }
+
+/// The run index costs a second pass over the content, so only a cell that
+/// holds character spans may ask for it.
+#[test]
+fn plain_cells_do_not_build_the_run_index() {
+    let xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet>"#,
+        r#"<table:table table:name="Sheet1"><table:table-row table:number-rows-repeated="2">"#,
+        r#"<table:table-cell office:value-type="string"><text:p>plain</text:p></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="string" table:number-columns-repeated="2"><text:p>one <text:span>two</text:span></text:p></table:table-cell>"#,
+        r#"</table:table-row></table:table></office:spreadsheet></office:body></office:document>"#,
+    );
+    let file = crate::open_bytes(xml.as_bytes().to_vec()).expect("open");
+    let crate::File::Ods(ods) = &file else {
+        panic!("expected ODS");
+    };
+    let count = |node: &crate::node::Node<'_>| {
+        let count = crate::node::Project::child_count(node, &crate::node::ViewOptions::default());
+        count.unwrap().unwrap_or(0)
+    };
+    let runs = |path: &str| count(&file.get(path).unwrap());
+    for path in ["/Sheet1/A1", "/Sheet1/A2", "/Sheet1/D1"] {
+        assert_eq!(runs(path), 0, "{path}");
+    }
+    let plain = file.query("cell[text=plain]").unwrap();
+    for cell in plain {
+        assert_eq!(count(&cell.unwrap()), 0);
+    }
+    assert!(ods.cache().runs.get().is_none());
+    for path in ["/Sheet1/B1", "/Sheet1/C2"] {
+        assert_eq!(runs(path), 2, "{path}");
+    }
+    assert!(ods.cache().runs.get().is_some());
+}

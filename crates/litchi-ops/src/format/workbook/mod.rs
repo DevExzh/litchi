@@ -17,6 +17,8 @@ pub(crate) mod links;
 pub(crate) mod merge;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
+#[cfg(any(feature = "xlsx", feature = "ods"))]
+pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;
 pub(crate) mod spec;
