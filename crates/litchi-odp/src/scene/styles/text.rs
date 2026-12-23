@@ -348,7 +348,9 @@ impl TextProperties {
             })
             && edit.size.is_none_or(|size| {
                 [AsianSize, ComplexSize].into_iter().all(|k| {
-                    self.attribute(k).map_or(inherit_missing, |s| {
+                    // An absent script size has no competing value once
+                    // the parent chain has been resolved.
+                    self.attribute(k).is_none_or(|s| {
                         s.parse::<LengthOrPercent>().ok() == Some(LengthOrPercent::Length(size))
                     })
                 })
@@ -357,7 +359,12 @@ impl TextProperties {
 
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        self.scripts_agree(edit)
+        // An unresolved style can still inherit a different script size.
+        (edit.size.is_none()
+            || [TextAttribute::AsianSize, TextAttribute::ComplexSize]
+                .iter()
+                .all(|k| self.attribute(*k).is_some()))
+            && self.scripts_agree(edit)
             && edit.attributes.iter().all(|(key, value)| {
                 if matches!(key, TextAttribute::Asian | TextAttribute::Complex) {
                     return true;

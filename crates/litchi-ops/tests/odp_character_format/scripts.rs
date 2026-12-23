@@ -74,3 +74,13 @@ fn typography_repeats_are_noops_only_after_the_scripts_agree() {
         }
     }
 }
+
+#[test]
+fn missing_complex_size_with_matching_asian_size_is_not_an_override() {
+    let bytes = include_bytes!("../../../../test-data/odf/odp/tdf169979.odp");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let reported = prop(&file, BOX, "size").unwrap();
+    assert_eq!(reported, "44pt");
+    let same = file.set(BOX, props! {Key::wire("size")=>reported}).unwrap();
+    assert!(same.to_bytes().unwrap() == bytes);
+}
