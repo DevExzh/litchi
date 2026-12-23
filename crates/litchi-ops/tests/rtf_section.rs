@@ -241,9 +241,13 @@ fn an_implicit_following_section_cannot_inherit_an_edit() {
 
 #[test]
 fn a_terminal_section_break_has_no_inheriting_paragraph() {
-    let file = open_bytes(br"{\rtf1\ansi\sectd\pard A\par\sect}".to_vec()).unwrap();
-    let edited = file.set(FIRST, wire_props! {"pageStart"=>1}).unwrap();
-    assert_eq!(get(&edited, FIRST, "pageStart"), "1");
+    for suffix in ["}", "\r\n}", "}\0", " \t\r\n}\0", " \n \0}"] {
+        let input = format!(r"{{\rtf1\ansi\sectd\pard A\par\sect{suffix}");
+        let file = open_bytes(input.into_bytes()).unwrap();
+        let edited = file.set(FIRST, wire_props! {"pageStart"=>1}).unwrap();
+        assert_eq!(get(&edited, FIRST, "pageStart"), "1");
+        assert!(edited.to_bytes().unwrap().ends_with(suffix.as_bytes()));
+    }
     let empty = open_bytes(br"{\rtf1\ansi\sectd\pard A\par\sect\par}".to_vec()).unwrap();
     assert!(empty.set(FIRST, wire_props! {"pageStart"=>1}).is_err());
 }

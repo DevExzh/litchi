@@ -400,13 +400,13 @@ pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Regi
     for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
         if breaks.get(next) == Some(span) {
             let following = boundaries.get(next).and_then(|b| b.next_section);
-            // A terminal break immediately before the outer closing brace
-            // has no content to inherit settings.
+            // Group endings and transport padding after a terminal break
+            // have no content to inherit settings.
             if following.is_none()
-                && source
-                    .bytes()
-                    .get(span.end..)
-                    .is_none_or(|tail| tail.trim_ascii_end() != b"}")
+                && source.bytes().get(span.end..).is_none_or(|tail| {
+                    tail.iter()
+                        .any(|b| !b.is_ascii_whitespace() && !matches!(b, b'}' | 0))
+                })
                 && let Some(region) = section.and_then(|i| result.get_mut(i))
             {
                 region.inherited_by_next = true;
