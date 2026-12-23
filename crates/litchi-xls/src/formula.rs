@@ -1181,20 +1181,21 @@ impl<'a> FormulaDecoder<'a> {
     /// `(left operator right)` from the top two operands.
     fn binary(&mut self, op: BinaryOp) -> Result<(), ()> {
         let operator = op.text();
-        let right = self.pop()?;
-        let left = self.pop()?;
+        // The result occupies the left operand's slot. Neither input
+        // remains a callable external name after the operation.
+        let index = self.operands.len().checked_sub(2).ok_or(())?;
+        self.name_x_operands.retain(|operand| *operand < index);
+        let right = self.operands.pop().ok_or(())?;
+        let left = self.operands.last_mut().ok_or(())?;
         let additional = operator.len().checked_add(2).ok_or(())?;
         reserve_operand_text(&mut self.text, self.base, additional)?;
-        let split = right.start;
-        let operand = if self.project {
-            left.binary(right, op, &self.text)
-        } else {
-            left
-        };
-        self.text.insert_str(split, operator);
-        self.text.insert(operand.start, '(');
+        if self.project {
+            left.binary(&right, op, &self.text);
+        }
+        self.text.insert_str(right.start, operator);
+        self.text.insert(left.start, '(');
         self.text.push(')');
-        self.push_tail(operand)
+        Ok(())
     }
 
     fn function(&mut self, name: &str, count: usize) -> Result<(), ()> {

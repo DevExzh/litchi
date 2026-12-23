@@ -89,20 +89,15 @@ impl Operand {
         }
     }
 
-    pub(super) fn binary(self, right: Self, op: BinaryOp, native: &str) -> Self {
-        let operator = op.text();
-        let inner = if self.changed() || right.changed() {
+    pub(super) fn binary(&mut self, right: &Self, op: BinaryOp, native: &str) {
+        self.inner = if self.changed() || right.changed() {
             let l = self.text(&native[self.start..right.start], op.precedence());
             let r = right.text(&native[right.start..], op.precedence() + 1);
-            Some(["(", l, operator, r, ")"].concat())
+            Some(["(", l, op.text(), r, ")"].concat())
         } else {
             None
         };
-        Self {
-            start: self.start,
-            op: Some(op),
-            inner,
-        }
+        self.op = Some(op);
     }
 
     pub(super) fn wrapped(self, before: &str, after: &str, native: &str) -> Self {
