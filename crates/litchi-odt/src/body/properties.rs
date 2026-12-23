@@ -14,22 +14,57 @@ use super::xml::{self, Ns, Prefixes};
 mod effective;
 pub(super) use effective::Resolved;
 
-type Slots<const N: usize = 12> = [Option<std::sync::Arc<str>>; N];
+type Slots<'a, const N: usize = 12> = [Option<Field<'a>>; N];
+
+// A direct read borrows the XML. A cached declaration outlives the view
+// and shares its allocation with every style that inherits the value.
+#[derive(Clone, Debug, Eq)]
+pub(super) enum Field<'a> {
+    Local(&'a str),
+    Shared(std::sync::Arc<str>),
+}
+
+impl std::ops::Deref for Field<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Self::Local(value) => value,
+            Self::Shared(value) => value,
+        }
+    }
+}
+
+impl PartialEq for Field<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+fn local(raw: &str) -> Field<'_> {
+    match xml::unescape(raw) {
+        Cow::Borrowed(value) => Field::Local(value),
+        Cow::Owned(value) => Field::Shared(value.into()),
+    }
+}
+
+fn shared(raw: &str) -> Field<'static> {
+    Field::Shared(xml::unescape(raw).as_ref().into())
+}
 
 /// Character properties a style sets (`style:text-properties`), as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
-    fields: Cow<'a, Slots>,
+    fields: Cow<'a, Slots<'a>>,
 }
 
 impl<'a> TextProperties<'a> {
-    pub(crate) fn read(tag: &str, prefixes: &Prefixes) -> Self {
+    pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut values = Self::default();
-        values.overlay(tag, prefixes);
+        values.overlay(tag, prefixes, local);
         values
     }
 
-    fn overlay(&mut self, tag: &str, prefixes: &Prefixes) {
+    fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut local_font = false;
         for (name, raw) in xml::attributes(tag) {
@@ -67,7 +102,7 @@ impl<'a> TextProperties<'a> {
                 fields[7] = None;
                 local_font = true;
             }
-            fields[slot] = Some(xml::unescape(raw).as_ref().into());
+            fields[slot] = Some(store(raw));
         }
     }
 
@@ -188,20 +223,20 @@ impl<'a> TextProperties<'a> {
 /// Paragraph properties a style sets (`style:paragraph-properties`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
-    fields: Cow<'a, Slots<19>>,
+    fields: Cow<'a, Slots<'a, 19>>,
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
 }
 
 impl<'a> ParagraphProperties<'a> {
-    pub(crate) fn read(tag: &str, prefixes: &Prefixes) -> Self {
+    pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
         let mut values = Self::default();
-        values.overlay(tag, prefixes);
+        values.overlay(tag, prefixes, local);
         values
     }
 
-    fn overlay(&mut self, tag: &str, prefixes: &Prefixes) {
+    fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut sides = 0u8;
         let mut explicit = 0u8;
@@ -223,11 +258,16 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"background-color") => 9,
                 (Ns::Style, b"contextual-spacing") => 18,
                 (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
-                    super::edit::edges::overlay(&mut fields[10..18], &mut explicit, key, raw);
+                    super::edit::edges::overlay(
+                        &mut fields[10..18],
+                        &mut explicit,
+                        key,
+                        store(raw),
+                    );
                     continue;
                 },
                 (Ns::Fo, b"margin") => {
-                    margin = Some(std::sync::Arc::<str>::from(xml::unescape(raw).as_ref()));
+                    margin = Some(store(raw));
                     continue;
                 },
                 (Ns::Style, b"line-height-at-least" | b"line-spacing") => {
@@ -256,7 +296,7 @@ impl<'a> ParagraphProperties<'a> {
             if (1..=4).contains(&slot) {
                 sides |= 1 << slot;
             }
-            fields[slot] = Some(xml::unescape(raw).as_ref().into());
+            fields[slot] = Some(store(raw));
         }
         if let Some(value) = margin {
             for (side, slot) in fields[1..=4].iter_mut().enumerate() {

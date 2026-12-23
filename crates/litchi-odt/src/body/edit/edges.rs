@@ -2,17 +2,16 @@
 
 use super::table::{LINE_WIDTHS, PADDING, SIDES, TableProperty, invalid};
 use super::{Ns, ParagraphPropertyUpdate, Prefixes, Result, rewrite_tag, xml};
-use std::sync::Arc;
+use crate::body::properties::Field;
 
 // A local shorthand replaces inherited values, but individual sides in
 // this same declaration win independently of XML attribute order.
-pub(in crate::body) fn overlay(
-    fields: &mut [Option<Arc<str>>],
+pub(in crate::body) fn overlay<'a>(
+    fields: &mut [Option<Field<'a>>],
     explicit: &mut u8,
     key: &[u8],
-    raw: &str,
+    value: Field<'a>,
 ) {
-    let value: Arc<str> = xml::unescape(raw).as_ref().into();
     for (i, side) in SIDES.iter().chain(&PADDING).enumerate() {
         let name = side.attribute().2;
         let direct = key == name.as_bytes();
@@ -25,7 +24,7 @@ pub(in crate::body) fn overlay(
             *explicit |= 1 << i;
         }
         if direct || (key == short && *explicit & (1 << i) == 0) {
-            fields[i] = Some(Arc::clone(&value));
+            fields[i] = Some(value.clone());
         }
     }
 }
