@@ -173,7 +173,7 @@ impl Fields<'_> {
             return Ok(true);
         }
         if !gradient && (!shade || opacity.is_none()) {
-            return Ok(false);
+            return Ok(bitmap && opacity.is_some());
         }
         let element = if gradient { "gradient" } else { "opacity" };
         let refuse =
@@ -219,7 +219,7 @@ impl Transaction {
     pub(crate) fn set_shape_fills(
         &mut self,
         position: Position,
-        changes: &[(Position, &DrawingChange)],
+        changes: &[(Position, DrawingChange, Option<i32>)],
     ) -> Result<()> {
         self.require_position(position)?;
         let persist = self.document.slides()?[position.get()].persist_id();
@@ -234,8 +234,13 @@ impl Transaction {
         let slide = reader.slide_at(source)?.ok_or_else(missing)?;
         let shapes = slide.shapes()?;
         let mut selected = HashMap::new();
-        for &(index, shade) in changes {
-            if !shade.is_shape_fill() {
+        for (index, shade, alpha) in changes {
+            if !shade.is_shape_fill()
+                && !matches!(
+                    (shade, alpha),
+                    (DrawingChange::Scalar(Id::FillOpacity, _), None)
+                )
+            {
                 return Err(invalid("expected a gradient, pattern or image fill"));
             }
             let Some(shape @ (ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_))) =
@@ -243,7 +248,7 @@ impl Transaction {
             else {
                 return Err(missing());
             };
-            if selected.insert(shape.id(), shade).is_some() {
+            if selected.insert(shape.id(), (shade, *alpha)).is_some() {
                 return Err(invalid("a fill was assigned twice"));
             }
         }
@@ -267,11 +272,15 @@ impl Transaction {
                 let child = child?;
                 if wire::record_type(child)? == 0xf004
                     && let Some(id) = wire::shape_id_of(child)?
-                    && let Some(shade) = selected.remove(&id)
+                    && let Some((shade, alpha)) = selected.remove(&id)
                 {
+                    let edits = [
+                        shade.clone(),
+                        DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
+                    ];
                     output.extend_from_slice(&rewrite(
                         child,
-                        std::slice::from_ref(shade),
+                        &edits[..1 + usize::from(alpha.is_some())],
                         limits,
                         &defaults,
                         false,

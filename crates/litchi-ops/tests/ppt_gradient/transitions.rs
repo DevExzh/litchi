@@ -104,3 +104,92 @@ fn one_transparent_end_is_neither_a_uniform_opacity_nor_a_plain_shade() {
     let solid = file.set(RECT, wire_entries(&["fill=114488"][..])).unwrap();
     assert_eq!(value(&solid, "fill").as_deref(), Some("#114488"));
 }
+
+#[test]
+fn paired_gradient_and_opacity_writes_compare_both_attributes() {
+    let file = source();
+    let apply = |file: &File| {
+        file.edit(|edit| {
+            edit.set(RECT, wire_entries(&["opacity=50%", SHADE][..]))?;
+            edit.set(super::ELLIPSE, wire_entries(&[SHADE, "opacity=75%"][..]))
+        })
+        .unwrap()
+    };
+    let edited = apply(&file);
+    assert!(apply(edited.file()).patch().is_noop());
+    assert_eq!(value(edited.file(), "opacity").as_deref(), Some("50%"));
+    let changed = edited
+        .file()
+        .edit(|edit| edit.set(RECT, wire_entries(&[SHADE, "opacity=75%"][..])))
+        .unwrap();
+    assert_eq!(value(changed.file(), "opacity").as_deref(), Some("75%"));
+    assert_eq!(
+        gradient(changed.file(), RECT),
+        gradient(edited.file(), RECT)
+    );
+}
+
+#[test]
+fn warning_batch_can_replace_a_gradient_with_a_solid_fill() {
+    let items = batch::from_bytes(
+        br#"[
+      {"command":"set","path":"/slide[1]/shape[3]","props":{"gradient":"FF0000-0000FF-0"}},
+      {"command":"set","path":"/slide[1]/shape[3]","props":{"fill":"00FF00"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    let edited = source()
+        .batch_with(&items, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(value(edited.file(), "fill").as_deref(), Some("#00FF00"));
+    assert!(gradient(edited.file(), RECT).is_none());
+}
+
+#[test]
+fn a_master_stop_list_precludes_a_two_endpoint_projection() {
+    let mut bytes =
+        include_bytes!("../../../../test-data/poi/test-data/slideshow/41246-1.ppt").to_vec();
+    // Reuse equal-length FOPT records so that the compound-file chains and
+    // presentation persist offsets need no changes.
+    let start = |prefix: &[u8]| {
+        bytes
+            .windows(prefix.len())
+            .position(|w| w == prefix)
+            .unwrap()
+    };
+    let master = start(&[
+        0xc3, 0, 11, 240, 72, 0, 0, 0, 127, 0, 1, 0, 5, 0, 128, 0, 248, 60, 32, 5,
+    ]);
+    let shape = start(&[0x73, 0, 11, 240, 42, 0, 0, 0, 0x44, 1, 4, 0, 0, 0, 0x7f, 1]);
+    bytes[shape + 22] = 16;
+    bytes[shape + 44..shape + 50].copy_from_slice(&[1, 3, 1, 4, 0, 0]); // hspMaster = 1025
+    bytes[master] = 0x73;
+    let mut body = Vec::new();
+    for (id, value) in [
+        (0x180u16, 7u32),
+        (0x181, 255),
+        (0x183, 0xff0000),
+        (0x18b, 90 << 16),
+        (0x18c, 100),
+        (0xc197, 30),
+        (0x1bf, 0x100010),
+    ] {
+        body.extend(id.to_le_bytes());
+        body.extend(value.to_le_bytes());
+    }
+    body.extend([3, 0, 3, 0, 8, 0]);
+    for value in [255u32, 0, 0xff00, 32768, 0xff0000, 65536] {
+        body.extend(value.to_le_bytes());
+    }
+    bytes[master + 8..master + 80].copy_from_slice(&body);
+    let path = "/slide[18]/shape[5]";
+    assert!(gradient(&litchi_ops::open_bytes(bytes.clone()).unwrap(), path).is_none());
+    // With the same payload in an unrelated complex field the two master
+    // colors and the angle are sufficient.
+    bytes[master + 38] = 0x9d;
+    assert_eq!(
+        gradient(&litchi_ops::open_bytes(bytes).unwrap(), path).as_deref(),
+        Some("linear;FF0000;0000FF;0")
+    );
+}

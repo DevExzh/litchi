@@ -126,15 +126,32 @@ fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result
 
 // Rebuild the patriarch group once, even when the command addresses
 // every picture on a slide.
-fn replace_frames(before: &[u8], mut selected: HashMap<u32, (u32, u32)>) -> Result<Vec<u8>> {
+fn replace_frames(
+    before: &[u8],
+    mut selected: HashMap<u32, (u32, u32, Option<&str>)>,
+    limits: super::Limits,
+) -> Result<Vec<u8>> {
     let group = find_nested(before, GROUP)?.ok_or_else(missing)?;
     let mut output = Vec::with_capacity(group.len());
     for child in wire::children(group)? {
         let child = child?;
         if wire::record_type(child)? == 0xf004
             && let Some(id) = wire::shape_id_of(child)?
-            && let Some((old, next)) = selected.remove(&id)
+            && let Some((old, next, name)) = selected.remove(&id)
         {
+            let renamed;
+            let child = if let Some(name) = name {
+                renamed = super::rewrite(
+                    child,
+                    &[super::DrawingChange::Name(name.to_owned())],
+                    limits,
+                    &Default::default(),
+                    false,
+                )?;
+                renamed.as_slice()
+            } else {
+                child
+            };
             if old == next {
                 output.extend_from_slice(child);
             } else {
@@ -168,7 +185,10 @@ fn append_bitmap(
 }
 
 impl Transaction {
-    pub(crate) fn set_picture_sources(&mut self, sources: &[(Target, &[u8])]) -> Result<()> {
+    pub(crate) fn set_picture_sources(
+        &mut self,
+        sources: &[(Target, &[u8], Option<&str>)],
+    ) -> Result<()> {
         if sources.is_empty() {
             return Ok(());
         }
@@ -219,13 +239,13 @@ impl Transaction {
             .map(|(i, s)| (s.persist_id(), i))
             .collect();
         let slides = self.document.slides()?;
-        for &(target, data) in sources {
+        for &(target, data, name) in sources {
             let persist = slides
                 .get(target.slide().get())
                 .ok_or_else(missing)?
                 .persist_id();
             let position = positions.get(&persist).ok_or_else(missing)?;
-            pages[*position].push((target.shape().get(), data));
+            pages[*position].push((target.shape().get(), data, name));
         }
         for (position, targets) in pages.into_iter().enumerate() {
             if targets.is_empty() {
@@ -234,12 +254,13 @@ impl Transaction {
             let slide = reader.slide_at(position)?.ok_or_else(missing)?;
             let shapes = slide.shapes()?;
             let mut selected = HashMap::new();
-            for (index, data) in targets {
+            for (index, data, name) in targets {
                 let shape = shapes.get(index).ok_or_else(missing)?;
                 let picture = shape
                     .as_picture()
                     .filter(|p| p.frame_kind() == PictureFrameKind::Picture)
                     .ok_or_else(missing)?;
+                let name = name.filter(|&n| shape.name().or_else(|| picture.name()) != Some(n));
                 let old = usize::from(picture.blip_id().ok_or_else(missing)?.get());
                 let Some(image::Block::Entry(entry)) = blocks.get(old - 1) else {
                     return Err(missing());
@@ -254,7 +275,7 @@ impl Transaction {
                 let kind = crate::writer::blip::replacement_kind(data).map_err(Error::Refused)?;
                 let payload = crate::writer::blip::bitmap_payload(data);
                 if blip.data() == data || blip.data() == payload {
-                    selected.insert(shape.id(), (old as u32, old as u32));
+                    selected.insert(shape.id(), (old as u32, old as u32, name));
                     continue;
                 }
                 if !matches!(
@@ -277,9 +298,12 @@ impl Transaction {
                 // Leave the original BLIP available to previous user edits.
                 entries[old - 1][32..36].copy_from_slice(&counts[old].to_le_bytes());
                 entries[next - 1][32..36].copy_from_slice(&counts[next].to_le_bytes());
-                selected.insert(shape.id(), (old as u32, next as u32));
+                selected.insert(shape.id(), (old as u32, next as u32, name));
             }
-            if selected.values().all(|(old, next)| old == next) {
+            if selected
+                .values()
+                .all(|(old, next, name)| old == next && name.is_none())
+            {
                 continue;
             }
             if shapes
@@ -292,7 +316,11 @@ impl Transaction {
             }
             let before = reader
                 .record_bytes_in_snapshot(self.working.document.slides()[position].persist_id())?;
-            let after = replace_frames(before, selected)?;
+            let after = replace_frames(
+                before,
+                selected,
+                crate::odraw::limits_for_source(self.source.limits()),
+            )?;
             changed.push(Rewrite {
                 owner: Owner::Slide(Position::new(position)),
                 before: before.into(),
@@ -306,11 +334,14 @@ impl Transaction {
         let offset = store.as_ptr() as usize - document.as_ptr() as usize;
         after[offset..offset + 2]
             .copy_from_slice(&(((entries.len() as u16) << 4) | 15).to_le_bytes());
-        changed.push(Rewrite {
-            owner: Owner::Document,
-            before: document.into(),
-            after: after.into(),
-        });
+        let document_changed = after != document;
+        if document_changed {
+            changed.push(Rewrite {
+                owner: Owner::Document,
+                before: document.into(),
+                after: after.into(),
+            });
+        }
         if pictures.len() != original.len() {
             changed.push(Rewrite {
                 owner: Owner::Pictures,
@@ -319,7 +350,7 @@ impl Transaction {
             });
         }
         self.publish_pages(changed)?;
-        self.live_document_changed = true;
+        self.live_document_changed |= document_changed;
         Ok(())
     }
 }

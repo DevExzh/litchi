@@ -403,17 +403,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         limits,
         snapshot_budget,
     )
-    .map_err(|e| {
-        if e.property_wire() == Some("src")
-            && props
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("path"))
-        {
-            e.with_property_wire("path")
-        } else {
-            e
-        }
-    })?;
+    .map_err(|e| picture::source_key(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -1576,6 +1566,9 @@ fn build_plans(
             .try_reserve_exact(nodes.len())
             .map_err(|source| allocation(source, "PPT shape plans"))?;
         for node in nodes {
+            if values.source.is_some() {
+                picture::check_frame(&node, props)?;
+            }
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;

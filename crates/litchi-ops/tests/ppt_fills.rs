@@ -188,6 +188,21 @@ fn replacing_a_store_fill_keeps_the_other_consumer() {
             .unwrap()
             == bytes
     );
+    let image = format!("image={uri}");
+    for props in [
+        [image.as_str(), "opacity=50%"],
+        ["opacity=50%", image.as_str()],
+    ] {
+        let batch = file
+            .edit(|e| e.set(path, wire_entries(&props[..])))
+            .unwrap();
+        assert_eq!(value(batch.file(), path, "opacity").as_deref(), Some("50%"));
+        let bytes = batch.file().to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let store = reader.image_store().unwrap().unwrap();
+        assert_eq!(&store.record().data()[76..80], &2_u32.to_le_bytes());
+    }
     let updated = file
         .set(path, wire_entries(&[PATTERN][..]))
         .unwrap()
