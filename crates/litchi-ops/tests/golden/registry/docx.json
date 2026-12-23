@@ -5313,26 +5313,26 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -5527,26 +5527,26 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

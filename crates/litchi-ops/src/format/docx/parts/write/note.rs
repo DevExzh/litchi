@@ -14,29 +14,29 @@ pub(super) fn prepare(
     let mut text = None;
     let mut paragraph = Paragraph::default();
     let mut run = Run::default();
-    let mut all_fonts = false;
+    let mut change = NoteFormat::default();
     for (i, assignment) in assignments.iter().enumerate() {
         let name = assignment.entry.spec.name;
-        // General formatting also writes the corresponding script slots.
-        if assignments[..i].iter().any(|other| {
-            let key = other.entry.spec.name;
-            key == name
-                || name.split_once('.').is_some_and(|(base, _)| base == key)
-                || key.split_once('.').is_some_and(|(base, _)| base == name)
-        }) {
-            return Err(error(
-                Code::InvalidValue,
-                "repeated or conflicting note formatting",
-            )
-            .with_property_wire(name));
+        if assignments[..i]
+            .iter()
+            .any(|other| other.entry.spec.name == name)
+        {
+            return Err(
+                error(Code::InvalidValue, "repeated note property").with_property_wire(name)
+            );
         }
-        all_fonts |= name == "font";
         stage(assignment, operation, |setter, value| match setter {
             PartSetter::Text => {
                 text = Some(text_of(value).unwrap_or_default());
                 Ok(())
             },
             PartSetter::Paragraph(setter) => setter.apply_paragraph(&mut paragraph, value),
+            // The general font is the fallback for all four slots. Keep
+            // it separate from the Latin override until each run is edited.
+            PartSetter::Run(_) if name == "font" => {
+                change.font = text_of(value);
+                Ok(())
+            },
             PartSetter::Run(setter) => {
                 if let Some(Scalar::Length(length)) = value
                     && length.emu() % 6350 != 0
@@ -51,7 +51,6 @@ pub(super) fn prepare(
             _ => Err(error(Code::InternalError, "unknown note property")),
         })?;
     }
-    let mut change = NoteFormat::default();
     change.bidi = paragraph.bidi;
     change.justification = paragraph.justification;
     change.bold = run.bold;
@@ -63,13 +62,9 @@ pub(super) fn prepare(
     change.color = run.color;
     change.underline = run.underline.map(|line| line.style);
     if let Some(fonts) = run.fonts {
-        if all_fonts {
-            change.font = fonts.ascii;
-        } else {
-            change.font_latin = fonts.ascii;
-            change.font_east_asia = fonts.east_asia;
-            change.font_complex_script = fonts.complex_script;
-        }
+        change.font_latin = fonts.ascii;
+        change.font_east_asia = fonts.east_asia;
+        change.font_complex_script = fonts.complex_script;
     }
     Ok((text, change))
 }

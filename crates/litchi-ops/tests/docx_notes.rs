@@ -5,6 +5,9 @@
 use litchi_ops::{File, Key, OpenOptions, Props, SourceMode};
 use std::io::{Cursor, Read as _, Write as _};
 
+#[path = "docx_notes/slots.rs"]
+mod slots;
+
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -893,8 +896,8 @@ fn script_and_paragraph_slots_reach_each_note_target() {
                 result
             );
             for mut keys in [
-                [("font", "A"), ("font.cs", "B")],
-                [("bold", "true"), ("bold.cs", "false")],
+                [("font", "A"), ("Font", "B")],
+                [("bold.cs", "true"), ("bold.cs", "false")],
                 [("size.cs", "12pt"), ("SIZE.CS", "12pt")],
             ] {
                 for _ in 0..2 {

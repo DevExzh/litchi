@@ -329,6 +329,12 @@ impl Docx {
                 // Read back through the same catalog and property mapping as get.
                 let actual = super::props(commit.file(), value)?;
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
+                    // The general font getter projects the Latin slot.
+                    if assignment.entry.spec.name == "font"
+                        && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("font.latin"))
+                    {
+                        continue;
+                    }
                     stage(&assignment, Operation::Set, |setter, expected| {
                         if matches!(setter, PartSetter::Text | PartSetter::Paragraph(_)) {
                             return Ok(());

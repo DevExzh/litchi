@@ -5,7 +5,9 @@ use super::{Access, Constraint, Entry, PartSetter, S, ValueType, paragraph, read
 // `/footnotes/footnote[N]` and `/endnotes/endnote[N]` (`FootnoteToNode`).
 const fn note_run(name: &'static str, from: &'static str, setter: S) -> Entry<PartSetter> {
     let mut entry = run(name, from, setter);
-    entry.access = Access::Set(PartSetter::Run(setter));
+    if matches!(setter, S::RunColor | S::RunUnderline) {
+        entry.access = Access::Set(PartSetter::Run(setter));
+    }
     entry.clear = false;
     entry
 }
