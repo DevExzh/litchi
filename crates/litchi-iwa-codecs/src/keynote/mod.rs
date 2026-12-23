@@ -4,6 +4,12 @@
 pub mod document;
 
 #[doc(hidden)]
+pub mod movie_caption;
+
+#[doc(hidden)]
+pub mod movie_geometry;
+
+#[doc(hidden)]
 pub mod placeholder_text;
 
 #[doc(hidden)]

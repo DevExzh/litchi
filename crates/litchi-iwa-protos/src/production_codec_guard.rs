@@ -14,14 +14,6 @@ mod tests {
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
         ),
-        (
-            "keynote_movie_caption",
-            include_str!("keynote_movie_caption_codec.rs"),
-        ),
-        (
-            "keynote_movie_geometry",
-            include_str!("keynote_movie_geometry_codec.rs"),
-        ),
         ("keynote_media", include_str!("keynote_media_codec.rs")),
         (
             "keynote_media_lifecycle",

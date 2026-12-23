@@ -4,14 +4,14 @@
 //! The geometry transaction owns `MovieArchive.super.geometry.position` and
 //! `.size`; the additive transform transaction owns the optional `flags` and
 //! `angle` scalars.  Envelope framing and unknown fields remain raw source
-//! bytes.  A private Buffa lazy view is used as an ingress cross-check;
+//! bytes.  A hidden Buffa lazy view is used as an ingress cross-check;
 //! generated types never cross this module's public boundary.
 
 use std::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_movie_geometry_generated::LitchiIwaKeynoteMovieGeometryProjection as projection;
+use litchi_iwa_protos::buffa_keynote_movie_geometry_generated::LitchiIwaKeynoteMovieGeometryProjection as projection;
 
 const MOVIE_SUPER_FIELD: u32 = 1;
 const DRAWABLE_GEOMETRY_FIELD: u32 = 1;
@@ -1898,7 +1898,7 @@ fn scan_document_position_projection(
     require_wire(position_field, 2)?;
     // Size is deliberately outside this transaction's semantic ownership.
     // Still reject duplicate or wrong-wire known fields so the handwritten
-    // admission and the private Buffa view agree on the source envelope.
+    // admission and the hidden Buffa view agree on the source envelope.
     if let Some(size_field) = optional_known(&geometry_fields, GEOMETRY_SIZE_FIELD)? {
         require_wire(size_field, 2)?;
     }

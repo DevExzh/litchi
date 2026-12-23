@@ -8,6 +8,8 @@ fuzz/fuzz_targets/keynote_chart_axis_value_settings_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_caption.rs fuzz
 fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
+fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
+fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
@@ -95,6 +97,8 @@ src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
 src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/mod.rs structural
+src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
+src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
 src/keynote/show.rs lazy buffa_keynote_show_generated
 src/keynote/slide_background.rs lazy buffa_keynote_slide_background_generated

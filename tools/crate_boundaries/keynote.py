@@ -1007,11 +1007,11 @@ KEYNOTE_MOVIE_TITLE_RAW_ID_PARAMETER = re.compile(
     r"(?:u64|Option[ \t\r\n]*<[ \t\r\n]*u64[ \t\r\n]*>)"
     r"(?=$|[^A-Za-z0-9_])"
 )
-KEYNOTE_MOVIE_TITLE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_movie_caption_codec.rs"
-)
+KEYNOTE_CODEC_ROOT = Path("crates/litchi-iwa-codecs/src/keynote")
+KEYNOTE_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_ROOT / "mod.rs"
+KEYNOTE_MOVIE_TITLE_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "movie_caption.rs"
 KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "caption_graph.rs"
-KEYNOTE_MOVIE_TITLE_CODEC_MODULE = "keynote_movie_caption_codec"
+KEYNOTE_MOVIE_TITLE_CODEC_MODULE = "litchi_iwa_codecs::keynote::movie_caption"
 KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_MODULE = "litchi_iwa_codecs::chart::caption_graph"
 KEYNOTE_MOVIE_TITLE_CODEC_FUNCTIONS = frozenset(
     {
@@ -1432,13 +1432,9 @@ KEYNOTE_MOVIE_GEOMETRY_RAW_ID_PARAMETER = re.compile(
 KEYNOTE_MOVIE_GEOMETRY_TRANSACTION_MODULE = re.compile(
     r"(?m)^[ \t]*(?:pub[ \t]+)?mod[ \t]+(?:r#)?transaction\b"
 )
-KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_movie_geometry_codec.rs"
-)
-KEYNOTE_MOVIE_GEOMETRY_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_MOVIE_GEOMETRY_CODEC_MODULE = "keynote_movie_geometry_codec"
+KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "movie_geometry.rs"
+KEYNOTE_MOVIE_GEOMETRY_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
+KEYNOTE_MOVIE_GEOMETRY_CODEC_MODULE = "movie_geometry"
 KEYNOTE_MOVIE_GEOMETRY_CODEC_FUNCTIONS = frozenset(
     {
         "decode_movie_geometry_with_report",
@@ -1489,11 +1485,11 @@ KEYNOTE_MOVIE_GEOMETRY_CODEC_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_movie_geometry_codec.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/keynote_movie_geometry_codec.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_movie_geometry.rs"),
 )
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_movie_geometry_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/keynote_movie_geometry_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_movie_geometry"),
 )
 KEYNOTE_MOVIE_GEOMETRY_PACKAGE_MARKER_GROUPS = {
@@ -15294,7 +15290,7 @@ def audit_keynote_movie_geometry_facade_source_topology(
                 )
 
     codec_path = root / KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE
-    codec = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+    codec = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     codec_code = _mask_rust_non_code(codec)
     for function in sorted(KEYNOTE_MOVIE_GEOMETRY_CODEC_FUNCTIONS):
         if re.search(rf"\b(?:pub[ \t]+)?fn[ \t]+{re.escape(function)}\b", codec_code) is None:
@@ -15372,10 +15368,10 @@ def audit_keynote_movie_geometry_resource_source_topology(
                 "focused litchi-keynote movie-geometry owner is missing "
                 f"{label} marker: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
             )
-    if "keynote_movie_geometry_codec" not in owner:
+    if "litchi_iwa_codecs::keynote::movie_geometry" not in owner:
         violations.append(
             "focused litchi-keynote movie-geometry owner must route through hidden "
-            f"keynote_movie_geometry_codec: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
+            f"litchi_iwa_codecs::keynote::movie_geometry: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
         )
     return sorted(set(violations))
 
@@ -15474,7 +15470,7 @@ def audit_keynote_movie_geometry_completion_source_topology(
         return []
 
     codec = _mask_rust_non_code(
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     )
     semantic = (
         _mask_rust_non_code(
@@ -15751,7 +15747,7 @@ def audit_keynote_audio_position_codec_source_topology(
     if not _keynote_audio_position_owner_present(root):
         return []
     codec_path = root / KEYNOTE_AUDIO_POSITION_CODEC_SOURCE
-    codec_raw = codec_path.read_text(encoding="utf-8")
+    codec_raw = iwa_codec_source(codec_path)
     codec = _mask_rust_cfg_test_items(codec_raw)
     code = _mask_rust_non_code(codec)
     violations: list[str] = []
@@ -15864,7 +15860,7 @@ def audit_keynote_audio_position_resource_source_topology(
     )
     codec = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""

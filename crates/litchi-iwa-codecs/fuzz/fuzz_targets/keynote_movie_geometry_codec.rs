@@ -10,7 +10,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_movie_geometry_codec::{
+use litchi_iwa_codecs::keynote::movie_geometry::{
     DecodeOptions, MovieGeometryWrite, MovieTransformWrite, RewriteExecutionLimits,
     decode_movie_geometry_with_report, decode_movie_transform_with_report,
     prepare_movie_geometry_rewrite, prepare_movie_transform_rewrite, rewrite_movie_geometry,
@@ -208,7 +208,7 @@ fn exercise_source(source: &[u8]) {
 }
 
 fn transform_write_for(
-    snapshot: litchi_iwa_protos::keynote_movie_geometry_codec::MovieTransformSnapshot,
+    snapshot: litchi_iwa_codecs::keynote::movie_geometry::MovieTransformSnapshot,
     data: &[u8],
 ) -> MovieTransformWrite {
     let current_flags = snapshot.flags().unwrap_or_default();
@@ -329,14 +329,14 @@ fn exercise_transform(source: &[u8], data: &[u8]) {
 
 fn write_flags(write: MovieTransformWrite) -> u32 {
     match write.flags_update() {
-        litchi_iwa_protos::keynote_movie_geometry_codec::TransformField::Set(value) => value,
+        litchi_iwa_codecs::keynote::movie_geometry::TransformField::Set(value) => value,
         _ => unreachable!("transform fuzz write always sets flags"),
     }
 }
 
 fn write_angle(write: MovieTransformWrite) -> f32 {
     match write.angle_update() {
-        litchi_iwa_protos::keynote_movie_geometry_codec::TransformField::Set(value) => value,
+        litchi_iwa_codecs::keynote::movie_geometry::TransformField::Set(value) => value,
         _ => unreachable!("transform fuzz write always sets angle"),
     }
 }

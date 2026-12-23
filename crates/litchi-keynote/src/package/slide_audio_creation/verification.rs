@@ -9,13 +9,14 @@
 
 use std::mem::size_of;
 
+use litchi_iwa_codecs::keynote::movie_caption as keynote_movie_caption_codec;
 use litchi_iwa_common::{WireLimits, wire::WireFieldView, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject};
 use litchi_iwa_protos::{
     keynote_build_creation_codec as build_creation_codec, keynote_media_codec,
     keynote_media_creation_codec as media_creation_codec,
-    keynote_media_lifecycle_codec as lifecycle_codec, keynote_movie_caption_codec,
-    package_metadata_codec as identity_codec, package_metadata_media_codec as media_codec,
+    keynote_media_lifecycle_codec as lifecycle_codec, package_metadata_codec as identity_codec,
+    package_metadata_media_codec as media_codec,
 };
 
 use crate::soundtrack::items::MAX_FILENAME_BYTES;

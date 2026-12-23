@@ -269,23 +269,20 @@ pub mod buffa_keynote_chart_caption_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Keynote movie title/caption
-/// edge. Only the required movie `super` envelope and the two optional
-/// drawable references are generated; all other MovieArchive fields remain
-/// source-owned for strict validation and raw preservation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_movie_caption_generated {
+pub mod buffa_keynote_movie_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.2 generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -334,22 +331,20 @@ pub mod buffa_image_adjustments_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected Keynote MovieArchive
-/// geometry envelopes. Point and Size remain borrowed raw payloads; the
-/// handwritten codec owns their strict fixed32 validation and preservation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_movie_geometry_generated {
+pub mod buffa_keynote_movie_geometry_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1386,18 +1381,6 @@ pub mod text_storage_codec;
 /// crates.
 #[doc(hidden)]
 pub mod group_node_category_codec;
-
-/// Internal strict Keynote MovieArchive title/caption edge projection.
-/// Generated types remain private and caller-owned source bytes remain the
-/// preservation authority.
-#[doc(hidden)]
-pub mod keynote_movie_caption_codec;
-
-/// Internal strict raw-preserving Keynote MovieArchive geometry projection.
-/// Generated Buffa values remain private and the source payload is the
-/// preservation authority.
-#[doc(hidden)]
-pub mod keynote_movie_geometry_codec;
 
 /// Internal strict source-preserving Keynote MovieArchive drawable-properties
 /// projection. Generated Buffa values remain private to this crate.

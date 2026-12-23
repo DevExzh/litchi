@@ -142,13 +142,6 @@ bench = false
 
 
 [[bin]]
-name = "keynote_movie_caption"
-path = "fuzz_targets/keynote_movie_caption.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "numbers_table_cell_pop_up_menu_codec"
 path = "fuzz_targets/numbers_table_cell_pop_up_menu_codec.rs"
 test = false
@@ -221,13 +214,6 @@ bench = false
 [[bin]]
 name = "numbers_table_cell_duration_format_codec"
 path = "fuzz_targets/numbers_table_cell_duration_format_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_movie_geometry_codec"
-path = "fuzz_targets/keynote_movie_geometry_codec.rs"
 test = false
 doc = false
 bench = false

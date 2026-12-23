@@ -1737,7 +1737,7 @@ def add_keynote_movie_geometry_canonical_scaffold(root: Path) -> None:
         + "fn charge_codec_report_fields_work() { codec_report; wire; fields; work; }\n"
         + "fn charge_archive_snappy_zip_output() { archive; Snappy; ZIP; output; }\n"
         + "fn invalidate_previews_after_geometry_change() { preview; invalidated_previews; }\n"
-        + "fn keynote_movie_geometry_codec_route() { keynote_movie_geometry_codec; }\n"
+        + "fn keynote_movie_geometry_codec_route() { litchi_iwa_codecs::keynote::movie_geometry; }\n"
         + "impl Package {\n"
         + "pub fn slide_movie_geometry<'slide, 'movie>(&self, slide: SlideSelector<'slide>, movie: MovieSelector) -> Result<MovieGeometry, Error> { let _ = (slide, movie); todo!() }\n"
         + "pub fn edit_slide_movie_geometry<'slide, 'movie>(&self, slide: SlideSelector<'slide>, movie: MovieSelector, value: MovieGeometry) -> Result<Edit, Error> { let _ = (slide, movie, value); todo!() }\n"

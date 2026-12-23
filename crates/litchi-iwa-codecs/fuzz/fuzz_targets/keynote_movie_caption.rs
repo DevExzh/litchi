@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_movie_caption_codec::{
+use litchi_iwa_codecs::keynote::movie_caption::{
     DecodeOptions, MovieCaptionWrite, decode_movie_caption, rewrite_movie_caption,
 };
 

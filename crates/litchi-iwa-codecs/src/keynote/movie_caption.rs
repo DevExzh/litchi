@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_movie_caption_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_movie_caption_generated::LitchiIwaProjection as projection;
 
 const MOVIE_DRAWABLE_SUPER_FIELD: u32 = 1;
 const DRAWABLE_TITLE_FIELD: u32 = 10;
@@ -379,7 +379,7 @@ pub enum WireResourceLimit {
     },
 }
 
-/// Failure from strict movie-caption preflight or the private Buffa view.
+/// Failure from strict movie-caption preflight or the hidden Buffa view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

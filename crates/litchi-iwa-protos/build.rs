@@ -78,8 +78,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_movie_geometry_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
@@ -2352,16 +2350,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_group_node_category_generated {",
         ),
         (
-            "src/keynote_movie_caption_codec.rs",
-            "crate::buffa_keynote_movie_caption_generated::",
-            "mod buffa_keynote_movie_caption_generated {",
-        ),
-        (
-            "src/keynote_movie_geometry_codec.rs",
-            "crate::buffa_keynote_movie_geometry_generated::",
-            "mod buffa_keynote_movie_geometry_generated {",
-        ),
-        (
             "src/keynote_media_properties_codec.rs",
             "crate::buffa_keynote_media_properties_generated::",
             "mod buffa_keynote_media_properties_generated {",
@@ -3611,17 +3599,8 @@ optional .LitchiIwaProjection.Reference caption = 11;\n\
 message MovieArchive {\n\
 required .LitchiIwaProjection.DrawableArchive super = 1;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 7] = [
-        "const MOVIE_DRAWABLE_SUPER_FIELD: u32 = 1;",
-        "const DRAWABLE_TITLE_FIELD: u32 = 10;",
-        "const DRAWABLE_CAPTION_FIELD: u32 = 11;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "pub fn decode_movie_caption(",
-        "fn preflight_movie_caption(",
-        "fn next_strict_field<",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_movie_caption_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_movie_caption_generated {",
         "\"/buffa-keynote-movie-caption/iwa_keynote_movie_caption_buffa_protos.rs\"",
     ];
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -3634,8 +3613,6 @@ required .LitchiIwaProjection.DrawableArchive super = 1;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/keynote_movie_caption_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsd.matches(TSD_MOVIE).count() != 1
         || !tsd
@@ -3646,20 +3623,12 @@ required .LitchiIwaProjection.DrawableArchive super = 1;\n\
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote movie-caption projection/router drifted from canonical TSD MovieArchive title/caption fields, exposed repeated storage, or introduced generated/production encoding"
+            "derived Keynote movie-caption projection drifted from canonical TSD MovieArchive title/caption fields or exposed repeated storage"
                 .into(),
         );
     }
@@ -3806,21 +3775,8 @@ required PointSizeArchive geometry = 1;\n\
 message MovieArchive {\n\
 required DrawableArchive super = 1;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 11] = [
-        "const MOVIE_SUPER_FIELD: u32 = 1;",
-        "const DRAWABLE_GEOMETRY_FIELD: u32 = 1;",
-        "const GEOMETRY_POSITION_FIELD: u32 = 1;",
-        "const GEOMETRY_SIZE_FIELD: u32 = 2;",
-        "pub fn decode_movie_geometry(",
-        "pub fn prepare_movie_geometry_rewrite",
-        "pub fn rewrite_movie_geometry(",
-        "pub fn decode_movie_position(",
-        "pub fn prepare_movie_position_rewrite",
-        "pub fn rewrite_movie_position(",
-        "fn parse_field(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_movie_geometry_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_movie_geometry_generated {",
         "\"/buffa-keynote-movie-geometry/iwa_keynote_movie_geometry_buffa_protos.rs\"",
     ];
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -3833,8 +3789,6 @@ required DrawableArchive super = 1;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/keynote_movie_geometry_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let movie = tsd
         .split_once("message MovieArchive {")
@@ -3853,20 +3807,12 @@ required DrawableArchive super = 1;\n\
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote movie-geometry projection/router drifted from canonical TSD MovieArchive geometry fields or introduced generated/production encoding"
+            "derived Keynote movie-geometry projection drifted from canonical TSD MovieArchive geometry fields or lost its hidden module"
                 .into(),
         );
     }

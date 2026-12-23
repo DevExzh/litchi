@@ -118,3 +118,41 @@ fn read_only_projections() {
         check_codec(codec, &[], &["try_encode", ".encode("]);
     }
 }
+
+#[test]
+fn movie_caption_routing_and_encoding() {
+    check_codec(
+        "keynote/movie_caption",
+        &[
+            "const MOVIE_DRAWABLE_SUPER_FIELD: u32 = 1;",
+            "const DRAWABLE_TITLE_FIELD: u32 = 10;",
+            "const DRAWABLE_CAPTION_FIELD: u32 = 11;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "pub fn decode_movie_caption(",
+            "fn preflight_movie_caption(",
+            "fn next_strict_field<",
+        ],
+        &["prost", "try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn movie_geometry_routing_and_encoding() {
+    check_codec(
+        "keynote/movie_geometry",
+        &[
+            "const MOVIE_SUPER_FIELD: u32 = 1;",
+            "const DRAWABLE_GEOMETRY_FIELD: u32 = 1;",
+            "const GEOMETRY_POSITION_FIELD: u32 = 1;",
+            "const GEOMETRY_SIZE_FIELD: u32 = 2;",
+            "pub fn decode_movie_geometry(",
+            "pub fn prepare_movie_geometry_rewrite",
+            "pub fn rewrite_movie_geometry(",
+            "pub fn decode_movie_position(",
+            "pub fn prepare_movie_position_rewrite",
+            "pub fn rewrite_movie_position(",
+            "fn parse_field(",
+        ],
+        &["prost", "try_encode", ".encode("],
+    );
+}
