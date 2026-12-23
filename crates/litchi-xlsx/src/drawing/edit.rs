@@ -389,7 +389,7 @@ impl Edit {
     /// The worksheet's drawing part, created (with its relationship and the
     /// worksheet's `drawing` element) when it has none.
     fn drawing(&mut self, sheet: usize) -> Result<PackURI> {
-        self.drawing_for(sheet, false)
+        self.drawing_for(sheet)
     }
 
     // A drawing relationship alone does not prove that the worksheet
@@ -604,7 +604,12 @@ impl Edit {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let id = objects::next_id(self.staged.blob(&drawing)?, &limits)?;
         let fragment = objects::shape_fragment(spec, id, &limits)?;
-        Ok(self.append(&drawing, &fragment, ElementKind::Shape)? - 1)
+        let strict = picture::strict_drawing(self.staged.blob(&drawing)?);
+        Ok(self.append(
+            &drawing,
+            &picture::picture_markup(fragment, strict),
+            ElementKind::Shape,
+        )? - 1)
     }
 
     /// The worksheet's drawing part, which an element edit needs.

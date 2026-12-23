@@ -21,6 +21,7 @@ pub struct Batch {
     edit: Edit,
     drawing: PackURI,
     sheet: usize,
+    strict: bool,
     limits: Limits,
     anchors: Vec<Anchor>,
     pictures: VecDeque<usize>,
@@ -60,6 +61,7 @@ impl Edit {
         }
         Ok(Batch {
             bytes: xml.len(),
+            strict: super::picture::strict_drawing(xml),
             next_id: objects::next_id(xml, &limits)?,
             next_rel: 1,
             next_media: [1; 5],
@@ -117,6 +119,7 @@ impl Batch {
         placement: Placement,
         fragment: String,
     ) -> Result<usize> {
+        let fragment = super::picture::picture_markup(fragment, self.strict);
         if self.removed != 0
             || self.anchors.len() >= self.limits.max_elements
             || fragment.len() > self.limits.max_drawing_bytes - self.bytes
@@ -183,7 +186,12 @@ impl Batch {
         };
         let fragment = objects::picture_fragment(spec, self.next_id, &id, &self.limits)?;
         part.rels_mut().add_relationship(
-            rt::IMAGE.to_owned(),
+            if self.strict {
+                rt::STRICT_IMAGE
+            } else {
+                rt::IMAGE
+            }
+            .to_owned(),
             media.relative_ref(self.drawing.base_uri()),
             id,
             false,
