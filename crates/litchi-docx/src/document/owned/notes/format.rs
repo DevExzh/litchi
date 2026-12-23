@@ -5,12 +5,10 @@ use super::inherit::Inherited;
 use super::runs::{Note, PROPERTIES};
 use super::{Edit, Error, NoteKind, Package, Refusal, Result, invalid_value};
 use crate::UnderlineStyle;
-use crate::properties::{self, Color, HalfPoints, Run};
+use crate::properties::{self, Color, HalfPoints, Justification, Run};
 
-/// Direct formatting to apply to the runs of a single note.
-/// Omitted fields keep each run's existing properties. Each value is
-/// written to the ordinary and the complex-script slot alike, as Word does
-/// for a formatted selection, so text of any script shows it.
+/// Direct formatting for one note. Script-specific values take precedence
+/// over general settings. Omitted fields preserve each target's formatting.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NoteFormat {
@@ -26,6 +24,22 @@ pub struct NoteFormat {
     pub color: Option<Color>,
     /// Family for all four font slots, replacing their theme choices.
     pub font: Option<String>,
+    /// Font for ASCII and high ANSI text.
+    pub font_latin: Option<String>,
+    /// East Asian font.
+    pub font_east_asia: Option<String>,
+    /// Complex-script font.
+    pub font_complex_script: Option<String>,
+    /// Complex-script bold.
+    pub bold_complex_script: Option<bool>,
+    /// Complex-script italic.
+    pub italic_complex_script: Option<bool>,
+    /// Complex-script size in half points.
+    pub size_complex_script: Option<HalfPoints>,
+    /// Paragraph base direction, true for right to left.
+    pub bidi: Option<bool>,
+    /// Paragraph alignment.
+    pub justification: Option<Justification>,
 }
 
 impl NoteFormat {
@@ -35,8 +49,20 @@ impl NoteFormat {
     /// Returns a typed refusal for sizes outside 1–1638 points or a blank
     /// font, a font containing controls or one longer than 31 UTF-16 units.
     pub fn validate(&self) -> Result<()> {
-        if self.size.is_some_and(|size| !(2..=3276).contains(&size.0))
-            || self.font.as_ref().is_some_and(|font| {
+        if self
+            .size
+            .into_iter()
+            .chain(self.size_complex_script)
+            .any(|size| !(2..=3276).contains(&size.0))
+            || [
+                &self.font,
+                &self.font_latin,
+                &self.font_east_asia,
+                &self.font_complex_script,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|font| {
                 font.trim().is_empty()
                     || font.chars().any(char::is_control)
                     || font.encode_utf16().count() > 31
@@ -50,12 +76,20 @@ impl NoteFormat {
     /// Whether the change writes the run property element `name`.
     fn writes(&self, name: &[u8]) -> bool {
         match name {
-            b"b" | b"bCs" => self.bold.is_some(),
-            b"i" | b"iCs" => self.italic.is_some(),
-            b"sz" | b"szCs" => self.size.is_some(),
+            b"b" => self.bold.is_some(),
+            b"bCs" => self.bold.or(self.bold_complex_script).is_some(),
+            b"i" => self.italic.is_some(),
+            b"iCs" => self.italic.or(self.italic_complex_script).is_some(),
+            b"sz" => self.size.is_some(),
+            b"szCs" => self.size.or(self.size_complex_script).is_some(),
             b"color" => self.color.is_some(),
             b"u" => self.underline.is_some(),
-            b"rFonts" => self.font.is_some(),
+            b"rFonts" => {
+                self.font.is_some()
+                    || self.font_latin.is_some()
+                    || self.font_east_asia.is_some()
+                    || self.font_complex_script.is_some()
+            },
             _ => false,
         }
     }
@@ -63,15 +97,21 @@ impl NoteFormat {
     fn apply(&self, run: &mut Run) {
         if let Some(bold) = self.bold {
             run.bold = Some(bold);
-            run.bold_complex_script = Some(bold);
+        }
+        if let Some(value) = self.bold_complex_script.or(self.bold) {
+            run.bold_complex_script = Some(value);
         }
         if let Some(italic) = self.italic {
             run.italic = Some(italic);
-            run.italic_complex_script = Some(italic);
+        }
+        if let Some(value) = self.italic_complex_script.or(self.italic) {
+            run.italic_complex_script = Some(value);
         }
         if let Some(size) = self.size {
             run.size = Some(size);
-            run.size_complex_script = Some(size);
+        }
+        if let Some(value) = self.size_complex_script.or(self.size) {
+            run.size_complex_script = Some(value);
         }
         if let Some(color) = self.color {
             run.color = Some(color);
@@ -87,17 +127,34 @@ impl NoteFormat {
                 })
                 .style = style;
         }
-        if let Some(font) = &self.font {
+        if let Some(font) = self.font_latin.as_ref().or(self.font.as_ref()) {
             let slots = run.fonts.get_or_insert_default();
             slots.ascii = Some(font.clone());
             slots.h_ansi = Some(font.clone());
-            slots.east_asia = Some(font.clone());
-            slots.complex_script = Some(font.clone());
             slots.ascii_theme = None;
             slots.h_ansi_theme = None;
+        }
+        if let Some(font) = self.font_east_asia.as_ref().or(self.font.as_ref()) {
+            let slots = run.fonts.get_or_insert_default();
+            slots.east_asia = Some(font.clone());
             slots.east_asia_theme = None;
+        }
+        if let Some(font) = self.font_complex_script.as_ref().or(self.font.as_ref()) {
+            let slots = run.fonts.get_or_insert_default();
+            slots.complex_script = Some(font.clone());
             slots.complex_script_theme = None;
         }
+    }
+}
+
+fn splice_error(error: properties::SpliceError) -> Error {
+    match error {
+        properties::SpliceError::Refused(reason) => Error::Refused {
+            position: 0,
+            reason,
+        },
+        properties::SpliceError::Document(e) => Error::Document(e),
+        properties::SpliceError::Transaction(e) => e,
     }
 }
 
@@ -148,39 +205,70 @@ impl Edit<Package> {
         };
         let mut output = Vec::new();
         let mut cursor = 0;
-        for run in runs {
-            if PROPERTIES
-                .iter()
-                .zip(run.counts)
-                .any(|(name, count)| count > 1 && format.writes(name))
-            {
-                return Err(refused(Refusal::DuplicateProperty));
+        let paragraphs = format.bidi.is_some() || format.justification.is_some();
+        let strict = paragraphs && self.is_strict()?;
+        for (index, paragraph) in note.paragraphs.iter().enumerate() {
+            // Splice run bytes into their original paragraph before applying
+            // its direct formatting. Both selectors use the original offsets.
+            let mut local = Vec::new();
+            let mut at = paragraph.range.start;
+            while let Some(run) = runs.next_if(|r| r.paragraph == index) {
+                if PROPERTIES
+                    .iter()
+                    .zip(run.counts)
+                    .any(|(name, count)| count > 1 && format.writes(name))
+                {
+                    return Err(refused(Refusal::DuplicateProperty));
+                }
+                // A text fill or outline, the run's own or an inherited one,
+                // would keep painting over the new color.
+                if let Some(inherited) = &mut inherited
+                    && (run.paint || inherited.paints(run, paragraph.style.as_ref()))
+                {
+                    return Err(refused(Refusal::UnmodelledProperty));
+                }
+                let bytes = &xml[run.range.clone()];
+                let current = properties::parse_run(bytes, &run.bindings)?;
+                let mut changed = current.clone();
+                format.apply(&mut changed);
+                if let Some(spliced) =
+                    properties::splice_run(bytes, &current, &changed, &run.bindings)
+                        .map_err(splice_error)?
+                {
+                    local.extend_from_slice(&xml[at..run.range.start]);
+                    local.extend_from_slice(&spliced);
+                    at = run.range.end;
+                }
             }
-            // A text fill or outline, the run's own or an inherited one,
-            // would keep painting over the new color.
-            if let Some(inherited) = &mut inherited
-                && (run.paint
-                    || inherited.paints(
-                        run,
-                        note.paragraphs.get(run.paragraph).and_then(Option::as_ref),
-                    ))
-            {
-                return Err(refused(Refusal::UnmodelledProperty));
+            let bytes = if local.is_empty() {
+                &xml[paragraph.range.clone()]
+            } else {
+                local.extend_from_slice(&xml[at..paragraph.range.end]);
+                local.as_slice()
+            };
+            let mut spliced = None;
+            if paragraphs {
+                let current = properties::parse_paragraph(bytes, &paragraph.bindings)?;
+                let mut changed = current.clone();
+                changed.bidi = format.bidi.or(current.bidi);
+                changed.justification = match (strict, format.justification) {
+                    (true, Some(Justification::Left)) => Some(Justification::Start),
+                    (true, Some(Justification::Right)) => Some(Justification::End),
+                    (_, value) => value.or(current.justification),
+                };
+                spliced = properties::splice_paragraph(
+                    bytes,
+                    &current,
+                    &changed,
+                    strict,
+                    &paragraph.bindings,
+                )
+                .map_err(splice_error)?;
             }
-            let bytes = &xml[run.range.clone()];
-            let current = properties::parse_run(bytes, &run.bindings)?;
-            let mut changed = current.clone();
-            format.apply(&mut changed);
-            if let Some(spliced) = properties::splice_run(bytes, &current, &changed, &run.bindings)
-                .map_err(|e| match e {
-                    properties::SpliceError::Refused(reason) => refused(reason),
-                    properties::SpliceError::Document(e) => Error::Document(e),
-                    properties::SpliceError::Transaction(e) => e,
-                })?
-            {
-                output.extend_from_slice(&xml[cursor..run.range.start]);
-                output.extend_from_slice(&spliced);
-                cursor = run.range.end;
+            if spliced.is_some() || !local.is_empty() {
+                output.extend_from_slice(&xml[cursor..paragraph.range.start]);
+                output.extend_from_slice(spliced.as_deref().unwrap_or(bytes));
+                cursor = paragraph.range.end;
             }
         }
         if cursor != 0 {

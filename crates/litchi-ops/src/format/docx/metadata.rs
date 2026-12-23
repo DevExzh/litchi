@@ -26,6 +26,7 @@ enum Group {
     Defaults,
     Settings,
     Theme,
+    Layout,
 }
 
 fn group(key: &str) -> Group {
@@ -36,6 +37,8 @@ fn group(key: &str) -> Group {
         Group::Defaults
     } else if super::settings::lookup(key).is_some() {
         Group::Settings
+    } else if super::layout::is_key(key) {
+        Group::Layout
     } else if super::theme::is_key(key) {
         Group::Theme
     } else {
@@ -51,6 +54,7 @@ struct RootProps<'a> {
     defaults: Props<'a>,
     settings: Props<'a>,
     theme: Props<'a>,
+    layout: Props<'a>,
 }
 
 impl<'a> RootProps<'a> {
@@ -61,6 +65,7 @@ impl<'a> RootProps<'a> {
                 Group::Defaults => &mut groups.defaults,
                 Group::Settings => &mut groups.settings,
                 Group::Theme => &mut groups.theme,
+                Group::Layout => &mut groups.layout,
                 Group::Metadata => &mut groups.metadata,
             };
             target.push(key, value);
@@ -86,8 +91,24 @@ impl Docx {
         {
             return O::metadata(self, &props, limits.max_snapshot_bytes());
         }
-        self.set_root_parts(RootProps::split(props), limits)
-            .map(O::from_commit)
+        let mut groups = RootProps::split(props);
+        let layout = std::mem::take(&mut groups.layout);
+        if layout.is_empty() {
+            return self.set_root_parts(groups, limits).map(O::from_commit);
+        }
+        let budget = limits.max_snapshot_bytes();
+        if groups.metadata.is_empty()
+            && groups.defaults.is_empty()
+            && groups.theme.is_empty()
+            && groups.settings.is_empty()
+        {
+            return self.set_layout(layout, budget).map(O::from_commit);
+        }
+        // Check layout against the original policy, before a setting such
+        // as trackRevisions can affect editing the main story.
+        let main = self.set_layout(layout, budget)?;
+        let parts = main.file().set_root_parts(groups, limits)?;
+        Ok(O::from_commit(main.with_parts(parts)))
     }
 
     /// Stage every non-metadata group on the same owning editor. Apply
