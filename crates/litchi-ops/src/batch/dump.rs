@@ -206,6 +206,16 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
+            if let Some(key) = out.doc_border_effect {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "DOC paragraph borders replay without shadow or frame effects",
+                    )
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire(key),
+                );
+            }
         }
         Ok(Dump {
             items: out.items,
@@ -332,6 +342,8 @@ struct Out {
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
+    #[cfg(feature = "doc")]
+    doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -372,6 +384,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_border_effect: None,
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -455,6 +469,14 @@ impl Out {
             && element == ElementKind::Cell
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
+        } else {
+            format
+        };
+        #[cfg(feature = "doc")]
+        let format = if element == ElementKind::Paragraph
+            && let Node::Doc(doc) = node
+        {
+            Some(doc.dump_paragraph(&mut dropped, &mut self.doc_border_effect)?)
         } else {
             format
         };
@@ -970,6 +992,9 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
 }
 
 fn doc_layout(key: &str) -> bool {
+    if key.starts_with("pbdr.") {
+        return true;
+    }
     matches!(
         key,
         "align"
@@ -998,6 +1023,12 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "shading.pattern"
+            | "shading.fill"
+            | "shading.color"
+            | "tabs"
+            | "snapToGrid"
+            | "adjustRightInd"
             | "fill"
     )
 }
@@ -1225,11 +1256,15 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
-    {
+    let numbered = match node {
+        #[cfg(feature = "doc")]
+        Node::Doc(p) => p.has_list_binding()?,
+        _ => node
+            .view()
+            .format()?
+            .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start")),
+    };
+    if numbered {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!(

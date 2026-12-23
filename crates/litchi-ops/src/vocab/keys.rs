@@ -36,7 +36,7 @@ pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
 /// `adj` (string): placeholder, shape in pptx.
 pub const ADJ: PropKey<Text> = PropKey::new("adj");
 
-/// `adjustRightInd` (bool): paragraph in docx.
+/// `adjustRightInd` (bool): paragraph in doc, docx.
 pub const ADJUST_RIGHT_IND: PropKey<bool> = PropKey::new("adjustRightInd");
 
 /// `advanceClick` (bool): slide in ppt, pptx.
@@ -1689,7 +1689,7 @@ pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
-/// `shd` (string): paragraph in docx.
+/// `shd` (string): paragraph in doc, docx.
 pub const SHD: PropKey<Text> = PropKey::new("shd");
 
 /// `sheetCount` (int, read only): workbook in numbers.
@@ -1770,7 +1770,7 @@ pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 /// `smooth` (bool): chart, series in docx, pptx, xlsb, xlsx.
 pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
-/// `snapToGrid` (bool): paragraph, run, style in docx.
+/// `snapToGrid` (bool): paragraph, run, style in doc, docx.
 pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
@@ -1884,7 +1884,7 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): paragraph in docx, pptx.
+/// `tabs` (list): paragraph in doc, docx, pptx.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
@@ -6761,7 +6761,7 @@ pub mod paragraph {
     use super::*;
 
     /// `adjustRightInd` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ADJUST_RIGHT_IND: PropKey<bool> = PropKey::new("adjustRightInd");
 
     /// `align` (enum), scoped to the `paragraph` element.
@@ -6969,7 +6969,7 @@ pub mod paragraph {
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `shd` (string), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SHD: PropKey<Text> = PropKey::new("shd");
 
     /// `size` (font-size), scoped to the `paragraph` element.
@@ -6981,7 +6981,7 @@ pub mod paragraph {
     pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
     /// `snapToGrid` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
     /// `spaceAfter` (length | string), scoped to the `paragraph` element.
@@ -7049,7 +7049,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by docx, pptx.
+    /// Declared by doc, docx, pptx.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.
@@ -7177,7 +7177,7 @@ pub mod paragraph {
     pub const PATTERN: PropKey<i64> = PropKey::new("shading.pattern");
 
     /// `shading.val` (string), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
@@ -7188,22 +7188,22 @@ pub mod pbdr {
     /// `pbdr.all` (string): style in docx.
     pub const ALL: PropKey<Text> = PropKey::new("pbdr.all");
 
-    /// `pbdr.bar` (string): paragraph, style in docx.
+    /// `pbdr.bar` (string): paragraph, style in doc, docx.
     pub const BAR: PropKey<Text> = PropKey::new("pbdr.bar");
 
-    /// `pbdr.between` (string): paragraph, style in docx.
+    /// `pbdr.between` (string): paragraph, style in doc, docx.
     pub const BETWEEN: PropKey<Text> = PropKey::new("pbdr.between");
 
-    /// `pbdr.bottom` (string): paragraph, style in docx.
+    /// `pbdr.bottom` (string): paragraph, style in doc, docx.
     pub const BOTTOM: PropKey<Text> = PropKey::new("pbdr.bottom");
 
-    /// `pbdr.left` (string): paragraph, style in docx.
+    /// `pbdr.left` (string): paragraph, style in doc, docx.
     pub const LEFT: PropKey<Text> = PropKey::new("pbdr.left");
 
-    /// `pbdr.right` (string): paragraph, style in docx.
+    /// `pbdr.right` (string): paragraph, style in doc, docx.
     pub const RIGHT: PropKey<Text> = PropKey::new("pbdr.right");
 
-    /// `pbdr.top` (string): paragraph, style in docx.
+    /// `pbdr.top` (string): paragraph, style in doc, docx.
     pub const TOP: PropKey<Text> = PropKey::new("pbdr.top");
 }
 
@@ -9733,10 +9733,10 @@ pub mod series9 {
 pub mod shading {
     use super::*;
 
-    /// `shading.color` (color): paragraph in docx.
+    /// `shading.color` (color): paragraph in doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("shading.color");
 
-    /// `shading.fill` (color): paragraph in docx.
+    /// `shading.fill` (color): paragraph in doc, docx.
     pub const FILL: PropKey<Color> = PropKey::new("shading.fill");
 
     /// `shading.foreground` (color): paragraph in doc, docx.
@@ -9745,7 +9745,7 @@ pub mod shading {
     /// `shading.pattern` (int): paragraph in doc, docx.
     pub const PATTERN: PropKey<i64> = PropKey::new("shading.pattern");
 
-    /// `shading.val` (string): paragraph in docx.
+    /// `shading.val` (string): paragraph in doc, docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
