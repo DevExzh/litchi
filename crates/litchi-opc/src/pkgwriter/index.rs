@@ -49,11 +49,17 @@ impl<'a> Index<'a> {
         }
     }
 
+    pub(super) fn is_current(&self) -> bool {
+        match self {
+            Self::Owned(_) => true,
+            Self::Positional(source, _) => source.check_publication_source().is_ok(),
+        }
+    }
+
     pub(super) fn write(&self, plan: &PreservationPlan, writer: &mut dyn Write) -> Result<()> {
         let result = match self {
             Self::Owned(index) => index.write_to(plan, writer),
             Self::Positional(source, index) => {
-                source.check_publication_source()?;
                 let result = index.write_to(plan, writer);
                 source.check_publication_source()?;
                 result

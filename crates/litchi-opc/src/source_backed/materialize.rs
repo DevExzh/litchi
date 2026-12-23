@@ -276,7 +276,9 @@ impl SourceBackedPackage {
 
     /// Materialize an editable graph with the original manifest XML. For a
     /// positional source, unchanged ZIP members can be copied directly from
-    /// the open archive during publication. The source must remain unchanged.
+    /// the open archive during publication. If it has changed before writing,
+    /// the writer uses the materialized parts instead. A change detected
+    /// during streaming fails the write and the sink may contain a prefix.
     ///
     /// # Errors
     /// Returns the errors of [`Self::to_opc_package`] or of reading the

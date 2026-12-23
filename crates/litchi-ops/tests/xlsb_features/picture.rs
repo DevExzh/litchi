@@ -191,8 +191,8 @@ fn path_edit_does_not_charge_unchanged_relationship_xml() {
 }
 
 #[test]
-fn path_edit_reuses_only_current_source_members() {
-    use litchi_opc::{OpcError, PackageWriter, SourceBackedPackage};
+fn only_unedited_handle_requires_current_source() {
+    use litchi_opc::{PackageWriter, SourceBackedPackage};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pictures.xlsb");
     let bytes = workbook()
@@ -208,10 +208,9 @@ fn path_edit_reuses_only_current_source_members() {
     assert_eq!(PackageWriter::to_bytes(&materialized).unwrap(), bytes);
     let file = litchi_ops::open(&path).unwrap();
     std::fs::write(&path, b"changed").unwrap();
-    assert!(matches!(
-        PackageWriter::to_bytes(&materialized),
-        Err(OpcError::SourceChanged { .. })
-    ));
+    let saved = PackageWriter::to_bytes(&materialized).unwrap();
+    let reopened = litchi_ops::open_bytes(saved).unwrap();
+    assert_eq!(prop(&reopened, PATH, "alt").as_deref(), Some("Logo"));
     let err = file
         .set(PATH, props! {Key::wire("name")=>"new"})
         .unwrap_err();

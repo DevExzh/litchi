@@ -529,7 +529,7 @@ fn write_preserved<'w>(
         };
         index
     } else if let Some(source) = &provenance.positional
-        && let Some(index) = source.member_index()?
+        && let Ok(Some(index)) = source.member_index()
     {
         index::Index::Positional(source, index)
     } else {
@@ -1051,6 +1051,11 @@ fn write_preserved<'w>(
             })?;
     }
 
+    // A positional archive only accelerates publication. Until the first
+    // write, we can still use the captured parts if its version changed.
+    if !index.is_current() {
+        return Ok(PreservationWrite::Fallback(writer));
+    }
     index.write(
         &plan,
         &mut Chunked {
@@ -1062,11 +1067,8 @@ fn write_preserved<'w>(
 
 /// A plan reached the full writer with members only preservation can publish.
 ///
-/// Pristine members exist only while an owned source archive backs the
-/// package, and such a package never reaches the full writer: it is refused
-/// with [`owned_source_preservation_error`] first. This keeps that reasoning
-/// enforced instead of assumed, so a future route cannot silently drop a
-/// member the plan left to the source.
+/// A positional source can become unavailable before publication. The
+/// full writer then requires every pristine member to have been materialized.
 fn unmaterialized_publication_error() -> crate::OpcError {
     crate::OpcError::PreservationUnavailable {
         reason: "publication plan retained source members the full writer cannot republish"

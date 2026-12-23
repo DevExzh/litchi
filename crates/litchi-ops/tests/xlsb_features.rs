@@ -8,6 +8,8 @@
 mod cell;
 #[path = "xlsb_features/picture.rs"]
 mod picture;
+#[path = "xlsb_features/source.rs"]
+mod source;
 #[path = "xlsb_features/titles.rs"]
 mod titles;
 
