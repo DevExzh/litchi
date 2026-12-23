@@ -28,7 +28,9 @@ use crate::workbook::EditOptions;
 
 // Compare resolved OPC targets, never the relative spelling on the wire.
 // Include package relationships as well as relationships from other parts.
-fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
+pub(crate) fn internal_links(
+    package: &OpcPackage,
+) -> impl Iterator<Item = &litchi_opc::Relationship> {
     package
         .rels()
         .iter()
