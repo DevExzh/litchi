@@ -1175,7 +1175,7 @@ pub(super) fn run_path(paragraph: Position, run: Position) -> Path<'static> {
     ])
 }
 
-fn property_error(error: Error, key: &Key<'_>) -> Error {
+pub(super) fn property_error(error: Error, key: &Key<'_>) -> Error {
     error
         .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Docx)

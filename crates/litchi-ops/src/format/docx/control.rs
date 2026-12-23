@@ -124,7 +124,8 @@ impl Docx {
     ) -> Result<Commit> {
         let mut changes = Vec::new();
         for (k, v) in props.iter() {
-            let (_, entry) = SDT_REGISTRY.resolve(k.as_str())?;
+            let property_error = |error| super::structure::property_error(error, k);
+            let (_, entry) = SDT_REGISTRY.resolve(k.as_str()).map_err(property_error)?;
             let key = entry.spec.name;
             if changes.iter().any(|(name, _)| *name == key) {
                 return Err(crate::Error::new(
@@ -133,22 +134,24 @@ impl Docx {
                 )
                 .with_property_wire(key));
             }
-            entry.prepare(Operation::Set, v, |(), val| {
-                let Some(Scalar::Text(s) | Scalar::Token(s)) = val else {
-                    return Err(refusal("expected a content control value"));
-                };
-                if s.chars()
-                    .any(|ch| ch < ' ' || matches!(ch, '\u{fffe}' | '\u{ffff}'))
-                {
-                    return Err(crate::Error::new(
-                        crate::Code::InvalidValue,
-                        "invalid control property character",
-                    )
-                    .with_property_wire(key));
-                }
-                changes.push((key, s.to_owned()));
-                Ok(())
-            })?;
+            entry
+                .prepare(Operation::Set, v, |(), val| {
+                    let Some(Scalar::Text(s) | Scalar::Token(s)) = val else {
+                        return Err(refusal("expected a content control value"));
+                    };
+                    if s.chars()
+                        .any(|ch| ch < ' ' || matches!(ch, '\u{fffe}' | '\u{ffff}'))
+                    {
+                        return Err(crate::Error::new(
+                            crate::Code::InvalidValue,
+                            "invalid control property character",
+                        )
+                        .with_property_wire(key));
+                    }
+                    changes.push((key, s.to_owned()));
+                    Ok(())
+                })
+                .map_err(property_error)?;
         }
         self.change_main(editor, budget, nodes.len(), |xml, _, snapshot, _| {
             let mut edits = Vec::new();
