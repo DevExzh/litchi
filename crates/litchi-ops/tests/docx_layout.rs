@@ -116,3 +116,18 @@ fn root_layout_matches_section_in_both_key_orders() {
         assert!(file.set("/", Props::from_wire(keys)).is_err());
     }
 }
+
+#[test]
+fn dump_warns_once_for_layout_missing_from_the_replay_template() {
+    let file = litchi_ops::create(FileFormat::Docx).unwrap();
+    assert!(file.dump().unwrap().warnings().is_empty());
+    let changed = file
+        .set(
+            "/",
+            Props::from_wire([("docGrid.linePitch", "330"), ("marginLeft", "1cm")]),
+        )
+        .unwrap();
+    let dump = changed.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].message().contains("section"));
+}

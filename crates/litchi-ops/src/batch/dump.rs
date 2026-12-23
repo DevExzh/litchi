@@ -1010,6 +1010,9 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                         .blank_section
                         .as_ref()
                         .is_none_or(|blank| blank.xml_bytes() != section.xml_bytes())
+                    && [b"pgSz".as_slice(), b"pgMar", b"cols", b"docGrid"]
+                        .iter()
+                        .any(|name| memchr::memmem::find(section.xml_bytes(), name).is_some())
                 {
                     out.skip(&child);
                 }
