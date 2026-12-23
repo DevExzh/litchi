@@ -64,20 +64,20 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
-an A1 range such as `A1:D20` to show filter buttons.
+an A1 range such as `A1:D20` to show filter buttons. Clear the filter
+with `none`, `false` or an empty value.
 
 On a single row or column, set `outline` to a level from 0 through 7 and
-read it back as `outlineLevel`. The `collapsed` flag controls the innermost
-group. Use `hidden` for the line's own visibility.
+read it back as `outlineLevel`. Adjacent lines at the same level form a
+group. Set `collapsed` on a member to control the innermost group, or on
+the ungrouped summary line immediately after the group. Use `hidden` for
+the line's own visibility.
 
 To group whole ranges, set `rowGroups` or `colGroups` on the sheet. List
 outer groups before their children and add `!` after a collapsed group.
 For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
-
-Write cell values before applying row groups or row titles. The cell
-editor cannot replace rows inside these containers.
 
 ## XLSB worksheet layout
 

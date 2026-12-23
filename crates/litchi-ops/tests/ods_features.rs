@@ -949,3 +949,6 @@ mod charts;
 
 #[path = "ods_features/outline.rs"]
 mod outline;
+
+#[path = "ods_features/group_edits.rs"]
+mod group_edits;
