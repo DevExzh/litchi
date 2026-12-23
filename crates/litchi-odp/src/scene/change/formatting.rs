@@ -142,7 +142,8 @@ impl Planner<'_> {
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }
-        let styles = self.scene.automatic_styles(self.xml)?;
+        let mut styles = self.scene.automatic_styles(self.xml)?;
+        self.style_tags = std::mem::take(&mut styles.tags);
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
@@ -436,15 +437,15 @@ impl Planner<'_> {
         else {
             return Ok(());
         };
-        let raw = &self.xml[base.range()];
-        let Some((_, paint)) = self.scene.paragraph_paint(raw) else {
+        let Some(source) = self.scene.paint_tag(self.xml, base, &self.style_tags) else {
             return Ok(());
         };
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let mut changes = Vec::new();
         for (key, value) in properties {
-            if let Some((prefix, old)) = paint.get(*key)
-                && let Some((_, local)) = self.scene.prefixes.graphic_name(*key)
+            if paint::area(*key)
+                && let Some((prefix, local)) = self.scene.prefixes.graphic_name(*key)
+                && let Some(old) = crate::scene::parts::property_value(source, prefix, local)
                 && !paint::equal(*key, &old, value)
             {
                 changes.push((format!("{prefix}:{local}"), Some(value.clone())));
@@ -453,11 +454,10 @@ impl Planner<'_> {
         if !changes.is_empty() {
             let mut definition =
                 self.derive_style(Some(base), "paragraph", None, "", &[], style)?;
-            let (tag, _) = self
+            let tag = self
                 .scene
                 .paragraph_paint(&definition)
                 .ok_or_else(|| missing("paragraph graphic properties"))?;
-            let source = &definition[tag.clone()];
             let updated = StartTag::parse(source)?.write(&changes, source.ends_with("/>"), false);
             definition.replace_range(tag, &updated);
             let name = derived.intern(style, "paragraph", definition, targets)?;
@@ -477,9 +477,7 @@ impl Planner<'_> {
         kind: &str,
         changes: Vec<(String, Option<String>)>,
     ) -> Result<()> {
-        if base.aliased {
-            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
-        }
+        self.style_tags.check(base.range.start, base.range.end)?;
         if let Some(tag) =
             self.scene
                 .properties_tag(self.xml, base.start_tag.end..base.range.end, kind)
@@ -568,10 +566,7 @@ impl Planner<'_> {
         (properties, paragraph): (&[Property], &[Property]),
         style: &str,
     ) -> Result<String> {
-        use litchi_odf_common::drawing::style::{StyleSource, copy_style};
-        if base.is_some_and(|s| s.aliased) {
-            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
-        }
+        use litchi_odf_common::drawing::style::{StyleSource, copy_with_tags};
         let base = base.map(|base| {
             let kind = match family {
                 "graphic" | "presentation" => Some("graphic-properties"),
@@ -598,7 +593,15 @@ impl Planner<'_> {
                 text_insertion: base.text_insertion,
             }
         });
-        copy_style(base, family, parent, name, (properties, paragraph), style)
+        copy_with_tags(
+            &self.style_tags,
+            base,
+            family,
+            parent,
+            name,
+            (properties, paragraph),
+            style,
+        )
     }
 }
 

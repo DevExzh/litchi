@@ -49,7 +49,6 @@ pub struct AutomaticStyle {
     pub(crate) text: TextProperties,
     /// A read-only projection of an aliased drawing properties tag.
     pub(crate) projected: Option<Box<str>>,
-    pub(crate) aliased: bool,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
     cell_solid: Option<bool>,
@@ -96,6 +95,7 @@ impl AutomaticStyle {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomaticStyles {
     pub(crate) styles: Vec<AutomaticStyle>,
+    pub(crate) tags: litchi_odf_common::drawing::style::StyleTags,
     /// Positions into `styles`, sorted by family and name.
     pub(crate) order: Vec<usize>,
 }
@@ -531,7 +531,6 @@ pub(crate) fn parse(
                         text_insertion: end,
                         text: TextProperties::default(),
                         projected: None,
-                        aliased: projected.is_some(),
                         stroke: None,
                         cell_solid: None,
                         cell_color: None,
@@ -555,7 +554,6 @@ pub(crate) fn parse(
                     && let Some(current) = &mut open
                 {
                     if let Some(tag) = projected {
-                        current.aliased = true;
                         if matches!(
                             name.strip_prefix(style_prefix.as_bytes()),
                             Some(b"graphic-properties" | b"drawing-page-properties")
@@ -699,7 +697,11 @@ pub(crate) fn parse(
         (left.family.as_str(), left.name.as_str())
             .cmp(&(right.family.as_str(), right.name.as_str()))
     });
-    Ok(AutomaticStyles { styles, order })
+    Ok(AutomaticStyles {
+        styles,
+        order,
+        tags,
+    })
 }
 
 /// Where new automatic styles go in `content.xml`.
@@ -729,7 +731,7 @@ impl super::Scene {
             && !object
                 .style_name()
                 .and_then(|name| styles.get(self.graphic_family(xml, object)?, name))
-                .is_some_and(|s| s.aliased)
+                .is_some_and(|s| styles.tags.check(s.range.start, s.range.end).is_err())
     }
 
     /// Text inherited from the drawing or presentation style and the object's paragraph style.

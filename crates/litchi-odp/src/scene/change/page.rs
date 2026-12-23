@@ -51,7 +51,7 @@ impl Scene {
             && !page
                 .style_name()
                 .and_then(|n| styles.get(FAMILY, n))
-                .is_some_and(|s| s.aliased)
+                .is_some_and(|s| styles.tags.check(s.range.start, s.range.end).is_err())
     }
 
     /// The direct settings of a page, without resolving its master.

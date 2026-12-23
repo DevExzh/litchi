@@ -38,7 +38,13 @@ impl<'a> Planner<'a> {
         if old == Some(value) {
             return Ok(());
         }
-        let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "svg")?;
+        let (svg, binding) = match &self.scene.prefixes.svg {
+            Some(prefix) => (prefix.as_str(), ""),
+            None => (
+                "svg",
+                r#" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
+            ),
+        };
         let children = parts::direct_children(self.xml, frame);
         let mut range = frame.start_tag.end..frame.start_tag.end;
         for (name, child) in children {
@@ -54,7 +60,7 @@ impl<'a> Planner<'a> {
         self.push(
             range,
             Fragment::Markup(format!(
-                "<{svg}:{local}>{}</{svg}:{local}>",
+                "<{svg}:{local}{binding}>{}</{svg}:{local}>",
                 escape_attribute(value)
             )),
         );

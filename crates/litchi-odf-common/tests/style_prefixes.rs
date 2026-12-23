@@ -5,7 +5,7 @@ use litchi_odf_common::{
 };
 
 #[test]
-fn only_the_definition_that_uses_an_alternate_binding_needs_a_guard() {
+fn projection_permits_aliases_and_refuses_shadowed_names() {
     let source = format!(
         r#"<root xmlns:s="{STYLENS}" xmlns:f="{FONS}" xmlns:alt="{FONS}">
 <s:style s:name="A"><s:text-properties alt:font-weight="normal"/></s:style>
@@ -17,7 +17,7 @@ fn only_the_definition_that_uses_an_alternate_binding_needs_a_guard() {
         .match_indices("<s:style ")
         .map(|(at, _)| at)
         .collect::<Vec<_>>();
-    assert!(tags.check(starts[0], starts[1]).is_err());
+    assert!(tags.check(starts[0], starts[1]).is_ok());
     assert!(tags.check(starts[1], starts[2]).is_ok());
     assert!(tags.check(starts[2], source.len()).is_err());
     let tag = tags

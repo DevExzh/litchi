@@ -2,7 +2,7 @@
 #![cfg(all(feature = "odp", feature = "ods", feature = "odt"))]
 
 use litchi_odf_common::flat::{Limits, Parts};
-use litchi_ops::{Code, Key, props};
+use litchi_ops::{Key, props};
 
 fn document(kind: &str, ns: &str, local: bool, scope: &str, named: bool) -> String {
     let draw = r#"<draw:rect draw:style-name="S" svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><text:p>Hello</text:p></draw:rect>"#;
@@ -125,25 +125,13 @@ fn aliases_are_local_to_the_edited_style() {
                         };
                         assert_eq!(read(&file).as_deref(), Some(old), "{case}");
                         let result = file.set(path, props! {Key::wire(key)=>value});
-                        let affected = if key == "hidden" {
-                            matches!(ns, "style" | "presentation")
-                        } else {
-                            ns != "presentation"
+                        let edited = result.unwrap_or_else(|e| panic!("{case}: {e}"));
+                        let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+                        let want = match key {
+                            "fill" => "#0000FF",
+                            _ => value,
                         };
-                        if scope == "used" && affected {
-                            let err = result.unwrap_err();
-                            assert!(
-                                matches!(
-                                    err.code(),
-                                    Code::UnsupportedCapability | Code::UnsupportedProperty
-                                ),
-                                "{case}: {err}"
-                            );
-                            assert!(file.to_bytes().unwrap() == bytes);
-                        } else {
-                            let edited = result.unwrap_or_else(|e| panic!("{case}: {e}"));
-                            assert_ne!(read(&edited).as_deref(), Some(old), "{case}");
-                        }
+                        assert_eq!(read(&reopened).as_deref(), Some(want), "{case}");
                     }
                 }
             }

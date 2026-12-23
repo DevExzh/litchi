@@ -1,7 +1,7 @@
 //! Copy automatic drawing and paragraph styles, preserving unedited properties.
 
 mod prefixes;
-pub use prefixes::{StyleTags, unsupported_prefix};
+pub use prefixes::StyleTags;
 
 use litchi_core::{Error, Result};
 use std::ops::Range;
@@ -261,6 +261,30 @@ pub fn copy_style(
     (properties, paragraph): (&[Property], &[Property]),
     style: &str,
 ) -> Result<String> {
+    copy_with_tags(
+        &StyleTags::default(),
+        base,
+        family,
+        parent,
+        name,
+        (properties, paragraph),
+        style,
+    )
+}
+
+/// Copy a style using its in-scope attribute names for each changed tag.
+///
+/// # Errors
+/// Refuses a source style with a shadowed prefix or malformed markup.
+pub fn copy_with_tags(
+    projected: &StyleTags,
+    base: Option<StyleSource<'_>>,
+    family: &str,
+    parent: Option<&str>,
+    name: &str,
+    (properties, paragraph): (&[Property], &[Property]),
+    style: &str,
+) -> Result<String> {
     let kind = match family {
         "graphic" | "presentation" => "graphic-properties",
         "drawing-page" => "drawing-page-properties",
@@ -304,7 +328,9 @@ pub fn copy_style(
             .get(range)
             .ok_or_else(|| invalid("invalid style range"))
     };
-    let raw_start = slice(base.start_tag.clone())?;
+    projected.check(base.start_tag.start, base.end)?;
+    let opening = |range: Range<usize>| projected.get(range.start).map_or_else(|| slice(range), Ok);
+    let raw_start = opening(base.start_tag.clone())?;
     let start = StartTag::parse(raw_start)?;
     if base.empty {
         let mut out = start.write(&rename, false, true);
@@ -335,7 +361,7 @@ pub fn copy_style(
         if tag.is_empty() {
             out.push_str(&properties_tag(style, kind, attrs));
         } else {
-            let raw = slice(tag.clone())?;
+            let raw = opening(tag.clone())?;
             out.push_str(&StartTag::parse(raw)?.write(attrs, raw.ends_with("/>"), false));
         }
         cursor = tag.end;

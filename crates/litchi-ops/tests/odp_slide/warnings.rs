@@ -197,14 +197,13 @@ fn paragraph_paint_can_mix_drawing_prefixes_on_one_element() {
     for file in presentations(&source) {
         check(&file, SHAPE, "fill", "#123456");
         check(&file, SHAPE, "opacity", "0.4");
-        for (key, value) in [("Fill", "112233"), ("Opacity", "0.8")] {
-            let cmd = item(SHAPE, &[(key, value), ("name", "New")]);
-            let commit = file
-                .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
-                .unwrap();
-            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
-            check(commit.file(), SHAPE, "name", "New");
-            check(commit.file(), SHAPE, "fill", "#123456");
-        }
+        let cmd = item(
+            SHAPE,
+            &[("Fill", "112233"), ("Opacity", "0.8"), ("name", "New")],
+        );
+        let changed = file.apply(&cmd).unwrap();
+        check(changed.file(), SHAPE, "name", "New");
+        check(changed.file(), SHAPE, "fill", "#112233");
+        check(changed.file(), SHAPE, "opacity", "0.8");
     }
 }
