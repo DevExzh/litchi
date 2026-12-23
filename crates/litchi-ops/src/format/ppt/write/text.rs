@@ -24,3 +24,22 @@ pub(super) fn property_error(key: &str, fallback: Error) -> Error {
         .with_format(FileFormat::Ppt)
         .with_property_wire(key.to_owned())
 }
+
+pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Error {
+    use litchi_ppt::package::edit::Error::Native;
+    use litchi_ppt::slide_order::{Error::Refused, Refusal};
+    let (key, reason, code) = match error {
+        Native(Refused(Refusal::UnsupportedElement {
+            element: key @ ("src" | "gradient" | "opacity"),
+            reason,
+        })) => (key, reason, Code::UnsupportedProperty),
+        Native(Refused(Refusal::InvalidElementValue {
+            element: "src",
+            reason,
+        })) => ("src", reason, Code::InvalidValue),
+        _ => return Error::from(error).with_format(FileFormat::Ppt),
+    };
+    Error::new(code, reason)
+        .with_property_wire(key)
+        .with_format(FileFormat::Ppt)
+}

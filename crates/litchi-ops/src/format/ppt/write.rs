@@ -17,6 +17,7 @@ mod elements;
 mod equations;
 pub(crate) mod find;
 mod picture;
+use text::native_edit_error;
 mod table;
 mod text;
 
@@ -399,7 +400,18 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         &prepared.spans,
         limits,
         snapshot_budget,
-    )?;
+    )
+    .map_err(|e| {
+        if e.property_wire() == Some("src")
+            && props
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("path"))
+        {
+            e.with_property_wire("path")
+        } else {
+            e
+        }
+    })?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -2720,10 +2732,6 @@ fn operation_limit(observed: usize, maximum: usize) -> Error {
         maximum,
     })
     .with_format(FileFormat::Ppt)
-}
-
-fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Error {
-    Error::from(error).with_format(FileFormat::Ppt)
 }
 
 fn native_anchor_error(error: litchi_ppt::Error) -> Error {

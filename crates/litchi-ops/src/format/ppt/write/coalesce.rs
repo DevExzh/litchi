@@ -41,7 +41,7 @@ pub(crate) struct SceneCache {
     shapes: Box<[usize]>,
     placeholders: Box<[usize]>,
     pictures: Box<[usize]>,
-    gradients: Option<Arc<std::collections::HashMap<u32, LinearGradient>>>,
+    gradients: Option<Arc<std::collections::HashMap<u32, Option<LinearGradient>>>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
 }
 
@@ -460,18 +460,21 @@ pub(crate) fn shape_plan(
                 ) {
                     continue;
                 }
-                if let Some(fill) = LinearGradient::read(
-                    props,
-                    &reader.drawing_defaults(&page, props).unwrap_or_default(),
-                ) {
-                    map.insert(entry.id(), fill);
+                let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
+                if let Some(fill) = LinearGradient::read(props, &defaults) {
+                    map.insert(entry.id(), Some(fill));
+                } else if defaults.uniform_opacity(props).is_none() {
+                    map.insert(entry.id(), None);
                 }
             }
             cached.gradients = Some(Arc::new(map));
         }
         gradient = Some(*shade);
-        gradient_changed =
-            cached.gradients.as_ref().and_then(|g| g.get(&shape.id())) != Some(shade);
+        gradient_changed = match cached.gradients.as_ref().and_then(|g| g.get(&shape.id())) {
+            Some(None) => return Ok(None),
+            Some(Some(current)) => current != shade,
+            None => true,
+        };
     } else if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
@@ -488,6 +491,8 @@ pub(crate) fn shape_plan(
         let Some(id) = frame.blip_id() else {
             return Ok(None);
         };
+        litchi_ppt::writer::blip::replacement_kind(&data)
+            .map_err(|e| native_edit_error(litchi_ppt::slide_order::Error::Refused(e).into()))?;
         let index = match &mut cached.images {
             Some(index) => index,
             slot @ None => slot.insert(Arc::new(litchi_ppt::presentation::PictureIndex::new(
@@ -754,14 +759,6 @@ fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Resu
 }
 
 fn stage_one(edit: &mut litchi_ppt::package::edit::Edit, plan: &Plan) -> Result<()> {
-    if let Some(shade) = plan.gradient {
-        edit.set_gradients(plan.target.slide(), &[(plan.target.shape(), shade)])
-            .map_err(native_edit_error)?;
-    }
-    if let Some(data) = plan.picture.as_deref() {
-        edit.set_picture_sources(&[(plan.target, data)])
-            .map_err(native_edit_error)?;
-    }
     if let Some(text) = plan.text.as_deref() {
         edit.set_shape_text(plan.target, text.to_owned())
             .map_err(native_edit_error)?;
@@ -775,8 +772,15 @@ fn stage_one(edit: &mut litchi_ppt::package::edit::Edit, plan: &Plan) -> Result<
 
 fn replay_prefix(source: &litchi_ppt::Package, items: &[Item]) -> Result<()> {
     let mut edit = source.edit().map_err(native_edit_error)?;
-    for item in items {
-        stage_one(&mut edit, &item.plan).map_err(|error| error.with_item(item.index))?;
+    if items
+        .first()
+        .is_some_and(|i| i.plan.picture.is_some() || i.plan.gradient.is_some())
+    {
+        stage_all(&mut edit, items)?;
+    } else {
+        for item in items {
+            stage_one(&mut edit, &item.plan).map_err(|error| error.with_item(item.index))?;
+        }
     }
     edit.commit().map_err(native_edit_error).map(|_| ())
 }
