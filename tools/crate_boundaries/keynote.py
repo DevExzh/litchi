@@ -1007,11 +1007,11 @@ KEYNOTE_MOVIE_TITLE_RAW_ID_PARAMETER = re.compile(
     r"(?:u64|Option[ \t\r\n]*<[ \t\r\n]*u64[ \t\r\n]*>)"
     r"(?=$|[^A-Za-z0-9_])"
 )
-KEYNOTE_MOVIE_TITLE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_movie_caption_codec.rs"
-)
+KEYNOTE_CODEC_ROOT = Path("crates/litchi-iwa-codecs/src/keynote")
+KEYNOTE_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_ROOT / "mod.rs"
+KEYNOTE_MOVIE_TITLE_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "movie_caption.rs"
 KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "caption_graph.rs"
-KEYNOTE_MOVIE_TITLE_CODEC_MODULE = "keynote_movie_caption_codec"
+KEYNOTE_MOVIE_TITLE_CODEC_MODULE = "litchi_iwa_codecs::keynote::movie_caption"
 KEYNOTE_MOVIE_TITLE_GRAPH_CODEC_MODULE = "litchi_iwa_codecs::chart::caption_graph"
 KEYNOTE_MOVIE_TITLE_CODEC_FUNCTIONS = frozenset(
     {
@@ -1432,13 +1432,9 @@ KEYNOTE_MOVIE_GEOMETRY_RAW_ID_PARAMETER = re.compile(
 KEYNOTE_MOVIE_GEOMETRY_TRANSACTION_MODULE = re.compile(
     r"(?m)^[ \t]*(?:pub[ \t]+)?mod[ \t]+(?:r#)?transaction\b"
 )
-KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_movie_geometry_codec.rs"
-)
-KEYNOTE_MOVIE_GEOMETRY_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_MOVIE_GEOMETRY_CODEC_MODULE = "keynote_movie_geometry_codec"
+KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "movie_geometry.rs"
+KEYNOTE_MOVIE_GEOMETRY_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
+KEYNOTE_MOVIE_GEOMETRY_CODEC_MODULE = "movie_geometry"
 KEYNOTE_MOVIE_GEOMETRY_CODEC_FUNCTIONS = frozenset(
     {
         "decode_movie_geometry_with_report",
@@ -1489,11 +1485,11 @@ KEYNOTE_MOVIE_GEOMETRY_CODEC_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_movie_geometry_codec.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/keynote_movie_geometry_codec.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_movie_geometry.rs"),
 )
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_movie_geometry_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/keynote_movie_geometry_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_movie_geometry"),
 )
 KEYNOTE_MOVIE_GEOMETRY_PACKAGE_MARKER_GROUPS = {
@@ -1843,13 +1839,9 @@ KEYNOTE_MEDIA_PROPERTIES_PACKAGE_METHODS = frozenset(
 KEYNOTE_MEDIA_PROPERTIES_EDIT_METHODS = frozenset(
     {"set", "commit"}
 )
-KEYNOTE_MEDIA_PROPERTIES_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_media_properties_codec.rs"
-)
-KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_MEDIA_PROPERTIES_CODEC_MODULE = "keynote_media_properties_codec"
+KEYNOTE_MEDIA_PROPERTIES_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "media_properties.rs"
+KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
+KEYNOTE_MEDIA_PROPERTIES_CODEC_MODULE = "media_properties"
 KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE = (
     "buffa_keynote_media_properties_generated"
 )
@@ -2128,21 +2120,19 @@ KEYNOTE_SLIDE_MEDIA_DATA_RAW_ID_PARAMETER = re.compile(
     r"(?=$|[^A-Za-z0-9_])"
 )
 KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES = (
-    Path("crates/litchi-iwa-protos/src/keynote_media_codec.rs"),
+    KEYNOTE_CODEC_ROOT / "media.rs",
     Path("crates/litchi-iwa-protos/src/package_metadata_media_codec.rs"),
 )
-KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
+KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE = IWA_PROTOS_FACADE_SOURCE
 KEYNOTE_SLIDE_MEDIA_DATA_CODEC_APIS = {
-    "keynote_media_codec": (
+    KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES[0]: (
         "decode_data_reference",
         "decode_data_reference_with_report",
         "DataReferenceSnapshot",
         "DecodeOptions",
         "DecodeReport",
     ),
-    "package_metadata_media_codec": (
+    KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES[1]: (
         "visit_package_metadata_media",
         "prepare_package_metadata_media_rewrite",
         "rewrite_package_metadata_media",
@@ -2620,19 +2610,13 @@ KEYNOTE_SLIDE_DRAWABLE_COMMENT_NATIVE_TEST_SOURCE = Path(
     "crates/litchi-keynote/tests/slide_drawable_comments.rs"
 )
 KEYNOTE_SLIDE_DRAWABLE_COMMENT_NATIVE_TEST_NAME = "permanent_native_fixture_is_pinned"
-KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_media_lifecycle_codec.rs"
-)
-KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_CHILD_ROOT = Path(
-    "crates/litchi-iwa-protos/src/keynote_media_lifecycle_codec"
-)
+KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "media_lifecycle.rs"
+KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_CHILD_ROOT = KEYNOTE_CODEC_ROOT / "media_lifecycle"
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_NODE_CACHE_SOURCE = (
     KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_CHILD_ROOT / "node_cache.rs"
 )
-KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_MODULE = "keynote_media_lifecycle_codec"
+KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
+KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_MODULE = "media_lifecycle"
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/KNMediaLifecycleArchive.proto"
 )
@@ -5629,18 +5613,14 @@ KEYNOTE_PLACEHOLDER_VISIBILITY_WIRE_TYPES = frozenset(
 )
 
 
-KEYNOTE_MEDIA_CREATION_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_media_creation_codec.rs"
-)
-KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
+KEYNOTE_MEDIA_CREATION_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "media_creation.rs"
+KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
 KEYNOTE_MEDIA_CREATION_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/"
     "TSDKeynoteMediaCreationArchive.proto"
 )
 KEYNOTE_MEDIA_CREATION_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
-KEYNOTE_MEDIA_CREATION_CODEC_MODULE = "keynote_media_creation_codec"
+KEYNOTE_MEDIA_CREATION_CODEC_MODULE = "media_creation"
 KEYNOTE_MEDIA_CREATION_GENERATED_MODULE = (
     "buffa_keynote_media_creation_generated"
 )
@@ -7906,7 +7886,7 @@ def audit_keynote_media_creation_codec_source_topology(
         )
     else:
         codec_source = _mask_rust_cfg_test_items(
-            codec_path.read_text(encoding="utf-8")
+            iwa_codec_source(codec_path)
         )
         codec = _mask_rust_non_code(codec_source)
         for marker in KEYNOTE_MEDIA_CREATION_CODEC_REQUIRED_MARKERS:
@@ -7997,20 +7977,24 @@ def audit_keynote_media_creation_codec_source_topology(
                 f"public module {KEYNOTE_MEDIA_CREATION_CODEC_MODULE}: "
                 f"{KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
             )
+        schema_path = root / IWA_PROTOS_FACADE_SOURCE
+        schema = _mask_rust_cfg_test_items(
+            schema_path.read_text(encoding="utf-8") if schema_path.is_file() else ""
+        )
         if re.search(
             rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
             rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
             rf"\s*\{{",
-            public_source,
+            schema,
         ) is None:
             violations.append(
                 "focused Keynote media-creation generated Buffa view must remain "
-                f"hidden: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"hidden: {IWA_PROTOS_FACADE_SOURCE}"
             )
-        if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in public_source:
+        if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in schema:
             violations.append(
                 "focused Keynote media-creation generated Buffa include is "
-                f"missing: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"missing: {IWA_PROTOS_FACADE_SOURCE}"
             )
 
     return sorted(set(violations))
@@ -12188,15 +12172,16 @@ def audit_keynote_slide_media_data_codec_source_topology(
         return []
 
     violations: list[str] = []
-    for codec_name, required in KEYNOTE_SLIDE_MEDIA_DATA_CODEC_APIS.items():
-        codec_path = root / Path("crates/litchi-iwa-protos/src") / f"{codec_name}.rs"
+    for codec_file, required in KEYNOTE_SLIDE_MEDIA_DATA_CODEC_APIS.items():
+        codec_name = codec_file.stem
+        codec_path = root / codec_file
         if not codec_path.is_file():
             violations.append(
                 "focused litchi-keynote slide-media data codec is missing: "
                 f"{codec_path.relative_to(root)}"
             )
             continue
-        source = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        source = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         code = _mask_rust_non_code(source)
         for name in required:
             if re.search(
@@ -12219,7 +12204,7 @@ def audit_keynote_slide_media_data_codec_source_topology(
         if not codec_path.is_file():
             continue
         source = _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if not any(marker in source for marker in markers):
             violations.append(
@@ -12227,21 +12212,24 @@ def audit_keynote_slide_media_data_codec_source_topology(
                 f"{label} marker: {codec_path.relative_to(root)}"
             )
 
-    public_source_path = root / KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
-    if public_source_path.is_file():
-        public_source = _mask_rust_cfg_test_items(
-            public_source_path.read_text(encoding="utf-8")
+    for codec in KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES:
+        facade = (
+            KEYNOTE_CODEC_PUBLIC_SOURCE
+            if codec.parent == KEYNOTE_CODEC_ROOT
+            else KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
         )
-        for codec_name in KEYNOTE_SLIDE_MEDIA_DATA_CODEC_APIS:
-            if re.search(
-                rf"(?m)^\s*pub\s+mod\s+{re.escape(codec_name)}\s*;",
-                public_source,
-            ) is None:
-                violations.append(
-                    "focused litchi-keynote slide-media data codec is not exposed through "
-                    f"the neutral proto crate: {codec_name}: "
-                    f"{KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE}"
-                )
+        public_path = root / facade
+        public_source = _mask_rust_cfg_test_items(
+            public_path.read_text(encoding="utf-8") if public_path.is_file() else ""
+        )
+        if re.search(
+            rf"(?m)^\s*pub\s+mod\s+{re.escape(codec.stem)}\s*;",
+            public_source,
+        ) is None:
+            violations.append(
+                "focused litchi-keynote slide-media data codec is not exposed through "
+                f"its owning module: {codec.stem}: {facade}"
+            )
 
     generated_decode = re.compile(
         r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)?"
@@ -12253,7 +12241,7 @@ def audit_keynote_slide_media_data_codec_source_topology(
         if not absolute.is_file():
             continue
         source = _mask_rust_non_code(
-            _mask_rust_cfg_test_items(absolute.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(absolute))
         )
         for match in generated_decode.finditer(source):
             line_number = source.count("\n", 0, match.start()) + 1
@@ -13264,12 +13252,12 @@ def _audit_keynote_slide_media_lifecycle_comment_codec(
 def audit_keynote_slide_media_lifecycle_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Require the neutral bounded lazy lifecycle codec and private projection."""
+    """Require the neutral bounded lazy lifecycle codec and hidden projection."""
 
     codec_path = root / KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_SOURCE
     if not codec_path.is_file():
         return []
-    raw = codec_path.read_text(encoding="utf-8")
+    raw = iwa_codec_source(codec_path)
     source = _mask_rust_cfg_test_items(raw)
     code = _mask_rust_non_code(source)
     violations: list[str] = []
@@ -13332,7 +13320,7 @@ def audit_keynote_slide_media_lifecycle_codec_source_topology(
         )
     child_path = root / KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_NODE_CACHE_SOURCE
     child = (
-        _mask_rust_cfg_test_items(child_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(child_path))
         if child_path.is_file()
         else ""
     )
@@ -13378,7 +13366,7 @@ def audit_keynote_slide_media_lifecycle_codec_source_topology(
     if re.search(
         r"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{0,180}?"
         r"^\s*pub\s+mod\s+node_cache\s*;",
-        source,
+        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8")),
     ) is None:
         violations.append(
             "focused Keynote media lifecycle codec is missing its hidden node-cache module: "
@@ -13485,16 +13473,16 @@ def _audit_keynote_media_lifecycle_projection(
                 "focused Keynote media lifecycle Buffa budget is missing marker "
                 f"{marker}: crates/litchi-iwa-protos/build.rs"
             )
-    public_path = root / KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_PROTOS_FACADE_SOURCE
     public = public_path.read_text(encoding="utf-8") if public_path.is_file() else ""
     if re.search(
         r"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{0,260}?"
-        r"^\s*mod\s+buffa_keynote_media_lifecycle_generated\b",
+        r"^\s*pub\s+mod\s+buffa_keynote_media_lifecycle_generated\b",
         public,
     ) is None:
         violations.append(
-            "focused Keynote media lifecycle generated Buffa projection must remain private: "
-            f"{KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE}"
+            "focused Keynote media lifecycle generated Buffa projection must remain hidden: "
+            f"{IWA_PROTOS_FACADE_SOURCE}"
         )
     if (
         "buffa-keynote-media-lifecycle" not in public
@@ -13502,7 +13490,7 @@ def _audit_keynote_media_lifecycle_projection(
     ):
         violations.append(
             "focused Keynote media lifecycle generated projection include is missing: "
-            f"{KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_PROTOS_FACADE_SOURCE}"
         )
     return violations
 
@@ -15294,7 +15282,7 @@ def audit_keynote_movie_geometry_facade_source_topology(
                 )
 
     codec_path = root / KEYNOTE_MOVIE_GEOMETRY_CODEC_SOURCE
-    codec = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+    codec = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     codec_code = _mask_rust_non_code(codec)
     for function in sorted(KEYNOTE_MOVIE_GEOMETRY_CODEC_FUNCTIONS):
         if re.search(rf"\b(?:pub[ \t]+)?fn[ \t]+{re.escape(function)}\b", codec_code) is None:
@@ -15372,10 +15360,10 @@ def audit_keynote_movie_geometry_resource_source_topology(
                 "focused litchi-keynote movie-geometry owner is missing "
                 f"{label} marker: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
             )
-    if "keynote_movie_geometry_codec" not in owner:
+    if "litchi_iwa_codecs::keynote::movie_geometry" not in owner:
         violations.append(
             "focused litchi-keynote movie-geometry owner must route through hidden "
-            f"keynote_movie_geometry_codec: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
+            f"litchi_iwa_codecs::keynote::movie_geometry: {KEYNOTE_MOVIE_GEOMETRY_OWNER_SOURCE}"
         )
     return sorted(set(violations))
 
@@ -15474,7 +15462,7 @@ def audit_keynote_movie_geometry_completion_source_topology(
         return []
 
     codec = _mask_rust_non_code(
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     )
     semantic = (
         _mask_rust_non_code(
@@ -15751,7 +15739,7 @@ def audit_keynote_audio_position_codec_source_topology(
     if not _keynote_audio_position_owner_present(root):
         return []
     codec_path = root / KEYNOTE_AUDIO_POSITION_CODEC_SOURCE
-    codec_raw = codec_path.read_text(encoding="utf-8")
+    codec_raw = iwa_codec_source(codec_path)
     codec = _mask_rust_cfg_test_items(codec_raw)
     code = _mask_rust_non_code(codec)
     violations: list[str] = []
@@ -15864,7 +15852,7 @@ def audit_keynote_audio_position_resource_source_topology(
     )
     codec = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""
@@ -16162,7 +16150,7 @@ def audit_keynote_media_properties_codec_source_topology(
         return []
 
     codec_path = root / KEYNOTE_MEDIA_PROPERTIES_CODEC_SOURCE
-    raw = codec_path.read_text(encoding="utf-8")
+    raw = iwa_codec_source(codec_path)
     source = _mask_rust_cfg_test_items(raw)
     code = _mask_rust_non_code(source)
     violations: list[str] = []
@@ -16221,23 +16209,27 @@ def audit_keynote_media_properties_codec_source_topology(
             f"{KEYNOTE_MEDIA_PROPERTIES_CODEC_MODULE}: "
             f"{KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE}"
         )
+    schema_path = root / IWA_PROTOS_FACADE_SOURCE
+    schema = _mask_rust_cfg_test_items(
+        schema_path.read_text(encoding="utf-8") if schema_path.is_file() else ""
+    )
     if re.search(
         rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
         rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE)}\s*\{{",
-        public_source,
+        schema,
     ) is None:
         violations.append(
             "focused Keynote media-properties generated Buffa view must remain hidden: "
-            f"{KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_PROTOS_FACADE_SOURCE}"
         )
     for marker in (
         "buffa-keynote-media-properties",
         "iwa_keynote_media_properties_buffa_protos.rs",
     ):
-        if marker not in public_source:
+        if marker not in schema:
             violations.append(
                 "focused Keynote media-properties generated Buffa include is missing "
-                f"{marker}: {KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE}"
+                f"{marker}: {IWA_PROTOS_FACADE_SOURCE}"
             )
     return sorted(set(violations))
 
@@ -16255,7 +16247,7 @@ def audit_keynote_media_properties_resource_source_topology(
         _mask_rust_cfg_test_items(owner_path.read_text(encoding="utf-8"))
     )
     codec = _mask_rust_non_code(
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     )
     prepared = owner + "\n" + codec
     violations: list[str] = []

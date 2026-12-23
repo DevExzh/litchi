@@ -428,7 +428,7 @@ fn candidate_field_count(
 
 fn candidate_work_estimate(output_bytes: usize, nested_bytes: usize) -> Result<usize, DecodeError> {
     output_bytes
-        // Candidate strict root walk (2x) plus its private Buffa borrowed
+        // Candidate strict root walk (2x) plus its hidden Buffa borrowed
         // projection walk (1x), followed by each nested number message (2x).
         .checked_mul(3)
         .and_then(|value| {
