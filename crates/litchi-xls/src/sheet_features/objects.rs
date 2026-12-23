@@ -1530,9 +1530,7 @@ impl Edit {
                             "the picture needs an unambiguous embedded image store",
                         )
                     };
-                    if offset < range.1
-                        || entries.len() != usize::from(u16_at(&bytes, store_at) >> 4)
-                    {
+                    if offset < range.1 {
                         return Err(unsupported());
                     }
                     let old = u32_at(&self.stream, offset);
@@ -1568,7 +1566,9 @@ impl Edit {
                     // Keep all earlier picture indices stable, even when the
                     // old entry now has no references.
                     let refs_at = current.at + 8 + 24;
-                    let refs = u32_at(&bytes, refs_at)
+                    let refs = self
+                        .blip_uses(&globals, &group, old)
+                        .unwrap_or_else(|| u32_at(&bytes, refs_at))
                         .checked_sub(1)
                         .ok_or_else(unsupported)?;
                     bytes[refs_at..refs_at + 4].copy_from_slice(&refs.to_le_bytes());
@@ -1645,7 +1645,7 @@ impl Edit {
 
     /// Release one reference to blip `pib`; the last blip of the store goes
     /// when nothing references it.
-    fn release_blip(&mut self, pib: u32) -> Result<()> {
+    fn release_blip(&mut self, pib: u32, still_attached: bool) -> Result<()> {
         let globals = Globals::parse(&self.stream)?;
         let Some(group) = Self::group(&self.stream, &globals)? else {
             return Ok(());
@@ -1672,7 +1672,11 @@ impl Edit {
             ));
         }
         let refs_at = entry.at + 8 + 24;
-        let refs = u32_at(&bytes, refs_at).saturating_sub(1);
+        let Some(uses) = self.blip_uses(&globals, &group, pib) else {
+            // An unreadable drawing cannot prove the entry is unused.
+            return Ok(());
+        };
+        let refs = uses.saturating_sub(u32::from(still_attached));
         if refs == 0 && index + 1 == entries.len() {
             // `check` keeps the entry inside the store and the store inside
             // the container, so these lengths cover what is removed.
@@ -1966,7 +1970,7 @@ impl Edit {
         let object = self.remove_object(sheet, position)?;
         if picture {
             if let Some(prop) = object.prop(0x0104) {
-                self.release_blip(prop.value)?;
+                self.release_blip(prop.value, false)?;
             }
         }
         self.drop_empty_group()
