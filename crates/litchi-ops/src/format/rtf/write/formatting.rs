@@ -34,7 +34,7 @@ fn assignments<'a, 'v>(
     props.iter().filter_map(move |(key, value)| {
         let Some(index) = TABLE_KEYS
             .iter()
-            .position(|name| key.eq_ignore_ascii_case(name))
+            .position(|name| super::name_eq(key.as_str(), name))
         else {
             return Some((key, value));
         };

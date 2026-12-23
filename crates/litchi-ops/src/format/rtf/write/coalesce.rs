@@ -660,7 +660,7 @@ pub(super) fn body_step(step: &Step<'_>) -> bool {
 }
 
 fn name_is(step: &Step<'_>, name: &str) -> bool {
-    step.name().eq_ignore_ascii_case(name)
+    super::name_eq(step.name(), name)
 }
 
 fn make_plan(

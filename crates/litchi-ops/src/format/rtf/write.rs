@@ -22,6 +22,7 @@ use crate::props::{IntoProps, Props};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
+use super::paragraph::named as name_eq;
 mod appearance;
 pub(crate) mod append;
 pub(crate) mod coalesce;
@@ -176,7 +177,7 @@ pub(crate) fn add_command(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
-    if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
+    if name_eq(node.kind_name(), "r") || name_eq(node.kind_name(), "run") {
         if parent.element_kind() != super::Kind::Paragraph {
             return Err(Error::new(
                 Code::UnsupportedType,
@@ -186,7 +187,7 @@ pub(crate) fn add_command(
         }
         return add_run_with_limits(file, parent, node, limits, replay);
     }
-    if node.kind_name().eq_ignore_ascii_case("tab") {
+    if name_eq(node.kind_name(), "tab") {
         let paragraph = parent
             .body_paragraph()
             .and(parent.paragraph_position())
@@ -209,9 +210,7 @@ pub(crate) fn add_command(
         )
         .with_format(FileFormat::Rtf));
     }
-    if !node.kind_name().eq_ignore_ascii_case("p")
-        && !node.kind_name().eq_ignore_ascii_case("paragraph")
-    {
+    if !name_eq(node.kind_name(), "p") && !name_eq(node.kind_name(), "paragraph") {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the RTF structural verb supports paragraph nodes only",
@@ -555,7 +554,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let compare_resources = props.iter().any(|(key, _)| {
         formatting::TABLE_KEYS
             .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
+            .any(|name| name_eq(key.as_str(), name))
     });
     let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;
