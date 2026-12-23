@@ -2,7 +2,9 @@
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
-use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties, PhysicalJustification};
+use crate::parts::pap::{
+    Justification, LineSpacingType, ParagraphFlag, ParagraphProperties, PhysicalJustification,
+};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
@@ -23,6 +25,11 @@ pub enum ParagraphValue {
     Flag(ParagraphFlag, bool),
     /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
     OutlineLevel(u8),
+    /// Change the spacing rule, keeping the magnitude of the existing LSPD
+    /// (default 240). The multiple-line types all select automatic spacing.
+    LineRule(LineSpacingType),
+    /// Clear background shading with an explicit RGB fill.
+    Fill([u8; 3]),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -50,6 +57,11 @@ impl ParagraphValue {
         match self {
             Self::Flag(flag, _) => flag.opcodes(),
             Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
+            Self::Fill(_) => &[
+                crate::sprm_operations::SPRM_P_SHD80,
+                crate::sprm_operations::SPRM_P_SHD,
+            ],
+            Self::LineRule(_) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
             Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
@@ -80,9 +92,23 @@ impl ParagraphValue {
         }
     }
 
-    fn encode(self, output: &mut Vec<u8>) -> Result<()> {
+    fn encode(self, output: &mut Vec<u8>, line: Option<i16>) -> Result<()> {
+        if let Self::Fill(rgb) = self {
+            crate::body_text::append_fill(output, self.opcodes(), rgb);
+            return Ok(());
+        }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::LineRule(rule) => {
+                let magnitude = line.filter(|&height| height != 0).unwrap_or(240).abs();
+                let (height, multiple) = match rule {
+                    LineSpacingType::Exactly => (-magnitude, 0u16),
+                    LineSpacingType::AtLeast => (magnitude, 0),
+                    _ => (magnitude, 1),
+                };
+                output.extend_from_slice(&height.to_le_bytes());
+                output.extend_from_slice(&multiple.to_le_bytes());
+            },
             Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
             Self::Flag(_, value)
@@ -125,13 +151,27 @@ impl ParagraphValue {
                 .iter()
                 .any(|v| matches!(v, Self::Flag(key, _) if *key == flag))
         };
-        let horizontal =
-            !p.bi_directional && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
+        let logical = p.bi_directional || specified(ParagraphFlag::RightToLeft);
+        let horizontal = !p.mirror_indents || specified(ParagraphFlag::MirrorIndents);
         let indent = horizontal
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
         match self {
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
+            Self::Fill([r, g, b]) => match p.shading {
+                None => Ok(false),
+                Some(shade) if shade.pattern == crate::parts::pap::ShadingPattern::Auto => {
+                    Ok(shade.background_color == Some((r, g, b)))
+                },
+                Some(_) => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+            },
+            Self::LineRule(rule) => {
+                let mode = |r| match r {
+                    LineSpacingType::Exactly | LineSpacingType::AtLeast => r,
+                    _ => LineSpacingType::Multiple,
+                };
+                Ok(p.line_spacing.is_some() && mode(p.line_spacing_type) == mode(rule))
+            },
             // Heading styles 1 through 9 determine their own level ([MS-DOC] 2.6.2).
             Self::OutlineLevel(v)
                 if !matches!(p.style_index, Some(1..=9))
@@ -139,15 +179,18 @@ impl ParagraphValue {
             {
                 Ok(p.outline_level == Some(v))
             },
-            Self::Alignment(v) if horizontal => Ok(p.justification == v),
+            Self::Alignment(v) if horizontal => {
+                Ok((!logical || p.logical_justification) && p.justification == v)
+            },
             Self::LeftIndent(v) if indent && p.indent_left_chars.is_none() => {
-                Ok(p.indent_left == Some(i32::from(v)))
+                Ok((!logical || p.logical_left_indent) && p.indent_left == Some(i32::from(v)))
             },
             Self::RightIndent(v) if indent && p.indent_right_chars.is_none() => {
-                Ok(p.indent_right == Some(i32::from(v)))
+                Ok((!logical || p.logical_right_indent) && p.indent_right == Some(i32::from(v)))
             },
             Self::FirstLineIndent(v) if indent && p.indent_first_line_chars.is_none() => {
-                Ok(p.indent_first_line == Some(i32::from(v)))
+                Ok((!logical || p.logical_first_line_indent)
+                    && p.indent_first_line == Some(i32::from(v)))
             },
             Self::SpaceBefore(v)
                 if (!p.space_before_auto || specified(ParagraphFlag::SpaceBeforeAuto))
@@ -178,7 +221,6 @@ impl ParagraphValue {
                     Self::SpaceAfter(_) if p.space_after_lines.is_some() => "spaceAfterLines",
                     Self::SpaceBefore(_) => "spaceBeforeAuto",
                     Self::SpaceAfter(_) => "spaceAfterAuto",
-                    _ if p.bi_directional => "the paragraph direction",
                     _ if !horizontal => "mirrorIndents",
                     _ if !indent => "list numbering",
                     Self::LeftIndent(_) => "leftChars",
@@ -213,7 +255,7 @@ impl Edit {
             if remove.contains(&value.opcodes()[0]) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            value.encode(&mut encoded)?;
+            value.encode(&mut encoded, None)?;
             remove.extend_from_slice(value.opcodes());
         }
         if values.is_empty() {
@@ -221,7 +263,8 @@ impl Edit {
         }
         let (start, mark, before) = self.untracked_paragraph(position)?;
         let body = &before[2..];
-        if papx_body_sprms(body)?.iter().any(|s| {
+        let modifiers = papx_body_sprms(body)?;
+        if modifiers.iter().any(|s| {
             matches!(
                 s.opcode,
                 SPRM_P_HUGE_PAPX | SPRM_P_TABLE_PROPS | SPRM_P_WALL
@@ -256,9 +299,9 @@ impl Edit {
         // Keep that representation, including its original header.
         let current = resolve(original_style, &direct)?;
         let (style, properties) = if style == original_style || current.style_index == Some(style) {
-            (original_style, current)
+            (original_style, &current)
         } else {
-            (style, resolve(style, &direct)?)
+            (style, &resolve(style, &direct)?)
         };
         // Direct sprmPIstd and sprmPIstdPermute can override the PAPX
         // header. Preserve them and refuse an ineffective style change.
@@ -272,6 +315,98 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
+        // The new style can change direction before the explicit flags are
+        // applied. Interpret the paragraph's own Word 97 operands only in
+        // their original direction, never in that intermediate state.
+        let rtl = values
+            .iter()
+            .find_map(|v| match v {
+                ParagraphValue::Flag(ParagraphFlag::RightToLeft, rtl) => Some(*rtl),
+                _ => None,
+            })
+            .unwrap_or(properties.bi_directional);
+        let switching = current.bi_directional != rtl;
+        let editing_rtl_indents =
+            rtl && (remove.contains(&SPRM_P_DXA_LEFT) || remove.contains(&SPRM_P_DXA_RIGHT));
+        let direct_has = |op| modifiers.iter().any(|s| s.opcode == op);
+        let inherited_alignment = !direct_has(SPRM_P_JC) && !direct_has(SPRM_P_JC_LOGICAL);
+        // LibreOffice keeps inherited alignment on the old page edge unless
+        // the logical alignment accompanies the direction in the PAPX.
+        let pin_alignment = inherited_alignment && rtl != properties.bi_directional;
+        let mut expanded;
+        let values = if switching || editing_rtl_indents || pin_alignment {
+            expanded = values.to_vec();
+            if !remove.contains(&SPRM_P_JC) {
+                if pin_alignment {
+                    expanded.push(ParagraphValue::Alignment(
+                        properties.alignment_in_text_direction(),
+                    ));
+                } else if switching && !inherited_alignment && !current.logical_justification {
+                    expanded.push(ParagraphValue::Alignment(
+                        current.alignment_in_text_direction(),
+                    ));
+                }
+            }
+            let mut preserve =
+                |opcode, value: Option<i32>, setting: fn(i16) -> ParagraphValue| -> Result<()> {
+                    if !remove.contains(&opcode)
+                        && let Some(value) = value
+                    {
+                        expanded.push(setting(i16::try_from(value).map_err(|_overflow| {
+                            Error::Refused(Refusal::ParagraphLayoutDependency)
+                        })?));
+                    }
+                    Ok(())
+                };
+            if !properties.logical_left_indent && properties.indent_left.is_some()
+                || !properties.logical_right_indent && properties.indent_right.is_some()
+            {
+                let [mut start, mut end] = current.indents_in_text_direction();
+                if style != original_style {
+                    // A new style supplies only the sides without a direct
+                    // indent. Resolve those before writing either side, since
+                    // a logical indent can mask its physical counterpart.
+                    let left = direct_has(SPRM_P_DXA_LEFT) && !current.logical_left_indent;
+                    let right = direct_has(SPRM_P_DXA_RIGHT) && !current.logical_right_indent;
+                    let leading = direct_has(SPRM_P_DXA_LEFT_2000)
+                        || if current.bi_directional { right } else { left };
+                    let trailing = direct_has(SPRM_P_DXA_RIGHT_2000)
+                        || if current.bi_directional { left } else { right };
+                    if !leading || !trailing {
+                        let inherited = resolve(style, &[])?.indents_in_text_direction();
+                        if !leading {
+                            start = inherited[0];
+                        }
+                        if !trailing {
+                            end = inherited[1];
+                        }
+                    }
+                }
+                preserve(
+                    SPRM_P_DXA_LEFT,
+                    start.or(properties.indent_left.map(|_| 0)),
+                    ParagraphValue::LeftIndent,
+                )?;
+                preserve(
+                    SPRM_P_DXA_RIGHT,
+                    end.or(properties.indent_right.map(|_| 0)),
+                    ParagraphValue::RightIndent,
+                )?;
+            }
+            if switching
+                && !current.logical_first_line_indent
+                && (style == original_style || direct_has(SPRM_P_DXA_LEFT1))
+            {
+                preserve(
+                    SPRM_P_DXA_LEFT1,
+                    current.indent_first_line,
+                    ParagraphValue::FirstLineIndent,
+                )?;
+            }
+            expanded.as_slice()
+        } else {
+            values
+        };
         let flags = if values
             .iter()
             .any(|v| matches!(v, ParagraphValue::Flag(_, false)))
@@ -286,16 +421,19 @@ impl Edit {
         for &value in values {
             // A stored off must override Word's default even if the legacy
             // Boolean projection already reads false for an omitted setting.
-            if !value.holds(&properties, values)?
-                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
+            if !value.holds(properties, values)?
+                || (pin_alignment && matches!(value, ParagraphValue::Alignment(_)))
+                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, properties).is_none())
             {
-                value.encode(&mut encoded)?;
+                value.encode(&mut encoded, properties.line_spacing)?;
                 remove.extend_from_slice(value.opcodes());
             }
         }
         let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
-            if !properties.mirror_indents
+            if !properties.bi_directional
+                && !values.contains(&ParagraphValue::Flag(ParagraphFlag::RightToLeft, true))
+                && !properties.mirror_indents
                 && !values.contains(&ParagraphValue::Flag(ParagraphFlag::MirrorIndents, true))
             {
                 let start = layout.len();

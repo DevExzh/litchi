@@ -393,6 +393,8 @@ with open("presentation.pptx", "rb") as f:
 - `File.format`, `File.closed`, `File.signed`, `File.locked`: The detected format; whether the file is closed, signed or locked
 - **`create(format)`**: A new, empty document of a `FileFormat`
 - **`schema(format)`**: The property registry of a `FileFormat`, as a typed dict
+- **`File.replace(target, find, replacement, *, match_case=True, whole_word=False)`**
+  returns a new file with literal matches replaced in the target.
 - **`File.set(target, props)`**: Set properties; returns the new `File`
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time

@@ -3553,6 +3553,11 @@ impl Edit {
                     crate::format::ppt::write::find::find_replace(handle, target, &spec, &limits)?;
                 wrap_ppt(handle, commit, matched)
             },
+            #[cfg(iwork_adapter)]
+            File::Pages(handle) | File::Keynote(handle) | File::Numbers(handle) => {
+                let (commit, matched) = handle.find_replace(target, &spec, &limits)?;
+                wrap_iwork(handle, commit, matched)
+            },
             _ => Err(crate::find::unsupported(file)),
         })
     }
