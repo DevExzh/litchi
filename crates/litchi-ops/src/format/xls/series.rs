@@ -69,18 +69,12 @@ pub(super) fn values(
     let c = &entry.chart;
     let s = &c.series[index];
     let data = |kind: CacheKind| {
-        let mut cells: Vec<_> = c
-            .cached_values
-            .iter()
-            .filter(|v| v.kind == kind && usize::from(v.series) == index)
-            .collect();
-        cells.sort_by_key(|v| v.point);
         let linked = &d.linked[kind as usize];
-        if cells.is_empty() && linked.is_empty() {
+        if linked.is_empty() {
             return None;
         }
         let mut text = String::new();
-        for (i, v) in cells.iter().map(|v| &v.value).chain(linked).enumerate() {
+        for (i, v) in linked.iter().enumerate() {
             if i != 0 {
                 text.push(',');
             }
@@ -97,7 +91,7 @@ pub(super) fn values(
         .iter()
         .find(|g| g.order == s.chart_group)
         .map(|g| &g.kind);
-    let scatter = matches!(group,Some(GroupKind::Scatter{flags,..}) if flags&1==0);
+    let scatter = matches!(group, Some(GroupKind::Scatter { flags, .. }) if flags & 1 == 0);
     let line = scatter
         || matches!(
             group,
@@ -165,7 +159,9 @@ pub(super) fn values(
         marker.map(|m| {
             Value::from(format!(
                 "#{}",
-                color(1, "solidFill srgbClr").unwrap_or_else(|| rgb(&m.2))
+                color(1, "solidFill srgbClr")
+                    .or_else(|| d.fill.map(|v| rgb(&v)))
+                    .unwrap_or_else(|| rgb(&m.2))
             ))
         }),
         line.then_some(Value::Bool(d.smooth)),
@@ -222,7 +218,7 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
                 },
                 None => (None, raw),
             };
-            if i == 0 && !text.starts_with('=') && (tab.is_none() || parse_area(cells).is_none()) {
+            if i == 0 && !text.starts_with('=') && tab.is_none() {
                 if text.encode_utf16().count() > 255 {
                     return Err(invalid());
                 }

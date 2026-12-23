@@ -211,7 +211,15 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     ]
 }
 
-fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Feature {
+fn chart(index: usize, mut entry: chart::Entry, mut details: chart::ChartDetails) -> Feature {
+    // SIIndex cells are interleaved by row. Distribute them once, keeping
+    // the worksheet fallback only for columns with no cache.
+    entry.chart.cached_values.sort_by_key(|cell| cell.point);
+    for cell in entry.chart.cached_values.drain(..) {
+        if let Some(d) = details.series.get_mut(cell.series as usize) {
+            d.linked[cell.kind as usize].push(cell.value);
+        }
+    }
     let c = &entry.chart;
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
@@ -235,10 +243,8 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
     };
     let mut children = Vec::new();
     let parent = Some(index as u32);
-    for i in 0..c.series.len() {
-        let fallback = chart::SeriesDetails::default();
-        let values =
-            super::super::series::values(&entry, i, details.series.get(i).unwrap_or(&fallback));
+    for (i, series) in details.series.iter().enumerate() {
+        let values = super::super::series::values(&entry, i, series);
         let name = values[0]
             .as_ref()
             .and_then(Value::as_str)
