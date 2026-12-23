@@ -65,9 +65,7 @@ pub(super) fn value(format: &[(A, String)], key: A) -> Option<Value<'_>> {
             (Some(_), _) | (_, Some("single")) => "single",
             _ => return None,
         }),
-        A::Font => Value::Text(Cow::Borrowed(
-            raw.or_else(|| get(A::FontName))?.trim_matches(['\'', '"']),
-        )),
+        A::Font => Value::Text(Cow::Borrowed(raw?.trim_matches(['\'', '"']))),
         A::Color => Value::Color(Color::parse(raw?, ColorContext::Drawing).ok()?),
         A::Size => Value::Length(Length::parse(raw?).ok()?),
         A::Align => Value::Token(match raw? {
@@ -103,11 +101,7 @@ pub(super) fn value(format: &[(A, String)], key: A) -> Option<Value<'_>> {
         },
         A::Shadow => match raw? {
             "hidden" => Value::Token("none"),
-            "visible" => Value::Text(Cow::Owned(
-                get(A::ShadowColor)
-                    .unwrap_or("#000000")
-                    .to_ascii_uppercase(),
-            )),
+            "visible" => Value::Text(Cow::Owned(get(A::ShadowColor)?.to_ascii_uppercase())),
             _ => return None,
         },
         _ => return None,

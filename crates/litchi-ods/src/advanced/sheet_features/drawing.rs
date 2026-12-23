@@ -6,7 +6,7 @@ use super::{
     splice_sheet, tag_parts,
 };
 use litchi_core::Result;
-use litchi_odf_common::drawing::style::{StartTag, StyleSource, copy_style};
+use litchi_odf_common::drawing::style::{StartTag, StyleSource, copy_style, set_script_property};
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 litchi_odf_common::odf_keyword_enum! {
@@ -32,6 +32,26 @@ litchi_odf_common::odf_keyword_enum! {
         Size => "fo:font-size",
     }
 }
+
+// Reporting one value for a whole drawing requires agreement across
+// all three scripts. A missing variant can inherit a different value.
+static SCRIPT_PROPERTIES: &[(Attr, &str, &str)] = &[
+    (
+        Attr::Bold,
+        "style:font-weight-asian",
+        "style:font-weight-complex",
+    ),
+    (
+        Attr::Italic,
+        "style:font-style-asian",
+        "style:font-style-complex",
+    ),
+    (
+        Attr::Size,
+        "style:font-size-asian",
+        "style:font-size-complex",
+    ),
+];
 
 impl Attr {
     fn group(self) -> usize {
@@ -85,6 +105,12 @@ impl<'a> Styles<'a> {
                 && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
             {
                 by_name.insert(format!("{family}:{name}"), i);
+            } else if is_element(s, STYLE, "font-face")
+                && s.parent
+                    .is_some_and(|p| is_element(&spans[p], OFFICE, "font-face-decls"))
+                && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
+            {
+                by_name.insert(format!("face:{name}"), i);
             }
         }
         Self {
@@ -127,16 +153,41 @@ impl<'a> Styles<'a> {
             if s.namespace.as_deref() != Some(STYLE) || !GROUPS.contains(&s.local.as_str()) {
                 continue;
             }
-            for (key, value) in tag_parts(&self.xml[s.start..s.tag_end])?.1 {
-                if let Some(a) = Attr::parse(&key)
+            let attrs = tag_parts(&self.xml[s.start..s.tag_end])?.1;
+            for (key, value) in &attrs {
+                if let Some(a) = Attr::parse(key)
                     && GROUPS[a.group()] == s.local
+                    && a != Attr::FontName
                 {
-                    // A local font overrides both ways of naming an inherited font.
-                    if matches!(a, Attr::FontName | Attr::Font) {
-                        result.retain(|(k, _)| !matches!(k, Attr::FontName | Attr::Font));
-                    }
                     result.retain(|(k, _)| *k != a);
-                    result.push((a, value));
+                    result.push((a, value.clone()));
+                }
+            }
+            if s.local == "text-properties" {
+                let get = |name: &str| {
+                    attrs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.as_str())
+                };
+                if matches!(get("style:use-window-font-color"), Some("true" | "1")) {
+                    result.retain(|(k, _)| *k != Attr::Color);
+                }
+                // References take precedence over fo:font-family regardless of attribute order.
+                if let Some(name) = get("style:font-name") {
+                    result.retain(|(k, _)| *k != Attr::Font);
+                    if let Some(&face) = self.by_name.get(&format!("face:{name}"))
+                        && let Some(family) =
+                            attribute(self.xml, &self.spans[face], b"svg:font-family")?
+                    {
+                        result.push((Attr::Font, family));
+                    }
+                }
+                for &(attr, asian, complex) in SCRIPT_PROPERTIES {
+                    let western = get(attr.as_str());
+                    if western != get(asian) || western != get(complex) {
+                        result.retain(|(k, _)| *k != attr);
+                    }
                 }
             }
         }
@@ -148,7 +199,7 @@ impl<'a> Styles<'a> {
         self.overlay(i, b"draw:style-name", "graphic", &mut base)?;
         self.overlay(i, b"draw:text-style-name", "paragraph", &mut base)?;
         let mut common: Option<Format> = None;
-        for p in direct(self.spans, i, TEXT, "p") {
+        for (p, _) in descendants(self.spans, i).filter(|(_, s)| is_element(s, TEXT, "p")) {
             let mut style = base.clone();
             self.overlay(p, b"text:style-name", "paragraph", &mut style)?;
             // A paragraph containing only styled spans has no characters
@@ -275,12 +326,16 @@ impl Editor<'_> {
         let Styles { xml, spans, .. } = self.styles;
         let mut groups: [Vec<Property>; 3] = Default::default();
         for (key, value) in format {
+            if SCRIPT_PROPERTIES.iter().any(|(attr, ..)| attr == key) {
+                set_script_property(&mut groups[2], "style", "fo", &key.as_str()[3..], value);
+                continue;
+            }
             groups[key.group()].push((key.as_str().into(), Some(value.clone())));
             if *key == Attr::Font {
                 groups[2].push(("style:font-name".into(), None));
             }
             if *key == Attr::Color {
-                groups[2].push(("style:use-window-font-color".into(), None));
+                groups[2].push(("style:use-window-font-color".into(), Some("false".into())));
             }
         }
         let [graphic, paragraph, text] = groups;

@@ -118,7 +118,7 @@ fn pictures_and_shapes_share_one_style_publication() {
 #[test]
 fn shared_paragraph_and_span_styles_in_flat_sheets() {
     let xml=include_str!("../../../../test-data/odf/ods/sheet-shapes.fods")
-      .replace("<office:body>",r#"<office:automatic-styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><style:style style:name="para" style:family="paragraph"><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style><style:style style:name="span" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style></office:automatic-styles><office:body>"#)
+      .replace("<office:body>",r#"<office:automatic-styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><style:style style:name="para" style:family="paragraph"><style:text-properties fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold" fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"/></style:style><style:style style:name="span" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style></office:automatic-styles><office:body>"#)
       .replace("<text:p>Quarterly totals",r#"<text:p text:style-name="para">Quarterly <text:span text:style-name="span">totals</text:span>"#)
       .replace("<text:p>Go",r#"<text:p text:style-name="para">Go"#);
     let path = "/Shapes/shape[1]";
@@ -240,4 +240,120 @@ fn dump_warns_once_per_sheet_with_drawings() {
     assert_eq!(warnings.len(), 2);
     assert!(warnings[0].contains("/sheet[1]"));
     assert!(warnings[1].contains("/sheet[3]"));
+}
+
+fn styled(properties: &str, shape: &str) -> File {
+    let xml = format!(
+        r#"<office:document office:version="1.3"
+        office:mimetype="application/vnd.oasis.opendocument.spreadsheet"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+        xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        {properties}
+        <office:body><office:spreadsheet><table:table table:name="Sheet1">
+        <table:shapes>{shape}</table:shapes>
+        <table:table-row><table:table-cell/></table:table-row>
+        </table:table></office:spreadsheet></office:body></office:document>"#
+    );
+    litchi_ops::open_bytes(xml.into_bytes()).must()
+}
+
+#[test]
+fn mixed_scripts_need_matching_size_weight_and_style() {
+    let file = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Mixed" style:family="paragraph">
+        <style:text-properties fo:font-size="28pt" fo:font-weight="bold"
+            style:font-weight-asian="normal" style:font-weight-complex="bold"
+            fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="normal"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Mixed">中文 Latin عربي</text:p></draw:rect>"#,
+    );
+    for key in ["size", "bold", "italic"] {
+        assert_eq!(prop(&file, SHAPE, key), None, "{key}");
+    }
+    let props = props! { Key::wire("bold") => true, Key::wire("italic") => true, Key::wire("size") => "28pt" };
+    let updated = file.set(SHAPE, props.clone()).must();
+    let bytes = updated.to_bytes().must();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    for script in ["asian", "complex"] {
+        for (key, value) in [("weight", "bold"), ("style", "italic"), ("size", "28pt")] {
+            assert!(xml.contains(&format!("style:font-{key}-{script}=\"{value}\"")));
+        }
+    }
+    assert_eq!(prop(&updated, SHAPE, "italic").as_deref(), Some("true"));
+    assert_eq!(updated.set(SHAPE, props).must().to_bytes().must(), bytes);
+}
+
+#[test]
+fn list_items_participate_in_the_whole_shape_value() {
+    let file = styled(
+        r#"<office:automatic-styles>
+        <style:style style:name="Heading" style:family="paragraph">
+        <style:text-properties fo:font-weight="bold"
+            style:font-weight-asian="bold" style:font-weight-complex="bold"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect><text:p text:style-name="Heading">Head</text:p>
+           <text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list></draw:rect>"#,
+    );
+    assert_eq!(prop(&file, SHAPE, "bold"), None);
+    let updated = file.set(SHAPE, props! {Key::wire("bold")=>true}).must();
+    let bytes = updated.to_bytes().must();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("<text:list-item><text:p text:style-name=")
+    );
+    assert_eq!(prop(&updated, SHAPE, "bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn missing_shadow_color_and_automatic_text_color_are_not_explicit_colors() {
+    let file = styled(
+        r##"<office:styles><style:style style:name="Parent" style:family="graphic">
+            <style:graphic-properties draw:shadow-color="#ff0000"/></style:style></office:styles>
+        <office:automatic-styles>
+        <style:style style:name="G" style:family="graphic" style:parent-style-name="Parent">
+            <style:graphic-properties draw:shadow="visible"/></style:style>
+        <style:style style:name="P" style:family="paragraph">
+            <style:text-properties fo:color="#ff0000" style:use-window-font-color="true"/>
+        </style:style></office:automatic-styles>"##,
+        r#"<draw:rect draw:style-name="G"><text:p text:style-name="P">Text</text:p></draw:rect>"#,
+    );
+    assert_eq!(prop(&file, SHAPE, "shadow"), None);
+    assert_eq!(prop(&file, SHAPE, "color"), None);
+    for props in [
+        props! {Key::wire("color")=>"#FF0000",Key::wire("shadow")=>"#000000"},
+        props! {Key::wire("shadow")=>"#000000",Key::wire("color")=>"#FF0000"},
+    ] {
+        let updated = file.set(SHAPE, props).must();
+        assert_eq!(prop(&updated, SHAPE, "color").as_deref(), Some("#FF0000"));
+        assert_eq!(prop(&updated, SHAPE, "shadow").as_deref(), Some("#000000"));
+    }
+}
+
+#[test]
+fn font_face_references_resolve_to_families() {
+    let file = styled(
+        r#"<office:font-face-decls>
+        <style:font-face style:name="FaceA" svg:font-family="'Liberation Serif'"/>
+        </office:font-face-decls>
+        <office:automatic-styles><style:style style:name="P" style:family="paragraph">
+        <style:text-properties style:font-name="FaceA" fo:font-family="Fallback"/>
+        </style:style></office:automatic-styles>"#,
+        r#"<draw:rect draw:text-style-name="P"><text:p>Text</text:p></draw:rect>"#,
+    );
+    let font = prop(&file, SHAPE, "font").unwrap();
+    assert_eq!(font, "Liberation Serif");
+    assert_eq!(
+        file.set(SHAPE, props! {Key::wire("font")=>font})
+            .must()
+            .to_bytes()
+            .must(),
+        file.to_bytes().must()
+    );
 }
