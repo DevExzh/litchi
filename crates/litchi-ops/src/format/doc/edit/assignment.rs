@@ -208,7 +208,8 @@ impl Assignment {
     pub(super) fn paragraph_overrides(&mut self) {
         self.formats.retain(|format| {
             if let Format::Character(CharacterValue::Shading(shade)) = format {
-                self.layout.push(ParagraphValue::Shading(*shade));
+                self.layout
+                    .push(ParagraphValue::Background(shade.background_color));
                 false
             } else if let Format::Character(CharacterValue::SnapToGrid(on)) = format {
                 self.layout.push(ParagraphValue::SnapToGrid(*on));

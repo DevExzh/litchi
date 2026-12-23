@@ -704,3 +704,26 @@ impl super::Assignment {
         Ok(edit.changes()?.len() - before)
     }
 }
+
+// Some native refusals surface only when opening or publishing the edit.
+// Keep parsing and resource errors intact in warning mode.
+#[cold]
+pub(super) fn target_error(props: &crate::Props<'_>, error: Error) -> Error {
+    if !matches!(
+        error.code(),
+        Code::DocumentProtected | Code::UnsupportedCapability
+    ) || error.property_wire().is_some()
+    {
+        return error;
+    }
+    for (key, _) in props.iter() {
+        if spec::RUN_PROPS[spec::RUN_SCRIPT + 12..spec::RUN_SCRIPT + 24]
+            .iter()
+            .any(|entry| key.eq_ignore_ascii_case(entry.name))
+            || key.eq_ignore_ascii_case("hidden")
+        {
+            return unsupported(key.as_str(), error.message());
+        }
+    }
+    error
+}

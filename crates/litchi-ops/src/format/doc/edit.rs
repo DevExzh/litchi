@@ -920,8 +920,8 @@ impl Doc {
         replay: bool,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
+        let props = Props::from_props(props)?;
         let result = (|| -> Result<WriteCommit> {
-            let props = Props::from_props(props)?;
             if let Some(commit) = self.set_document(&target, &props, limits)? {
                 return Ok(commit);
             }
@@ -1191,7 +1191,7 @@ impl Doc {
             Ok(candidate)
         })();
         self.check_source_for_write()?;
-        result
+        result.map_err(|e| run::target_error(&props, e))
     }
 
     /// [`Self::add_with_limits`] under the default semantic limits.
@@ -1284,7 +1284,7 @@ impl Doc {
             Ok((self.publish(edit, 1, limits)?, paragraph_path(position)))
         })();
         self.check_source()?;
-        result
+        result.map_err(|e| run::target_error(node.props(), e))
     }
 
     fn add_run(
@@ -1309,6 +1309,13 @@ impl Doc {
         )?;
         let mut staged = 0usize;
         for (key, value) in node.props().iter() {
+            if key.eq_ignore_ascii_case("specVanish") {
+                boolean(value, "specVanish")?;
+                return Err(run::unsupported(
+                    key.as_str(),
+                    "a DOC style separator requires a line break",
+                ));
+            }
             if !super::spec::RUN_PROPS
                 .iter()
                 .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
