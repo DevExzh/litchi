@@ -159,11 +159,17 @@ pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 /// `baseline` (string): run, tc in odp, ppt, pptx.
 pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
 
+/// `bdr` (string): run in docx.
+pub const BDR: PropKey<Text> = PropKey::new("bdr");
+
 /// `behindDoc` (bool, read only): shape in doc, docx, rtf.
 pub const BEHIND_DOC: PropKey<bool> = PropKey::new("behindDoc");
 
 /// `behindText` (bool): picture, shape in docx.
 pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
+
+/// `bidi` (bool): style in docx.
+pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
 /// `binCount` (int): chart in docx, pptx, xlsx.
 pub const BIN_COUNT: PropKey<i64> = PropKey::new("binCount");
@@ -930,7 +936,7 @@ pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-/// `kern` (int): placeholder, run, shape in pptx.
+/// `kern` (int): placeholder, run, shape in docx, pptx.
 pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `kerning` (bool): placeholder, run, shape in odp.
@@ -1365,6 +1371,9 @@ pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 /// `pattern` (string): placeholder, shape in pptx.
 pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
+/// `pbdr` (string): style in docx.
+pub const PBDR: PropKey<Text> = PropKey::new("pbdr");
+
 /// `percent` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PERCENT: PropKey<bool> = PropKey::new("percent");
 
@@ -1560,7 +1569,7 @@ pub const ROWS: PropKey<i64> = PropKey::new("rows");
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
 pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
-/// `rtl` (bool): presentation, run in ppt, pptx, rtf.
+/// `rtl` (bool): paragraph, presentation, run, style in docx, ppt, pptx, rtf.
 pub const RTL: PropKey<bool> = PropKey::new("rtl");
 
 /// `rtlGutter` (bool): section in doc, docx.
@@ -1665,7 +1674,7 @@ pub const SERIES_SHADOW: PropKey<Text> = PropKey::new("seriesShadow");
 /// `serlines` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERLINES: PropKey<Text> = PropKey::new("serlines");
 
-/// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
+/// `shading` (color | string): cell, heading, paragraph, run, style in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
 /// `shadow` (bool | string): paragraph, picture, placeholder, run, shape, textbox in doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1761,7 +1770,7 @@ pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 /// `smooth` (bool): chart, series in docx, pptx, xlsb, xlsx.
 pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
-/// `snapToGrid` (bool): paragraph in docx.
+/// `snapToGrid` (bool): paragraph, run, style in docx.
 pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
@@ -1802,6 +1811,9 @@ pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
 
 /// `spacing` (number): placeholder, run, shape in odp, pptx.
 pub const SPACING: PropKey<f64> = PropKey::new("spacing");
+
+/// `specVanish` (bool): run in docx.
+pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
 /// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
@@ -6795,7 +6807,7 @@ pub mod paragraph {
     pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 
     /// `font` (string), scoped to the `paragraph` element.
-    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hangingChars` (int), scoped to the `paragraph` element.
@@ -6926,6 +6938,10 @@ pub mod paragraph {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
 
+    /// `rtl` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const RUN_RTL: PropKey<bool> = PropKey::new("rtl");
+
     /// `section` (int, read only), scoped to the `paragraph` element.
     /// Declared by pages.
     pub const SECTION: PropKey<i64> = PropKey::new("section");
@@ -7051,7 +7067,7 @@ pub mod paragraph {
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `vertAlign` (enum), scoped to the `paragraph` element.
-    /// Declared by doc, rtf.
+    /// Declared by doc, docx, rtf.
     pub const VERT_ALIGN: PropKey<tokens::paragraph::VertAlign> = PropKey::new("vertAlign");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
@@ -7155,22 +7171,25 @@ pub mod paragraph {
 pub mod pbdr {
     use super::*;
 
-    /// `pbdr.bar` (string): paragraph in docx.
+    /// `pbdr.all` (string): style in docx.
+    pub const ALL: PropKey<Text> = PropKey::new("pbdr.all");
+
+    /// `pbdr.bar` (string): paragraph, style in docx.
     pub const BAR: PropKey<Text> = PropKey::new("pbdr.bar");
 
-    /// `pbdr.between` (string): paragraph in docx.
+    /// `pbdr.between` (string): paragraph, style in docx.
     pub const BETWEEN: PropKey<Text> = PropKey::new("pbdr.between");
 
-    /// `pbdr.bottom` (string): paragraph in docx.
+    /// `pbdr.bottom` (string): paragraph, style in docx.
     pub const BOTTOM: PropKey<Text> = PropKey::new("pbdr.bottom");
 
-    /// `pbdr.left` (string): paragraph in docx.
+    /// `pbdr.left` (string): paragraph, style in docx.
     pub const LEFT: PropKey<Text> = PropKey::new("pbdr.left");
 
-    /// `pbdr.right` (string): paragraph in docx.
+    /// `pbdr.right` (string): paragraph, style in docx.
     pub const RIGHT: PropKey<Text> = PropKey::new("pbdr.right");
 
-    /// `pbdr.top` (string): paragraph in docx.
+    /// `pbdr.top` (string): paragraph, style in docx.
     pub const TOP: PropKey<Text> = PropKey::new("pbdr.top");
 }
 
@@ -8740,6 +8759,10 @@ pub mod run {
     /// Declared by odp, ppt, pptx.
     pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
 
+    /// `bdr` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const BDR: PropKey<Text> = PropKey::new("bdr");
+
     /// `bold` (bool), scoped to the `run` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
@@ -8768,16 +8791,20 @@ pub mod run {
     /// Declared by doc, docx, rtf.
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
+    /// `em` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const EM: PropKey<tokens::run::Em> = PropKey::new("em");
+
     /// `emboss` (bool), scoped to the `run` element.
     /// Declared by doc, docx, rtf.
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `run` element.
-    /// Declared by rtf.
+    /// Declared by docx, rtf.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `font` (string), scoped to the `run` element.
-    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hidden` (bool, read only), scoped to the `run` element.
@@ -8797,7 +8824,7 @@ pub mod run {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
-    /// Declared by pptx.
+    /// Declared by docx, pptx.
     pub const KERN: PropKey<i64> = PropKey::new("kern");
 
     /// `kerning` (bool), scoped to the `run` element.
@@ -8829,8 +8856,12 @@ pub mod run {
     pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
     /// `rtl` (bool), scoped to the `run` element.
-    /// Declared by rtf.
+    /// Declared by docx, rtf.
     pub const RTL: PropKey<bool> = PropKey::new("rtl");
+
+    /// `shading` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const SHADING: PropKey<Text> = PropKey::new("shading");
 
     /// `shadow` (bool), scoped to the `run` element.
     /// Declared by doc, docx, rtf.
@@ -8844,9 +8875,17 @@ pub mod run {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
+    /// `snapToGrid` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
+
     /// `spacing` (number), scoped to the `run` element.
     /// Declared by odp, pptx.
     pub const SPACING: PropKey<f64> = PropKey::new("spacing");
+
+    /// `specVanish` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
     /// `strike` (bool | enum), scoped to the `run` element.
     /// Declared by doc, docx, odm, odp, odt, oth, pptx, rtf, xlsb, xlsx.
@@ -8881,7 +8920,7 @@ pub mod run {
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `vertAlign` (enum), scoped to the `run` element.
-    /// Declared by doc, rtf.
+    /// Declared by doc, docx, rtf.
     pub const VERT_ALIGN: PropKey<tokens::run::VertAlign> = PropKey::new("vertAlign");
 
     /// `bold.cs` (bool), scoped to the `run` element.
@@ -10678,17 +10717,21 @@ pub mod style {
     /// Declared by doc, docx.
     pub const AUTO_REDEFINE: PropKey<bool> = PropKey::new("autoRedefine");
 
-    /// `autoSpaceDE` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `autoSpaceDE` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
 
-    /// `autoSpaceDN` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `autoSpaceDN` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 
     /// `basedOn` (string), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
     pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
+
+    /// `bidi` (bool), scoped to the `style` element.
+    /// Declared by docx.
+    pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
     /// `bold` (bool), scoped to the `style` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -10778,8 +10821,8 @@ pub mod style {
     /// Declared by doc, docx, rtf.
     pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-    /// `kinsoku` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `kinsoku` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `leftChars` (int), scoped to the `style` element.
@@ -10826,8 +10869,8 @@ pub mod style {
     /// Declared by doc, docx, rtf.
     pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
-    /// `overflowPunct` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `overflowPunct` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageBreakBefore` (bool), scoped to the `style` element.
@@ -10837,6 +10880,10 @@ pub mod style {
     /// `parent` (string, read only), scoped to the `style` element.
     /// Declared by odm, odt, oth.
     pub const PARENT: PropKey<Text> = PropKey::new("parent");
+
+    /// `pbdr` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const PBDR: PropKey<Text> = PropKey::new("pbdr");
 
     /// `qFormat` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
@@ -10850,9 +10897,17 @@ pub mod style {
     /// Declared by doc, docx.
     pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
 
+    /// `rtl` (bool), scoped to the `style` element.
+    /// Declared by docx.
+    pub const RTL: PropKey<bool> = PropKey::new("rtl");
+
     /// `semiHidden` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
     pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
+
+    /// `shading` (color), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `size` (font-size), scoped to the `style` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -10861,6 +10916,10 @@ pub mod style {
     /// `smallCaps` (bool), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
     pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
+
+    /// `snapToGrid` (bool), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
     /// `spaceAfter` (length), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
@@ -10898,16 +10957,16 @@ pub mod style {
     /// Declared by doc, docx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
-    /// `suppressAutoHyphens` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `suppressAutoHyphens` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const SUPPRESS_AUTO_HYPHENS: PropKey<bool> = PropKey::new("suppressAutoHyphens");
 
-    /// `suppressLineNumbers` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `suppressLineNumbers` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbers");
 
-    /// `topLinePunct` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `topLinePunct` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 
     /// `type` (enum), scoped to the `style` element.
@@ -10931,15 +10990,15 @@ pub mod style {
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `vertAlign` (enum), scoped to the `style` element.
-    /// Declared by rtf.
+    /// Declared by docx, rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
 
     /// `widowControl` (bool), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
     pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
-    /// `wordWrap` (bool, read only), scoped to the `style` element.
-    /// Declared by doc.
+    /// `wordWrap` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
     pub const WORD_WRAP: PropKey<bool> = PropKey::new("wordWrap");
 
     /// `basedOn.path` (string, read only), scoped to the `style` element.
@@ -10981,6 +11040,34 @@ pub mod style {
     /// `lang.latin` (string), scoped to the `style` element.
     /// Declared by docx.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
+
+    /// `pbdr.all` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const ALL: PropKey<Text> = PropKey::new("pbdr.all");
+
+    /// `pbdr.bar` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const BAR: PropKey<Text> = PropKey::new("pbdr.bar");
+
+    /// `pbdr.between` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const BETWEEN: PropKey<Text> = PropKey::new("pbdr.between");
+
+    /// `pbdr.bottom` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const BOTTOM: PropKey<Text> = PropKey::new("pbdr.bottom");
+
+    /// `pbdr.left` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const LEFT: PropKey<Text> = PropKey::new("pbdr.left");
+
+    /// `pbdr.right` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const RIGHT: PropKey<Text> = PropKey::new("pbdr.right");
+
+    /// `pbdr.top` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const TOP: PropKey<Text> = PropKey::new("pbdr.top");
 }
 
 /// The `styles.*` properties.
