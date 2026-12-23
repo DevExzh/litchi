@@ -63,6 +63,11 @@ impl Axis {
         let [first, last] = self.percentages().ok_or(CROP)?;
         let [a, b] = crop;
         let fractions = [a.unwrap_or(first), b.unwrap_or(last)];
+        // An aggregate crop may repeat zero edges on an axis with no
+        // stored extent. That axis needs no size to leave it untouched.
+        if !resize && fractions == [first, last] {
+            return Ok(None);
+        }
         let [a, b] = fractions;
         let remaining = i64::from(FULL) - i64::from(a) - i64::from(b);
         if remaining <= 0 {
@@ -75,7 +80,7 @@ impl Axis {
         // At 100% some readers ignore the crop when computing the extent.
         if let Some(goal) = self.goal.filter(|n| *n > 0) {
             let mut candidate = Self::at_goal(goal, fractions, self.scale).ok_or(CROP)?;
-            if !resize && (candidate.edges == self.edges || fractions == [first, last]) {
+            if !resize && candidate.edges == self.edges {
                 return Ok(None);
             }
             if let Some(span) = candidate.visible().filter(|n| *n > 0) {

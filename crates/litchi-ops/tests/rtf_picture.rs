@@ -332,3 +332,12 @@ fn typed_crop_edges_use_percent_units() {
         .unwrap();
     assert_crop(&edited, [12.5, 5., 0., 0.]);
 }
+
+#[test]
+fn aggregate_zero_edges_do_not_require_an_unrelated_dimension() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\pard X{\pict\picwgoal1440\pngblip 00}\par}".to_vec()).unwrap();
+    let edited = file.set(FIRST, wire_props! {"crop"=>"10,0,0,0"}).unwrap();
+    assert_eq!(property(&file, "width"), property(&edited, "width"));
+    assert_eq!(property(&edited, "crop"), "10,0,0,0");
+}

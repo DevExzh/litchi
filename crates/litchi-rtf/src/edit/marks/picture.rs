@@ -68,7 +68,7 @@ impl PicturePatch {
                 "RTF picture alt text cannot have outer spaces or control characters",
             ));
         }
-        if let Some(bytes) = data {
+        if let Some(bytes) = self.data.as_deref() {
             picture_payload::validate_supported_image(
                 crate::picture::detect_image_type(bytes),
                 bytes,
