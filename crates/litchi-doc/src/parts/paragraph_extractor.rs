@@ -78,6 +78,7 @@ pub(crate) struct SharedParagraph {
 pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
+    pub(crate) modifiers: super::chp::RunModifiers,
     pub(crate) range: CpRange,
 }
 
@@ -803,13 +804,14 @@ impl<'a> ParagraphExtractor<'a> {
                     continue;
                 }
 
-                let properties =
+                let (properties, modifiers) =
                     run.cascaded(self.stylesheet, table_style_chpx, &paragraph_style_chpx)?;
                 Self::push_run(
                     &mut runs,
                     SharedRun {
                         text: run_text,
                         properties,
+                        modifiers,
                         range: CpRange {
                             start: actual_start,
                             end: actual_end,
@@ -825,14 +827,17 @@ impl<'a> ParagraphExtractor<'a> {
             if !para_text.is_empty()
                 && let Some(range) = CpRange::new(para_start, para_end)
             {
-                let properties = cascade_character_properties_with_table(
+                let mut modifiers = Default::default();
+                let properties = cascade::cascade_with_modifiers(
                     self.stylesheet,
                     table_style_chpx,
                     &paragraph_style_chpx,
                     &CharacterProperties::default(),
                     &[],
+                    &mut modifiers,
                 )?;
                 runs.push(SharedRun {
+                    modifiers,
                     text: para_text,
                     properties: Arc::new(properties),
                     range,
@@ -847,6 +852,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
+            && previous.modifiers == run.modifiers
             && previous.properties == run.properties
         {
             previous.text.push_str(&run.text);
@@ -964,14 +970,14 @@ mod tests {
         };
         let bold: Arc<[u8]> = [0x35, 0x08, 1].into();
         let italic: Arc<[u8]> = [0x36, 0x08, 1].into();
-        let first = format.cascaded(None, &[], &bold).unwrap();
-        let again = format.cascaded(None, &[], &bold).unwrap();
+        let (first, _) = format.cascaded(None, &[], &bold).unwrap();
+        let (again, _) = format.cascaded(None, &[], &bold).unwrap();
         assert!(Arc::ptr_eq(&first, &again));
         assert_eq!(first.is_bold, Some(true));
-        let other = format.cascaded(None, &[], &italic).unwrap();
+        let (other, _) = format.cascaded(None, &[], &italic).unwrap();
         assert_eq!(other.is_italic, Some(true));
         assert_eq!(other.is_bold, None);
-        let table = format.cascaded(None, &italic, &bold).unwrap();
+        let (table, _) = format.cascaded(None, &italic, &bold).unwrap();
         assert_eq!((table.is_bold, table.is_italic), (Some(true), Some(true)));
     }
 
@@ -991,6 +997,7 @@ mod tests {
         let run = |text: &str, properties: &CharacterProperties, start: u32| SharedRun {
             text: text.to_string(),
             properties: Arc::new(properties.clone()),
+            modifiers: Default::default(),
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
         let consolidate = |source: Vec<SharedRun>| {

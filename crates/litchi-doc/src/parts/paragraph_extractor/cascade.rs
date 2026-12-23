@@ -1,6 +1,7 @@
 //! Character style resolution for extracted runs.
 
 use super::{Arc, CharacterFormat, CharacterProperties, Result, StyleSheet};
+use crate::parts::chp::RunModifiers;
 use crate::sprm::Grpprl;
 use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_type};
 
@@ -10,7 +11,7 @@ impl CharacterFormat {
         stylesheet: Option<&StyleSheet>,
         table: &[u8],
         paragraph: &Arc<[u8]>,
-    ) -> Result<Arc<CharacterProperties>> {
+    ) -> Result<(Arc<CharacterProperties>, RunModifiers)> {
         // With no direct style switch the bytes of the two style layers
         // completely determine the result. Cache one ordinary paragraph
         // style per direct format. Table conditions use their own cascade.
@@ -21,27 +22,29 @@ impl CharacterFormat {
             table.is_empty() && self.direct_only && paragraph.len() <= MAX_CACHED_STYLE_BYTES;
         if cacheable {
             if paragraph.is_empty() {
-                return Ok(Arc::clone(&self.properties));
+                return Ok((Arc::clone(&self.properties), self.modifiers));
             }
-            if let Some((bytes, resolved)) = self.styled.get()
+            if let Some((bytes, resolved, modifiers)) = self.styled.get()
                 && (Arc::ptr_eq(bytes, paragraph) || bytes.as_ref() == paragraph.as_ref())
             {
-                return Ok(Arc::clone(resolved));
+                return Ok((Arc::clone(resolved), *modifiers));
             }
         }
-        let resolved = Arc::new(cascade_character_properties_with_table(
+        let mut modifiers = self.modifiers;
+        let resolved = Arc::new(cascade_with_modifiers(
             stylesheet,
             table,
             paragraph,
             &self.properties,
             &self.direct_grpprl,
+            &mut modifiers,
         )?);
         if cacheable && self.styled.get().is_none() {
             let _ = self
                 .styled
-                .set((Arc::clone(paragraph), Arc::clone(&resolved)));
+                .set((Arc::clone(paragraph), Arc::clone(&resolved), modifiers));
         }
-        Ok(resolved)
+        Ok((resolved, modifiers))
     }
 }
 
@@ -68,6 +71,24 @@ pub(crate) fn cascade_character_properties_with_table(
     direct_properties: &CharacterProperties,
     direct_grpprl: &[u8],
 ) -> Result<CharacterProperties> {
+    cascade_with_modifiers(
+        stylesheet,
+        table_style_chpx,
+        paragraph_style_chpx,
+        direct_properties,
+        direct_grpprl,
+        &mut RunModifiers::default(),
+    )
+}
+
+pub(super) fn cascade_with_modifiers(
+    stylesheet: Option<&StyleSheet>,
+    table_style_chpx: &[u8],
+    paragraph_style_chpx: &[u8],
+    direct_properties: &CharacterProperties,
+    direct_grpprl: &[u8],
+    modifiers: &mut RunModifiers,
+) -> Result<CharacterProperties> {
     if stylesheet.is_none() && table_style_chpx.is_empty() && paragraph_style_chpx.is_empty() {
         return Ok(direct_properties.clone());
     }
@@ -76,10 +97,17 @@ pub(crate) fn cascade_character_properties_with_table(
     // repair in the document report; this lazy cascade applies the same
     // repairs without recording them a second time.
     let mut repairs = crate::leniency::ToleranceReport::default();
-    let mut paragraph_baseline = CharacterProperties::from_sprm(table_style_chpx)?;
+    let (mut paragraph_baseline, _, mut inherited) =
+        CharacterProperties::decode_chpx(table_style_chpx, &mut repairs)?;
     for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
-        CharacterProperties::apply_sprm(&mut paragraph_baseline, &sprm, &mut repairs)?;
+        CharacterProperties::apply_sprm(
+            &mut paragraph_baseline,
+            &sprm,
+            &mut repairs,
+            &mut inherited,
+        )?;
     }
+    *modifiers = inherited;
     let mut current = paragraph_baseline.clone();
     let sprms = Grpprl::parse(direct_grpprl)?;
     for sprm in sprms.iter() {
@@ -88,24 +116,23 @@ pub(crate) fn cascade_character_properties_with_table(
         }
         if sprm.opcode == SPRM_C_ISTD {
             let requested = sprm.operand_word().ok_or_else(|| {
-                crate::package::Error::Corrupted(
-                    "sprmCIstd is missing its style index".to_string(),
-                )
+                crate::package::Error::Corrupted("sprmCIstd is missing its style index".to_string())
             })?;
             let style_chpx = stylesheet
                 .map(|styles| styles.resolve_character_style_sprms(requested))
                 .transpose()?
                 .map(|(_, character)| character)
                 .unwrap_or_default();
+            *modifiers = inherited;
             let mut styled = paragraph_baseline.clone();
             for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
-                CharacterProperties::apply_sprm(&mut styled, &style_sprm, &mut repairs)?;
+                CharacterProperties::apply_sprm(&mut styled, &style_sprm, &mut repairs, modifiers)?;
             }
             styled.style_index = Some(requested);
             preserve_character_style_state(&current, &mut styled);
             current = styled;
         } else {
-            CharacterProperties::apply_sprm(&mut current, &sprm, &mut repairs)?;
+            CharacterProperties::apply_sprm(&mut current, &sprm, &mut repairs, modifiers)?;
         }
     }
     Ok(current)

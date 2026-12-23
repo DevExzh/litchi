@@ -35,12 +35,6 @@ pub struct CharacterProperties {
     pub is_italic: Option<bool>,
     /// Underline style
     pub underline: UnderlineStyle,
-    /// Whether a Kul operand explicitly selects the underline, including none.
-    pub underline_specified: bool,
-    /// East Asian emphasis mark (sprmCKcd).
-    pub emphasis: Option<u8>,
-    /// Whether the characters follow the document grid.
-    pub snap_to_grid: Option<bool>,
     /// Strikethrough
     pub is_strikethrough: Option<bool>,
     /// Double strikethrough
@@ -730,8 +724,6 @@ impl CharacterProperties {
             || self.is_strikethrough.is_some()
             || self.font_size.is_some()
             || self.color.is_some()
-            || self.emphasis.is_some()
-            || self.snap_to_grid.is_some()
             || self.underline_color.is_some()
             || self.border.is_some()
             || self.shading.is_some()
@@ -754,4 +746,16 @@ impl CharacterProperties {
             || self.properties_preserved_for_revision
             || !self.conditional_formats.is_empty()
     }
+}
+
+// Additional run state, kept separate so callers can still exhaustively
+// destructure CharacterProperties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RunModifiers {
+    /// Whether a Kul operand explicitly selects the underline, including none.
+    pub underline_specified: bool,
+    /// East Asian emphasis mark (sprmCKcd).
+    pub emphasis: Option<u8>,
+    /// Whether the characters follow the document grid.
+    pub snap_to_grid: Option<bool>,
 }

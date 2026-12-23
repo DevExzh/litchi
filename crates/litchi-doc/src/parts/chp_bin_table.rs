@@ -1,5 +1,5 @@
 use super::bin_table::{BinRun, FormatCache, normalize};
-use super::chp::CharacterProperties;
+use super::chp::{CharacterProperties, RunModifiers};
 use super::fkp::{ChpxFkp, FkpEntryRef};
 use super::piece_table::PieceTable;
 /// `CHPBinTable` (Character Property Bin Table) parser.
@@ -41,8 +41,9 @@ pub(crate) struct CharacterFormat {
     pub(crate) properties: Arc<CharacterProperties>,
     /// A successfully decoded group without a character-style switch.
     pub(crate) direct_only: bool,
+    pub(crate) modifiers: RunModifiers,
     /// One paragraph-style cascade shared by runs with the same direct CHPX.
-    pub(crate) styled: OnceLock<(Arc<[u8]>, Arc<CharacterProperties>)>,
+    pub(crate) styled: OnceLock<(Arc<[u8]>, Arc<CharacterProperties>, RunModifiers)>,
     pub(crate) direct_grpprl: Vec<u8>,
 }
 type StoredRun = BinRun<Arc<CharacterFormat>>;
@@ -209,24 +210,35 @@ impl ChpBinTable {
         // Use the complete SPRM parser from CharacterProperties
         // This ensures all flags (is_spec, is_obj, is_data, etc.) are set correctly
         let mut run_repairs = ToleranceReport::default();
-        let (properties, clean, direct_only) =
+        let (properties, clean, direct_only, modifiers) =
             match CharacterProperties::decode_chpx(&direct, &mut run_repairs) {
-                Ok((properties, selects_style)) => {
+                Ok((properties, selects_style, modifiers)) => {
                     tolerance.append(&run_repairs);
-                    (properties, run_repairs.is_clean(), !selects_style)
+                    (
+                        properties,
+                        run_repairs.is_clean(),
+                        !selects_style,
+                        modifiers,
+                    )
                 },
                 Err(_) => {
                     tolerance.record(
                         ChpDefect::Run,
                         u16::try_from(page_index).unwrap_or(u16::MAX),
                     );
-                    (CharacterProperties::default(), false, false)
+                    (
+                        CharacterProperties::default(),
+                        false,
+                        false,
+                        Default::default(),
+                    )
                 },
             };
         (
             CharacterFormat {
                 properties: Arc::new(properties),
                 direct_only,
+                modifiers,
                 styled: OnceLock::new(),
                 direct_grpprl: direct,
             },

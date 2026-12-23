@@ -33,8 +33,8 @@ pub(super) fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::P
         && p.is_emboss.is_none()
         && p.is_imprint.is_none()
         && p.underline_color.is_none()
-        && p.emphasis.is_none()
-        && p.snap_to_grid.is_none()
+        && run.emphasis().is_none()
+        && run.snap_to_grid().is_none()
         && p.border.is_none()
         && p.script_hint.is_none()
         && p.char_scale.is_none()
@@ -125,9 +125,9 @@ pub(super) fn value<'a>(run: &'a litchi_doc::Run, doc: &'a Doc, index: usize) ->
                     ))
                 },
                 21 => Some(Value::Token(
-                    EMPHASIS.values().get(usize::from(p.emphasis?))?,
+                    EMPHASIS.values().get(usize::from(run.emphasis()?))?,
                 )),
-                22 => p.snap_to_grid.map(Value::Bool),
+                22 => run.snap_to_grid().map(Value::Bool),
                 23 => parts::border_value(p.border?.line()?),
                 _ => None,
             }

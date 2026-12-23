@@ -118,14 +118,15 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::decode_chpx(grpprl, tolerance).map(|(properties, _)| properties)
+        Self::decode_chpx(grpprl, tolerance).map(|(properties, _, _)| properties)
     }
 
     /// Whether a direct character-style selection needs the surrounding stylesheet.
     pub(crate) fn decode_chpx(
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, bool, super::RunModifiers)> {
+        let mut modifiers = super::RunModifiers::default();
         let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
@@ -133,11 +134,11 @@ impl CharacterProperties {
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
                 selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
-                Self::apply_sprm(&mut chp, &sprm, tolerance)?;
+                Self::apply_sprm(&mut chp, &sprm, tolerance, &mut modifiers)?;
             }
         }
 
-        Ok((chp, selects_style))
+        Ok((chp, selects_style, modifiers))
     }
 
     /// Apply a single SPRM operation to character properties.
@@ -154,6 +155,7 @@ impl CharacterProperties {
         chp: &mut CharacterProperties,
         sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
+        modifiers: &mut super::RunModifiers,
     ) -> Result<()> {
         // Extract operation code (bits 0-8 of opcode)
         let operation = get_sprm_operation(sprm.opcode);
@@ -318,10 +320,11 @@ impl CharacterProperties {
                 // Reset to plain - preserve fSpec
                 let preserve_spec = chp.is_spec;
                 *chp = Self::default();
+                *modifiers = Default::default();
                 chp.is_spec = preserve_spec;
             },
             // sprmCKcd ([MS-DOC] 2.6.1)
-            0x34 => chp.emphasis = sprm.operand_byte().filter(|&v| v <= 4),
+            0x34 => modifiers.emphasis = sprm.operand_byte().filter(|&v| v <= 4),
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
@@ -379,7 +382,7 @@ impl CharacterProperties {
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.underline_specified = true;
+                    modifiers.underline_specified = true;
                     chp.underline = UnderlineStyle::from_wire(val).unwrap_or(match val {
                         5 => UnderlineStyle::Thick,
                         8 => UnderlineStyle::DashDotDot,
@@ -692,9 +695,9 @@ impl CharacterProperties {
             },
             0x68 => {
                 if let Some(value) = sprm.operand_byte() {
-                    chp.snap_to_grid = Some(Self::get_toggle_value(
+                    modifiers.snap_to_grid = Some(Self::get_toggle_value(
                         value,
-                        chp.snap_to_grid.or(Some(true)),
+                        modifiers.snap_to_grid.or(Some(true)),
                     ));
                 }
             },

@@ -112,7 +112,7 @@ impl Format {
             Self::Kerning(value) => run.properties().kerning == Some(*value),
             Self::Position(value) => run.properties().position == *value,
             Self::ScriptFont(..) | Self::HighAnsi(_) | Self::Ascii(_) => false,
-            Self::Character(value) => character_matches(*value, run.properties()),
+            Self::Character(value) => character_matches(*value, run),
             Self::Fill(rgb) => node::run_fill(run) == Some(*rgb),
             Self::Spacing(value) => run.properties().char_spacing == Some(*value),
             Self::Size(value) => run.font_size() == Some(*value),
@@ -549,12 +549,10 @@ fn character(
     })
 }
 
-fn character_matches(
-    value: CharacterValue<'_>,
-    p: &litchi_doc::parts::chp::CharacterProperties,
-) -> bool {
+fn character_matches(value: CharacterValue<'_>, run: &litchi_doc::Run) -> bool {
     use CharacterValue as V;
     use litchi_doc::parts::chp::CharacterColor;
+    let p = run.properties();
     match value {
         V::FontHint(n) => p.script_hint == Some(n.into()),
         V::UnderlineColor(c) => {
@@ -564,8 +562,8 @@ fn character_matches(
                 }))
         },
         V::Scale(n) => p.char_scale == Some(n),
-        V::Emphasis(n) => p.emphasis == Some(n),
-        V::SnapToGrid(on) => p.snap_to_grid == Some(on),
+        V::Emphasis(n) => run.emphasis() == Some(n),
+        V::SnapToGrid(on) => run.snap_to_grid() == Some(on),
         V::Language(slot, id) => {
             Some(id)
                 == match slot {
@@ -620,7 +618,7 @@ impl super::Assignment {
         let mut adjusted;
         let next = match format {
             Format::Character(CharacterValue::UnderlineColor(_))
-                if !replay && !p.underline_specified && self.needs_underline() =>
+                if !replay && !run.underline_specified() && self.needs_underline() =>
             {
                 edit.stage_character_value(
                     span,
