@@ -80,6 +80,27 @@ pub(crate) fn apply_changes(
         return Ok(None);
     }
     let updated = plan.assemble(content);
+    let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
+    if updated.len() > limit
+        && changes.iter().any(|c| {
+            matches!(
+                c,
+                Change::InsertPicture {
+                    source: PictureSource::Inline(_),
+                    ..
+                }
+            )
+        })
+    {
+        return Err(litchi_core::Error::ResourceLimit(
+            litchi_core::ResourceLimit {
+                resource: litchi_core::Resource::InputBytes,
+                observed: updated.len() as u64,
+                limit: limit as u64,
+                scope: "FODP content with inline picture".into(),
+            },
+        ));
+    }
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, fragment) in &plan.edits {
         let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {

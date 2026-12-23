@@ -17,8 +17,11 @@ fn invalid(message: &'static str) -> Error {
 }
 
 fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format, [u32; 2])> {
-    let (bytes, media) =
-        crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Odp)?;
+    let (bytes, media) = crate::format::picture_source::read(
+        src,
+        maximum.min(64 * 1024 * 1024),
+        litchi_core::FileFormat::Odp,
+    )?;
     let format =
         validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
     if let Some(media) = media
@@ -87,14 +90,13 @@ pub(super) fn add(
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
     })?;
-    let (bytes, format, pixels) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
-        let key = node
-            .props()
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("src"))
-            .map_or("src", |(key, _)| key.as_str());
-        error.with_property_wire(key)
-    })?;
+    let key = node
+        .props()
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("src"))
+        .map_or("src", |(key, _)| key.as_str());
+    let (bytes, format, pixels) =
+        payload(&src, limits.max_staged_bytes()).map_err(|e| e.with_property_wire(key))?;
     let extent = size::natural(&bytes, pixels);
     if let Some(key) = values.crop_key {
         if !file.scene()?.can_write_clip() {
@@ -118,7 +120,15 @@ pub(super) fn add(
         alt: values.alt,
         source,
     };
-    edit.splice_scene(&[change]).map_err(leaf_error)?;
+    edit.splice_scene(&[change])
+        .map_err(leaf_error)
+        .map_err(|e| {
+            if e.code() == Code::LimitExceeded {
+                e.with_property_wire(key)
+            } else {
+                e
+            }
+        })?;
     let objects = file
         .scene()?
         .page(page)
