@@ -18,6 +18,12 @@ pub(super) static VALIGN: Tokens = Tokens::new(
 static FIT: Tokens = Tokens::new("text autofit", &["none", "shape"], &[("resize", 1)]);
 static CAP: Tokens = Tokens::new("stroke cap", &["flat", "round", "square"], &[("butt", 0)]);
 
+static ORIENTATION: Tokens = Tokens::new(
+    "text orientation",
+    &["horizontal", "eaVert"],
+    &[("horz", 0), ("vertical", 1)],
+);
+
 pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
     (Attr::Fill, PropSpec::new("fill", ValueType::Text)),
     (Attr::Opacity, PropSpec::new("opacity", ValueType::Number)),
@@ -46,6 +52,10 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
     (
         Attr::AutoGrowHeight,
         PropSpec::new("autoFit", ValueType::Token(&FIT)),
+    ),
+    (
+        Attr::WritingMode,
+        PropSpec::new("textDirection", ValueType::Token(&ORIENTATION)),
     ),
     (Attr::WrapOption, PropSpec::new("wrap", ValueType::Bool)),
     (Attr::Padding, PropSpec::new("margin", ValueType::Text)),
@@ -197,6 +207,23 @@ pub(super) fn stage(
             put(key, if s == "shape" { "true" } else { "false" });
             put(Attr::AutoGrowWidth, "false");
             put(Attr::FitToSize, "false");
+        },
+        (Attr::WritingMode, Scalar::Token(mode)) => {
+            if let Some(node) = target
+                && let Some(object) = node.object()
+            {
+                let file = node.file();
+                if node.scene().vertical_text(
+                    file.content_xml()?,
+                    object,
+                    file.automatic_styles()?,
+                    file.common_styles()?,
+                ) == Some(mode == "eaVert")
+                {
+                    return Ok(());
+                }
+            }
+            put(key, if mode == "eaVert" { "tb-rl" } else { "lr-tb" });
         },
         (Attr::WrapOption, Scalar::Bool(b)) => put(key, if b { "wrap" } else { "no-wrap" }),
         (Attr::Padding, Scalar::Text(s)) => {

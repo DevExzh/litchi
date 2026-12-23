@@ -1391,6 +1391,7 @@ struct Node {
     opaque_content: bool,
     /// A run with phonetic guides owns inner runs with independent formatting.
     has_ruby: bool,
+    equation: bool,
 }
 
 impl Node {
@@ -1517,6 +1518,13 @@ fn scan(
             children: Vec::new(),
             opaque_content: false,
             has_ruby: false,
+            equation: matches!(local, b"oMath" | b"oMathPara")
+                && matches!(resolution, Resolution::Bound(_))
+                && litchi_ooxml_common::xml::is_omml_name(
+                    &reader.resolver().resolve_element(element.name()).0,
+                    element.name(),
+                    local,
+                ),
         };
         if empty {
             match stack.last_mut() {

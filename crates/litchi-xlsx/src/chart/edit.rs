@@ -505,7 +505,7 @@ fn is_chart_namespace(namespace: &ResolveResult<'_>) -> bool {
 
 /// Whether a drawing relationship names a chart: an ordinary one, or an
 /// extended (`cx:chartSpace`) one.
-fn is_chart_relationship(reltype: &str) -> bool {
+pub(crate) fn is_chart_relationship(reltype: &str) -> bool {
     matches!(reltype, rt::CHART | rt::STRICT_CHART) || reltype == chartex::RELATIONSHIP_TYPE
 }
 

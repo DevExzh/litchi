@@ -14,8 +14,8 @@
 
 use crate::write::Writer;
 use crate::{
-    Alignment, CharacterBaseline, CharacterExpansion, HeaderFooterType, Package, ParagraphFrame,
-    TableCellPath, UnderlineStyle,
+    Alignment, CharacterBaseline, CharacterExpansion, HeaderFooterType, Package, TableCellPath,
+    UnderlineStyle,
 };
 use bumpalo::Bump;
 use litchi_core::Position;
@@ -30,11 +30,16 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+mod header;
 mod info;
 mod layout_source;
 mod marks;
+mod paragraph_format;
+mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
+mod resources;
+mod run_format;
 mod table;
 mod transfer;
 pub use composition::{
@@ -42,9 +47,16 @@ pub use composition::{
     DurableComposition, DurableMergePlan, MergePlan, MergeResolution, Prepared,
 };
 pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
+use paragraph_layout::{
+    LayoutFields, apply_layout_to_raw, first_layout_conflict, layout_effect_keys,
+};
+pub use paragraph_layout::{ParagraphLayout, ParagraphLayoutPatch, ParagraphLayoutUpdate};
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
+pub use resources::RunTables;
+pub use run_format::{RunFormatPatch, Script};
+use run_format::{byte_offsets, run_transport, slot};
 pub use table::{TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
@@ -188,552 +200,6 @@ impl ParagraphAlignmentUpdate {
     }
 }
 
-/// Script placement in an ordinary body run (RTF 1.9.1, Character Formatting Properties).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Script {
-    /// Normal text (\nosupersub).
-    Normal,
-    /// Superscript (\super).
-    Super,
-    /// Subscript (\sub).
-    Sub,
-    /// Clear superscript without disturbing subscript.
-    ClearSuper,
-    /// Clear subscript without disturbing superscript.
-    ClearSub,
-}
-
-impl Script {
-    /// Apply this request to the current script placement.
-    #[must_use]
-    pub fn resolve(self, current: Self) -> Self {
-        match (self, current) {
-            (Self::ClearSuper, Self::Super | Self::ClearSub)
-            | (Self::ClearSub, Self::Sub | Self::ClearSuper) => Self::Normal,
-            (Self::ClearSuper | Self::ClearSub, _) => current,
-            _ => self,
-        }
-    }
-
-    /// The script flag of a baseline. Numeric offsets are independent of script flags.
-    #[must_use]
-    pub const fn from_baseline(baseline: CharacterBaseline) -> Self {
-        match baseline {
-            CharacterBaseline::Superscript => Self::Super,
-            CharacterBaseline::Subscript => Self::Sub,
-            _ => Self::Normal,
-        }
-    }
-
-    const fn baseline(self) -> CharacterBaseline {
-        match self {
-            Self::Normal | Self::ClearSuper | Self::ClearSub => CharacterBaseline::Normal,
-            Self::Super => CharacterBaseline::Superscript,
-            Self::Sub => CharacterBaseline::Subscript,
-        }
-    }
-}
-
-// Keep the patch at 16 bytes. The staged-byte limits charge the size of
-// each run update, including for edits that use no document resources.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct RunFlags {
-    present: u8,
-    values: u8,
-}
-
-enum Flag {
-    Bold,
-    Italic,
-    Strike,
-    DoubleStrike,
-    Hidden,
-    AllCaps,
-    SmallCaps,
-    Outline,
-}
-
-impl RunFlags {
-    const fn set(&mut self, flag: Flag, value: bool) {
-        let bit = 1 << flag as u8;
-        self.present |= bit;
-        if value {
-            self.values |= bit;
-        } else {
-            self.values &= !bit;
-        }
-    }
-
-    const fn get(self, flag: Flag) -> Option<bool> {
-        let bit = 1 << flag as u8;
-        if self.present & bit == 0 {
-            None
-        } else {
-            Some(self.values & bit != 0)
-        }
-    }
-
-    fn only(self, mask: u8) -> Self {
-        Self {
-            present: self.present & mask,
-            values: self.values & mask,
-        }
-    }
-}
-
-// Store one-based table slots so an omitted reference takes no extra space.
-fn slot(index: u16) -> Option<NonZeroU16> {
-    index.checked_add(1).and_then(NonZeroU16::new)
-}
-
-/// An omission-preserving character-format delta for one ordinary body run.
-///
-/// Every `None` facet keeps the value already stored by the selected run. The
-/// patch is deliberately limited to the local character properties that the
-/// unified operations API can address without rewriting the run's text,
-/// paragraph properties, resources, or retained source syntax.
-///
-/// A patch is resolved against the immutable native paragraph/run axis and
-/// published as one atomic source transaction. The native closure preserves
-/// omitted facets, unrelated run and paragraph properties, and retained
-/// metadata; sources with inline breaks or dependent destinations are refused
-/// before changed publication.
-///
-/// ```rust,no_run
-/// use litchi_core::Position;
-/// use litchi_rtf::edit::{RunFormatPatch, RunFormatUpdate};
-/// use litchi_rtf::Package;
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let package = Package::parse(r#"{\rtf1\ansi First\par Second}"#)?;
-/// let patch = RunFormatPatch::new().with_bold(true).with_italic(true);
-/// let mut edit = package.edit();
-/// edit.patch_body_run_formats(&[RunFormatUpdate::new(
-///     Position::new(0),
-///     Position::new(0),
-///     patch,
-/// )])?;
-/// let commit = edit.commit()?;
-/// assert!(commit.diagnostics().changed());
-/// # Ok(())
-/// # }
-/// ```
-///
-/// ```compile_fail
-/// use litchi_rtf::edit::{RunFormatPatch, RunFormatUpdate};
-///
-/// let _ = RunFormatUpdate::new(0, 0, RunFormatPatch::new());
-/// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RunFormatPatch {
-    flags: RunFlags,
-    font: Option<NonZeroU16>,
-    color: Option<NonZeroU16>,
-    highlight: Option<NonZeroU16>,
-    underline: Option<UnderlineStyle>,
-    size: Option<NonZeroU16>,
-    script: Option<Script>,
-    expansion: Option<CharacterExpansion>,
-}
-
-const _: () = assert!(size_of::<RunFormatPatch>() <= 16);
-
-impl RunFormatPatch {
-    /// Resolve this patch's primary font name against its source package.
-    #[must_use]
-    pub fn font_name(self, source: &Package) -> Option<&str> {
-        Some(source.fonts().resolve(self.font?.get() - 1)?.name())
-    }
-
-    /// Resolve this patch's foreground, including implicit automatic color
-    /// when the source has no palette.
-    #[must_use]
-    pub fn foreground(self, source: &Package) -> Option<crate::color::Value> {
-        let index = self.color?.get() - 1;
-        let palette = source.colors();
-        if index == 0 && palette.is_empty() {
-            Some(crate::color::Value::Automatic)
-        } else {
-            palette.resolve(index)
-        }
-    }
-
-    /// Resolve this patch's explicit highlight against its source package.
-    #[must_use]
-    pub fn highlight(self, source: &Package) -> Option<crate::color::Value> {
-        source.colors().resolve(self.highlight?.get() - 1)
-    }
-
-    /// Select an existing, unambiguous primary font name in the package being edited.
-    /// Returns `None` for a missing or ambiguous name or a slot above 65534.
-    #[must_use]
-    pub fn with_font(mut self, source: &Package, name: &str) -> Option<Self> {
-        let fonts = source.model().font_table();
-        let mut matches = fonts.fonts().iter().enumerate().filter(|(i, font)| {
-            font.name == name && u16::try_from(*i).is_ok_and(|id| fonts.is_defined(id))
-        });
-        self.font = Some(slot(u16::try_from(matches.next()?.0).ok()?)?);
-        matches.next().is_none().then_some(self)
-    }
-
-    /// Select a foreground color from the package being edited.
-    /// Returns `None` if no matching palette slot below 65535 exists.
-    #[must_use]
-    pub fn with_foreground(mut self, source: &Package, color: crate::color::Value) -> Option<Self> {
-        self.color = Some(Self::color_slot(source, color)?);
-        Some(self)
-    }
-
-    /// Select a highlight color from the package being edited.
-    /// Returns `None` if no matching palette slot below 65535 exists.
-    #[must_use]
-    pub fn with_highlight(mut self, source: &Package, color: crate::color::Value) -> Option<Self> {
-        self.highlight = Some(Self::color_slot(source, color)?);
-        Some(self)
-    }
-
-    fn color_slot(source: &Package, color: crate::color::Value) -> Option<NonZeroU16> {
-        let index = source.colors().iter().position(|v| v == color)?;
-        slot(u16::try_from(index).ok()?)
-    }
-
-    /// Creates an empty patch whose omitted facets preserve the source run.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            flags: RunFlags {
-                present: 0,
-                values: 0,
-            },
-            font: None,
-            color: None,
-            highlight: None,
-            underline: None,
-            size: None,
-            script: None,
-            expansion: None,
-        }
-    }
-
-    /// Sets the bold facet.
-    #[must_use]
-    pub const fn with_bold(mut self, value: bool) -> Self {
-        self.flags.set(Flag::Bold, value);
-        self
-    }
-
-    /// Sets the italic facet.
-    #[must_use]
-    pub const fn with_italic(mut self, value: bool) -> Self {
-        self.flags.set(Flag::Italic, value);
-        self
-    }
-
-    /// Sets the exact underline style.
-    #[must_use]
-    pub const fn with_underline(mut self, value: UnderlineStyle) -> Self {
-        self.underline = Some(value);
-        self
-    }
-
-    /// Sets the font size in half-points.
-    #[must_use]
-    pub const fn with_size(mut self, value: NonZeroU16) -> Self {
-        self.size = Some(value);
-        self
-    }
-
-    /// Sets the single-strike facet.
-    #[must_use]
-    pub const fn with_strike(mut self, value: bool) -> Self {
-        self.flags.set(Flag::Strike, value);
-        self
-    }
-
-    /// Sets the double-strike facet.
-    #[must_use]
-    pub const fn with_double_strike(mut self, value: bool) -> Self {
-        self.flags.set(Flag::DoubleStrike, value);
-        self
-    }
-
-    /// Sets the hidden-text facet.
-    #[must_use]
-    pub const fn with_hidden(mut self, value: bool) -> Self {
-        self.flags.set(Flag::Hidden, value);
-        self
-    }
-
-    /// Sets the all-capitals facet.
-    #[must_use]
-    pub const fn with_all_caps(mut self, value: bool) -> Self {
-        self.flags.set(Flag::AllCaps, value);
-        self
-    }
-
-    /// Sets the small-capitals facet.
-    #[must_use]
-    pub const fn with_small_caps(mut self, value: bool) -> Self {
-        self.flags.set(Flag::SmallCaps, value);
-        self
-    }
-
-    /// Sets the outline facet.
-    #[must_use]
-    pub const fn with_outline(mut self, value: bool) -> Self {
-        self.flags.set(Flag::Outline, value);
-        self
-    }
-
-    /// Set the run's superscript or subscript placement, or return to normal.
-    #[must_use]
-    pub const fn with_script(mut self, value: Script) -> Self {
-        self.script = Some(value);
-        self
-    }
-
-    fn resolved(mut self, current: &crate::types::Formatting) -> Self {
-        if let Some(request) = self.script {
-            let baseline = effective_baseline(current);
-            let script = Script::from_baseline(baseline);
-            self.script = Some(request.resolve(script));
-        }
-        self
-    }
-
-    /// The requested script placement.
-    #[must_use]
-    pub const fn script(self) -> Option<Script> {
-        self.script
-    }
-
-    /// Set signed character spacing, normalizing either spelling of zero.
-    #[must_use]
-    pub const fn with_expansion(mut self, value: CharacterExpansion) -> Self {
-        self.expansion = Some(match value {
-            CharacterExpansion::Twips(0) | CharacterExpansion::QuarterPoints(0) => {
-                CharacterExpansion::None
-            },
-            value => value,
-        });
-        self
-    }
-
-    /// The requested character spacing.
-    #[must_use]
-    pub const fn expansion(self) -> Option<CharacterExpansion> {
-        self.expansion
-    }
-
-    /// Returns whether this patch names no character facet.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.flags.present == 0
-            && self.font.is_none()
-            && self.color.is_none()
-            && self.highlight.is_none()
-            && self.underline.is_none()
-            && self.size.is_none()
-            && self.script.is_none()
-            && self.expansion.is_none()
-    }
-
-    /// Returns the requested bold value, if present.
-    #[must_use]
-    pub const fn bold(self) -> Option<bool> {
-        self.flags.get(Flag::Bold)
-    }
-
-    /// Returns the requested italic value, if present.
-    #[must_use]
-    pub const fn italic(self) -> Option<bool> {
-        self.flags.get(Flag::Italic)
-    }
-
-    /// Returns the requested underline style, if present.
-    #[must_use]
-    pub const fn underline(self) -> Option<UnderlineStyle> {
-        self.underline
-    }
-
-    /// Returns the requested font size, if present.
-    #[must_use]
-    pub const fn size(self) -> Option<NonZeroU16> {
-        self.size
-    }
-
-    /// Returns the requested single-strike value, if present.
-    #[must_use]
-    pub const fn strike(self) -> Option<bool> {
-        self.flags.get(Flag::Strike)
-    }
-
-    /// Returns the requested double-strike value, if present.
-    #[must_use]
-    pub const fn double_strike(self) -> Option<bool> {
-        self.flags.get(Flag::DoubleStrike)
-    }
-
-    /// Returns the requested hidden-text value, if present.
-    #[must_use]
-    pub const fn hidden(self) -> Option<bool> {
-        self.flags.get(Flag::Hidden)
-    }
-
-    /// Returns the requested all-capitals value, if present.
-    #[must_use]
-    pub const fn all_caps(self) -> Option<bool> {
-        self.flags.get(Flag::AllCaps)
-    }
-
-    /// Returns the requested small-capitals value, if present.
-    #[must_use]
-    pub const fn small_caps(self) -> Option<bool> {
-        self.flags.get(Flag::SmallCaps)
-    }
-
-    /// Returns the requested outline value, if present.
-    #[must_use]
-    pub const fn outline(self) -> Option<bool> {
-        self.flags.get(Flag::Outline)
-    }
-
-    /// Capture the writable local facets of a run for comparison within this package.
-    #[must_use]
-    pub fn from_run(run: crate::text::Run<'_>) -> Self {
-        Self::capture(run.format().raw())
-    }
-
-    /// Whether this request changes a snapshot obtained with [`Self::from_run`].
-    #[must_use]
-    pub fn changes(mut self, current: Self) -> bool {
-        if let (Some(new), Some(old)) = (self.script, current.script) {
-            self.script = Some(new.resolve(old));
-        }
-        !Self::changed_from(current, self).is_empty()
-    }
-
-    fn capture(formatting: &crate::types::Formatting) -> Self {
-        Self {
-            font: slot(formatting.font_ref),
-            color: slot(formatting.color_ref),
-            highlight: formatting.highlight_color.and_then(slot),
-            underline: Some(formatting.underline),
-            size: Some(formatting.font_size),
-            script: Some(Script::from_baseline(effective_baseline(formatting))),
-            ..Self::new()
-        }
-        .with_bold(formatting.bold)
-        .with_italic(formatting.italic)
-        .with_strike(formatting.strike)
-        .with_double_strike(formatting.double_strike)
-        .with_hidden(formatting.hidden)
-        .with_all_caps(formatting.all_caps)
-        .with_small_caps(formatting.smallcaps)
-        .with_outline(formatting.outline)
-        .with_expansion(formatting.character_positioning.expansion)
-    }
-
-    fn from_format(formatting: &crate::types::Formatting, requested: Self) -> Self {
-        let current = Self::capture(formatting);
-        Self {
-            flags: current.flags.only(requested.flags.present),
-            font: requested.font.and(current.font),
-            color: requested.color.and(current.color),
-            highlight: requested.highlight.and(current.highlight),
-            underline: requested.underline.and(current.underline),
-            size: requested.size.and(current.size),
-            script: requested.script.and(current.script),
-            expansion: requested.expansion.and(current.expansion),
-        }
-    }
-
-    fn all_from_format(formatting: &crate::types::Formatting, patch: Option<Self>) -> Self {
-        let mut requested = patch.unwrap_or_default();
-        requested.flags.present = u8::MAX;
-        requested.underline = Some(formatting.underline);
-        requested.size = Some(formatting.font_size);
-        Self::from_format(formatting, requested)
-    }
-
-    fn changed_from(before: Self, after: Self) -> Self {
-        Self {
-            flags: after
-                .flags
-                .only((before.flags.values ^ after.flags.values) | !before.flags.present),
-            font: after.font.filter(|_| before.font != after.font),
-            color: after.color.filter(|_| before.color != after.color),
-            highlight: after
-                .highlight
-                .filter(|_| before.highlight != after.highlight),
-            underline: (before.underline != after.underline)
-                .then_some(after.underline)
-                .flatten(),
-            size: (before.size != after.size).then_some(after.size).flatten(),
-            script: (before.script != after.script)
-                .then_some(after.script)
-                .flatten(),
-            expansion: (before.expansion != after.expansion)
-                .then_some(after.expansion)
-                .flatten(),
-        }
-    }
-
-    fn apply_to(self, formatting: &mut crate::types::Formatting) {
-        if let Some(value) = self.font {
-            formatting.font_ref = value.get() - 1;
-        }
-        if let Some(value) = self.color {
-            formatting.color_ref = value.get() - 1;
-        }
-        if let Some(value) = self.highlight {
-            formatting.highlight_color = Some(value.get() - 1);
-        }
-        if let Some(value) = self.bold() {
-            formatting.bold = value;
-        }
-        if let Some(value) = self.italic() {
-            formatting.italic = value;
-        }
-        if let Some(value) = self.underline {
-            formatting.underline = value;
-        }
-        if let Some(value) = self.size {
-            formatting.font_size = value;
-        }
-        if let Some(value) = self.strike() {
-            formatting.strike = value;
-        }
-        if let Some(value) = self.double_strike() {
-            formatting.double_strike = value;
-        }
-        if let Some(value) = self.hidden() {
-            formatting.hidden = value;
-        }
-        if let Some(value) = self.all_caps() {
-            formatting.all_caps = value;
-        }
-        if let Some(value) = self.small_caps() {
-            formatting.smallcaps = value;
-        }
-        if let Some(script) = self.script {
-            formatting.character_positioning.baseline = script.baseline();
-            formatting.superscript = script == Script::Super;
-            formatting.subscript = script == Script::Sub;
-        }
-        if let Some(expansion) = self.expansion {
-            formatting.character_positioning.expansion = expansion;
-            formatting.char_spacing = match expansion {
-                CharacterExpansion::None => 0,
-                CharacterExpansion::QuarterPoints(n) | CharacterExpansion::Twips(n) => i32::from(n),
-            };
-        }
-        if let Some(value) = self.outline() {
-            formatting.outline = value;
-        }
-    }
-}
-
 /// One immutable-source body paragraph/run selector and character-format
 /// update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -847,6 +313,7 @@ pub struct RunTextReplacement {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunTextInsertion {
+    plain: bool,
     paragraph: Position,
     run: Position,
     text: String,
@@ -862,6 +329,7 @@ impl RunTextInsertion {
             run,
             text: text.into(),
             format: None,
+            plain: false,
         }
     }
 
@@ -940,396 +408,6 @@ impl RunTextReplacement {
     pub const fn format(&self) -> Option<RunFormatPatch> {
         self.format
     }
-}
-
-/// The dependency-free local layout facets of one ordinary body paragraph.
-///
-/// Values are the paragraph's directly stored RTF properties. Style-sheet
-/// inheritance is intentionally not resolved here: a style reference makes a
-/// layout transaction ineligible, so callers can distinguish direct values
-/// from the document's effective style result. Zero spacing or indentation
-/// and `false` pagination flags represent the cleared state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParagraphLayout {
-    space_before: i32,
-    space_after: i32,
-    left_indent: i32,
-    right_indent: i32,
-    first_line_indent: i32,
-    keep_together: bool,
-    keep_with_next: bool,
-    page_break_before: bool,
-    frame: Option<ParagraphFrame>,
-}
-
-impl ParagraphLayout {
-    /// Set these layout facets on a raw paragraph format.
-    pub(crate) fn apply_to(self, paragraph: &mut crate::types::Paragraph) {
-        paragraph.spacing.before = self.space_before;
-        paragraph.spacing.after = self.space_after;
-        paragraph.indentation.left = self.left_indent;
-        paragraph.indentation.right = self.right_indent;
-        paragraph.indentation.first_line = self.first_line_indent;
-        paragraph.keep_together = self.keep_together;
-        paragraph.keep_next = self.keep_with_next;
-        paragraph.page_break_before = self.page_break_before;
-        paragraph.frame = self.frame;
-    }
-
-    pub(crate) fn from_raw(paragraph: &crate::types::Paragraph) -> Self {
-        Self {
-            space_before: paragraph.spacing.before,
-            space_after: paragraph.spacing.after,
-            left_indent: paragraph.indentation.left,
-            right_indent: paragraph.indentation.right,
-            first_line_indent: paragraph.indentation.first_line,
-            keep_together: paragraph.keep_together,
-            keep_with_next: paragraph.keep_next,
-            page_break_before: paragraph.page_break_before,
-            frame: paragraph.frame,
-        }
-    }
-
-    /// Space before the paragraph in twips.
-    #[must_use]
-    pub const fn space_before(self) -> i32 {
-        self.space_before
-    }
-
-    /// Space after the paragraph in twips.
-    #[must_use]
-    pub const fn space_after(self) -> i32 {
-        self.space_after
-    }
-
-    /// Physical left indentation in twips.
-    #[must_use]
-    pub const fn left_indent(self) -> i32 {
-        self.left_indent
-    }
-
-    /// Physical right indentation in twips.
-    #[must_use]
-    pub const fn right_indent(self) -> i32 {
-        self.right_indent
-    }
-
-    /// First-line indentation in twips. Negative values are hanging indents.
-    #[must_use]
-    pub const fn first_line_indent(self) -> i32 {
-        self.first_line_indent
-    }
-
-    /// Whether the paragraph requests staying on one page.
-    #[must_use]
-    pub const fn keep_together(self) -> bool {
-        self.keep_together
-    }
-
-    /// Whether the paragraph requests staying with its successor.
-    #[must_use]
-    pub const fn keep_with_next(self) -> bool {
-        self.keep_with_next
-    }
-
-    /// Whether the paragraph requests a page break before itself.
-    #[must_use]
-    pub const fn page_break_before(self) -> bool {
-        self.page_break_before
-    }
-
-    /// Positioned frame attached to the paragraph, when present.
-    #[must_use]
-    pub const fn frame(self) -> Option<ParagraphFrame> {
-        self.frame
-    }
-}
-
-/// Typed partial update for dependency-free local paragraph layout.
-///
-/// An omitted field is preserved. Supplying zero for spacing or indentation,
-/// or `false` for a pagination flag, clears that explicit semantic value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ParagraphLayoutPatch {
-    space_before: Option<i32>,
-    space_after: Option<i32>,
-    left_indent: Option<i32>,
-    right_indent: Option<i32>,
-    first_line_indent: Option<i32>,
-    keep_together: Option<bool>,
-    keep_with_next: Option<bool>,
-    page_break_before: Option<bool>,
-    frame: Option<Option<ParagraphFrame>>,
-}
-
-impl ParagraphLayoutPatch {
-    /// Creates an empty delta. At least one field is required when staging.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            space_before: None,
-            space_after: None,
-            left_indent: None,
-            right_indent: None,
-            first_line_indent: None,
-            keep_together: None,
-            keep_with_next: None,
-            page_break_before: None,
-            frame: None,
-        }
-    }
-
-    #[must_use]
-    pub const fn with_space_before(mut self, twips: i32) -> Self {
-        self.space_before = Some(twips);
-        self
-    }
-
-    /// Clears explicit space before the paragraph.
-    #[must_use]
-    pub const fn clear_space_before(self) -> Self {
-        self.with_space_before(0)
-    }
-
-    #[must_use]
-    pub const fn with_space_after(mut self, twips: i32) -> Self {
-        self.space_after = Some(twips);
-        self
-    }
-
-    /// Clears explicit space after the paragraph.
-    #[must_use]
-    pub const fn clear_space_after(self) -> Self {
-        self.with_space_after(0)
-    }
-
-    #[must_use]
-    pub const fn with_left_indent(mut self, twips: i32) -> Self {
-        self.left_indent = Some(twips);
-        self
-    }
-
-    /// Clears explicit physical left indentation.
-    #[must_use]
-    pub const fn clear_left_indent(self) -> Self {
-        self.with_left_indent(0)
-    }
-
-    #[must_use]
-    pub const fn with_right_indent(mut self, twips: i32) -> Self {
-        self.right_indent = Some(twips);
-        self
-    }
-
-    /// Clears explicit physical right indentation.
-    #[must_use]
-    pub const fn clear_right_indent(self) -> Self {
-        self.with_right_indent(0)
-    }
-
-    #[must_use]
-    pub const fn with_first_line_indent(mut self, twips: i32) -> Self {
-        self.first_line_indent = Some(twips);
-        self
-    }
-
-    /// Clears explicit first-line or hanging indentation.
-    #[must_use]
-    pub const fn clear_first_line_indent(self) -> Self {
-        self.with_first_line_indent(0)
-    }
-
-    #[must_use]
-    pub const fn with_keep_together(mut self, keep: bool) -> Self {
-        self.keep_together = Some(keep);
-        self
-    }
-
-    /// Clears the local keep-together request.
-    #[must_use]
-    pub const fn clear_keep_together(self) -> Self {
-        self.with_keep_together(false)
-    }
-
-    #[must_use]
-    pub const fn with_keep_with_next(mut self, keep: bool) -> Self {
-        self.keep_with_next = Some(keep);
-        self
-    }
-
-    /// Clears the local keep-with-next request.
-    #[must_use]
-    pub const fn clear_keep_with_next(self) -> Self {
-        self.with_keep_with_next(false)
-    }
-
-    #[must_use]
-    pub const fn with_page_break_before(mut self, page_break: bool) -> Self {
-        self.page_break_before = Some(page_break);
-        self
-    }
-
-    /// Clears the local page-break-before request.
-    #[must_use]
-    pub const fn clear_page_break_before(self) -> Self {
-        self.with_page_break_before(false)
-    }
-
-    /// Replaces the positioned frame attached to the paragraph.
-    #[must_use]
-    pub const fn with_frame(mut self, frame: ParagraphFrame) -> Self {
-        self.frame = Some(Some(frame));
-        self
-    }
-
-    /// Removes the positioned frame attached to the paragraph.
-    #[must_use]
-    pub const fn clear_frame(mut self) -> Self {
-        self.frame = Some(None);
-        self
-    }
-
-    const fn fields(self) -> LayoutFields {
-        let mut fields = 0u16;
-        if self.space_before.is_some() {
-            fields |= LayoutFields::SPACE_BEFORE;
-        }
-        if self.space_after.is_some() {
-            fields |= LayoutFields::SPACE_AFTER;
-        }
-        if self.left_indent.is_some() {
-            fields |= LayoutFields::LEFT_INDENT;
-        }
-        if self.right_indent.is_some() {
-            fields |= LayoutFields::RIGHT_INDENT;
-        }
-        if self.first_line_indent.is_some() {
-            fields |= LayoutFields::FIRST_LINE_INDENT;
-        }
-        if self.keep_together.is_some() {
-            fields |= LayoutFields::KEEP_TOGETHER;
-        }
-        if self.keep_with_next.is_some() {
-            fields |= LayoutFields::KEEP_WITH_NEXT;
-        }
-        if self.page_break_before.is_some() {
-            fields |= LayoutFields::PAGE_BREAK_BEFORE;
-        }
-        if self.frame.is_some() {
-            fields |= LayoutFields::FRAME;
-        }
-        LayoutFields(fields)
-    }
-
-    fn apply(self, layout: &mut ParagraphLayout) {
-        if let Some(value) = self.space_before {
-            layout.space_before = value;
-        }
-        if let Some(value) = self.space_after {
-            layout.space_after = value;
-        }
-        if let Some(value) = self.left_indent {
-            layout.left_indent = value;
-        }
-        if let Some(value) = self.right_indent {
-            layout.right_indent = value;
-        }
-        if let Some(value) = self.first_line_indent {
-            layout.first_line_indent = value;
-        }
-        if let Some(value) = self.keep_together {
-            layout.keep_together = value;
-        }
-        if let Some(value) = self.keep_with_next {
-            layout.keep_with_next = value;
-        }
-        if let Some(value) = self.page_break_before {
-            layout.page_break_before = value;
-        }
-        if let Some(value) = self.frame {
-            layout.frame = value;
-        }
-    }
-}
-
-/// One immutable-source selector and typed local paragraph-layout delta.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParagraphLayoutUpdate {
-    position: Position,
-    patch: ParagraphLayoutPatch,
-}
-
-impl ParagraphLayoutUpdate {
-    #[must_use]
-    pub const fn new(position: Position, patch: ParagraphLayoutPatch) -> Self {
-        Self { position, patch }
-    }
-
-    #[must_use]
-    pub const fn position(self) -> Position {
-        self.position
-    }
-
-    #[must_use]
-    pub const fn patch(self) -> ParagraphLayoutPatch {
-        self.patch
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct LayoutFields(u16);
-
-impl LayoutFields {
-    const SPACE_BEFORE: u16 = 1 << 0;
-    const SPACE_AFTER: u16 = 1 << 1;
-    const LEFT_INDENT: u16 = 1 << 2;
-    const RIGHT_INDENT: u16 = 1 << 3;
-    const FIRST_LINE_INDENT: u16 = 1 << 4;
-    const KEEP_TOGETHER: u16 = 1 << 5;
-    const KEEP_WITH_NEXT: u16 = 1 << 6;
-    const PAGE_BREAK_BEFORE: u16 = 1 << 7;
-    const FRAME: u16 = 1 << 8;
-
-    const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    const fn overlaps(self, other: Self) -> bool {
-        self.0 & other.0 != 0
-    }
-}
-
-fn layout_effect_keys(position: usize, fields: LayoutFields) -> Vec<String> {
-    let mut effects = Vec::new();
-    for (bit, name) in [
-        (LayoutFields::SPACE_BEFORE, "space-before"),
-        (LayoutFields::SPACE_AFTER, "space-after"),
-        (LayoutFields::LEFT_INDENT, "left-indent"),
-        (LayoutFields::RIGHT_INDENT, "right-indent"),
-        (LayoutFields::FIRST_LINE_INDENT, "first-line-indent"),
-        (LayoutFields::KEEP_TOGETHER, "keep-together"),
-        (LayoutFields::KEEP_WITH_NEXT, "keep-with-next"),
-        (LayoutFields::PAGE_BREAK_BEFORE, "page-break-before"),
-        (LayoutFields::FRAME, "frame"),
-    ] {
-        if fields.0 & bit != 0 {
-            effects.push(format!("body:paragraph:{position}:layout:{name}"));
-        }
-    }
-    effects
-}
-
-fn first_layout_conflict(
-    operations: &[(usize, LayoutFields, usize)],
-    position: usize,
-    fields: LayoutFields,
-) -> Option<usize> {
-    let start = operations.partition_point(|entry| entry.0 < position);
-    operations
-        .iter()
-        .skip(start)
-        .take_while(|entry| entry.0 == position)
-        .find_map(|entry| entry.1.overlaps(fields).then_some(entry.2))
 }
 
 fn ensure_paragraph_layout_source(source: &Package) -> Result<(), Error> {
@@ -1904,6 +982,7 @@ enum Operation {
         text_after: Option<String>,
     },
     RunInsert {
+        plain: bool,
         paragraph: usize,
         run: usize,
         span: TextSpan,
@@ -4330,7 +3409,9 @@ impl Edit {
                     observed: usize::MAX,
                     limit: self.source.limits().max_input_bytes(),
                 })?;
-            let inherited = if let Some(selected) = runs.get(run_index) {
+            let inherited = if insertion.plain {
+                run_format::plain(&self.source)
+            } else if let Some(selected) = runs.get(run_index) {
                 *selected.format().raw()
             } else if run_index != 0 {
                 *runs
@@ -4358,6 +3439,7 @@ impl Edit {
                 end: body_offset,
             };
             staged.push(Operation::RunInsert {
+                plain: insertion.plain,
                 paragraph: paragraph_index,
                 run: run_index,
                 span,
@@ -5724,7 +4806,7 @@ impl Edit {
             }) {
                 return commit_body_run_texts(self, operation_count);
             }
-            return commit_body_run_formats(self, operation_count);
+            return commit_body_run_formats(self, operation_count, None);
         }
 
         if matches!(
@@ -6690,7 +5772,11 @@ impl Edit {
     }
 }
 
-fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit, Error> {
+fn commit_body_run_formats(
+    edit: Edit,
+    operation_count: usize,
+    tables: Option<RunTables>,
+) -> Result<Commit, Error> {
     let semantic_delta = semantic_changes(&edit.operations, &[]);
     if semantic_delta.is_empty() {
         return Ok(Commit::new(
@@ -6743,7 +5829,13 @@ fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit,
             })?;
         source_run_index = source_run_index.saturating_add(1);
         let changed = RunFormatPatch::changed_from(*before, *after);
-        if changed.font.is_some() || changed.color.is_some() || changed.highlight.is_some() {
+        if changed.font.is_some()
+            || changed.color.is_some()
+            || changed.highlight.is_some()
+            || changed.underline_color.is_some()
+            || changed.fill.is_some()
+            || changed.rtl().is_some()
+        {
             // A group restores even an omitted highlight and an implicit
             // foreground, neither of which a zero-valued control can express.
             let mut prefix = BoundedVec::new(edit.source.limits().max_input_bytes());
@@ -6767,9 +5859,13 @@ fn commit_body_run_formats(edit: Edit, operation_count: usize) -> Result<Commit,
             encoded_run_format_boundary_controls(target_bold, restore, edit.source.limits())?,
         ));
     }
-    replacements.sort_by_key(|replacement| replacement.0.start);
-    let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
-    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
+    let snapshot = if let Some(tables) = tables {
+        tables.splice(replacements)?
+    } else {
+        replacements.sort_by_key(|replacement| replacement.0.start);
+        let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
+        Package::from_bytes_with_options(&bytes, edit.source.options())?
+    };
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
     validate_run_format_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
@@ -6889,6 +5985,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
     for (operation, source_offset) in edit.operations.iter().zip(&source_offsets) {
         let Operation::RunInsert {
             paragraph,
+            plain,
             text,
             format,
             after,
@@ -6911,7 +6008,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         } else {
             format.unwrap_or_default()
         };
-        let encoded = encoded_run_insertion(text, encoding_format, edit.source.limits())?;
+        let encoded = encoded_run_insertion(text, encoding_format, *plain, edit.source.limits())?;
         replacements.push((*source_offset..*source_offset, encoded));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
@@ -7076,6 +6173,7 @@ fn terminal_paragraph_becomes_empty(source: &Package, operations: &[Operation]) 
 fn encoded_run_insertion(
     text: &str,
     format: RunFormatPatch,
+    plain: bool,
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
     let encoded = encoded_unicode_run_text(text, limits)?;
@@ -7090,7 +6188,7 @@ fn encoded_run_insertion(
         });
     }
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    output.append(br"{\uc0 ")?;
+    output.append(if plain { br"{\plain\uc0 " } else { br"{\uc0 " })?;
     output.append(&controls)?;
     output.append(&encoded)?;
     output.append(b"}")?;
@@ -7413,9 +6511,25 @@ fn encoded_run_format_controls(
         ("f", patch.font),
         ("cf", patch.color),
         ("highlight", patch.highlight),
+        ("ulc", patch.underline_color),
+        ("chcbpat", patch.fill),
     ] {
         if let Some(slot) = value {
             write!(output, "\\{word}{} ", slot.get() - 1)
+                .map_err(|error| output.map_io_error(error))?;
+        }
+    }
+    if let Some(rtl) = patch.rtl() {
+        output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
+    }
+    for (word, flag) in [
+        ("shad", patch.shadow()),
+        ("embo", patch.emboss()),
+        ("impr", patch.imprint()),
+        ("noproof", patch.no_proof()),
+    ] {
+        if let Some(value) = flag {
+            write!(output, "\\{word}{} ", u8::from(value))
                 .map_err(|error| output.map_io_error(error))?;
         }
     }
@@ -9211,6 +8325,8 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
     // cannot cover a leading Unicode control or a grouped run, so always use
     // the destination-aware scanner here; it keeps root defaults in scope and
     // skips header/opaque groups while retaining every body source byte.
+    let transport = run_transport(source_bytes)?;
+    let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
     let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
     if body_span.start > body_span.end || body_span.end > source_bytes.len() {
         return Err(Error::unsupported_source(
@@ -9649,6 +8765,14 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
             "ordinary run source map does not cover the complete body story",
         ));
     }
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(
+            view,
+            result
+                .iter_mut()
+                .flat_map(|run| [&mut run.source.start, &mut run.source.end]),
+        )?;
+    }
     Ok(result)
 }
 
@@ -9666,6 +8790,8 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
             "run insertion refuses compressed RTF",
         ));
     }
+    let transport = run_transport(source_bytes)?;
+    let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
     let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
     let body_bytes = source_bytes
         .get(body_span.clone())
@@ -9732,6 +8858,9 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
         return Err(Error::unsupported_source(
             "ordinary run paragraph source boundaries do not cover the body story",
         ));
+    }
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(view, boundaries.iter_mut())?;
     }
     Ok(boundaries)
 }
@@ -10269,40 +9398,6 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
             (None, None) => return true,
             _ => return false,
         }
-    }
-}
-
-fn apply_layout_to_raw(
-    paragraph: &mut crate::types::Paragraph,
-    layout: ParagraphLayout,
-    fields: LayoutFields,
-) {
-    if fields.0 & LayoutFields::SPACE_BEFORE != 0 {
-        paragraph.spacing.before = layout.space_before;
-    }
-    if fields.0 & LayoutFields::SPACE_AFTER != 0 {
-        paragraph.spacing.after = layout.space_after;
-    }
-    if fields.0 & LayoutFields::LEFT_INDENT != 0 {
-        paragraph.indentation.left = layout.left_indent;
-    }
-    if fields.0 & LayoutFields::RIGHT_INDENT != 0 {
-        paragraph.indentation.right = layout.right_indent;
-    }
-    if fields.0 & LayoutFields::FIRST_LINE_INDENT != 0 {
-        paragraph.indentation.first_line = layout.first_line_indent;
-    }
-    if fields.0 & LayoutFields::KEEP_TOGETHER != 0 {
-        paragraph.keep_together = layout.keep_together;
-    }
-    if fields.0 & LayoutFields::KEEP_WITH_NEXT != 0 {
-        paragraph.keep_next = layout.keep_with_next;
-    }
-    if fields.0 & LayoutFields::PAGE_BREAK_BEFORE != 0 {
-        paragraph.page_break_before = layout.page_break_before;
-    }
-    if fields.0 & LayoutFields::FRAME != 0 {
-        paragraph.frame = layout.frame;
     }
 }
 
@@ -12942,7 +12037,15 @@ fn body_opaque_source_offsets(source: &Package) -> Result<Vec<usize>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
-    let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
+    let transport = run_transport(source_bytes)?;
+    let mut body_span = ordinary_run_body_source_span(
+        transport.as_ref().map_or(source_bytes, String::as_bytes),
+        source.text(),
+        source.options(),
+    )?;
+    if let Some(view) = transport.as_deref() {
+        byte_offsets(view, [&mut body_span.start, &mut body_span.end].into_iter())?;
+    }
     let mut search_start = body_span.start;
     let mut offsets = Vec::new();
     for node in source

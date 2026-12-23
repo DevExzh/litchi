@@ -88,7 +88,8 @@ impl NewPicture {
         self
     }
 
-    /// Crop the left, top, right and bottom edges in thousandths of one percent (0 to 100,000).
+    /// Crop the left, top, right and bottom edges in thousandths of one percent.
+    /// A complete rectangle accepts signed values. A partial update requires 0 to 100,000.
     /// An omitted side defaults to zero.
     #[must_use]
     pub const fn with_crop(mut self, sides: [Option<i32>; 4]) -> Self {
@@ -270,7 +271,8 @@ impl PictureChange {
         self
     }
 
-    /// Crop the left, top, right and bottom edges in thousandths of one percent (0 to 100,000).
+    /// Crop the left, top, right and bottom edges in thousandths of one percent.
+    /// A complete rectangle accepts signed values. A partial update requires 0 to 100,000.
     /// An omitted side retains its source value.
     #[must_use]
     pub const fn with_crop(mut self, sides: [Option<i32>; 4]) -> Self {
@@ -441,7 +443,8 @@ fn validate_layout(crop: &[Option<i32>; 4], position: Option<&FloatingPosition>)
         position: 0,
         reason: Refusal::InvalidPropertyValue,
     };
-    if crop.iter().flatten().any(|n| !(0..=100_000).contains(n)) {
+    if crop.iter().any(Option::is_none) && crop.iter().flatten().any(|n| !(0..=100_000).contains(n))
+    {
         return Err(invalid());
     }
     if let Some(pos) = position {
@@ -457,7 +460,8 @@ fn validate_layout(crop: &[Option<i32>; 4], position: Option<&FloatingPosition>)
                 ["top", "bottom"],
             ),
         ] {
-            if axis.offset.is_some_and(|n| i32::try_from(n).is_err())
+            if (axis.offset.is_some() && axis.alignment.is_some())
+                || axis.offset.is_some_and(|n| i32::try_from(n).is_err())
                 || axis.relative.as_deref().is_some_and(|v| {
                     !matches!(v, "page" | "margin" | "insideMargin" | "outsideMargin")
                         && !origins.contains(&v)
@@ -539,6 +543,80 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
         at = at.checked_add(2 + length)?;
     }
     None
+}
+
+fn validate_shape(change: &crate::drawing::ShapeChange) -> Result<()> {
+    if let Some(pos) = &change.placement
+        && [&pos.horizontal, &pos.vertical]
+            .iter()
+            .any(|axis| axis.offset.is_some() && axis.alignment.is_some())
+    {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            "position drawing",
+            "alignment and offset are mutually exclusive",
+        )
+        .into());
+    }
+    validate_layout(&[None; 4], change.placement.as_ref()).map_err(|_| {
+        crate::Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            "position drawing",
+            "invalid drawing placement",
+        )
+        .into()
+    })
+}
+
+impl Edit<Package> {
+    /// Change a DrawingML shape or text box by its unique `wp:docPr` identifier.
+    ///
+    /// # Errors
+    /// Refuses invalid values, ambiguous identifiers, standalone VML, groups,
+    /// unsupported markup alternatives and shapes outside direct body runs.
+    /// A single Word shape choice retains its VML counterpart for edits
+    /// representable in both formats. Other changes remove the legacy shape.
+    pub fn set_shape(&mut self, id: u32, change: &crate::drawing::ShapeChange) -> Result<()> {
+        validate_shape(change)?;
+        self.inner_mut()?.rewrite_shape(id, change)
+    }
+
+    /// Append an anchored shape to a paragraph. Supplying text creates a text box.
+    /// Returns the new drawing identifier.
+    ///
+    /// # Errors
+    /// Refuses invalid formatting, unavailable identifiers and unsupported run positions.
+    pub fn insert_shape_at(
+        &mut self,
+        paragraph: &ElementPath,
+        text: Option<&str>,
+        change: &crate::drawing::ShapeChange,
+    ) -> Result<u32> {
+        validate_shape(change)?;
+        use super::super::transaction::Edit as MainEdit;
+        let mut maximum = MainEdit::drawing_ids(self.inner_mut()?.main_xml(), None)?.0;
+        for part in self.package.opc_package().iter_parts().filter(|p| {
+            p.content_type().contains("wordprocessingml")
+                && !p.content_type().ends_with(".main+xml")
+        }) {
+            if let Some(xml) = self.part_payload(part.partname().as_str())? {
+                maximum = maximum.max(MainEdit::drawing_ids(&xml, None)?.0);
+            }
+        }
+        let id = maximum
+            .checked_add(1)
+            .filter(|&n| i32::try_from(n).is_ok())
+            .ok_or_else(|| {
+                crate::Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "insert drawing",
+                    "no greater signed 32-bit drawing identifier is available",
+                )
+            })?;
+        self.inner_mut()?
+            .insert_shape(paragraph, id, text, change)?;
+        Ok(id)
+    }
 }
 
 #[cfg(test)]

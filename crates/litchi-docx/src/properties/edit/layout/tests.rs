@@ -253,6 +253,88 @@ fn table_layout_extended_scalars_refuse_unowned_content_even_on_equal_values() {
 }
 
 #[test]
+fn closed_fields_before_the_table_row_and_cell_preserve_ownership() {
+    let field = r#"<w:p><w:r><q:fldChar w:fldCharType="begin"/><w:fldChar q:fldCharType="begin"/><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="&#101;nd"/></w:r></w:p>"#;
+    let body = format!(
+        "{field}<w:tbl><w:tr><w:tc>{field}</w:tc></w:tr><w:tr><w:tc>{field}</w:tc><w:tc>{TEXT}</w:tc></w:tr></w:tbl>"
+    );
+    let cell = paths()
+        .0
+        .child(ElementStep::Row(Position::new(1)))
+        .child(ElementStep::Cell(Position::new(1)));
+    for ns in [W, STRICT] {
+        let mut edit = tree(ns, &body);
+        edit.format_cell_at(&cell, &mut |c| c.no_wrap = Some(true))
+            .unwrap();
+        let expected = body.replace(TEXT, &format!("<w:tcPr><w:noWrap/></w:tcPr>{TEXT}"));
+        assert_eq!(
+            edit.projected().xml_bytes(),
+            tree(ns, &expected).source().xml_bytes()
+        );
+        let restored = edit
+            .patch()
+            .unwrap()
+            .inverse()
+            .apply(edit.projected())
+            .unwrap();
+        assert_eq!(restored.xml_bytes(), edit.source().xml_bytes());
+    }
+}
+
+#[test]
+fn ambiguous_fields_cannot_establish_cell_ownership() {
+    let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#;
+    let sep = r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let target = format!("<w:tc>{TEXT}</w:tc>");
+    let mut prefixes = vec![
+        format!("{end}{begin}"),
+        format!("{begin}{begin}{end}"),
+        format!("{begin}{sep}{sep}{end}"),
+        sep.to_owned(),
+        format!(r#"{begin}<w:r><v:fldChar w:fldCharType="end"/></w:r>"#),
+        format!(r#"{begin}<w:r><w:fldChar v:fldCharType="end"/></w:r>"#),
+        format!(r#"{begin}<w:r><w:fldChar w:fldCharType="end" q:fldCharType="end"/></w:r>"#),
+        format!(
+            "<mc:AlternateContent><mc:Fallback>{begin}{end}</mc:Fallback></mc:AlternateContent>"
+        ),
+    ];
+    for name in ["ins", "del", "moveFrom", "moveTo"] {
+        prefixes.push(format!("<q:{name}>{begin}{end}</q:{name}>"));
+    }
+    let second = paths()
+        .0
+        .child(ElementStep::Row(Position::new(0)))
+        .child(ElementStep::Cell(Position::new(1)));
+    let refuse = |body: &str, path: &ElementPath| {
+        let mut edit = tree(W, body);
+        assert!(
+            edit.format_cell_at(path, &mut |c| c.no_wrap = Some(true))
+                .is_err(),
+            "{body}"
+        );
+        assert_eq!(edit.projected().xml_bytes(), edit.source().xml_bytes());
+    };
+    for prefix in prefixes {
+        refuse(
+            &format!("<w:tbl><w:tr><w:tc><w:p>{prefix}</w:p></w:tc>{target}</w:tr></w:tbl>"),
+            &second,
+        );
+    }
+    // Closing the field in a preceding cell cannot repair an open ancestor.
+    let row = format!("<w:tr><w:tc><w:p>{end}</w:p></w:tc>{target}</w:tr>");
+    refuse(&format!("<w:p>{begin}</w:p><w:tbl>{row}</w:tbl>"), &second);
+    let second_row = paths()
+        .0
+        .child(ElementStep::Row(Position::new(1)))
+        .child(ElementStep::Cell(Position::new(1)));
+    refuse(
+        &format!("<w:tbl><w:tr><w:tc><w:p>{begin}</w:p></w:tc></w:tr>{row}</w:tbl>"),
+        &second_row,
+    );
+}
+
+#[test]
 fn table_layout_writes_exact_dimensions_even_when_the_read_value_has_rounded() {
     let (table, cell) = paths();
     for ns in [W, STRICT] {

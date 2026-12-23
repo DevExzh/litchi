@@ -1,15 +1,26 @@
-//! Warnings for chart frames left out of workbook dumps.
+//! Warnings for omitted workbook charts and XLSX pictures.
 use super::{Code, Error, Node, Out};
 
-/// Warn once when the worksheet has charts. Only its drawing is read: chart
-/// data does not have to be readable, and a sheet whose drawing is damaged
-/// does not hide the warnings of the others.
+/// XLSX image links suffice for a warning even when a drawing is damaged.
+/// Detect omitted charts per sheet without opening chart parts.
 pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
     let omitted = match sheet {
         #[cfg(feature = "ods")]
         Node::Ods(node) => node.dump_omits_charts(),
         #[cfg(feature = "xlsx")]
-        Node::Xlsx(node) => node.dump_omits_charts(),
+        Node::Xlsx(node) => {
+            let links = node.dump_drawing_links();
+            if links.images {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped pictures on /sheet[{index}]"),
+                ));
+            }
+            if !links.charts {
+                return;
+            }
+            node.dump_omits_charts()
+        },
         #[cfg(feature = "xlsb")]
         Node::Xlsb(node) => node.dump_omits_charts(),
         _ => return,
