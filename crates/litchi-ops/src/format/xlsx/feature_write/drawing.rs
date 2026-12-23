@@ -414,7 +414,7 @@ pub(crate) fn batch_drawing_keys(name: &str, add: bool, props: Option<&Props<'_>
                 };
                 match entry.access {
                     Access::SetAndAdd(PictureKey::Hyperlink) => false,
-                    Access::SetAndAdd(PictureKey::Title) | Access::Add(_) => add,
+                    Access::SetAndAdd(PictureKey::Title | PictureKey::Src) | Access::Add(_) => add,
                     Access::SetAndAdd(_) => true,
                     _ => false,
                 }
@@ -572,4 +572,24 @@ pub(crate) fn drawing_batch(
         .publish_with_limit(source, target, changed, charge, budget)
         .ok()?;
     Some((commit, outcomes, Vec::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Props, batch_drawing_keys};
+
+    #[test]
+    fn whole_drawing_properties_do_not_start_an_anchor_run() {
+        for key in ["src", "image", "path", "title"] {
+            let props = Props::from_wire([(key, "picture")]);
+            assert!(batch_drawing_keys("picture", true, Some(&props)), "{key}");
+            assert!(!batch_drawing_keys("picture", false, Some(&props)), "{key}");
+        }
+        for key in ["hyperlink", "unknown"] {
+            let props = Props::from_wire([("alt", "caption"), (key, "other")]);
+            for add in [true, false] {
+                assert!(!batch_drawing_keys("picture", add, Some(&props)), "{key}");
+            }
+        }
+    }
 }
