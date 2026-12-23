@@ -92,10 +92,16 @@ fn text_bytes(text: &str) -> (usize, usize) {
     let escapes = blocks.iter().map(escapes).sum::<usize>() + escapes(&last);
     let stored = if text.is_ascii() {
         text.len()
-    } else if text.chars().all(|c| u32::from(c) < 256) {
-        text.chars().count()
     } else {
-        2 * text.encode_utf16().count()
+        let (units, wide) = blocks
+            .iter()
+            .chain([&last])
+            .map(code_units)
+            .fold((0, false), |(sum, any), (units, wide)| {
+                (sum + units, any | wide)
+            });
+        let units = units - (BLOCK - rest.len());
+        if wide { 2 * units } else { units }
     };
     (text.len() + escapes, stored)
 }
@@ -125,6 +131,18 @@ fn escapes(block: &[u8; BLOCK]) -> usize {
         }
     }
     usize::from(quotes) + usize::from(more)
+}
+
+/// The UTF-16 length of a block, and whether it leaves Latin-1. A character
+/// counts at its first byte, and twice if it needs a surrogate pair.
+fn code_units(block: &[u8; BLOCK]) -> (usize, bool) {
+    let mut units = 0_u8;
+    let mut wide = 0_u8;
+    for &byte in block {
+        units += u8::from(byte & 0xC0 != 0x80) + u8::from(byte >= 0xF0);
+        wide |= u8::from(byte >= 0xC4);
+    }
+    (usize::from(units), wide != 0)
 }
 
 /// The history charge of all `items`, for a source file of `source` bytes.
@@ -215,6 +233,8 @@ mod tests {
         for (text, stored) in [
             (String::new(), 0),
             ("plain".into(), 5),
+            ("é\"ü".repeat(60), 180),
+            ("a日\u{1f600}".repeat(30), 240),
             ("block boundary \"".repeat(9), 144),
             ("\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f}".repeat(40), 360),
             ("é\"".into(), 2),
