@@ -16,21 +16,16 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use std::sync::Arc;
 
-impl Pptx {
-    pub(super) fn add_text_box(
-        &self,
-        parent: PathArg<'_>,
-        node: NewNode<'_>,
-        source: Editable,
-        limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
-        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = parent.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "text boxes require a slide parent",
-            ));
-        };
+pub(super) struct Addition {
+    pub(super) text: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) bounds: (i64, i64, i64, i64),
+    pub(super) format: TextValues,
+    pub(super) click: super::links::ClickInput,
+}
+
+impl Addition {
+    pub(super) fn parse(node: &NewNode<'_>, limits: &SemanticLimits) -> Result<Self> {
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -138,6 +133,38 @@ impl Pptx {
             required(2, "width")?,
             required(3, "height")?,
         );
+        Ok(Self {
+            text,
+            name,
+            bounds,
+            format,
+            click,
+        })
+    }
+}
+
+impl Pptx {
+    pub(super) fn add_text_box(
+        &self,
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
+        source: Editable,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Slide(slide) = parent.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "text boxes require a slide parent",
+            ));
+        };
+        let Addition {
+            text,
+            name,
+            bounds,
+            mut format,
+            click,
+        } = Addition::parse(&node, limits)?;
         let slide = slide.position as usize;
         // Validate the original shape graph, including the cached admission
         // path. Only the native result identifies the drawing we may edit.

@@ -226,7 +226,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
-                        "dump omitted background, shape paint or effects on {path} that cannot be replayed"
+                        "dump omitted background, shape paint or effects on {} that cannot be replayed",
+                        child.positional_path()
                     ),
                 )
                 .with_format(FileFormat::Pptx),

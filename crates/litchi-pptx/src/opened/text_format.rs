@@ -734,6 +734,9 @@ fn stage_admitted_text_edits(
     // run, however its binding reads. A shape's children are still read by
     // name, and a cell's row and column are still positions.
     let mut checked = std::collections::HashSet::new();
+    let scope_at = |shape: crate::shape::Shape<'_>| {
+        crate::table::shape::navigation_scope(xml, shape.common().namespace_offset())
+    };
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
@@ -768,7 +771,7 @@ fn stage_admitted_text_edits(
         let range = shape.common().span()?.range(xml.len())?;
         match selection {
             None => {
-                let scope = crate::table::shape::navigation_scope(xml, range.start)?;
+                let scope = scope_at(shape)?;
                 let fragment = &xml[range];
                 shape_children(fragment, &root(fragment)?, &scope)?;
             },
@@ -962,8 +965,7 @@ fn stage_admitted_text_edits(
                 match local {
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
-                            let inherited =
-                                crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                            let inherited = scope_at(shape)?;
                             let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
@@ -1009,8 +1011,7 @@ fn stage_admitted_text_edits(
                         {
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
-                        let scope =
-                            crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                        let scope = scope_at(shape)?;
                         rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
@@ -1019,7 +1020,7 @@ fn stage_admitted_text_edits(
         let element = &elements[slot].2;
         if replacement != *element {
             if edit.properties.text.is_none() {
-                let scope = crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                let scope = scope_at(shape)?;
                 if same_property_element(element, &replacement, Some(&scope))? {
                     continue;
                 }
