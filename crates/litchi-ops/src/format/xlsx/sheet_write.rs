@@ -11,7 +11,7 @@ use std::collections::{HashSet, TryReserveError};
 use litchi_core::FileFormat;
 use litchi_xlsx::{self as xlsx, Name};
 
-use super::node::Node;
+use super::node::{Node, SheetHandle};
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
@@ -110,6 +110,58 @@ pub(crate) fn try_set_sheet(
 /// Inherent forwarding method for the format root.  Keeping the method here
 /// means the dispatch layer only needs the stable sheet route name.
 impl Xlsx {
+    // The XLSX fit dimensions are read-only. Only omit a restatement when
+    // fitting is active with those counts on every original target. Other
+    // sheet assignments cannot change the flag or either dimension.
+    fn without_unchanged_fit<'a>(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'a>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Props<'a>>> {
+        let mut fit = props
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("fitToPage"));
+        let Some((key, value)) = fit.next() else {
+            return Ok(None);
+        };
+        let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
+            return Ok(None);
+        };
+        let refused = || {
+            Error::new(Code::UnsupportedProperty, "the property is read-only")
+                .with_property(key.clone().into_owned())
+                .with_format(FileFormat::Xlsx)
+        };
+        if fit.next().is_some() {
+            return Err(refused());
+        }
+        let counts = value
+            .as_text()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .ok_or_else(refused)?;
+        for pos in positions {
+            let handle =
+                SheetHandle::at(self, pos)?.ok_or_else(|| super::sheet_index_out_of_bounds(pos))?;
+            if !handle
+                .settings(self, pos, Some("fitToPage"))
+                .is_ok_and(|current| current.active_fit() == Some(counts))
+            {
+                return Err(refused());
+            }
+        }
+        let mut remaining = Props::new();
+        for (key, value) in props.iter() {
+            if !key.eq_ignore_ascii_case("fitToPage") {
+                remaining.push(key.clone(), value.clone());
+            }
+        }
+        Ok(Some(remaining))
+    }
+
     pub(crate) fn try_set_sheet(
         &self,
         target: &TargetArg<'_>,
@@ -119,6 +171,17 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
+        let remaining = self.without_unchanged_fit(target, props, limits)?;
+        self.set_sheet_properties(target, remaining.as_ref().unwrap_or(props), limits)
+            .map_err(|e| super::write::classify_property_error(e, super::SHEET_CAPABILITY_PROPS))
+    }
+
+    fn set_sheet_properties(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
         if props
             .iter()
             .any(|(k, _)| super::layout::TABLE.lookup(k.as_str()).is_some())
