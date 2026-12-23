@@ -728,10 +728,10 @@ impl super::Scene {
         object: &super::Object,
     ) -> bool {
         self.prefixes.style.is_some()
-            && !object
+            && object
                 .style_name()
                 .and_then(|name| styles.get(self.graphic_family(xml, object)?, name))
-                .is_some_and(|s| styles.tags.check(s.range.start, s.range.end).is_err())
+                .is_none_or(|s| styles.tags.check(s.range.start, s.range.end).is_ok())
     }
 
     /// Text inherited from the drawing or presentation style and the object's paragraph style.

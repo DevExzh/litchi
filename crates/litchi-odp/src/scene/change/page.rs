@@ -48,10 +48,10 @@ impl Scene {
                     .transition
                     .as_deref()
                     .is_none_or(|effect| effect == "none"))
-            && !page
+            && page
                 .style_name()
                 .and_then(|n| styles.get(FAMILY, n))
-                .is_some_and(|s| styles.tags.check(s.range.start, s.range.end).is_err())
+                .is_none_or(|s| styles.tags.check(s.range.start, s.range.end).is_ok())
     }
 
     /// The direct settings of a page, without resolving its master.
