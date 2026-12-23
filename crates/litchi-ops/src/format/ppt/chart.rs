@@ -136,28 +136,27 @@ fn series(plot: &Plot) -> Vec<Series> {
                         out.push(',');
                     }
                     if source == Source::Automatic && role == Role::Categories {
-                        present = true;
                         out.push_str(&point.to_string());
                     } else {
                         // Graph omits empty cells. Keep the separator for
                         // every position, including leading and trailing gaps.
-                        let Some(value) = cells.get(&(index, point)) else {
-                            continue;
-                        };
-                        present = true;
-                        match value {
-                            ValueRef::Number(v) => out.push_str(&v.to_string()),
-                            ValueRef::Text(v) => out.push_str(v),
-                            ValueRef::Blank => {},
+                        match cells.get(&(index, point)) {
+                            Some(ValueRef::Number(v)) => out.push_str(&v.to_string()),
+                            Some(ValueRef::Text(v)) => out.push_str(v),
+                            Some(ValueRef::Blank) | None => continue,
                             _ => return None,
                         }
                     }
+                    present = true;
                     if out.len() > remaining {
                         return None;
                     }
                 }
+                if !present {
+                    return None;
+                }
                 remaining = remaining.checked_sub(out.len())?;
-                present.then_some(out)
+                Some(out)
             };
             Series {
                 name: name.map(str::to_owned),
@@ -447,6 +446,12 @@ mod tests {
             let data = series(&plot);
             assert_eq!(data[0].points[1].as_deref(), Some(values));
             assert_eq!(data[0].points[0].as_deref(), Some(labels));
+            for cell in &mut plot.cells {
+                if let Cache::Graph { value, .. } = cell {
+                    *value = litchi_ograph::chart::Value::Blank;
+                }
+            }
+            assert_eq!(series(&plot)[0].points, [None, None]);
             plot.cells.clear();
             assert_eq!(series(&plot)[0].points, [None, None]);
         }
