@@ -3,13 +3,36 @@
 use super::super::spec;
 use super::cell_format::format_error;
 use super::{
-    Access, CELL_WRITE_TABLE, CellAssignment, CellPlan, CellSetter, Code, Error, FileFormat,
-    MAX_FORMULA_UNITS, NativeValue, Operation, Position, PropValue, Props, Result, Scalar,
-    Selector, SemanticLimits, TargetArg, WRITE_ENTRY_OVERHEAD, WriteCommit, Xls,
+    Access, CELL_WRITE_TABLE, CellAppearance, CellAssignment, CellPlan, CellSetter, CellTarget,
+    Code, Error, FileFormat, MAX_FORMULA_UNITS, NativeValue, Operation, Position, PropValue, Props,
+    Result, Scalar, Selector, SemanticLimits, TargetArg, WRITE_ENTRY_OVERHEAD, WriteCommit, Xls,
     duplicate_cell_property, exact_font_size, finish_commit, formula_error, invalid_formula,
     invalid_scalar, native_edit_error, native_value_bytes, no_op, operation_limit,
     resolve_cell_targets, stage_format, staged_limit, validate_cell_text,
 };
+
+/// Formatting rewrites only the cell's XF reference, so formula cells and
+/// absent coordinates are admitted alike. The patch keeps the cell contents.
+pub(super) fn format_cells<'a>(
+    file: &Xls,
+    targets: impl IntoIterator<Item = &'a CellTarget>,
+    change: &CellAppearance,
+    limits: &SemanticLimits,
+) -> Result<litchi_xls::Commit> {
+    let mut edit = file
+        .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
+        .edit()
+        .map_err(native_edit_error)?;
+    for target in targets {
+        edit.set_cell_format(
+            Selector::Position(Position::new(target.sheet)),
+            target.reference,
+            &change.format,
+        )
+        .map_err(|error| format_error(error, change))?;
+    }
+    edit.commit().map_err(native_edit_error)
+}
 
 pub(super) fn set_cells_with_limits(
     file: &Xls,
@@ -51,10 +74,13 @@ pub(super) fn set_cells_with_limits(
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
             return file.set_appearance(&cells, change, limits);
         }
+        if change.format.quote_prefix.is_some() {
+            return super::prefix::set(file, &targets, change, limits);
+        }
         // Large sets of stored cells can use the same XF remap as a font
         // change. Keep the scalar path for layouts it cannot represent.
         if targets.len() > 4096
-            && (change.format.fill_foreground.is_some() || change.format.quote_prefix.is_some())
+            && change.format.fill_foreground.is_some()
             && targets.iter().all(|cell| cell.present)
         {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
@@ -62,21 +88,7 @@ pub(super) fn set_cells_with_limits(
                 return Ok(commit);
             }
         }
-        // Formatting rewrites only the cell's XF reference, so formula cells
-        // and absent coordinates are admitted alike.
-        let mut edit = file
-            .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
-            .edit()
-            .map_err(native_edit_error)?;
-        for target in targets {
-            edit.set_cell_format(
-                Selector::Position(Position::new(target.sheet)),
-                target.reference,
-                &change.format,
-            )
-            .map_err(|error| format_error(error, change))?;
-        }
-        let native = edit.commit().map_err(native_edit_error)?;
+        let native = format_cells(file, &targets, change, limits)?;
         return finish_commit(file, native, 1, limits);
     }
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
@@ -245,18 +257,19 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                         CellAssignment::Value(_)
                         | CellAssignment::Clear
                         | CellAssignment::Formula(_) => {
-                            return Err(Error::new(
-                                Code::InvalidArgument,
-                                "XLS cell formatting is set separately from value, clear and formula",
-                            )
-                            .with_format(FileFormat::Xls)
-                            .with_suggestion("apply the formatting in its own set call"));
+                            return Err(mixed_format());
                         },
                     };
                     if let Some(Scalar::Text(text)) = &value {
-                        staged_bytes = staged_bytes.checked_add(text.len())
+                        staged_bytes = staged_bytes
+                            .checked_add(text.len())
                             .filter(|&n| n <= limits.max_staged_bytes())
-                            .ok_or_else(|| staged_limit(staged_bytes.saturating_add(text.len()), limits.max_staged_bytes()))?;
+                            .ok_or_else(|| {
+                                staged_limit(
+                                    staged_bytes.saturating_add(text.len()),
+                                    limits.max_staged_bytes(),
+                                )
+                            })?;
                     }
                     stage_format(change, setter, value)?;
                     staged_bytes = staged_bytes
@@ -322,6 +335,15 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeValue> {
     }
 }
 
+fn mixed_format() -> Error {
+    Error::new(
+        Code::InvalidArgument,
+        "XLS cell formatting is set separately from value, clear and formula",
+    )
+    .with_format(FileFormat::Xls)
+    .with_suggestion("apply the formatting in its own set call")
+}
+
 fn stage_cell_value(
     assignment: &mut CellAssignment,
     staged_bytes: &mut usize,
@@ -329,6 +351,9 @@ fn stage_cell_value(
     limits: &SemanticLimits,
 ) -> Result<()> {
     if !matches!(assignment, CellAssignment::Noop) {
+        if matches!(assignment, CellAssignment::Format(_)) {
+            return Err(mixed_format());
+        }
         return Err(duplicate_cell_property("value"));
     }
     *staged_bytes = staged_bytes

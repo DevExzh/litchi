@@ -28,6 +28,7 @@ pub(super) use cell_add::add_cell;
 mod cell_format;
 mod cells;
 mod merges;
+mod prefix;
 pub(super) use cell_format::{border_palette_error, fill_palette_error, stage_format};
 use cells::{admit_cell_property, set_cells_with_limits};
 

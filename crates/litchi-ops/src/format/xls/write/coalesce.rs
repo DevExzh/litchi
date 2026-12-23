@@ -13,17 +13,20 @@ use litchi_core::Position;
 use litchi_core::sheet::CellValue;
 use litchi_xls::Package;
 use litchi_xls::cell_values::{Reference, Selector};
-use litchi_xls::sheet_features::{Area, edit::MergeChange};
+use litchi_xls::sheet_features::{Area, edit::ColumnFormat};
 use std::collections::HashMap;
 use std::mem::size_of;
 
+mod appearance;
 mod payload;
 
 #[derive(Debug, Clone)]
-pub(crate) enum Action {
+enum Action {
     Set(NativeValue),
     NewRow(layout::LayoutAssignments),
     Merge(Area, bool),
+    Prefix(Vec<CellTarget>, bool),
+    Column(ColumnFormat),
     Clear,
     Remove,
     Noop,
@@ -102,6 +105,10 @@ impl CellProofState {
 }
 
 impl Plan {
+    pub(crate) fn unchanged_format(&self) -> bool {
+        !self.changed && matches!(self.action, Action::Column(_) | Action::Prefix(..))
+    }
+
     fn key(&self) -> CellIdentity {
         self.target.identity()
     }
@@ -143,7 +150,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        self.cell_plan_with_source(target, props, limits, None)
+        self.cell_plan_with_source(target, props, limits, None, false)
     }
 
     fn cell_plan_with_source(
@@ -152,6 +159,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
         source: Option<&litchi_xls::Edit>,
+        preflush: bool,
     ) -> Result<Option<Plan>> {
         self.check_outside_run(source)?;
         let result = (|| {
@@ -161,6 +169,9 @@ impl Xls {
             let Some(step) = path.path().steps().last() else {
                 return Ok(None);
             };
+            if let Some(plan) = appearance::plan(self, path, props, limits, preflush)? {
+                return Ok(Some(plan));
+            }
             if let [(key, value)] = props.as_slice()
                 && key.eq_ignore_ascii_case("merge")
                 && (step.cell_range().is_some() || step.cell_ref().is_some())
@@ -460,8 +471,15 @@ impl Run {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        self.base
-            .cell_plan_with_source(target, props, limits, Some(&self.edit))
+        self.base.cell_plan_with_source(
+            target,
+            props,
+            limits,
+            Some(&self.edit),
+            self.items
+                .first()
+                .is_some_and(|item| !matches!(item.plan.action, Action::Prefix(..))),
+        )
     }
 
     pub(crate) fn remove_plan(
@@ -488,6 +506,11 @@ impl Run {
     }
 
     fn repeat_needs_barrier(&self, plan: &Plan) -> bool {
+        if let Action::Prefix(cells, _) = &plan.action {
+            return cells
+                .iter()
+                .any(|cell| self.inserted.contains_key(&cell.identity()));
+        }
         // Removing an insertion in the same native edit also cancels
         // its ROW and any newly allocated string.
         self.inserted.get(&plan.key()).is_some_and(|inserted| {
@@ -497,18 +520,28 @@ impl Run {
     }
 
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        self.items.first().is_some_and(|first| {
-            if matches!(first.plan.action, Action::Merge(..))
-                || matches!(plan.action, Action::Merge(..))
-            {
-                return !matches!(
-                    (&first.plan.action, &plan.action),
-                    (Action::Merge(_,a), Action::Merge(_,b)) if a==b
-                ) || first.plan.target.sheet != plan.target.sheet;
-            }
-            matches!(first.plan.action, Action::NewRow(_))
-                != matches!(plan.action, Action::NewRow(_))
-        }) || self.repeat_needs_barrier(plan)
+        self.items
+            .first()
+            .is_some_and(|first| match (&first.plan.action, &plan.action) {
+                (Action::Column(_), Action::Column(_)) => {
+                    first.plan.target.sheet != plan.target.sheet
+                },
+                (Action::Merge(_, a), Action::Merge(_, b))
+                | (Action::Prefix(_, a), Action::Prefix(_, b)) => {
+                    a != b || first.plan.target.sheet != plan.target.sheet
+                },
+                (Action::NewRow(_), Action::NewRow(_)) => false,
+                (
+                    Action::Merge(..) | Action::Column(_) | Action::Prefix(..) | Action::NewRow(_),
+                    _,
+                )
+                | (
+                    _,
+                    Action::Merge(..) | Action::Column(_) | Action::Prefix(..) | Action::NewRow(_),
+                ) => true,
+                _ => false,
+            })
+            || self.repeat_needs_barrier(plan)
             || self
                 .staged_bytes
                 .checked_add(plan.charge())
@@ -592,7 +625,15 @@ impl Run {
                     )
                     .map_err(native_edit_error)?;
             },
-            Action::Merge(..) | Action::Noop => {},
+            Action::Prefix(cells, _) => {
+                self.inserted
+                    .try_reserve(cells.len())
+                    .map_err(|source| TransactionError::Allocation { source })?;
+                for cell in cells {
+                    self.inserted.insert(cell.identity(), false);
+                }
+            },
+            Action::Column(_) | Action::Merge(..) | Action::Noop => {},
         }
         self.inserted.insert(
             plan.key(),
@@ -618,32 +659,16 @@ impl Run {
         } = self;
         let snapshot_limits = limits.with_snapshot_budget(max_snapshot_bytes);
         if let Some(first) = items.first()
-            && let Action::Merge(_, add) = first.plan.action
+            && matches!(
+                first.plan.action,
+                Action::Merge(..) | Action::Prefix(..) | Action::Column(_)
+            )
         {
-            let areas: Vec<_> = items
-                .iter()
-                .map(|item| match item.plan.action {
-                    Action::Merge(area, _) => area,
-                    _ => unreachable!("merge batches are isolated"),
-                })
-                .collect();
-            let apply = |n| {
-                super::merges::apply(
-                    &base,
-                    first.plan.target.sheet,
-                    if add {
-                        MergeChange::Add(&areas[..n])
-                    } else {
-                        MergeChange::Remove(&areas[..n])
-                    },
-                    None,
-                    &snapshot_limits,
-                )
-            };
-            let mut commit = apply(areas.len()).map_err(|error| {
+            let apply = |n| appearance::apply(&base, &items[..n], &snapshot_limits);
+            let mut commit = apply(items.len()).map_err(|error| {
                 // A conflicting addition stays invalid in every longer prefix.
                 let mut low = 0;
-                let mut high = areas.len();
+                let mut high = items.len();
                 while low + 1 < high {
                     let mid = (low + high) / 2;
                     if apply(mid).is_ok() {
@@ -710,7 +735,9 @@ fn logical_noop(items: &[Item]) -> bool {
             .or_insert_with(|| plan.original.clone());
         let state = final_values.entry(key).or_insert_with(|| original.clone());
         match &plan.action {
-            Action::NewRow(_) | Action::Merge(..) => return false,
+            Action::NewRow(_) | Action::Column(_) | Action::Prefix(..) | Action::Merge(..) => {
+                return false;
+            },
             Action::Set(value) => *state = CellProofState::Present(value.clone()),
             Action::Clear if plan.target.present => {
                 *state = CellProofState::Present(NativeValue::Blank);
@@ -757,7 +784,12 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
                 item.plan.target.reference,
             )
             .map_err(native_edit_error)?,
-        Action::Clear | Action::Remove | Action::Merge(..) | Action::Noop => {},
+        Action::Clear
+        | Action::Remove
+        | Action::Column(_)
+        | Action::Prefix(..)
+        | Action::Merge(..)
+        | Action::Noop => {},
     }
     Ok(())
 }

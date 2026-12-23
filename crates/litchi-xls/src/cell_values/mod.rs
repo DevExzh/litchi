@@ -23,7 +23,7 @@
 mod format;
 mod layout;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
-pub(crate) use layout::split_column_format;
+pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
 pub(crate) use structural::{references_name_from, write_run_string};

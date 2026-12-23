@@ -1,4 +1,4 @@
-//! Default XF on a single column, preserving both neighboring spans.
+//! Default XFs and layout of a worksheet's ColInfo spans.
 
 use super::{
     CellAppearance, Edit, Result, Sheet, Styles, globals, invalid, resolve, stream, u16_at, unique,
@@ -6,6 +6,34 @@ use super::{
 };
 use crate::layout::COLINFO_RECORD_TYPE as COL;
 use crate::worksheet::layout::DEF_COL_WIDTH_RECORD_TYPE as WIDTH;
+
+/// A default number format and optional layout fields for one BIFF8 column.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct ColumnFormat {
+    /// Zero-based column.
+    pub column: u8,
+    /// Excel number format code.
+    pub code: String,
+    /// Width in 1/256 character.
+    pub width: Option<u16>,
+    /// Whether Excel should treat the width as fitted.
+    pub best_fit: Option<bool>,
+    /// Whether the column is hidden.
+    pub hidden: Option<bool>,
+    /// Outline depth, 0 through 7.
+    pub level: Option<u8>,
+    /// Whether this column is a collapsed summary.
+    pub collapsed: Option<bool>,
+}
+
+fn emit(out: &mut Vec<u8>, source: &[u8], first: u16, last: u16) {
+    out.extend_from_slice(&COL.to_le_bytes());
+    out.extend_from_slice(&(source.len() as u16).to_le_bytes());
+    out.extend_from_slice(&first.to_le_bytes());
+    out.extend_from_slice(&last.to_le_bytes());
+    out.extend_from_slice(&source[4..]);
+}
 
 impl Edit {
     /// Set the default number format of an XLS column. Stored cells keep their XFs.
@@ -15,9 +43,23 @@ impl Edit {
     /// Refuses invalid codes, protected or ambiguous layouts, and inconsistent
     /// or full formatting tables.
     pub fn set_column_number_format(&mut self, sheet: usize, column: u8, code: &str) -> Result<()> {
-        if !crate::NumberFormat::is_valid_code(code) {
-            return Err(invalid("invalid BIFF8 number format code"));
-        }
+        self.set_column_formats(
+            sheet,
+            &[ColumnFormat {
+                column,
+                code: code.to_owned(),
+                ..Default::default()
+            }],
+        )
+    }
+
+    /// Format columns together without rewriting the cell table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses duplicate columns, invalid formats, protected or ambiguous
+    /// worksheets and inconsistent formatting tables.
+    pub fn set_column_formats(&mut self, sheet: usize, changes: &[ColumnFormat]) -> Result<()> {
         let next = self.next_operation()?;
         self.ensure_ready()?;
         let bytes = &self.stream;
@@ -25,49 +67,112 @@ impl Edit {
         let layout = Sheet::parse(bytes, global.worksheet(sheet)?)?;
         super::super::merges::editable(bytes, &global, &layout)?;
         let records = &layout.records;
-        let mut at = layout
-            .find(WIDTH)
-            .ok_or_else(|| unsupported("missing default column width"))?
-            + 1;
-        let mut previous = None;
-        let col = u16::from(column);
-        let mut old = None;
-        for (i, r) in records.iter().enumerate().filter(|(_, r)| r.kind == COL) {
-            let p = r.payload(bytes);
-            let (first, last) = (u16_at(p, 0), u16_at(p, 2));
-            if !matches!(p.len(), 11 | 12)
-                || first > last
-                || last > 256
-                || previous.is_some_and(|v| v >= first)
-                || i >= layout.dimensions
-                || !matches!(records[i - 1].kind, WIDTH | COL)
+        let def = unique(records, WIDTH)?
+            .filter(|r| r.payload(bytes).len() == 2)
+            .ok_or_else(|| unsupported("missing default column width"))?;
+        let mut default = [0u8; 12];
+        default[4..6].copy_from_slice(
+            &u16_at(def.payload(bytes), 0)
+                .saturating_mul(256)
+                .to_le_bytes(),
+        );
+        default[6] = 15;
+        let mut selected = [None; 256];
+        for change in changes {
+            if selected[usize::from(change.column)]
+                .replace(change)
+                .is_some()
+                || !crate::NumberFormat::is_valid_code(&change.code)
+                || change.width.is_some_and(|w| w > 255 * 256)
+                || change.level.is_some_and(|l| l > 7)
             {
-                return Err(unsupported("ambiguous column layout"));
-            }
-            previous = Some(last);
-            if last < col {
-                at = i + 1;
-            } else if first <= col {
-                old = Some(u16_at(p, 6));
+                return Err(invalid("invalid or repeated column format"));
             }
         }
+
         let mut styles = Styles::read(bytes, &global)?;
-        let xf = old.unwrap_or(15);
-        if let Some(format) = styles.formatting.extended_format(xf)
-            && (styles
-                .formatting
-                .number_format(format.number_format_id())
-                .is_some_and(|f| f.code() == code)
-                || (format.number_format_id() == 0 && code.eq_ignore_ascii_case("General")))
+        let mut output = Vec::new();
+        let mut end = def.end;
+        let mut pos = 0;
+        let mut outline = false;
+        // Treat gaps as implicit defaults. Column 256 is the BIFF default
+        // formatting sentinel and is never a target.
+        for r in records
+            .iter()
+            .filter(|r| r.kind == COL)
+            .chain([&records[layout.eof()]])
         {
+            let p = r.payload(bytes);
+            let (first, last) = if r.kind == COL {
+                let bounds = (u16_at(p, 0), u16_at(p, 2));
+                if !matches!(p.len(), 11 | 12)
+                    || r.start != end
+                    || r.start >= records[layout.dimensions].start
+                    || bounds.0 < pos
+                    || bounds.1 < bounds.0
+                    || bounds.1 > 256
+                {
+                    return Err(unsupported("ambiguous column layout"));
+                }
+                end = r.end;
+                bounds
+            } else {
+                (257, 256)
+            };
+            for (stop, template, stored) in [(first, &default[..], false), (last + 1, p, true)] {
+                let mut start = pos;
+                while pos < stop {
+                    let col = pos;
+                    pos += 1;
+                    let Some(Some(change)) = selected.get(usize::from(col)) else {
+                        continue;
+                    };
+                    let old = u16_at(template, 6);
+                    let xf = styles.column_xf(old, &change.code)?;
+                    let width = change.width.unwrap_or(u16_at(template, 4));
+                    let mut flags = u16_at(template, 8);
+                    if change.width.is_some() {
+                        flags |= 2;
+                        if width != u16_at(template, 4) {
+                            flags &= !4;
+                        }
+                    }
+                    if let Some(level) = change.level {
+                        outline |= (flags >> 8) & 7 != u16::from(level);
+                        flags = (flags & !0x700) | (u16::from(level) << 8);
+                    }
+                    for (field, mask) in [
+                        (change.best_fit, 4),
+                        (change.hidden, 1),
+                        (change.collapsed, 0x1000),
+                    ] {
+                        if let Some(on) = field {
+                            flags = (flags & !mask) | if on { mask } else { 0 };
+                        }
+                    }
+                    if xf == old && width == u16_at(template, 4) && flags == u16_at(template, 8) {
+                        continue;
+                    }
+                    if stored && start < col {
+                        emit(&mut output, template, start, col - 1);
+                    }
+                    let mut changed = [0u8; 12];
+                    changed[4..6].copy_from_slice(&width.to_le_bytes());
+                    changed[6..8].copy_from_slice(&xf.to_le_bytes());
+                    changed[8..10].copy_from_slice(&flags.to_le_bytes());
+                    changed[10..template.len()].copy_from_slice(&template[10..]);
+                    emit(&mut output, &changed, col, col);
+                    start = pos;
+                }
+                if stored && start < stop {
+                    emit(&mut output, template, start, stop - 1);
+                }
+            }
+        }
+        if output == bytes[def.end..end] {
             return Ok(());
         }
-        let number = styles.number_format(code)?;
-        let new = styles.change(xf, &CellAppearance::default(), Some(number))?;
-        if new == xf {
-            return Ok(());
-        }
-        // New global XFs must not activate any dangling cell references.
+        // Check dangling references before publishing new workbook resources.
         resolve(
             bytes,
             &global,
@@ -76,28 +181,37 @@ impl Edit {
             None,
             "",
         )?;
-        let r = records[at];
-        let replacement = if old.is_some() {
-            crate::cell_values::split_column_format(r.bytes(bytes), col, new)?
-        } else {
-            let def = unique(records, WIDTH)?.ok_or_else(|| unsupported("missing column width"))?;
-            let width = u16_at(def.payload(bytes), 0).saturating_mul(256);
-            let mut payload = Vec::new();
-            for word in [col, col, width, new, 0, 0] {
-                payload.extend_from_slice(&word.to_le_bytes());
-            }
-            stream::record(COL, &payload)?
-        };
-        let mut output = bytes.clone();
-        stream::splice(
-            &mut output,
-            r.start,
-            if old.is_some() { r.end } else { r.start },
-            &replacement,
-        )?;
-        styles.publish(&mut output, &global)?;
-        self.stream = output;
+        let mut result = bytes.clone();
+        stream::splice(&mut result, def.end, end, &output)?;
+        if outline {
+            let start = records[0].start;
+            let stop = records[layout.eof()].end - (end - def.end) + output.len();
+            let mut body = result[start..stop].to_vec();
+            crate::cell_values::sync_guts(&mut body)?;
+            stream::splice(&mut result, start, stop, &body)?;
+        }
+        styles.publish(&mut result, &global)?;
+        self.stream = result;
         self.operations = next;
         Ok(())
+    }
+}
+
+impl Styles {
+    fn column_xf(&mut self, old: u16, code: &str) -> Result<u16> {
+        if let Some(xf) = self.formatting.extended_format(old) {
+            let id = xf.number_format_id();
+            if self.formatting.number_format(id).map_or_else(
+                || {
+                    id == 0 && code.eq_ignore_ascii_case("General")
+                        || litchi_sheet::number_format::builtin(id.into()) == Some(code)
+                },
+                |f| f.code() == code,
+            ) {
+                return Ok(old);
+            }
+        }
+        let id = self.number_format(code)?;
+        self.change(old, &CellAppearance::default(), Some(id))
     }
 }
