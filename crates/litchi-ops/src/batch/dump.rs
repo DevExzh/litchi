@@ -1003,6 +1003,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
     let mut tables = 0_usize;
+    #[cfg(feature = "docx")]
+    let mut warned_layout = false;
     for child in children(body) {
         let child = child?;
         match child.kind() {
@@ -1028,7 +1030,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             // operation when the template already supplies this layout.
             ElementKind::Section => {
                 #[cfg(feature = "docx")]
-                if let Some(node) = child.as_docx()
+                if !warned_layout
+                    && let Some(node) = child.as_docx()
                     && let Some(section) = node.block()?
                     && doc
                         .blank_section
@@ -1038,7 +1041,11 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                         .iter()
                         .any(|name| memchr::memmem::find(section.xml_bytes(), name).is_some())
                 {
-                    out.skip(&child);
+                    out.warnings.push(Error::new(
+                        Code::UnsupportedElement,
+                        "the page layout of the final section is not replayed",
+                    ));
+                    warned_layout = true;
                 }
             },
             _ => out.skip(&child),
@@ -1236,11 +1243,13 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
-    {
+    // A plain DOCX paragraph has no formatting to split between add
+    // and set. The numbering check already visits every property in it.
+    let mut plain_docx = out.format == FileFormat::Docx;
+    if node.view().format()?.any(|prop| {
+        plain_docx = false;
+        matches!(prop.key(), "numId" | "listStyle" | "start")
+    }) {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!(
@@ -1288,7 +1297,9 @@ fn paragraph(
     } else {
         // Keep DOC insertion separate so replay can batch the plain text
         // before applying layout. Otherwise each add inherits the last PAPX.
-        let (add, rest) = if out.format == FileFormat::Doc {
+        let (add, rest) = if plain_docx {
+            (Props::new(), Props::new())
+        } else if out.format == FileFormat::Doc {
             (
                 Props::new(),
                 out.props(node, ElementKind::Paragraph, Command::Set, excluded)?,

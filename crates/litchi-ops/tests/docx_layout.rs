@@ -129,5 +129,9 @@ fn dump_warns_once_for_layout_missing_from_the_replay_template() {
         .unwrap();
     let dump = changed.dump().unwrap();
     assert_eq!(dump.warnings().len(), 1);
-    assert!(dump.warnings()[0].message().contains("section"));
+    assert!(
+        dump.warnings()[0]
+            .message()
+            .contains("page layout of the final section")
+    );
 }
