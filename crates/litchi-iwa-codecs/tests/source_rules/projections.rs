@@ -17,7 +17,7 @@ fn production(codec: &str) -> String {
     source
 }
 
-fn check_codec(codec: &str, declarations: &[&str], forbidden: &[&str]) -> String {
+pub(super) fn check_codec(codec: &str, declarations: &[&str], forbidden: &[&str]) -> String {
     let source = production(codec);
     for declaration in declarations {
         assert_eq!(
