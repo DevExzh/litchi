@@ -106,6 +106,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// More than one section matched an exact-name selector.
     #[error(
         "the Pages section-text selector is ambiguous at positions {first:?} and {duplicate:?}"
@@ -171,6 +174,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::AmbiguousSelector { .. }
             | Self::SpanOutOfBounds { .. }
             | Self::SurrogateBoundary { .. } => RefusalKind::InvalidValue,
@@ -334,6 +338,17 @@ impl<'a> Edit<'a> {
     /// operation, native topology, dependency boundary, limits, preservation,
     /// or full readback check fails.
     pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         self.source.validate().map_err(map_package_error)?;
         if section_text_at(self.source, self.position)? != self.before {
             return Err(Error::InvalidSource);
@@ -394,6 +409,8 @@ impl<'a> Edit<'a> {
                     position: self.position,
                     span: operation.span,
                     inverse_span,
+                    removed: Arc::default(),
+                    reversed: false,
                     before,
                     after,
                 },
@@ -404,12 +421,13 @@ impl<'a> Edit<'a> {
         if !self.source.state.source.source_is_exact() {
             return Err(Error::Refused(Refusal::UnsupportedSource));
         }
-        let (package, touched_components) = rewrite_package_text(
+        let (package, touched_components, removed) = rewrite_package_text(
             self.source,
             self.position,
             operation.span,
             &operation.replacement,
             &after,
+            matches,
         )?;
         let target_bytes = package.state.source.shared_source();
         let target_fingerprint = fingerprint(&target_bytes);
@@ -423,6 +441,8 @@ impl<'a> Edit<'a> {
                 position: self.position,
                 span: operation.span,
                 inverse_span,
+                removed: removed.into(),
+                reversed: false,
                 before,
                 after,
             },
@@ -445,6 +465,8 @@ pub struct Patch {
     position: Position,
     span: TextSpan,
     inverse_span: TextSpan,
+    removed: Arc<[u64]>,
+    reversed: bool,
     before: Arc<str>,
     after: Arc<str>,
 }
@@ -515,6 +537,8 @@ impl Patch {
             position: self.position,
             span: self.inverse_span,
             inverse_span: self.span,
+            removed: Arc::clone(&self.removed),
+            reversed: !self.reversed,
             before: Arc::clone(&self.after),
             after: Arc::clone(&self.before),
         }
@@ -773,12 +797,13 @@ impl Package {
         validate_mutation_component(self, target.component_index)?;
         // Inverse patches restore the exact source, including any previews
         // and layout link. Check the same pruning operation in either direction.
-        let touched_components = if page_layout::preview_count(&candidate) > 0
+        let touched_components = if patch.reversed
+            || page_layout::preview_count(&candidate) > 0
             || layout_location(&candidate)?.is_some()
         {
-            verify_native_locality(&candidate, self, target, &mut budget)?
+            verify_native_locality(&candidate, self, target, &mut budget, &patch.removed)?
         } else {
-            verify_native_locality(self, &candidate, target, &mut budget)?
+            verify_native_locality(self, &candidate, target, &mut budget, &patch.removed)?
         };
         Ok(Commit {
             package: candidate,
@@ -1147,7 +1172,8 @@ fn rewrite_package_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
-) -> Result<(Package, usize), Error> {
+    matches: &[Range<usize>],
+) -> Result<(Package, usize, Vec<u64>), Error> {
     let source_body = native_body(source)?;
     let absolute_span = absolute_body_span(source, &source_body, position, span)?;
     let absolute_start = absolute_span.start;
@@ -1175,12 +1201,13 @@ fn rewrite_package_text(
     let residual_limits = budget
         .residual_storage_limits(rewrite_limits, path)
         .map_err(map_transaction_error)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         payload,
         absolute_start..absolute_end,
         replacement,
         litchi_iwa_text_wire::RewriteBehavior::PreserveOnEqualText,
         residual_limits,
+        matches,
     )
     .map_err(map_text_rewrite_error)?;
     let prepare_report = prepared.prepare_report();
@@ -1225,20 +1252,21 @@ fn rewrite_package_text(
     {
         return Err(Error::Verification);
     }
-    if !rewritten.removed_object_references_by_field().is_empty()
-        || !rewritten.removed_object_references().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(Refusal::DependentContent));
-    }
     if !rewritten.changed() {
         return Err(Error::Verification);
     }
-    let rewritten_payload = rewritten.into_bytes();
-    let (candidate, stats) =
-        transaction::rewrite_package(source, target, rewritten_payload, true, &mut budget)
-            .map_err(map_transaction_error)?;
+    let (rewritten_payload, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::DependentContent)?;
+    let (candidate, stats) = transaction::rewrite_pruning_styles(
+        source,
+        target,
+        rewritten_payload,
+        true,
+        &mut budget,
+        &removed,
+    )
+    .map_err(map_transaction_error)?;
     if stats.deleted_previews != stats.source_preview_count
         || stats.target_layout_state.is_some()
         || stats.target_preview_count != 0
@@ -1253,12 +1281,13 @@ fn rewrite_package_text(
         absolute_start..absolute_end,
         usize::try_from(utf16_len(replacement)?).map_err(|_error| Error::InvalidSource)?,
     )?;
-    let touched_components = verify_native_locality(source, &candidate, target, &mut budget)?;
+    let touched_components =
+        verify_native_locality(source, &candidate, target, &mut budget, &removed)?;
     if touched_components != stats.touched_components {
         return Err(Error::Verification);
     }
     budget.settle_transaction_reservation();
-    Ok((candidate, touched_components))
+    Ok((candidate, touched_components, removed))
 }
 
 fn absolute_body_span(
@@ -1362,6 +1391,7 @@ fn verify_native_locality(
     candidate: &Package,
     target: transaction::Target,
     budget: &mut transaction::TransactionBudget,
+    removed: &[u64],
 ) -> Result<usize, Error> {
     let source_catalog = &source.state.source;
     let candidate_catalog = &candidate.state.source;
@@ -1486,9 +1516,10 @@ fn verify_native_locality(
                     .objects
                     .first_mut()
                     .ok_or(Error::Verification)?
-                    .replace_message_preserving_header(
+                    .replace_message_pruning_object_references_preserving_header(
                         target.message_index,
                         after_message,
+                        removed,
                         archive_limits,
                     )
                     .map_err(map_core_error)?;
@@ -1942,6 +1973,10 @@ fn map_core_error(core_error: litchi_iwa_core::Error) -> Error {
 
 fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,
