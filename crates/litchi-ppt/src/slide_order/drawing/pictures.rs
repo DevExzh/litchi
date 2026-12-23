@@ -324,6 +324,14 @@ impl Transaction {
     }
 }
 
+// The only store reference a fill replacement can release is fBid|fillBlip.
+// Avoid copying the live document when the slide has no such descriptor.
+pub(super) fn has_store_fill(reader: &Presentation, persist: u32) -> bool {
+    reader
+        .record_bytes_in_snapshot(persist)
+        .is_ok_and(|bytes| bytes.windows(2).any(|pair| pair == [0x86, 0x41]))
+}
+
 // [MS-ODRAW] 2.3.7.7 permits an inline BLIP even in a presentation
 // without a Pictures stream. Only slots losing a reference need a new cRef.
 pub(super) fn release_slots(

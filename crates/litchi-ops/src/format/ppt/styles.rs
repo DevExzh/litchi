@@ -344,6 +344,12 @@ pub(super) fn admit(
         ("keepAspect", crate::value::Scalar::Bool(b)) => LockAspect(b),
         ("autoFit", crate::value::Scalar::Token(t)) => FitShapeToText(t == "shape"),
         ("shadow", crate::value::Scalar::Text(s)) => shadow(changes, s)?,
+        ("image", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
+            ClearImage
+        },
+        ("pattern", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
+            ClearPattern
+        },
         ("gradient", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
             ClearGradient
         },

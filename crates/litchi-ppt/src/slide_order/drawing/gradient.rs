@@ -66,9 +66,12 @@ impl DrawingDefaults {
     pub fn uniform_opacity(&self, props: &Props<'_>) -> Option<i32> {
         let scalar = |id| props.get_int(id).or_else(|| self.scalar(id));
         let front = scalar(Id::FillOpacity)?;
-        if matches!(scalar(Id::FillType), Some(4 | 7))
+        let mode = scalar(Id::FillType);
+        if matches!(mode, Some(1 | 4 | 7))
             && (scalar(Id::FillBackOpacity) != Some(front)
-                || (self.shade_stops && props.get(Id::FillShadeColors).is_none()))
+                || (mode != Some(1)
+                    && self.shade_stops
+                    && props.get(Id::FillShadeColors).is_none()))
         {
             return None;
         }
@@ -125,37 +128,53 @@ impl Fields<'_> {
                 .or_else(|| defaults.scalar(id))
         };
         let current = scalar(Id::FillType);
+        let alpha = scalar(Id::FillOpacity).unwrap_or(65536);
+        let back = scalar(Id::FillBackOpacity);
         let shade = matches!(current, Some(4 | 7));
-        if changes.iter().any(DrawingChange::is_bitmap) {
+        let solid = changes.iter().any(|c| matches!(c, Fill(_)));
+        let gradient = changes
+            .iter()
+            .any(|c| matches!(c, Gradient(_) | GradientStops { .. }));
+        let opacity = changes.iter().find_map(|c| match c {
+            Scalar(Id::FillOpacity, n) => Some(*n),
+            _ => None,
+        });
+        if let Some(bitmap) = changes.iter().find(|c| c.is_bitmap()) {
             if shade {
                 self.0.retain(|&id, _| !shade_field(id));
             }
+            if matches!(bitmap, DrawingChange::Pattern(..)) {
+                self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;
+            }
             return Ok(true);
         }
-        let solid = changes.iter().any(|c| matches!(c, Fill(_)));
-        let clear = changes.contains(&ClearGradient);
-        if (solid && shade) || (clear && matches!(current, Some(4..=8))) {
-            // The master can keep its own gradient. Override the type here.
+        let clear = match current {
+            Some(1) => changes.contains(&DrawingChange::ClearPattern),
+            Some(2 | 3) => changes.contains(&DrawingChange::ClearImage),
+            Some(4..=8) => changes.contains(&ClearGradient),
+            _ => false,
+        };
+        let bitmap = matches!(current, Some(1..=3));
+        if bitmap && (clear || solid || gradient) {
+            self.0.remove(&Id::FillBlip.raw());
+        }
+        if !gradient && (clear || solid && (shade || bitmap)) {
             self.set(Id::FillType, 0)?;
             if !solid {
                 self.bit(0x01bf, 16, false)?;
             }
             return Ok(true);
         }
-        let gradient = changes
-            .iter()
-            .any(|c| matches!(c, Gradient(_) | GradientStops { .. }));
-        let opacity = changes.iter().find_map(|c| {
-            if let Scalar(Id::FillOpacity, n) = c {
-                Some(*n)
-            } else {
-                None
-            }
-        });
+        if !gradient
+            && current == Some(1)
+            && let Some(alpha) = opacity
+        {
+            self.set(Id::FillBackOpacity, alpha)?;
+            return Ok(true);
+        }
         if !gradient && (!shade || opacity.is_none()) {
             return Ok(false);
         }
-        let alpha = scalar(Id::FillOpacity).unwrap_or(65536);
         let element = if gradient { "gradient" } else { "opacity" };
         let refuse =
             |reason| super::Error::Refused(Refusal::UnsupportedElement { element, reason });
@@ -164,7 +183,7 @@ impl Fields<'_> {
                 "the gradient has inherited stops. Supply a complete stop list",
             ));
         }
-        if shade && scalar(Id::FillBackOpacity) != Some(alpha) {
+        if shade && back != Some(alpha) {
             return Err(refuse(
                 "the gradient has different endpoint opacities. Set a solid fill first",
             ));
@@ -238,7 +257,7 @@ impl Transaction {
         }
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = Defaults::for_slide(&reader, &slide);
-        let bitmap = changes.iter().any(|(_, c)| c.is_bitmap());
+        let bitmap = super::pictures::has_store_fill(&reader, persist);
         self.stage_records(Some(position), bitmap, |view| {
             let before = view.slide.ok_or_else(missing)?.bytes;
             let path = &[crate::RecordType::PPDrawing as u16, 0xf002, 0xf003];

@@ -251,3 +251,32 @@ fn three_colors_default_to_even_spacing_and_a_horizontal_shade() {
         Some("linear;FF0000;00FF00;0000FF;0")
     );
 }
+
+#[test]
+fn bitmap_paint_can_be_cleared_or_replaced_without_touching_other_fills() {
+    for paint in [PATTERN, &format!("image={}", image())] {
+        let key = paint.split_once('=').unwrap().0;
+        let clear = format!("{key}=none");
+        for props in [[paint, "opacity=25%"], ["opacity=25%", paint]] {
+            let original = source().set(RECT, wire_entries(&props[..])).unwrap();
+            assert_eq!(value(&original, RECT, "opacity").as_deref(), Some("25%"));
+            let solid = original
+                .set(RECT, wire_entries(&["fill=112233"][..]))
+                .unwrap();
+            assert_eq!(value(&solid, RECT, "fill").as_deref(), Some("#112233"));
+            assert!(
+                solid
+                    .set(RECT, wire_entries(&[clear.as_str()][..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == solid.to_bytes().unwrap()
+            );
+            let cleared = original
+                .set(RECT, wire_entries(&[clear.as_str()][..]))
+                .unwrap();
+            assert_eq!(value(&cleared, RECT, "fill").as_deref(), Some("none"));
+            assert_eq!(value(&cleared, RECT, key), None);
+        }
+    }
+}

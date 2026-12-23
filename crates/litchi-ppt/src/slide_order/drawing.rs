@@ -66,6 +66,10 @@ pub enum DrawingChange {
         /// Repeat the image instead of stretching it.
         tiled: bool,
     },
+    /// Clear only a patterned fill.
+    ClearPattern,
+    /// Clear only a picture or texture fill.
+    ClearImage,
     /// Clear a gradient, preserving other fill types.
     ClearGradient,
     /// A solid RGB stroke or no stroke.
@@ -256,7 +260,8 @@ impl Transaction {
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
-        let bitmap = changes.iter().any(DrawingChange::is_bitmap);
+        let bitmap = changes.iter().any(DrawingChange::replaces_paint)
+            && pictures::has_store_fill(&presentation, persist_id);
         self.stage_records(Some(position), bitmap, |view| {
             let original = view
                 .slide
@@ -582,7 +587,7 @@ impl Fields<'_> {
             TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
                 Err(unsupported("a table border needs a grid"))
             },
-            Preset(_) | ClearGradient => Ok(()),
+            Preset(_) | ClearGradient | ClearImage | ClearPattern => Ok(()),
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,

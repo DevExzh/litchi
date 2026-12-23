@@ -1,7 +1,5 @@
 //! OfficeArt fillBlip can be a local BLIP or a one-based store reference.
-use super::{
-    DrawingChange, DrawingDefaults, Field, Fields, Id, Props, Result, Value, invalid, unsupported,
-};
+use super::{DrawingChange, DrawingDefaults, Field, Fields, Id, Props, Result, Value, invalid};
 use crate::writer::blip::{bitmap_payload, replacement_kind};
 use litchi_odraw::image::{self, Blip, Kind, builder::BlipBuilder};
 
@@ -73,7 +71,14 @@ static PATTERN_HEADER: [u8; 48] = [
 impl Fields<'_> {
     pub(super) fn bitmap(&mut self, change: &DrawingChange) -> Result<()> {
         if self.get(Id::FillBlipFlags)?.unwrap_or(0) & 12 != 0 {
-            return Err(unsupported("the shape fill uses a linked picture"));
+            return Err(super::Error::Refused(super::Refusal::UnsupportedElement {
+                element: if matches!(change, DrawingChange::Pattern(..)) {
+                    "pattern"
+                } else {
+                    "image"
+                },
+                reason: "the shape fill uses a linked picture",
+            }));
         }
         let mut dib = [0u8; 80];
         let (mode, kind, data) = match change {
@@ -112,6 +117,11 @@ impl Fields<'_> {
 }
 
 impl DrawingChange {
+    pub(super) fn replaces_paint(&self) -> bool {
+        self.is_shape_fill()
+            || matches!(self, Self::Fill(_) | Self::ClearImage | Self::ClearPattern)
+    }
+
     pub(super) fn is_bitmap(&self) -> bool {
         matches!(self, Self::Pattern(..) | Self::Image { .. })
     }
