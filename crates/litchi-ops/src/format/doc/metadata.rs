@@ -113,3 +113,170 @@ impl Doc {
         })
     }
 }
+
+use super::spec::DOCUMENT_PROPS;
+use crate::node::Value;
+use std::borrow::Cow;
+
+/// Borrow the values cached at open. An unreadable optional property
+/// stream must not prevent inspecting the document body.
+pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
+    if index >= 22 {
+        let [s] = doc.parsed().sections() else {
+            return None;
+        };
+        let grid = &s.page_grid;
+        return Some(match index {
+            22 => Value::Token(match grid.mode {
+                litchi_doc::section::PageGridMode::Disabled => "default",
+                litchi_doc::section::PageGridMode::LinesOnly => "lines",
+                litchi_doc::section::PageGridMode::CharactersAndLines => "linesAndChars",
+                litchi_doc::section::PageGridMode::EnforceCharacterGrid => "snapToChars",
+            }),
+            23 => Value::Int(grid.line_pitch_twips?.into()),
+            _ => Value::Int(grid.character_pitch_adjustment.into()),
+        });
+    }
+    if index >= 18 {
+        let b = doc.parsed().document_properties().ok()??.base();
+        return Some(match index {
+            18 => Value::Bool(b.mirror_margins()),
+            19 => Value::Bool(b.auto_hyphenation()),
+            20 => Value::Bool(b.facing_pages()),
+            _ => Value::Text(b.default_tab_stop_twips().to_string().into()),
+        });
+    }
+    let m = doc.0.metadata.as_ref().ok()?;
+    let field = match index {
+        0 => &m.title,
+        1 => &m.author,
+        2 => &m.subject,
+        3 => return (!m.keywords.is_empty()).then_some(Value::List(Cow::Borrowed(&m.keywords))),
+        4 => &m.description,
+        5 => &m.last_modified_by,
+        6 => &m.category,
+        7 => &m.revision,
+        8 => return Some(Value::Text(m.created?.to_string().into())),
+        9 => return Some(Value::Text(m.modified?.to_string().into())),
+        10 => &m.application,
+        11 => &m.manager,
+        12 => &m.company,
+        13 => &m.template,
+        14 => return Some(Value::Int(m.page_count?.into())),
+        15 => return Some(Value::Int(m.word_count?.into())),
+        16 => return Some(Value::Int(m.character_count?.into())),
+        17 => return Some(Value::Int(m.editing_time_minutes?.into())),
+        _ => return None,
+    };
+    Some(Value::Text(Cow::Borrowed(field.as_deref()?)))
+}
+
+impl Doc {
+    pub(super) fn set_document(
+        &self,
+        target: &crate::TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<WriteCommit>> {
+        if ole_metadata::is_target(target) {
+            return self
+                .edit_metadata(Change::Properties(props), limits)
+                .map(Some);
+        }
+        if !target
+            .path()
+            .is_some_and(|p| p.path().is_absolute() && p.path().steps().is_empty())
+        {
+            return Ok(None);
+        }
+        use super::marks_write::{boolean, int, token, unsigned_twips};
+        use litchi_doc::{body_text::SectionValue as V, section::PageGridMode as Grid};
+        let mut settings = litchi_doc::package::edit::DocumentSettings::default();
+        let mut grid = Vec::new();
+        let mut seen = 0u32;
+        let mut mapped = Props::new();
+        for (key, v) in props.iter() {
+            let name = key.as_str();
+            let Some((index, spec)) = DOCUMENT_PROPS
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name))
+            else {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "unknown or read-only DOC document property",
+                )
+                .with_property_wire(name.to_owned())
+                .with_format(FileFormat::Doc));
+            };
+            if seen & (1 << index) != 0 {
+                return Err(
+                    Error::new(Code::InvalidArgument, "duplicate DOC document property")
+                        .with_property_wire(name.to_owned())
+                        .with_format(FileFormat::Doc),
+                );
+            }
+            seen |= 1 << index;
+            let key = spec.name;
+            let bad = || {
+                Error::new(Code::InvalidValue, "invalid DOC setting")
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Doc)
+            };
+            match index {
+                18 => settings.mirror_margins = Some(boolean(v, key)?),
+                19 => settings.auto_hyphenation = Some(boolean(v, key)?),
+                20 => settings.facing_pages = Some(boolean(v, key)?),
+                21 => {
+                    settings.default_tab_stop = Some(match v.to_string().parse::<u16>() {
+                        Ok(n) => n,
+                        Err(_) => unsigned_twips(v, key)?,
+                    })
+                },
+                22 => grid.push(V::GridMode(match token(v, spec.ty, key)? {
+                    "lines" => Grid::LinesOnly,
+                    "linesAndChars" => Grid::CharactersAndLines,
+                    "snapToChars" => Grid::EnforceCharacterGrid,
+                    _ => Grid::Disabled,
+                })),
+                23 => grid.push(V::GridLinePitch(
+                    int(v, key)?.try_into().map_err(|_| bad())?,
+                )),
+                24 => grid.push(V::GridCharSpace(
+                    int(v, key)?.try_into().map_err(|_| bad())?,
+                )),
+                _ => mapped.push(
+                    crate::Key::wire(if index == 10 { "application" } else { key }),
+                    v.reborrow(),
+                ),
+            }
+        }
+        if mapped.len() == props.len() {
+            return self
+                .edit_metadata(Change::Properties(&mapped), limits)
+                .map(Some);
+        }
+        if !mapped.is_empty() {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "set DOC metadata and document settings in separate operations",
+            )
+            .with_format(FileFormat::Doc));
+        }
+        let mut edit = self.native_edit(limits)?;
+        if settings != Default::default() {
+            edit.set_document_settings(settings)?;
+        }
+        if !grid.is_empty() {
+            if self.parsed().sections().len() != 1 {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "a document grid requires a single DOC section",
+                )
+                .with_format(FileFormat::Doc));
+            }
+            edit.set_section_values(litchi_core::Position::new(0), &grid)?;
+        }
+        self.publish(edit, props.len(), limits).map(Some)
+    }
+}

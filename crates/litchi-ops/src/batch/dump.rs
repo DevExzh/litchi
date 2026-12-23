@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "doc")]
+mod doc;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -202,6 +204,7 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
+            doc::settings(&mut out, &root, doc)?;
         }
         Ok(Dump {
             items: out.items,

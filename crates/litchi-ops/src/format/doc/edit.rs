@@ -1081,8 +1081,8 @@ impl Doc {
         self.check_source_for_write()?;
         let result = (|| -> Result<WriteCommit> {
             let props = Props::from_props(props)?;
-            if crate::format::ole_metadata::is_target(&target) {
-                return self.edit_metadata(Change::Properties(&props), limits);
+            if let Some(commit) = self.set_document(&target, &props, limits)? {
+                return Ok(commit);
             }
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);

@@ -7,6 +7,7 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+pub(crate) mod section;
 mod table;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -56,7 +57,7 @@ pub(super) fn int(value: &PropValue<'_>, key: &str) -> Result<i64> {
         })
 }
 
-fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
+pub(super) fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| match value {
             Some(Scalar::Bool(value)) => Ok(value),
@@ -101,7 +102,7 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
         })
 }
 
-fn unsigned_twips(value: &PropValue<'_>, key: &str) -> Result<u16> {
+pub(super) fn unsigned_twips(value: &PropValue<'_>, key: &str) -> Result<u16> {
     u16::try_from(twips(value, super::spec::EXTENT, key)?)
         .ok()
         .filter(|twips| *twips <= 31_680)
@@ -232,11 +233,19 @@ fn tab_props(stop: &mut TabStop, props: &Props<'_>) -> Result<()> {
 }
 
 /// The section values `props` set.
-fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
+fn section_values(
+    props: &Props<'_>,
+    section: &litchi_doc::section::Section,
+    lines: Option<&[Option<litchi_doc::parts::pap::Border>; 4]>,
+) -> Result<Vec<SectionValue>> {
     use litchi_doc::section::{BreakKind, VerticalJustification};
     let mut values = Vec::with_capacity(props.len());
+    let mut layout = section::Layout::new(section, lines);
     for (key, value) in props.iter() {
         let key = key.as_str();
+        if layout.apply(key, value, &mut values)? {
+            continue;
+        }
         values.push(match key {
             "type" => SectionValue::Break(
                 match token(value, ValueType::Token(&super::spec::SECTION_TYPE), key)? {
@@ -272,14 +281,7 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
             ),
             "rtlGutter" => SectionValue::RightToLeftGutter(boolean(value, key)?),
             "pageNumFmt" => {
-                let name = text(value, key)?;
-                let format = (0..=u8::MAX)
-                    .filter_map(|code| {
-                        litchi_doc::parts::numbering::NumberFormat::try_from(code).ok()
-                    })
-                    .find(|&format| super::parts::number_format(format).eq_ignore_ascii_case(name))
-                    .ok_or_else(|| invalid("unknown DOC page number format", key))?;
-                SectionValue::PageNumberFormat(format)
+                SectionValue::PageNumberFormat(section::number_format(text(value, key)?, key)?)
             },
             "pageStart" => {
                 let clear = value.is_null()
@@ -314,6 +316,7 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
             },
         });
     }
+    layout.finish(&mut values);
     Ok(values)
 }
 
@@ -516,9 +519,13 @@ impl Doc {
                 edit.set_paragraph_tabs(paragraph, &stops)?;
                 operations += 1;
             },
-            (Kind::Section, _) => {
+            (Kind::Section, Item::Section(current)) => {
                 let section = node.own_position().unwrap_or(Position::new(0));
-                let values = section_values(props)?;
+                let values = section_values(
+                    props,
+                    current,
+                    self.parsed().page_border_lines(section.get()),
+                )?;
                 edit.set_section_values(section, &values)?;
                 operations += values.len();
             },

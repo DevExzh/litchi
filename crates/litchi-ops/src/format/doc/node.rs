@@ -525,6 +525,7 @@ impl<'f> Node<'f> {
                 },
             },
             Item::Bare => match self.kind {
+                Kind::Document => (spec::DOCUMENT_PROPS, NodeProps::Document(doc)),
                 Kind::Styles => (
                     spec::STYLES_PROPS,
                     NodeProps::Count(
@@ -599,7 +600,15 @@ impl<'f> Node<'f> {
             Item::Revision(rev) => (spec::REVISION_PROPS, NodeProps::Revision(rev)),
             Item::Field(field) => (spec::FIELD_PROPS, NodeProps::Field(field)),
             Item::Toc(field) => (spec::TOC_PROPS, NodeProps::Toc(field)),
-            Item::Section(section) => (spec::SECTION_PROPS, NodeProps::Section(section)),
+            Item::Section(section) => (
+                spec::SECTION_PROPS,
+                NodeProps::Section(
+                    section,
+                    doc,
+                    doc.parsed()
+                        .page_border_lines(self.own_position().map_or(0, Position::get)),
+                ),
+            ),
             Item::Tab(stop) => (spec::TAB_PROPS, NodeProps::Tab(stop)),
             Item::TextBox(text_box) => (spec::TEXT_BOX_PROPS, NodeProps::TextBox(text_box)),
             Item::Shape(anchor) => (spec::SHAPE_PROPS, NodeProps::Shape(anchor)),
@@ -652,6 +661,7 @@ const fn kind_step(kind: Kind) -> &'static str {
 /// order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum NodeProps<'a> {
+    Document(&'a Doc),
     Picture(&'a super::objects::Picture),
     Revision(&'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
@@ -702,7 +712,11 @@ pub(crate) enum NodeProps<'a> {
     Bookmark(&'a litchi_doc::Bookmark),
     Field(&'a litchi_doc::FieldText),
     Toc(&'a litchi_doc::FieldText),
-    Section(&'a litchi_doc::section::Section),
+    Section(
+        &'a litchi_doc::section::Section,
+        &'a Doc,
+        Option<&'a [Option<litchi_doc::parts::pap::Border>; 4]>,
+    ),
     Tab(&'a litchi_doc::parts::pap::TabStop),
     TextBox(&'a super::marks::TextBox),
     Shape(&'a litchi_doc::parts::spa::ShapeAnchor),
@@ -717,6 +731,7 @@ impl<'a> NodeProps<'a> {
     /// it. Text entries are node members and are read through `text`.
     pub(crate) fn get(&mut self, index: usize) -> Option<Value<'a>> {
         match *self {
+            Self::Document(doc) => super::metadata::value(doc, index),
             Self::Paragraph {
                 paragraph,
                 doc,
@@ -822,7 +837,10 @@ impl<'a> NodeProps<'a> {
             Self::Bookmark(bookmark) => super::marks::bookmark_value(bookmark, index),
             Self::Field(field) => super::marks::field_value(field, index),
             Self::Toc(field) => super::marks::toc_value(field, index),
-            Self::Section(section) => super::marks::section_value(section, index),
+            Self::Section(section, doc, lines) if index >= 23 => {
+                super::marks_write::section::read(section, doc, lines, index)
+            },
+            Self::Section(section, ..) => super::marks::section_value(section, index),
             Self::Tab(stop) => super::marks::tab_value(stop, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),

@@ -490,7 +490,7 @@ pub(crate) static ORIENTATION: Tokens = Tokens::new("orientation", &["portrait",
 pub(crate) static LINE_NUMBERS: Tokens = Tokens::new(
     "line numbering",
     &["restartPage", "restartSection", "continuous"],
-    &[],
+    &[("page", 0), ("section", 1)],
 );
 
 /// A section's vertical alignment (`sprmSVjc`).
@@ -733,6 +733,9 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
     read("behindDoc", ValueType::Bool),
 ];
 
+mod document;
+pub(super) use document::DOCUMENT_PROPS;
+
 const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Document,
     element: crate::vocab::kind_of("document"),
@@ -756,7 +759,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     ],
     identities: &[],
     paths: &["/"],
-    props: &[],
+    props: DOCUMENT_PROPS,
     gap: None,
 };
 
@@ -1301,6 +1304,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "document",
     "tbl",
     "tr",
     "tc",
