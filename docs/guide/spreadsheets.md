@@ -250,8 +250,11 @@ together or individually, separately from classic rule properties.
 - `direction` accepts `context`, `leftToRight` or `rightToLeft`.
 
 When adding these settings to a classic bar, the defaults are red for
-negative values, a black automatic axis and contextual direction. A dump
-replays supported linked bars and warns once per sheet about skipped bars.
+negative values, a black automatic axis and contextual direction. Add other
+conditional formats to a worksheet before its first bar with these settings;
+later classic additions and removals on that sheet are refused. A dump replays
+supported linked bars in priority order and warns once per sheet about skipped
+bars.
 
 ## XLSX pictures
 
