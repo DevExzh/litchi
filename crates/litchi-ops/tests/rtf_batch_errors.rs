@@ -72,3 +72,21 @@ fn inherited_section_readback_reports_the_cause_even_after_a_noop() {
         assert_eq!(file.to_bytes().unwrap(), input);
     }
 }
+
+#[test]
+fn oversized_alt_text_keeps_the_item_index() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\pard A{\pict\pngblip 00}B{\pict\pngblip 00}\par}".to_vec())
+            .unwrap();
+    let mut long = BatchItem::new("set");
+    long.path = Some("/body/p[1]/picture[2]".into());
+    long.props = Some(Props::new().with(Key::wire("alt"), "x".repeat(65_537)));
+    let error = file
+        .batch(
+            [set("/body/p[1]/picture[1]", "alt", "short"), long],
+            BatchMode::Atomic,
+        )
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+}

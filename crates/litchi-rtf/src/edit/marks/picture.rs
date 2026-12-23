@@ -68,6 +68,21 @@ impl PicturePatch {
                 "RTF picture alt text cannot have outer spaces or control characters",
             ));
         }
+        if let Some(text) = alt {
+            // Escaped symbols and Unicode controls split transport tokens.
+            // Check the token limit before a reparse loses the command index.
+            let token_limit = crate::parser::MAX_TEXT_INTERMEDIATE_BYTES;
+            if text.len() > token_limit {
+                let longest = text
+                    .as_bytes()
+                    .split(|b| !b.is_ascii() || matches!(b, b'{' | b'}' | b'\\'))
+                    .map(<[u8]>::len)
+                    .max()
+                    .unwrap_or(0);
+                crate::error::Ceiling::new("RTF picture alt text token", token_limit)
+                    .check(longest)?;
+            }
+        }
         if let Some(bytes) = self.data.as_deref() {
             picture_payload::validate_supported_image(
                 crate::picture::detect_image_type(bytes),
@@ -190,20 +205,25 @@ impl Edit {
             let Some((ordinal, patch)) = *pending.get(index).ok_or(INVALID)? else {
                 continue;
             };
+            let missing = || INVALID.at_update(ordinal);
             let (g, group) = groups
                 .find(|(_, group)| group.open + 1 >= anchor.token)
-                .ok_or(INVALID)?;
+                .ok_or_else(missing)?;
             if group.open + 1 != anchor.token || group.word != b"pict" {
-                return Err(INVALID);
+                return Err(missing());
             }
-            let nested = source.groups.get(g..).ok_or(INVALID)?;
+            let nested = source.groups.get(g..).ok_or_else(missing)?;
             let end = nested.iter().take_while(|p| p.open < group.close).count();
             splice_picture(
                 &source,
-                nested.get(..end).ok_or(INVALID)?,
-                pictures.get(index).ok_or(INVALID)?,
+                nested.get(..end).ok_or_else(missing)?,
+                pictures.get(index).ok_or_else(missing)?,
                 patch,
-                controls.get(ordinal).copied().flatten().ok_or(INVALID)?,
+                controls
+                    .get(ordinal)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(missing)?,
                 &mut out,
             )
             .map_err(|e| e.at_update(ordinal))?;
@@ -284,6 +304,27 @@ fn splice_picture(
     if let Some(alt) = &patch.alt
         && picture.alt_text().unwrap_or_default() != alt
     {
+        let mut size = "wzDescription".len().saturating_add(alt.len());
+        let mut count = 1;
+        for p in picture.shape_properties.iter().flat_map(|s| &s.properties) {
+            if !p.name.eq_ignore_ascii_case("wzDescription") {
+                count += 1;
+                size = size
+                    .saturating_add(p.name.len())
+                    .saturating_add(p.value.len())
+                    .saturating_add(p.binary_value.as_deref().map_or(0, <[u8]>::len));
+            }
+        }
+        crate::error::Ceiling::new(
+            "RTF picture shape properties",
+            crate::MAX_PICTURE_SHAPE_PROPERTIES,
+        )
+        .check(count)?;
+        crate::error::Ceiling::new(
+            "RTF picture shape-property bytes",
+            crate::MAX_PICTURE_SHAPE_PROPERTY_BYTES,
+        )
+        .check(size)?;
         let value = format!("{{\\sv {}}}", escape(alt));
         let mut descriptions = picture
             .shape_properties
