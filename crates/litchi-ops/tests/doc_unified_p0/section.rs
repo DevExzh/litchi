@@ -96,7 +96,7 @@ fn section_edges_and_line_number_enabling_replay_without_duplicates() {
         "pgBorders.left",
         "pgBorders.right",
     ] {
-        assert_eq!(prop(&back, FIRST, key).as_deref(), Some("single;4;;0"));
+        assert_eq!(prop(&back, FIRST, key).as_deref(), Some("single;32;;0"));
     }
     let cleared = back
         .set(
@@ -113,7 +113,7 @@ fn overlapping_and_invalid_section_settings_refuse_the_whole_call() {
     let file = create(litchi_core::FileFormat::Doc).unwrap();
     let before = file.to_bytes().unwrap();
     for (a, x, b, y) in [
-        ("pgBorders", "box", "pgBorders.left", "single"),
+        ("pgBorders", "none", "pgBorders.left", "single"),
         ("lineNumbers", "section", "lineNumberCountBy", "0"),
         ("lineNumberCountBy", "101", "paperSrc.first", "5"),
         ("lineNumberDistance", "31681", "formProt", "true"),
@@ -378,4 +378,255 @@ fn compatible_page_line_fallbacks_survive_equal_edits() {
         );
         assert_eq!(prop(&replay(&imported), FIRST, "pgBorders.top"), Some(line));
     }
+}
+
+#[test]
+fn legacy_note_defaults_do_not_create_section_overrides() {
+    for (bytes, key, expected, count) in [
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/161786.doc").as_slice(),
+            "footnotePr.numRestart",
+            "eachPage",
+            3,
+        ),
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/798311.doc").as_slice(),
+            "endnotePr.numFmt",
+            "decimal",
+            2,
+        ),
+        (
+            include_bytes!("../../../../test-data/poi/test-data/document/test.doc").as_slice(),
+            "footnotePr.numFmt",
+            "lowerLetter",
+            1,
+        ),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        for i in 1..=count {
+            let path = format!("/section[{i}]");
+            assert_eq!(prop(&file, &path, key).as_deref(), Some(expected));
+            let copy = file
+                .set(path.as_str(), Props::from_wire([(key, expected)]))
+                .unwrap();
+            assert_eq!(copy.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn producer_dop_extension_survives_field_edits() {
+    use litchi_cfb::{OleFile, OleFileLimits};
+    fn dop(bytes: &[u8]) -> Vec<u8> {
+        let ole = OleFile::open(std::io::Cursor::new(bytes), OleFileLimits::default()).unwrap();
+        let word = ole.open_stream(&["WordDocument"]).unwrap();
+        let table = ole
+            .open_stream(&[if word[11] & 2 != 0 {
+                "1Table"
+            } else {
+                "0Table"
+            }])
+            .unwrap();
+        let dword = |at: usize| u32::from_le_bytes(word[at..at + 4].try_into().unwrap()) as usize;
+        let offset = dword(154 + 31 * 8);
+        table[offset..offset + dword(158 + 31 * 8)].to_vec()
+    }
+    let bytes = include_bytes!("../../../../test-data/ole/doc/documentProperties.doc");
+    let mut expected = dop(bytes);
+    assert_eq!(expected.len(), 610);
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let changed = file
+        .set("/", Props::from_wire([("defaultTabStop", "501")]))
+        .unwrap()
+        .set(
+            FIRST,
+            Props::from_wire([("footnotePr.numFmt", "upperRoman")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&changed, "/", "defaultTabStop").as_deref(),
+        Some("501")
+    );
+    assert_eq!(
+        prop(&changed, FIRST, "footnotePr.numFmt").as_deref(),
+        Some("upperRoman")
+    );
+    expected[10..12].copy_from_slice(&501u16.to_le_bytes());
+    expected[492..494].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(dop(&changed.to_bytes().unwrap()), expected);
+}
+
+#[test]
+fn a_box_supplies_only_unspecified_edges() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut settings = [
+        ("pgBorders", "box"),
+        ("pgBorders.left", "double;8;aa8800;10"),
+    ];
+    for _ in 0..2 {
+        settings.reverse();
+        let changed = doc.set(FIRST, Props::from_wire(settings)).unwrap();
+        assert_eq!(
+            prop(&changed, FIRST, "pgBorders.top").as_deref(),
+            Some("single;32;;0")
+        );
+        assert_eq!(
+            prop(&changed, FIRST, "pgBorders.left").as_deref(),
+            Some("double;8;AA8800;10")
+        );
+        assert_eq!(
+            changed
+                .set(FIRST, Props::from_wire(settings))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            changed.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn unsupported_word_settings_report_the_input_key_and_keep_siblings() {
+    use litchi_ops::{
+        BatchItem, Code,
+        batch::{Options, Unsupported},
+    };
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    for (name, value) in [
+        ("FootnotePr.NumFmt", "bahtText"),
+        ("endnotePr.numFmt", "custom"),
+        ("FOOTNOTEPR.pos", "sectEnd"),
+        ("ENDnotePr.numRestart", "eachPage"),
+        ("textDirection", "tbLrV"),
+        ("pgBorders.left", "apples;8"),
+        ("lineNumberCountBY", "101"),
+        ("lineNumberDistance", "31681"),
+        ("endnotePr.NumStart", "20000"),
+        ("footnotePr.numStart", "16384"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(Props::from_wire([(name, value), ("titlePage", "true")]));
+        let error = doc.apply(&item).unwrap_err();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some(name))
+        );
+        let result = doc
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some(name));
+        assert_eq!(
+            prop(result.file(), FIRST, "titlePage").as_deref(),
+            Some("true")
+        );
+    }
+
+    for (path, key, value) in [
+        (FIRST, "pgBorders.top", "wave;200;FF0000;5"),
+        (FIRST, "pgBorders.left", "single;1"),
+        (FIRST, "lineNumberCountBY", "-1"),
+        (FIRST, "paperSrc.first", "65536"),
+        (FIRST, "endnotePr.pos", "garbage"),
+        ("/", "DEFAULTTabStop", "40000"),
+        ("/", "DOCGRID.linePitch", "0"),
+        ("/", "docGrid.charSpace", "9999999"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([(key, value)]));
+        let error = doc
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap_err();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::InvalidValue, Some(key))
+        );
+    }
+}
+
+#[test]
+fn mixed_root_edit_is_atomic_and_addresses_the_final_grid() {
+    let original =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc");
+    let doc = open_bytes(original.to_vec()).unwrap();
+    let mut settings = [
+        ("title", "Printing"),
+        ("mirrorMargins", "true"),
+        ("docGrid.type", "lines"),
+        ("docGrid.linePitch", "401"),
+    ];
+    for _ in 0..2 {
+        settings.reverse();
+        let commit = doc
+            .edit(|tx| {
+                tx.set("/", Props::from_wire(settings))?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        let saved = reopen(commit.file());
+        for (key, value) in settings {
+            assert_eq!(prop(&saved, "/", key).as_deref(), Some(value));
+        }
+        let before = litchi_doc::Package::from_bytes(original)
+            .unwrap()
+            .document();
+        let after = litchi_doc::Package::from_bytes(&saved.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        assert_eq!(before.sections()[0], after.sections()[0]);
+        assert_eq!(after.sections()[1].page_grid.line_pitch_twips, Some(401));
+        assert_eq!(
+            saved
+                .set("/", Props::from_wire(settings))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+    assert!(
+        doc.set(
+            "/",
+            Props::from_wire([("mirrorMargins", "true"), ("created", "yesterday")])
+        )
+        .is_err()
+    );
+    assert_eq!(doc.to_bytes().unwrap(), original);
+}
+
+#[test]
+fn omitted_page_setup_gets_one_warning() {
+    let file = create(litchi_core::FileFormat::Doc).unwrap();
+    let message = |f: &super::File| {
+        f.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|e| e.message().contains("DOC section settings"))
+            .count()
+    };
+    assert_eq!(message(&file), 0);
+    let changed = file
+        .set(
+            FIRST,
+            Props::from_wire([
+                ("marginTop", "1cm"),
+                ("pageStart", "9"),
+                ("columns", "2"),
+                ("titlePage", "true"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(message(&changed), 1);
 }

@@ -59,7 +59,7 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
     if skipped {
         warn(
             out,
-            "dump skipped section settings that a single new DOC section cannot reproduce",
+            "dump skipped DOC section settings that the replay does not reproduce",
         );
     }
     for (path, props) in [("/section[1]", section), ("/", layout), ("/", metadata)] {

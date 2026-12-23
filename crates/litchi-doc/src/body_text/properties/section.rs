@@ -267,24 +267,23 @@ impl Edit {
         &mut self,
         values: crate::package::edit::DocumentSettings,
     ) -> Result<()> {
+        use crate::section::LayoutField as F;
         let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
-        crate::parts::document_properties::DocumentPropertiesBase::parse(dop)
-            .map_err(Error::Invalid)?;
         let mut updated = dop.to_vec();
-        for (offset, bit, value) in [
-            (0, 1, values.facing_pages),
-            (5, 0x10, values.auto_hyphenation),
-            (6, 0x20, values.mirror_margins),
-        ] {
-            if let Some(on) = value {
-                updated[offset] = (updated[offset] & !bit) | if on { bit } else { 0 };
-            }
+        if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
         }
-        if let Some(twips) = values.default_tab_stop {
-            if twips > i16::MAX as u16 {
-                return Err(Error::Refused(Refusal::InvalidProperty));
+        for (field, value) in [
+            (F::FacingPages, values.facing_pages.map(u16::from)),
+            (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
+            (F::MirrorMargins, values.mirror_margins.map(u16::from)),
+            (F::TabStop, values.default_tab_stop),
+        ] {
+            if let Some(value) = value
+                && !field.write(&mut updated, value)
+            {
+                return Err(Error::Refused(Refusal::MissingLayoutField(field)));
             }
-            updated[10..12].copy_from_slice(&twips.to_le_bytes());
         }
         if updated != dop {
             self.ensure_operation_capacity()?;
@@ -313,7 +312,12 @@ impl Edit {
         let (_, _, before) = sections
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        let after = encoded_section_values(before, values)?;
+        let origin = if self.editor.document_wide_notes().map_err(Error::Invalid)? {
+            Origin::DocumentNotes
+        } else {
+            Origin::Existing
+        };
+        let after = encode_layout(before, values, origin)?;
         let dop = notes::update(&self.editor, sections.len(), before, values)?;
         if after.is_some() || dop.is_some() {
             self.ensure_operation_capacity()?;
@@ -384,10 +388,12 @@ impl Edit {
 }
 
 enum Origin {
+    DocumentNotes,
     Existing,
     Authored,
 }
 
+#[cfg(test)]
 fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
     encode_layout(before, values, Origin::Existing)
 }
@@ -494,6 +500,13 @@ fn encode_layout(
     // Omitted SEPX fields keep their Word defaults. Do this only after
     // resolving dependent settings such as line numbering.
     encoded.retain(|(op, operand)| {
+        // Only the DOP controls these values through Word 2000. Keep an
+        // existing secondary copy in sync without introducing one.
+        if matches!(origin, Origin::DocumentNotes)
+            && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
+        {
+            return stored.iter().any(|sprm| sprm.opcode == *op);
+        }
         let default: u16 = match *op {
             SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN => 0,
             // The converter explicitly authors page geometry, including

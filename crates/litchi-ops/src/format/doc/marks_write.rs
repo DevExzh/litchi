@@ -320,7 +320,7 @@ fn section_values(
             },
         });
     }
-    layout.finish(&mut values);
+    layout.finish(&mut values, props)?;
     Ok(values)
 }
 
@@ -411,6 +411,24 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if let (Kind::Section, Item::Section(current)) = (kind, node.item()) {
+            let section = node.own_position().unwrap_or(Position::new(0));
+            let values = section_values(
+                props,
+                current,
+                self.parsed().page_border_lines(section.get()),
+            )?;
+            let key = props.iter().next().map_or("", |(k, _)| k.as_str());
+            let mut edit = self
+                .native_edit(limits)
+                .map_err(|e| section::state_error(e, key))?;
+            edit.set_section_values(section, &values)
+                .map_err(|e| section::layout_error(e, props, key))?;
+            return self
+                .publish(edit, props.len(), limits)
+                .map(Some)
+                .map_err(|e| section::state_error(e, key));
+        }
         let mut edit = self.native_edit(limits)?;
         let mut operations = 0usize;
         match (kind, node.item()) {
@@ -527,16 +545,6 @@ impl Doc {
                 tab_props(current, props)?;
                 edit.set_paragraph_tabs(paragraph, &stops)?;
                 operations += 1;
-            },
-            (Kind::Section, Item::Section(current)) => {
-                let section = node.own_position().unwrap_or(Position::new(0));
-                let values = section_values(
-                    props,
-                    current,
-                    self.parsed().page_border_lines(section.get()),
-                )?;
-                edit.set_section_values(section, &values)?;
-                operations += values.len();
             },
             _ => return Ok(None),
         }

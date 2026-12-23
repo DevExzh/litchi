@@ -78,6 +78,7 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
         }
     }
     let [name, size, rgb, space] = fields;
+    let mut art = false;
     let style = match name.to_ascii_lowercase().as_str() {
         "none" => B::None,
         "thin" => B::Single,
@@ -86,13 +87,18 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
         "wavydouble" | "wavyheavy" => B::DoubleWave,
         "3demboss" => B::ThreeDEmboss,
         "3dengrave" => B::ThreeDEngrave,
-        _ => {
-            STYLES
-                .iter()
-                .find(|(s, _)| s.eq_ignore_ascii_case(name))
-                .ok_or_else(bad)?
-                .1
-        },
+        _ => STYLES
+            .iter()
+            .find(|(s, _)| s.eq_ignore_ascii_case(name))
+            .map(|s| s.1)
+            .or_else(|| {
+                art = key.starts_with("pgBorders.")
+                    && litchi_core::style::border::BORDER_STYLES
+                        .binary_search(&name)
+                        .is_ok();
+                art.then_some(B::Single)
+            })
+            .ok_or_else(bad)?,
     };
     let width = if size.is_empty() {
         if style == B::Thick { 12 } else { 4 }
@@ -107,11 +113,18 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
     if spacing > 31 {
         return Err(bad());
     }
+    let color = channel(rgb, key)?;
+    if art {
+        if !(2..=96).contains(&width) {
+            return Err(bad());
+        }
+        return Err(unsupported(key, "DOC page border art is not writable"));
+    }
     Ok(Border {
         style,
         width,
         spacing,
-        color: channel(rgb, key)?,
+        color,
         shadow: false,
         frame: false,
     })

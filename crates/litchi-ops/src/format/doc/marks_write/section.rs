@@ -1,19 +1,30 @@
 //! Additional section settings stored together in the addressed SEPX.
 
 use super::super::{edit::decoration, parts, spec::SECTION_PROPS};
-use super::{PropValue, Result, boolean, int, invalid, text, token};
+use super::{
+    Code, Error, FileFormat, PropValue, Props, Result, boolean, int, invalid, text, token,
+};
 use crate::node::Value;
 use litchi_doc::body_text::SectionValue as V;
+use litchi_doc::parts::numbering::NumberFormat;
 use litchi_doc::parts::pap::{Border, BorderStyle};
-use litchi_doc::parts::{
-    document_properties::{EndnotePlacement, FootnotePlacement, NoteNumberingRestart},
-    numbering::NumberFormat,
-};
+use litchi_doc::section::LayoutField as F;
 use litchi_doc::section::{
     FootnotePosition, LineNumberRestart, NoteNumberRestart as Restart, Protection, Section,
     TextFlow,
     borders::{ApplyTo, Borders, Depth, Offset},
 };
+
+static NOTE_FIELDS: [F; 8] = [
+    F::FootnoteFormat,
+    F::FootnoteRestart,
+    F::FootnotePosition,
+    F::EndnoteFormat,
+    F::EndnoteRestart,
+    F::FootnoteStart,
+    F::EndnoteStart,
+    F::EndnotePosition,
+];
 
 type Lines = [Option<Border>; 4];
 
@@ -25,40 +36,22 @@ pub(in crate::format::doc) fn read(
 ) -> Option<Value<'static>> {
     let b = &s.page_borders;
     let n = &s.notes;
-    let dop = || doc.parsed().document_properties().ok().flatten();
-    // Through Word 2000 these are document-wide fields, even when an
-    // imported file also has modern section overrides.
-    if (35..=41).contains(&index)
-        && let Some(d) = dop().filter(|d| d.version().byte_len() <= 544)
-    {
-        let b = d.base();
+    let reader = doc.parsed();
+    if (35..=41).contains(&index) && reader.document_wide_notes() {
+        let value = reader.layout_value(NOTE_FIELDS[index - 35])?;
         return Some(match index {
-            35 | 38 => {
-                let offset = if index == 35 { 408 } else { 410 };
-                let code = d.extension_bytes().get(offset..offset + 2)?;
-                if code[1] != 0 {
-                    return None;
-                }
-                Value::Token(parts::number_format(NumberFormat::try_from(code[0]).ok()?))
+            35 | 38 => Value::Token(parts::number_format(
+                NumberFormat::try_from(u8::try_from(value).ok()?).ok()?,
+            )),
+            36 | 39 => {
+                Value::Token(*["continuous", "eachSect", "eachPage"].get(usize::from(value))?)
             },
-            36 | 39 => Value::Token(
-                match if index == 36 {
-                    b.footnote_numbering_restart()
-                } else {
-                    b.endnote_numbering_restart()
-                } {
-                    NoteNumberingRestart::Continuous => "continuous",
-                    NoteNumberingRestart::EachSection => "eachSect",
-                    NoteNumberingRestart::EachPage => "eachPage",
-                },
-            ),
-            37 => Value::Token(match b.footnote_placement() {
-                FootnotePlacement::BeneathText => "beneath",
-                FootnotePlacement::PageBottom => "pageBottom",
-                FootnotePlacement::SectionEnd => return None,
+            37 => Value::Token(match value {
+                1 => "pageBottom",
+                2 => "beneath",
+                _ => return None,
             }),
-            40 => Value::Int(b.footnote_start().into()),
-            _ => Value::Int(b.endnote_start().into()),
+            _ => Value::Int(value.into()),
         });
     }
     let restart = |mode| {
@@ -111,9 +104,9 @@ pub(in crate::format::doc) fn read(
         41 if n.endnote_restart == Restart::Continuous => {
             Value::Int(n.endnote_offset_operand.into())
         },
-        42 => Value::Token(match dop()?.base().endnote_placement() {
-            EndnotePlacement::DocumentEnd => "docEnd",
-            EndnotePlacement::SectionEnd if n.show_endnotes_at_section_end => "sectEnd",
+        42 => Value::Token(match reader.layout_value(F::EndnotePosition)? {
+            3 => "docEnd",
+            0 if n.show_endnotes_at_section_end => "sectEnd",
             _ => return None,
         }),
         43 => Value::Bool(s.columns.equal().is_some()),
@@ -148,6 +141,8 @@ pub(super) struct Layout<'a> {
     lines: Option<&'a Lines>,
     borders: Borders,
     seen: u64,
+    edges: Lines,
+    all: Option<Border>,
 }
 
 impl<'a> Layout<'a> {
@@ -157,6 +152,8 @@ impl<'a> Layout<'a> {
             lines,
             borders: source.page_borders,
             seen: 0,
+            edges: [None; 4],
+            all: None,
         }
     }
 
@@ -173,16 +170,46 @@ impl<'a> Layout<'a> {
         else {
             return Ok(false);
         };
-        let key = spec.name;
-        let mask = if i == 23 { 15 << 24 } else { 1 << i };
-        if self.seen & mask != 0 {
-            return Err(invalid("repeated or overlapping section setting", key));
+        if self.seen & (1 << i) != 0 {
+            return Err(refused(name, "repeated DOC section setting"));
         }
-        self.seen |= mask;
-        let get = || token(value, spec.ty, key);
+        self.seen |= 1 << i;
+        let key = name;
+        let get = || {
+            token(value, spec.ty, key).map_err(|error| {
+                let input = value.as_text().unwrap_or_default().trim();
+                let known = match i {
+                    33 => ["lrTbV", "tbRlV", "tbLrV", "tbV", "rlV", "lrV"].as_slice(),
+                    35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
+                    37 => &["sectEnd"],
+                    39 => &["eachPage"],
+                    _ => &[],
+                };
+                if known.iter().any(|v| input.eq_ignore_ascii_case(v)) {
+                    refused(key, "this Word setting has no equivalent DOC section value")
+                } else {
+                    error
+                }
+            })
+        };
         let number = || {
-            u16::try_from(int(value, key)?)
-                .map_err(|_| invalid("expected an unsigned 16-bit integer", key))
+            let n = int(value, key)?;
+            let limit = match i {
+                18 => 100,
+                19 => 31680,
+                40 | 41 => 16383,
+                _ => 65535,
+            };
+            if (0..=limit).contains(&n) {
+                Ok(n as u16)
+            } else if limit != 65535 && (0..=i64::from(i32::MAX)).contains(&n) {
+                Err(refused(key, "this number exceeds the DOC section field"))
+            } else {
+                Err(invalid(
+                    "expected a nonnegative number within the Word range",
+                    key,
+                ))
+            }
         };
         let setting = match i {
             17 => V::LineRestart(match get()? {
@@ -193,35 +220,37 @@ impl<'a> Layout<'a> {
             18 => V::LineInterval(number()?),
             19 => V::LineDistance(number()?),
             23..=27 => {
-                let line = decoration::border(
-                    if i == 23 {
-                        if get()? == "box" { "single" } else { "none" }
+                let wire = if i == 23 {
+                    if get()? == "box" {
+                        "single;32;auto"
                     } else {
-                        text(value, key)?
-                    },
-                    key,
-                )?;
-                let stored = &self.source.page_borders;
-                for (side, old) in [stored.top, stored.left, stored.bottom, stored.right]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if i != 23 && i != 24 + side {
-                        continue;
+                        "none"
                     }
-                    let actual = self.lines.and_then(|lines| lines[side]);
-                    if line.style == BorderStyle::None && actual.is_none() && old.is_none() {
-                        continue;
-                    }
-                    // Shadow and frame are not in the wire spelling.
-                    let mut edge = line;
-                    if let Some(b) = actual
-                        && line.style != BorderStyle::None
+                } else {
+                    text(value, key)?
+                };
+                let line =
+                    decoration::border(wire, spec.name).map_err(|e| e.with_property_wire(key))?;
+                if i == 23 {
+                    self.all = Some(line);
+                } else {
+                    let side = i - 24;
+                    let old = self.lines.and_then(|l| l[side]);
+                    if !(2..=96).contains(&line.width)
+                        && !old.is_some_and(|b| {
+                            Border {
+                                shadow: false,
+                                frame: false,
+                                ..b
+                            } == line
+                        })
                     {
-                        edge.shadow = b.shadow;
-                        edge.frame = b.frame;
+                        return Err(invalid(
+                            "page border width must be 2 through 96 eighths of a point",
+                            key,
+                        ));
                     }
-                    out.push(V::PageBorder(side as u8, edge));
+                    self.edges[side] = Some(line);
                 }
                 return Ok(true);
             },
@@ -285,12 +314,112 @@ impl<'a> Layout<'a> {
         Ok(true)
     }
 
-    pub(super) fn finish(self, values: &mut Vec<V>) {
+    pub(super) fn finish(self, values: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
+        if values.contains(&V::LineInterval(0)) && self.seen & ((1 << 17) | (1 << 19)) != 0 {
+            return Err(refused(
+                spelling(props, "lineNumberCountBy"),
+                "zero disables the requested line numbering",
+            ));
+        }
         let b = self.borders;
+        if self.all.is_some_and(|line| line.style == BorderStyle::None)
+            && self.seen & (0x7f << 24) != 0
+        {
+            return Err(refused(
+                spelling(props, "pgBorders"),
+                "clearing page borders conflicts with an explicit border setting",
+            ));
+        }
+        for (side, old) in [b.top, b.left, b.bottom, b.right].into_iter().enumerate() {
+            // As in DOCX, explicit sides take precedence over the box,
+            // independently of the order in which they were supplied.
+            let Some(mut line) = self.edges[side].or(self.all) else {
+                continue;
+            };
+            let actual = self.lines.and_then(|l| l[side]);
+            if line.style == BorderStyle::None && actual.is_none() && old.is_none() {
+                continue;
+            }
+            if let Some(edge) = actual
+                && line.style != BorderStyle::None
+            {
+                line.shadow = edge.shadow;
+                line.frame = edge.frame;
+            }
+            values.push(V::PageBorder(side as u8, line));
+        }
         if b != self.source.page_borders {
             values.push(V::BorderPlacement(b.apply_to, b.depth, b.offset_from));
         }
+        Ok(())
     }
+}
+
+#[cold]
+pub(in crate::format::doc) fn refused(key: &str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message)
+        .with_property_wire(key)
+        .with_format(FileFormat::Doc)
+}
+
+pub(in crate::format::doc) fn spelling<'p>(
+    props: &'p Props<'_>,
+    canonical: &'static str,
+) -> &'p str {
+    props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .map_or(canonical, |(k, _)| k.as_str())
+}
+
+#[cold]
+pub(in crate::format::doc) fn state_error(error: Error, key: &str) -> Error {
+    match error.code() {
+        Code::DocumentProtected => refused(key, "the DOC is protected against this change"),
+        Code::UnsupportedCapability | Code::UnsupportedProperty => {
+            refused(key, "the current DOC cannot store this property")
+        },
+        _ => error.with_property_wire(key),
+    }
+}
+
+#[cold]
+pub(in crate::format::doc) fn layout_error(
+    err: litchi_doc::package::edit::Error,
+    props: &Props<'_>,
+    key: &str,
+) -> Error {
+    use litchi_doc::body_text::{Error as Body, Refusal as R};
+    if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
+        let (field, message) = match reason {
+            R::MissingLayoutField(f) => {
+                (f, "the DOC document properties do not contain this field")
+            },
+            R::DocumentWideNote(f) => (f, "this note setting would also change other sections"),
+            R::InactiveNoteStart(f) => {
+                (f, "a DOC section note start requires continuous numbering")
+            },
+            R::TrackedText => {
+                return refused(
+                    key,
+                    "resolve the section's tracked changes before editing its layout",
+                );
+            },
+            _ => return state_error(err.into(), key),
+        };
+        let name = match field {
+            F::MirrorMargins => spelling(props, "mirrorMargins"),
+            F::FacingPages => spelling(props, "evenAndOddHeaders"),
+            F::AutoHyphenation => spelling(props, "autoHyphenation"),
+            F::TabStop => spelling(props, "defaultTabStop"),
+            _ => NOTE_FIELDS
+                .iter()
+                .position(|v| v == field)
+                .map_or(key, |i| spelling(props, SECTION_PROPS[i + 35].name)),
+        };
+        return refused(name, message);
+    }
+    state_error(err.into(), key)
 }
 
 /// A new DOC has one section. Collect representable properties even when
@@ -305,7 +434,15 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) 
     };
     let lines = reader.page_border_lines(0);
     let b = &s.page_borders;
-    let mut skipped = s.columns.unequal_columns().is_some()
+    // The flat replay restores only the settings below. Check other
+    // layout fields on the already parsed section without building props.
+    let mut skipped = s.page != Default::default()
+        || s.break_kind != litchi_doc::section::BreakKind::NewPage
+        || s.page_numbering != Default::default()
+        || s.columns.equal() != Some((1, 720, false))
+        || s.behavior.different_first_page
+        || s.behavior.right_to_left
+        || s.behavior.right_to_left_gutter
         || [b.top, b.left, b.bottom, b.right]
             .iter()
             .flatten()
@@ -317,6 +454,10 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) 
                 let Some(edge) = lines.and_then(|l| l[i - 24]) else {
                     continue;
                 };
+                if !(2..=96).contains(&edge.width) {
+                    skipped = true;
+                    continue;
+                }
                 skipped |= edge.shadow || edge.frame;
                 read(s, doc, lines, i)
             },

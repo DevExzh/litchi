@@ -467,15 +467,13 @@ impl RevisionEditor {
 
     pub(crate) fn dop_bytes(&self) -> Result<&[u8]> {
         let (offset, length) = fib_pair(&self.word, super::DOP)?;
-        let dop = slice(&self.table, offset, length, "DOP")?;
-        // The counted FIB layout determines the DOP generation ([MS-DOC]
-        // 2.5.1 and 2.7.1). Never grow an older record into a newer one.
-        match (u16_at(&self.word, 152)?, dop.len()) {
-            (93, 500) | (108, 544) | (136, 594) | (164, 616) | (183, 674 | 690 | 694) => Ok(dop),
-            _ => Err(corrupted(
-                "DOC document settings do not match the file version",
-            )),
-        }
+        slice(&self.table, offset, length, "DOP")
+    }
+
+    pub(crate) fn document_wide_notes(&self) -> Result<bool> {
+        Ok(crate::section::dop::document_notes(usize::from(u16_at(
+            &self.word, 152,
+        )?)))
     }
 
     /// Publish the replacement SEPX and any coupled document properties
