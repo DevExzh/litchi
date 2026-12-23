@@ -411,7 +411,7 @@ fn encoded_source_empty_insert_never_reports_a_phantom_created_node() {
 fn unsupported_add_keys_and_invalid_run_spacing_identify_the_target() {
     use litchi_ops::Key;
     let source = file();
-    for key in ["style", "outlineLvl", "numId", "unknown"] {
+    for key in ["style", "numLevel", "numId", "unknown"] {
         let error = source
             .add(
                 "/body",

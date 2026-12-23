@@ -163,7 +163,7 @@ fn token(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result
     })
 }
 
-fn integer(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i64> {
+pub(super) fn integer(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i64> {
     scalar(specs, key, value, |value| match value {
         Scalar::Int(value) => Some(value),
         _ => None,
