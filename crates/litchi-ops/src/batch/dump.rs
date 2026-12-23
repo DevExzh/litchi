@@ -37,6 +37,8 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 #[cfg(feature = "xls")]
 mod replay_cost;
 mod sheet;
+#[cfg(feature = "xls")]
+mod xls_pictures;
 
 /// A document as OfficeCLI v2 batch items.
 ///
@@ -1697,6 +1699,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", metadata);
         // Visibility edits require every worksheet to be unprotected.
         // Apply sheet protection only after all tabs have their final state.
+        let settings_count = sheet_settings.len();
         for (path, settings) in sheet_settings {
             out.set(&path, settings);
         }
@@ -1705,6 +1708,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             _ => 0,
         };
         layout.finish(out, source);
+        if let File::Xls(book) = file {
+            xls_pictures::emit(out, book, sheets, settings_count);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

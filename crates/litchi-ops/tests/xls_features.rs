@@ -1147,3 +1147,6 @@ fn inline_text_run_refusal_identifies_the_storage() {
         .unwrap_err();
     assert!(err.message().contains("inline"), "{}", err.message());
 }
+
+#[path = "xls_features/picture.rs"]
+mod picture;
