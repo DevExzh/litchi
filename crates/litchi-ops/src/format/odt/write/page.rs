@@ -72,7 +72,7 @@ impl<'a> Page<'a> {
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
         {
-            let dimension = |i: usize, mm| match current[i] {
+            let dimension = |i: usize, mm: i64| match current[i] {
                 Some(Value::Length(length)) => Ok(length),
                 _ if geometry.get(PAGE_KEYS[i]).is_none() => Ok(Length::from_emu(mm * 36_000)),
                 _ => Err(unsupported(self.names[2].unwrap_or(first))),

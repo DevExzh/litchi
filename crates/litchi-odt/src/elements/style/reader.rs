@@ -62,7 +62,7 @@ impl StyleRegistry {
                         registry.try_add_style(Style::from_element(element)?)?;
                     }
                 },
-                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(Event::Eof) => break,
                 Err(error) => {
                     return Err(Error::XmlError(format!("invalid ODT style XML: {error}")));
                 },
