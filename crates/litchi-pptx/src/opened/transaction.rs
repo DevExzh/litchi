@@ -16,6 +16,7 @@ mod ole_equation;
 mod picture;
 mod placeholders;
 mod settings;
+pub(super) mod shape_batch;
 mod smartart;
 mod table;
 mod text;
@@ -4076,6 +4077,18 @@ pub(crate) fn text_shape_fragment(
     conformance: crate::media_parts::Conformance,
     limits: super::Limits,
 ) -> Result<String> {
+    named_text_shape_fragment(preset, text, bounds, shape_id, conformance, limits, None)
+}
+
+fn named_text_shape_fragment(
+    preset: Option<litchi_drawingml::geom::Preset>,
+    text: &str,
+    bounds: (i64, i64, i64, i64),
+    shape_id: u32,
+    conformance: crate::media_parts::Conformance,
+    limits: super::Limits,
+    name: Option<&str>,
+) -> Result<String> {
     validate_bounds(bounds, "text box")?;
     validate_shape_text(text, limits, "text box")?;
     let (pml, dml, _) = conformance_namespaces(conformance);
@@ -4089,8 +4102,14 @@ pub(crate) fn text_shape_fragment(
         ),
         None => ("Text Box", " txBox=\"1\"", "rect", "<a:noFill/>"),
     };
+    let escaped = name.map(litchi_drawingml::lexical::escape_attribute);
+    let generated = format_args!("{label} {shape_id}");
+    let name: &dyn std::fmt::Display = match &escaped {
+        Some(name) => name,
+        None => &generated,
+    };
     Ok(format!(
-        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{label} {shape_id}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
+        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{name}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
         super::xml::escape_character_data(text, limits.max_patch_bytes())?
     ))
 }
