@@ -823,6 +823,20 @@ fn rewrite_fill(
             preset = *kind;
         }
         fields.apply(change, &inherited, slot)?;
+        if matches!(change, DrawingChange::Image { tiled: true, .. })
+            && super::read_payload_u32(sp, 12)? & 0x400 != 0
+        {
+            // [MS-ODRAW] 2.3.7.28–31 measure both origins from the center.
+            // Align the tile's top left to the background's top left.
+            for id in [
+                Id::FillOriginX,
+                Id::FillOriginY,
+                Id::FillShapeOriginX,
+                Id::FillShapeOriginY,
+            ] {
+                fields.set(id, -32768)?;
+            }
+        }
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {

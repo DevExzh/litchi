@@ -20,15 +20,9 @@ const DECK: &str = "poi/test-data/slideshow/slide_master.ppt";
 
 #[test]
 fn page_fills_reopen_repeat_and_undo() {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use litchi_ops::props::wire_entries;
     let source = open(DECK);
-    let image = format!(
-        "image:data:image/png;base64,{}",
-        STANDARD.encode(include_bytes!(
-            "../../../../test-data/equations/x-squared.png"
-        ))
-    );
+    let image = picture_fill();
     for path in ["/slide[1]", "/slideMaster[1]", "/slideMaster[3]"] {
         let mut file = open(DECK);
         for paint in [
@@ -273,4 +267,66 @@ fn rgba_conflict_skips_only_the_separate_alpha_in_both_orders() {
             check(&xml, path);
         }
     }
+}
+
+fn check_background(
+    file: &litchi_ops::File,
+    check: impl FnOnce(&litchi_ppt::odraw::prop::Props<'_>, &[u8]),
+) {
+    use litchi_ppt::odraw::{Container, Flags, RecordKind, Shape, prop::Id};
+    let pkg = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let reader = pkg.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let drawing = slide.officeart_drawing().unwrap().unwrap();
+    let root = drawing
+        .records()
+        .iter()
+        .find(|r| r.kind() == RecordKind::DgContainer)
+        .unwrap();
+    let dg = Container::try_new(root.clone()).unwrap();
+    let shape = dg
+        .find_all(RecordKind::SpContainer)
+        .unwrap()
+        .into_iter()
+        .map(|r| Shape::from_record(r, root.limits()).unwrap())
+        .find(|s| s.flags().contains(Flags::BACKGROUND))
+        .unwrap();
+    let props = shape.props();
+    let slot = props.get_int(Id::FillBlip).unwrap();
+    let picture = reader.image_at(slot as u32).unwrap().unwrap();
+    check(props, picture.data().unwrap());
+}
+
+const PNG: &[u8] = include_bytes!("../../../../test-data/equations/x-squared.png");
+fn picture_fill() -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    format!("image:data:image/png;base64,{}", STANDARD.encode(PNG))
+}
+
+#[test]
+fn tiled_background_aligns_picture_and_page_corners() {
+    use litchi_ppt::odraw::prop::Id;
+    let path = "/slide[1]";
+    let image = format!("background={}", picture_fill());
+    let tiled = set(&open(DECK), path, &[&image, "background.mode=tile"]);
+    let origins = [
+        Id::FillOriginX,
+        Id::FillOriginY,
+        Id::FillShapeOriginX,
+        Id::FillShapeOriginY,
+    ];
+    check_background(&tiled, |p, data| {
+        assert_eq!(data, PNG);
+        for id in origins {
+            assert_eq!(p.get_int(id), Some(-32768));
+        }
+    });
+    same(&tiled, path, &["background.mode=tile", &image]);
+    let stretch = set(&tiled, path, &["background.mode=stretch"]);
+    check_background(&stretch, |p, data| {
+        assert_eq!(data, PNG);
+        for id in origins {
+            assert!(!p.has(id));
+        }
+    });
 }

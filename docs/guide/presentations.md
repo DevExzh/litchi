@@ -245,9 +245,11 @@ Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
 `FF0000-0000FF-45`, `pattern:diagCross:336699:FFEECC`, or
 `image:photo.png`. Use `background.alpha` for opacity from 0 to 100 and
 `background.mode` for `stretch` or `tile`. Reading a picture returns
-`image`. Reapplying it keeps the picture. Reads show the local fill,
-which can be hidden by the master. Use `none` to follow the master
-again on a slide. On a main or title master, `none` disables the fill. The page needs a background rectangle.
+`image`. A slide following its master reports only the local solid
+color or `none`, when present. Picture placement and opacity edits use
+the visible fill. New tiles start at the top left. Use `none` to follow
+the master again on a slide or disable the fill on a master. The page
+needs a background rectangle.
 Earlier content remains recoverable in the incremental save.
 
 Use `name` to rename main or title masters. Without an embedded theme,
