@@ -115,8 +115,15 @@ impl LayoutIndex {
         let mut i = groups
             .partition_point(|(range, _)| range.start <= at)
             .checked_sub(1)?;
+        let mut summary = None;
         while groups[i].0.end <= at {
-            i = axis.parents[i]?;
+            if groups[i].0.end == at {
+                summary = Some((0, groups[i].1));
+            }
+            let Some(p) = axis.parents[i] else {
+                return summary;
+            };
+            i = p;
         }
         let collapsed = groups[i].1;
         let mut level = 1;

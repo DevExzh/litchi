@@ -730,10 +730,23 @@ pub(crate) fn edit_logical_rows(
     }
 
     let package = Archive::from_bytes(source.to_vec())?;
-    audit_logical_row_package(&package)?;
     let xml = package.content_xml().to_string();
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    let wrapped = spans.iter().any(|s| {
+        s.parent == Some(table)
+            && s.namespace.as_deref() == Some(TABLE)
+            && matches!(
+                s.local.as_str(),
+                "table-row-group" | "table-header-rows" | "table-rows"
+            )
+    });
+    audit_logical_row_package(&package, wrapped)?;
+    if wrapped {
+        return sheet_features::layout::shift::shift(
+            source, &xml, &spans, table, edits, max_output,
+        );
+    }
     audit_ordinary_row_content(&xml, sheet)?;
     audit_table_row_layout(&spans, table)?;
     let row_spans = children(&spans, table, TABLE, "table-row");
@@ -1074,7 +1087,7 @@ enum OrdinaryElement {
     Paragraph,
 }
 
-fn audit_logical_row_package(package: &Archive) -> Result<()> {
+fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
     for path in package.package().files()? {
         let lower = path.to_ascii_lowercase();
         if matches!(
@@ -1088,6 +1101,9 @@ fn audit_logical_row_package(package: &Archive) -> Result<()> {
                 | "META-INF/macrosignatures.xml"
         ) || path.ends_with('/')
         {
+            continue;
+        }
+        if wrapped && matches!(path.as_str(), "styles.xml" | "settings.xml") {
             continue;
         }
         if lower == "styles.xml"

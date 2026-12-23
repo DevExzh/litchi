@@ -2,7 +2,7 @@
 
 use super::super::{
     MAX_COLUMNS, MAX_ROWS, Result, TABLE, after_rows, column_runs, content, invalid,
-    is_self_closing_span, row_runs, select_sheet, set_attr, splice_part, tag_parts,
+    is_self_closing_span, row_runs, select_sheet, set_attr, splice_sheet, tag_parts,
 };
 use std::ops::Range;
 
@@ -17,50 +17,102 @@ pub struct Bands {
 }
 
 impl Bands {
-    /// Set the depth and innermost group display of one line without
-    /// changing the depth or display on either side.
+    /// Set the level of a line or the display of its innermost group.
+    /// An ungrouped summary line controls the group immediately before it.
     ///
     /// # Errors
-    /// Returns an error for a collapsed line with no outline.
+    /// Returns an error for an invalid position, depth or missing summary group.
     pub fn set_line(&mut self, at: u32, level: Option<u32>, collapsed: Option<bool>) -> Result<()> {
         if at >= MAX_ROWS || level.is_some_and(|n| n > 7) {
             return invalid("invalid ODS outline position or level");
         }
         let current = self.groups.iter().filter(|(r, _)| r.contains(&at)).count();
-        let depth = level.map_or_else(
-            || current.max(usize::from(collapsed == Some(true))),
-            |n| n as usize,
-        );
-        if depth == 0 && collapsed == Some(true) {
-            return invalid("a collapsed line requires an outline level");
-        }
-        let mut out = Vec::new();
-        let mut n = 0;
-        for (range, state) in &self.groups {
-            if !range.contains(&at) {
-                out.push((range.clone(), *state));
-                continue;
+        let depth = level.map_or(current, |n| n as usize);
+        if depth == 0
+            && let Some(flag) = collapsed
+        {
+            if current == 0 {
+                let Some(group) = self.groups.iter_mut().find(|g| g.0.end == at) else {
+                    return invalid("no group ends at this summary line");
+                };
+                group.1 = flag;
+                return Ok(());
             }
-            n += 1;
-            if n < depth || (n == depth && collapsed.is_none_or(|b| b == *state)) {
-                out.push((range.clone(), *state));
-                continue;
-            }
-            if range.start < at {
-                out.push((range.start..at, *state));
-            }
-            if n == depth {
-                out.push((at..at + 1, !state));
-            }
-            if at + 1 < range.end {
-                out.push((at + 1..range.end, *state));
+            if flag {
+                return invalid("a removed group cannot be collapsed");
             }
         }
-        for i in current..depth {
-            out.push((at..at + 1, i + 1 == depth && collapsed.unwrap_or(false)));
+        if depth < current {
+            let mut n = 0;
+            let mut right = Vec::new();
+            self.groups.retain_mut(|(r, flag)| {
+                if r.contains(&at) {
+                    n += 1;
+                    if n > depth {
+                        if at + 1 < r.end {
+                            right.push((at + 1..r.end, *flag));
+                        }
+                        r.end = at;
+                    }
+                }
+                !r.is_empty()
+            });
+            let next = self.groups.partition_point(|g| g.0.start <= at);
+            let count = right.len();
+            self.groups.extend(right);
+            self.groups[next..].rotate_right(count);
         }
-        out.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
-        self.groups = out;
+        // Restrict each extension to the parent just selected. Distinct
+        // neighbouring groups under different parents must stay separate.
+        let mut parent = 0..MAX_ROWS;
+        for d in 0..depth {
+            let i = if d < current {
+                self.groups
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, g)| g.0.contains(&at))
+                    .nth(d)
+                    .map(|v| v.0)
+                    .ok_or_else(|| super::invalid_error("missing outline parent"))?
+            } else {
+                let left = self
+                    .groups
+                    .iter()
+                    .position(|g| g.0.end == at && g.0.start >= parent.start);
+                let right = self
+                    .groups
+                    .iter()
+                    .position(|g| g.0.start == at + 1 && g.0.end <= parent.end);
+                match (left, right) {
+                    (Some(l), Some(r)) if l < r => {
+                        let (other, flag) = self.groups.remove(r);
+                        self.groups[l].0.end = other.end;
+                        self.groups[l].1 |= flag;
+                        l
+                    },
+                    (Some(_), Some(_)) => return invalid("unordered outline groups"),
+                    (Some(l), None) => {
+                        self.groups[l].0.end += 1;
+                        l
+                    },
+                    (None, Some(r)) => {
+                        self.groups[r].0.start = at;
+                        r
+                    },
+                    (None, None) => {
+                        let i = self.groups.partition_point(|g| g.0.start <= at);
+                        self.groups.insert(i, (at..at + 1, false));
+                        i
+                    },
+                }
+            };
+            parent = self.groups[i].0.clone();
+            if d + 1 == depth
+                && let Some(flag) = collapsed
+            {
+                self.groups[i].1 = flag;
+            }
+        }
         Ok(())
     }
 
@@ -69,16 +121,51 @@ impl Bands {
         self.boundaries(rows).is_ok()
     }
 
+    /// Whether group coordinates are ordered, nested and in bounds.
+    pub fn groups_valid(&self, rows: bool) -> bool {
+        let mut ends = [0; 8];
+        ends[0] = if rows { MAX_ROWS } else { MAX_COLUMNS };
+        let mut depth = 0;
+        let mut prior = 0;
+        for (r, _) in &self.groups {
+            while depth > 0 && ends[depth] <= r.start {
+                depth -= 1;
+            }
+            if r.is_empty() || r.start < prior || depth == 7 || r.end > ends[depth] {
+                return false;
+            }
+            prior = r.start;
+            depth += 1;
+            ends[depth] = r.end;
+        }
+        true
+    }
+
     // ODF 1.3 Part 3 §9 permits titles inside groups. Header elements
     // contain lines directly, so close and reopen them at group boundaries.
     fn boundaries(&self, rows: bool) -> Result<Vec<(u32, String)>> {
-        let (name, limit) = if rows {
-            ("row", MAX_ROWS)
+        if !self.groups_valid(rows) {
+            return invalid("invalid ODS group extent or nesting");
+        }
+        let (open, hidden, close, header, footer, limit) = if rows {
+            (
+                "<table:table-row-group>",
+                r#"<table:table-row-group table:display="false">"#,
+                "</table:table-row-group>",
+                "<table:table-header-rows>",
+                "</table:table-header-rows>",
+                MAX_ROWS,
+            )
         } else {
-            ("column", MAX_COLUMNS)
+            (
+                "<table:table-column-group>",
+                r#"<table:table-column-group table:display="false">"#,
+                "</table:table-column-group>",
+                "<table:table-header-columns>",
+                "</table:table-header-columns>",
+                MAX_COLUMNS,
+            )
         };
-        let group = format!("table:table-{name}-group");
-        let header = format!("table:table-header-{name}s");
         let title = self.titles.clone().unwrap_or(0..0);
         if self.titles.is_some() && (title.is_empty() || title.end > limit) {
             return invalid("invalid or disjoint ODS print titles");
@@ -90,29 +177,18 @@ impl Bands {
         loop {
             let mut tags = String::new();
             if title.start < at && at <= title.end {
-                tags.push_str(&format!("</{header}>"));
+                tags.push_str(footer);
             }
             while ends.last() == Some(&at) {
-                tags.push_str(&format!("</{group}>"));
+                tags.push_str(close);
                 ends.pop();
             }
             while let Some((range, collapsed)) = next.next_if(|(r, _)| r.start == at) {
-                if range.is_empty()
-                    || range.end > ends.last().copied().unwrap_or(limit)
-                    || ends.len() >= 7
-                {
-                    return invalid("invalid ODS group extent or nesting");
-                }
-                let display = if *collapsed {
-                    r#" table:display="false""#
-                } else {
-                    ""
-                };
-                tags.push_str(&format!("<{group}{display}>"));
+                tags.push_str(if *collapsed { hidden } else { open });
                 ends.push(range.end);
             }
             if title.contains(&at) {
-                tags.push_str(&format!("<{header}>"));
+                tags.push_str(header);
             }
             if !tags.is_empty() {
                 events.push((at, tags));
@@ -174,6 +250,8 @@ pub(crate) fn set(
                     s.local.as_str(),
                     "table-row" | "table-rows" | "table-header-rows" | "table-row-group"
                 )
+                || s.parent == Some(table)
+                    && super::is_element(s, crate::advanced::TEXT, "soft-page-break")
         })
     {
         start = row.start;
@@ -219,6 +297,13 @@ pub(crate) fn set(
         }
         if run.first == 0 {
             start = spans[i].start;
+            if rows
+                && let Some(prev) = spans[..i].last()
+                && prev.parent == Some(table)
+                && super::is_element(prev, crate::advanced::TEXT, "soft-page-break")
+            {
+                start = prev.start;
+            }
         }
         end = spans[i].end;
         previous = line.end;
@@ -313,5 +398,5 @@ pub(crate) fn set(
     } else {
         start..end
     };
-    splice_part(source, "content.xml", vec![(range, out.into_bytes())], max)
+    splice_sheet(source, vec![(range, super::compact(out)?)], max)
 }
