@@ -221,7 +221,7 @@ fn warning_policy_retains_numbering_and_skips_unsupported_spacing() {
     let edit = litchi_ops::create(FileFormat::Odt)
         .unwrap()
         .apply_with(
-            &add(&[("spaceAfterAuto", "true"), ("listStyle", "bullet")]),
+            add(&[("spaceAfterAuto", "true"), ("listStyle", "bullet")]),
             &Options::new().unsupported(Unsupported::Warn),
         )
         .unwrap();
