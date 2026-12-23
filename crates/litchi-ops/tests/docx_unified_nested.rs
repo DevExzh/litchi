@@ -5,6 +5,9 @@
 //! survives a save and reopen.
 #![cfg(feature = "docx")]
 
+#[path = "docx_unified_nested/controls.rs"]
+mod controls;
+
 use std::io::{Cursor, Read as _, Write as _};
 
 use litchi_core::Position;

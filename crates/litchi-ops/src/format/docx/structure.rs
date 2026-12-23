@@ -152,6 +152,14 @@ impl Docx {
                 return self.add_shape(editor, &parent, kind, node.props());
             }
         }
+        if Kind::Sdt
+            .spec()
+            .aliases
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(node.kind_name()))
+        {
+            return self.add_control(editor, &parent, &node, snapshot_budget);
+        }
         // Under a paragraph, "section" is the existing SECTION field shortcut.
         if matches!(parent.element_kind(), Kind::Body | Kind::Document)
             && Kind::Section

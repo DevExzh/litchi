@@ -210,6 +210,16 @@ fn walk(
                     },
                 }
             },
+            (State::Paragraph(_), Kind::Sdt) if index == last => {
+                let indexed = node
+                    .own_block()
+                    .ok_or_else(|| refusal("missing inline content control"))?
+                    .indexed()?;
+                path.push(ElementStep::ContentControl(raw_position(
+                    node.docx, &indexed,
+                )?));
+                State::Done
+            },
             (State::Table(table), Kind::Row) => {
                 path.push(ElementStep::Row(Position::new(ordinal)));
                 State::Row(table, ordinal)

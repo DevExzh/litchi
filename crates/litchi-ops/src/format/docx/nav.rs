@@ -409,6 +409,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     Pick::NotApplicable => Lookup::NotApplicable,
                 })
             },
+            (Value::Paragraph { .. }, Kind::Sdt) => {
+                let Some(container) = super::control::inline_controls(parent)? else {
+                    return Ok(Lookup::Missing);
+                };
+                Ok(match pick_block(&container, kind, &step.select)? {
+                    Pick::Found(indexed) => {
+                        Lookup::Found(block_node(self.docx, kind, indexed, &address)?)
+                    },
+                    Pick::Missing => Lookup::Missing,
+                    Pick::NotApplicable => Lookup::NotApplicable,
+                })
+            },
             (Value::Document, Kind::Comments) => {
                 let found = match step.select {
                     Select::None | Select::Last => true,
