@@ -121,6 +121,8 @@ mod few;
 mod lists;
 mod main_part;
 mod marks;
+pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] =
+    &spec::TABLE_REGISTRY.prop_aliases();
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =
     &spec::PARAGRAPH_REGISTRY.prop_aliases();
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
@@ -154,7 +156,7 @@ pub(crate) mod write;
 pub(crate) use children::Children;
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use props::Props;
+pub(crate) use props::{Props, replay_width};
 pub use spec::Kind;
 pub(crate) use spec::SPEC;
 

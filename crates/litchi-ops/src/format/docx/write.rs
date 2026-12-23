@@ -39,6 +39,8 @@ macro_rules! both {
 }
 
 mod cell;
+mod table;
+pub(super) use table::check_structure;
 mod find;
 mod paragraph_runs;
 mod wrapped;
@@ -503,9 +505,7 @@ impl Docx {
                         ));
                     };
                     if let Some(update) = &layout {
-                        both!(&mut work, |edit| edit
-                            .set_table_properties_at(path, update)
-                            .map(|_| ()))?;
+                        work.seed_table(path, update)?;
                     }
                     if cell {
                         work.format_cell(path, &assignments)?;
@@ -1400,15 +1400,31 @@ impl WorkEdit {
             .map_err(Error::from))
     }
 
+    pub(super) fn seed_table(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        update: &litchi_docx::properties::TablePropertyUpdate,
+    ) -> Result<()> {
+        both!(self, |edit| edit
+            .set_table_properties_at(path, update)
+            .map(|_| ())
+            .map_err(Error::from))
+    }
+
     pub(super) fn insert_row_at(
         &mut self,
         table: &litchi_docx::document::ElementPath,
         at: Option<Position>,
         cells: Option<usize>,
+        props: litchi_docx::properties::Row,
     ) -> Result<Position> {
-        both!(self, |edit| edit
-            .insert_row_at(table, at, cells, &[])
-            .map_err(Error::from))
+        let raw = both!(&mut *self, |edit| edit.insert_row_at(table, at, cells, &[]))?;
+        if props != Default::default() {
+            let path = table.child(litchi_docx::document::ElementStep::Row(raw));
+            let seed = |row: &mut litchi_docx::properties::Row| *row = props;
+            both!(self, |edit| edit.format_row_at(&path, seed).map(|_| ()))?;
+        }
+        Ok(raw)
     }
 
     /// Insert a grid column into the table at `table`.
@@ -1692,12 +1708,10 @@ fn table_layout(
     assignments: &[Assignment<'_>],
     cell: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
-    if !assignments.iter().any(|a| {
-        matches!(
-            a.entry.access,
-            crate::registry::Access::Set(Setter::TableLayout(_))
-        )
-    }) {
+    if !assignments
+        .iter()
+        .any(|a| matches!(a.setter(), Setter::TableLayout(_)))
+    {
         return Ok(None);
     }
     let mut update = litchi_docx::properties::TablePropertyUpdate::default();
@@ -1753,9 +1767,18 @@ fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<A
             admit_table(&RUN_REGISTRY, kind, props)
         },
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
-        TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),
-        TargetKind::Table => admit_table(&TABLE_REGISTRY, kind, props),
-        TargetKind::Row => admit_table(&ROW_REGISTRY, kind, props),
+        TargetKind::Cell => {
+            check_structure(Kind::Cell, props)?;
+            admit_table(&CELL_REGISTRY, kind, props)
+        },
+        TargetKind::Table => {
+            check_structure(Kind::Table, props)?;
+            admit_table(&TABLE_REGISTRY, kind, props)
+        },
+        TargetKind::Row => {
+            check_structure(Kind::Row, props)?;
+            admit_table(&ROW_REGISTRY, kind, props)
+        },
     }
 }
 

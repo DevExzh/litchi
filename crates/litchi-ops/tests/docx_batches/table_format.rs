@@ -1,0 +1,264 @@
+use super::{TABLE_PATH, XML, bytes_with_xml, items, layout_value, main_document_xml, open};
+use litchi_ops::{BatchMode, Code, Key, props};
+
+#[test]
+fn formatted_table_add_replay_and_undo() {
+    for eager in [false, true] {
+        let file = open(eager);
+        let commands = items(
+            r#"[
+            {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":2,
+              "direction":"rtl","rowBandSize":2,"colBandSize":3,"padding":70,
+              "tblLook.firstColumn":true,"bandCol":false,"firstRow":true,
+              "align":"center","indent":30,"layout":"fixed","cellSpacing":60,
+              "caption":"A & B","description":"Details","width":"71.2%"}},
+            {"command":"add","parent":"/body/tbl[1]","type":"row","props":{
+              "height.exact":"420dxa","header":true,"cantSplit":true}},
+            {"command":"set","path":"/body/tbl[1]/tr[2]/tc[1]","props":{"width":"40%"}}
+        ]"#,
+        );
+        let batch = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let saved = litchi_ops::open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(&saved)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let dump = serde_json::to_string(&saved.dump().unwrap()).unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(items(&dump), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        for read in [&saved, &replay] {
+            for (key, expected) in [
+                ("direction", "rtl"),
+                ("rowBandSize", "2"),
+                ("colBandSize", "3"),
+                ("tblLook", "04A0"),
+                ("align", "center"),
+                ("indent", "30"),
+                ("layout", "fixed"),
+                ("cellSpacing", "60"),
+                ("caption", "A & B"),
+                ("description", "Details"),
+                ("width", "71.2%"),
+                ("padding.left", "70"),
+                ("padding.bottom", "70"),
+                ("padding.top", "70"),
+                ("padding.right", "70"),
+            ] {
+                assert_eq!(
+                    layout_value(read, TABLE_PATH, key).as_deref(),
+                    Some(expected),
+                    "{key}"
+                );
+            }
+            let row = "/body/tbl[1]/tr[2]";
+            for (key, expected) in [
+                ("height", "420dxa"),
+                ("height.rule", "exact"),
+                ("header", "true"),
+                ("cantSplit", "true"),
+            ] {
+                assert_eq!(
+                    layout_value(read, row, key).as_deref(),
+                    Some(expected),
+                    "{key}"
+                );
+            }
+            assert_eq!(
+                layout_value(read, "/body/tbl[1]/tr[2]/tc[1]", "width").as_deref(),
+                Some("40%")
+            );
+            let same = read
+                .set(row, props! {Key::wire("height")=>"420dxa"})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), read.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn reconcile_look_without_changing_revision_or_other_table() {
+    let table = r#"<w:tbl><w:tblPr><w:tblLook w:val="8420" w:firstRow="0" w:noVBand="0"/><w:tblPrChange w:id="3" w:author="A"><w:tblPr><w:tblLook w:val="0000"/></w:tblPr></w:tblPrChange></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+    let file = litchi_ops::open_bytes(bytes_with_xml(
+        &XML.replace("<w:sectPr/>", &table.repeat(2)),
+    ))
+    .unwrap();
+    let fixed = file
+        .set(TABLE_PATH, props! {Key::wire("tblLook")=>"8420"})
+        .unwrap();
+    let xml = main_document_xml(&fixed);
+    assert!(
+        xml.contains(r#"w:firstRow="1""#) && xml.contains(r#"w:noVBand="1""#),
+        "{xml}"
+    );
+    assert_eq!(xml.matches(table).count(), 1);
+    assert_eq!(xml.matches(r#"<w:tblLook w:val="0000"/>"#).count(), 2);
+    let same = fixed
+        .set(TABLE_PATH, props! {Key::wire("tblLook")=>"8420"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), fixed.to_bytes().unwrap());
+    let changed = same
+        .set(
+            TABLE_PATH,
+            props! {Key::wire("tblLook.bandCol")=>true,Key::wire("lastColumn")=>true},
+        )
+        .unwrap();
+    assert_eq!(
+        layout_value(&changed, TABLE_PATH, "tblLook").as_deref(),
+        Some("8120")
+    );
+}
+
+#[test]
+fn reject_overlapping_properties_in_both_orders() {
+    let file = open(false).batch(items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":2,"width":"auto"}}]"#),BatchMode::Atomic).unwrap().into_file();
+    for (path, a, b) in [
+        (TABLE_PATH, ("tblLook", "0000"), ("firstRow", "true")),
+        (TABLE_PATH, ("firstColumn", "true"), ("firstCol", "true")),
+        (TABLE_PATH, ("padding", "1"), ("padding.left", "1")),
+        (TABLE_PATH, ("ALIGN", "right"), ("align", "center")),
+        (TABLE_PATH, ("direction", "rtl"), ("direction", "rtl")),
+        (
+            "/body/tbl[1]/tr[1]",
+            ("height", "400"),
+            ("height.exact", "400"),
+        ),
+        (
+            "/body/tbl[1]/tr[1]/tc[1]",
+            ("width", "400"),
+            ("colspan", "2"),
+        ),
+    ] {
+        for [x, y] in [[a, b], [b, a]] {
+            let result = file.set(path, props! {Key::wire(x.0)=>x.1,Key::wire(y.0)=>y.1});
+            assert_eq!(
+                result.unwrap_err().code(),
+                Code::InvalidValue,
+                "{x:?} {y:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn omitted_columns_must_fit_the_grid_and_move_together() {
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":3}},
+        {"command":"add","parent":"/body/tbl[1]","type":"row","props":{"gridBefore":1,"wBefore":"450dxa","wAfter":"nil","height":"25pt"}},
+        {"command":"set","path":"/body/tbl[1]/tr[2]","props":{"gridBefore":0,"gridAfter":1,"cellSpacing":50,"cnfStyle":"101"}},
+        {"command":"set","path":"/body/tbl[1]/tr[2]/tc[2]","props":{"width":"auto","cnfStyle":"01"}}
+    ]"#,
+    );
+    let file = open(false)
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let row = "/body/tbl[1]/tr[2]";
+    let cell = "/body/tbl[1]/tr[2]/tc[2]";
+    assert!(file.get("/body/tbl[1]/tr[2]/tc[3]").is_err());
+    assert!(file.set(row, props! {Key::wire("gridBefore")=>1}).is_err());
+    for bad in ["01A", "1111111111111", ""] {
+        assert!(file.set(cell, props! {Key::wire("cnfStyle")=>bad}).is_err());
+    }
+    let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for f in [&file, &replay] {
+        for (key, expected) in [
+            ("gridBefore", "0"),
+            ("gridAfter", "1"),
+            ("wAfter", "nil"),
+            ("wBefore", "450dxa"),
+            ("height", "500dxa"),
+            ("cnfStyle", "101000000000"),
+            ("cellSpacing", "50"),
+        ] {
+            assert_eq!(
+                layout_value(f, row, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            layout_value(f, cell, "cnfStyle").as_deref(),
+            Some("010000000000")
+        );
+        let same = f
+            .set(
+                cell,
+                props! {Key::wire("cnfStyle")=>"010000000000",Key::wire("width")=>"auto"},
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), f.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn continuations_require_a_predecessor_and_replay_in_order() {
+    let file = open(false).batch(
+        items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":2}}]"#),BatchMode::Atomic).unwrap().into_file();
+    let start = "/body/tbl[1]/tr[1]/tc[1]";
+    for (key, next) in [
+        ("vmerge", "/body/tbl[1]/tr[2]/tc[1]"),
+        ("hmerge", "/body/tbl[1]/tr[1]/tc[2]"),
+    ] {
+        let marker = |value: &'static str| props! {Key::wire(key)=>value};
+        assert!(file.set(next, marker("continue")).is_err());
+        let changed = file
+            .set(start, marker("restart"))
+            .unwrap()
+            .set(next, marker("continue"))
+            .unwrap();
+        let same = changed.set(next, marker("continue")).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), changed.to_bytes().unwrap());
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(changed.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert_eq!(
+            layout_value(&replay, start, key).as_deref(),
+            Some("restart")
+        );
+        assert_eq!(
+            layout_value(&replay, next, key).as_deref(),
+            Some("continue")
+        );
+    }
+}
+
+#[test]
+fn nested_layout_does_not_change_the_containing_table() {
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]","type":"table","props":{"rows":1,"cols":1,"direction":"rtl","padding":15}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]/tbl[1]/tr[1]/tc[1]","props":{"width":"nil","padding.left":75}}
+    ]"#,
+    );
+    let file = open(false)
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let nested = "/body/tbl[1]/tr[1]/tc[1]/tbl[1]";
+    assert_eq!(layout_value(&file, TABLE_PATH, "direction"), None);
+    assert_eq!(
+        layout_value(&file, nested, "direction").as_deref(),
+        Some("rtl")
+    );
+    assert_eq!(
+        layout_value(&file, &format!("{nested}/tr[1]/tc[1]"), "width").as_deref(),
+        Some("nil")
+    );
+}

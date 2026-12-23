@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "docx")]
+mod docx;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -193,6 +195,7 @@ impl File {
                 };
                 owner.ensure_current()?;
                 result?;
+                docx::Tables::finish(&mut out);
             },
             (Plan::Document, _) => document(&mut out, &root, format)?,
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
@@ -315,6 +318,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "docx")]
+    docx_tables: docx::Tables,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -358,6 +363,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "docx")]
+            docx_tables: docx::Tables::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
@@ -481,7 +488,15 @@ impl Out {
             if self.format == FileFormat::Docx
                 && matches!(
                     (element, key),
-                    (ElementKind::Run, "rtl" | "fill")
+                    (
+                        ElementKind::Table,
+                        "firstRow"
+                            | "lastRow"
+                            | "firstCol"
+                            | "lastCol"
+                            | "bandedRows"
+                            | "bandedCols"
+                    ) | (ElementKind::Run, "rtl" | "fill")
                         | (ElementKind::Style, "bidi")
                         | (
                             ElementKind::Run | ElementKind::Style,
@@ -1507,6 +1522,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         crate::Key::wire("cols"),
         i64::try_from(columns).unwrap_or(i64::MAX),
     );
+    #[cfg(feature = "docx")]
+    let grid = match table.as_docx() {
+        Some(node) => docx::Tables::grid(out, node, rows.len(), columns, &mut add)?,
+        None => Vec::new(),
+    };
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
@@ -1516,7 +1536,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
                 // its paragraphs so no cell text replacement is needed.
-                match docx.dump_cell_layout() {
+                let width = grid
+                    .get(c)
+                    .copied()
+                    .unwrap_or_else(|| (9360 / columns).max(1) as u32);
+                match docx.dump_cell_layout(width, out.docx_tables.merges) {
+                    Ok(Some(props))
+                        if props.iter().all(|(key, _)| {
+                            matches!(key.as_str(), "width" | "cnfStyle" | "vmerge" | "hmerge")
+                        }) =>
+                    {
+                        docx::Tables::set(out, &cell_path, props)
+                    },
                     Ok(Some(props)) => out.set(&cell_path, props),
                     Ok(None) => {},
                     // Malformed direct formatting must not prevent the
@@ -1553,6 +1584,16 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         // A short row: the created table has a cell the source lacks.
         for c in (row_cells.len()..columns).rev() {
             out.remove(&format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1));
+        }
+        #[cfg(feature = "docx")]
+        if out.format == FileFormat::Docx {
+            docx::Tables::row(
+                out,
+                &rows[r],
+                &format!("{path}/tr[{}]", r + 1),
+                row_cells.len(),
+                columns,
+            )?;
         }
     }
     Ok(())

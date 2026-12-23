@@ -28,6 +28,9 @@ impl Plan {
         self.assignments.len()
     }
     fn stage(&self, edit: &mut WorkEdit) -> Result<()> {
+        if self.target.kind == TargetKind::Row {
+            return edit.format_structure(&self.target, &self.assignments);
+        }
         for assignment in &self.assignments {
             edit.apply(&self.target, assignment)?;
         }
