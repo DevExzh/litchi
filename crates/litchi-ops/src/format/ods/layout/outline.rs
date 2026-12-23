@@ -141,7 +141,7 @@ impl super::super::node::Node<'_> {
         })
     }
 
-    pub(crate) fn dump_bands(&self) -> Option<(crate::Props<'static>, usize)> {
+    pub(crate) fn dump_bands(&self, skipped: &mut bool) -> Option<(crate::Props<'static>, usize)> {
         let mut props = crate::Props::new();
         let sheet = self.sheet_position() as usize;
         let layout = self.file().layout_index()?;
@@ -153,7 +153,8 @@ impl super::super::node::Node<'_> {
                 continue;
             };
             if !bands.replayable(rows) {
-                return None;
+                *skipped = true;
+                continue;
             }
             for (name, group) in [(title, false), (groups, true)] {
                 if let Some(Value::Text(text)) = value(bands, rows, group) {

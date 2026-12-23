@@ -218,3 +218,26 @@ fn flat_outline_and_filter_warnings_are_sheet_local() {
     assert_eq!(dump.warnings().len(), 1);
     assert!(dump.warnings()[0].to_string().contains("auto-filter"));
 }
+
+#[test]
+fn repetition_and_visibility_belong_to_the_original_run() {
+    let path = "/Data/row[3]";
+    let xml = r#"<table:table-row table:visibility="collapse" table:style-name="ro1" table:number-rows-repeated="8"><table:table-cell/></table:table-row>"#;
+    let file = layout_file("", xml);
+    let same = file
+        .set(
+            path,
+            props! {
+                Key::wire("height") => "18pt",
+                Key::wire("hidden") => true,
+                Key::wire("outline") => 0
+            },
+        )
+        .must();
+    assert_eq!(file.to_bytes().must(), same.to_bytes().must());
+    let alias = layout_file(
+        r#" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#,
+        &xml.replace("table:number-rows", "t:number-rows"),
+    );
+    assert!(alias.set(path, props! {Key::wire("outline") => 1}).is_err());
+}

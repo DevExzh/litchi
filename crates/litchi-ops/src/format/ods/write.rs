@@ -636,7 +636,9 @@ fn set_sheet(
         })?;
     }
     changes.apply(&mut edit, name, target)?;
-    finish(file, edit, props.len(), limits)
+    let commit = finish(file, edit, props.len(), limits)?;
+    changes.check_filter(&commit.after, name)?;
+    Ok(commit)
 }
 
 /// Refuse an invalid sheet name or one another sheet holds (ODF names
@@ -1245,7 +1247,9 @@ fn add_sheet(
             .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
-    Ok((finish(file, edit, 1, limits)?, sheet_path(position)))
+    let commit = finish(file, edit, 1, limits)?;
+    changes.check_filter(&commit.after, &name)?;
+    Ok((commit, sheet_path(position)))
 }
 
 /// The position of the sheet a placement path names.

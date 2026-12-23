@@ -364,6 +364,16 @@ pub(crate) fn set(
         .find(|r| at >= r.first && at - r.first < r.repeat)
     {
         let span = &spans[run.span];
+        // Filtered lines also read as hidden, but explicitly hiding one
+        // must keep it hidden when the filter is removed.
+        if changes.hidden == Some(true)
+            && changes.size_cm.is_none()
+            && changes.optimal.is_none()
+            && changes.default_style.is_none()
+            && attribute(&xml, span, b"table:visibility")?.as_deref() == Some("collapse")
+        {
+            return Ok(source.to_vec());
+        }
         let tag = retag(xml[span.start..span.tag_end].to_owned())?;
         if run.repeat == 1 {
             (span.start..span.tag_end, tag.into_bytes())

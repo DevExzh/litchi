@@ -184,7 +184,17 @@ pub(crate) fn set(
     for run in &runs {
         let mut i = run.span;
         let line = &spans[i];
-        if !xml[line.start..line.tag_end].starts_with("<table:")
+        let tag = &xml[line.start..line.tag_end];
+        // The run collector and splitter both address the literal table
+        // attribute. An aliased count would place every later boundary
+        // at the wrong logical line.
+        let suffix = &repeat["table".len()..];
+        if !tag.starts_with("<table:")
+            || (tag.contains(suffix)
+                && tag_parts(tag)?
+                    .1
+                    .iter()
+                    .any(|(k, _)| k != repeat && k.ends_with(suffix)))
             || run
                 .first
                 .checked_add(run.repeat)

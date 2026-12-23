@@ -15,13 +15,15 @@ impl Layout {
         if node.omitted_filter() {
             out.skip_sheet_format(index, "ODS auto-filter conditions or multiple ranges");
         }
-        match node.dump_bands() {
-            Some((props, bytes)) if !props.is_empty() => {
-                self.xml_bytes = bytes;
-                self.pending.push((index, props));
-            },
-            None => out.skip_sheet_format(index, "ODS unsupported outline or print titles"),
-            _ => {},
+        let mut skipped = false;
+        if let Some((props, bytes)) = node.dump_bands(&mut skipped)
+            && !props.is_empty()
+        {
+            self.xml_bytes = bytes;
+            self.pending.push((index, props));
+        }
+        if skipped {
+            out.skip_sheet_format(index, "ODS unsupported outline or print titles");
         }
     }
 

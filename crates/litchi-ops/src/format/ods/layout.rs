@@ -376,10 +376,20 @@ impl Changes {
         }
         if matches!(op, Operation::Set) {
             changes.resolve_bands(file, sheet, target)?;
+            if let Some(cm) = changes.layout.size_cm
+                && let Some(Value::Length(size)) = file.layout_value(sheet as u32, target, 0)
+                && (cm * 360_000.).round() as i64 == size.emu()
+            {
+                changes.layout.size_cm = None;
+            }
             if let Some(value) = changes.filter
                 && let Some(idx) = file.layout_index()
             {
-                let (original, complex) = idx.auto_filter(&file.worksheets()?[sheet].name);
+                let data = file
+                    .worksheets()?
+                    .get(sheet)
+                    .ok_or_else(super::node::missing_sheet)?;
+                let (original, complex) = idx.auto_filter(&data.name);
                 if original.is_none() && complex {
                     return Err(feature_write::invalid(
                         "autoFilter",
@@ -392,6 +402,22 @@ impl Changes {
             }
         }
         Ok(changes)
+    }
+
+    pub(super) fn check_filter(&self, after: &Ods, sheet: &str) -> Result<()> {
+        if let Some(wanted) = self.filter
+            && after.layout_index().is_none_or(|index| {
+                let (actual, complex) = index.auto_filter(sheet);
+                actual != wanted || (actual.is_none() && complex)
+            })
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "the ODS database range could not be updated unambiguously",
+            )
+            .with_property_wire("autoFilter"));
+        }
+        Ok(())
     }
 
     pub(super) fn check_visibility(&self, file: &Ods, position: usize) -> Result<()> {
