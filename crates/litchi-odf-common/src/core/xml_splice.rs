@@ -498,6 +498,19 @@ impl XmlSplicePublication {
             }
             return Ok((self.source.path, candidate, self.source.media_type));
         }
+        // Named-style updates can arrive as separate start-tag replacements.
+        if self.source.path() == crate::constants::ODF_STYLES
+            && self.edits.iter().any(|edit| {
+                let bytes = &edit.fragment.bytes;
+                memchr::memmem::find(bytes, b":style").is_some()
+                    || memchr::memmem::find(bytes, b"-properties").is_some()
+            })
+        {
+            crate::drawing::style::check_prefixes(
+                std::str::from_utf8(self.source.bytes())
+                    .map_err(|e| invalid_error(e.to_string()))?,
+            )?;
+        }
         // An insertion consumes no source bytes. At a shared start it must
         // precede the edit that advances the cursor past that position.
         self.edits
