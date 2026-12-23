@@ -748,22 +748,25 @@ pub(crate) fn patch_snapshot_bytes(patch: &litchi_doc::Patch) -> usize {
 
 /// Run-only effects whose dump assignments can share one replay edit.
 pub(crate) fn run_effect_key(key: &str) -> bool {
-    matches!(
-        key,
-        "strike"
-            | "dstrike"
-            | "caps"
-            | "smallcaps"
-            | "vanish"
-            | "highlight"
-            | "outline"
-            | "shadow"
-            | "emboss"
-            | "imprint"
-            | "charSpacing"
-            | "superscript"
-            | "subscript"
-    )
+    spec::RUN_PROPS[spec::RUN_SCRIPT..]
+        .iter()
+        .any(|p| p.name == key)
+        || matches!(
+            key,
+            "strike"
+                | "dstrike"
+                | "caps"
+                | "smallcaps"
+                | "vanish"
+                | "highlight"
+                | "outline"
+                | "shadow"
+                | "emboss"
+                | "imprint"
+                | "charSpacing"
+                | "superscript"
+                | "subscript"
+        )
 }
 
 #[cfg(test)]

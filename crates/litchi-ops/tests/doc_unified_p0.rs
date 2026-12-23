@@ -395,7 +395,7 @@ fn refusals_are_typed() {
             .unwrap_err(),
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("kern") => 20 },
+            props! { litchi_ops::Key::wire("textOutline") => "single" },
         )
         .unwrap_err(),
         file.add(
@@ -1187,12 +1187,14 @@ fn effects_on_ansi_unicode_and_complex_pieces_leave_text_intact() {
                     target,
                     props! {
                         Key::wire("outline") => true,
+                        Key::wire("kern") => 20,
                         Key::wire("highlight") => "yellow",
                     },
                 )
                 .unwrap(),
         );
         assert_eq!(body_texts(&source), body_texts(&result));
+        assert_eq!(prop(&result, target, "kern").as_deref(), Some("20"));
         assert_eq!(prop(&result, target, "outline").as_deref(), Some("true"));
         assert_eq!(
             prop(&result, target, "highlight").as_deref(),
@@ -1478,3 +1480,6 @@ fn underline_readback_tracks_replaced_utf16_ranges() {
         assert_eq!(prop(&saved, &run, "underline").as_deref(), Some("double"));
     }
 }
+
+#[path = "doc_unified_p0/text_format.rs"]
+mod text_format;
