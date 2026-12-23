@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
-use litchi_iwa_protos::keynote_movie_geometry_codec;
+use litchi_iwa_codecs::keynote::movie_geometry as keynote_movie_geometry_codec;
 use thiserror::Error as ThisError;
 
 use super::slide_movie_geometry::{

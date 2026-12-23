@@ -425,13 +425,19 @@ impl Edit {
     /// mark, refusing tracked paragraph marks and tracked paragraph
     /// formatting.
     pub(super) fn untracked_paragraph(&self, position: Position) -> Result<(u32, u32, Vec<u8>)> {
-        let paragraphs = source_paragraphs(&self.editor)?;
+        let decoded;
+        let paragraphs = if let Some(index) = self.format_index() {
+            &index.paragraphs
+        } else {
+            decoded = source_paragraphs(&self.editor)?;
+            &decoded
+        };
         let paragraph = paragraphs
             .get(position.get())
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
         let (start, mark) = (paragraph.start_cp, paragraph.end_cp);
         let after_mark = mark.checked_add(1).ok_or_else(cp_overflow)?;
-        if text_revision_intersects(&self.editor, mark, after_mark)? {
+        if !self.revision_free() && text_revision_intersects(&self.editor, mark, after_mark)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let grpprl = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;

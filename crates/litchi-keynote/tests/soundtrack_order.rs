@@ -1,10 +1,11 @@
 //! Exact-source semantic coverage for Keynote soundtrack playback order.
 
 use litchi_iwa_archive::{Limits, package::Catalog, package::EntryEdit};
+use litchi_iwa_codecs::keynote::soundtrack_settings as soundtrack_codec;
 use litchi_iwa_common::{encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, FieldInfo, FieldType, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message;
-use litchi_iwa_protos::{keynote_soundtrack_settings_codec as soundtrack_codec, kn, tsa, tsk, tsp};
+use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{
     OpenOptions, Package, Position, SemanticLimits, SourceLimits, soundtrack::order::Error,
 };

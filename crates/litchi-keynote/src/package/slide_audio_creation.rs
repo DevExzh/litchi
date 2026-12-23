@@ -9,12 +9,13 @@ use std::{mem::size_of, sync::Arc};
 use litchi_core::Position;
 use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::package::{EntryEdit, EntryInsertion, ExactArtifacts};
+use litchi_iwa_codecs::keynote::media_creation as media_creation_codec;
+use litchi_iwa_codecs::keynote::media_lifecycle as lifecycle_codec;
+use litchi_iwa_codecs::keynote::show as keynote_show_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
 use litchi_iwa_core::{Archive, ArchiveObject, Limits as ArchiveLimits, RawMessage, SnappyStream};
 use litchi_iwa_protos::{
-    keynote_media_creation_codec as media_creation_codec,
-    keynote_media_lifecycle_codec as lifecycle_codec, keynote_show_codec,
     package_metadata_codec as identity_codec, table_appearance_codec as appearance_codec,
 };
 use sha1::{Digest as _, Sha1};
