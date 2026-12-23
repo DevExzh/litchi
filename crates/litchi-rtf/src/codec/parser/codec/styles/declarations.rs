@@ -95,8 +95,34 @@ pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
 }
 
 // Formatting which cannot be written as direct controls alongside the style.
-pub(super) fn unsupported(control: &ControlWord<'_>) -> Option<&'static str> {
+pub(super) fn unsupported(
+    control: &ControlWord<'_>,
+    check_runs: &mut bool,
+) -> Option<&'static str> {
     match control {
+        // The two selectors are the state after a paragraph reset. Word
+        // also emits automatic spacing and grid adjustment explicitly.
+        ControlWord::WrapDefault(_)
+        | ControlWord::FontAlignAuto(_)
+        | ControlWord::AutoSpaceAlphabetic(None | Some(1))
+        | ControlWord::AutoSpaceNumbers(None | Some(1))
+        | ControlWord::AdjustRightIndent(None | Some(1))
+        | ControlWord::ContextualSpacing(_) => None,
+        ControlWord::LeftToRightCharacter
+        | ControlWord::RightToLeftCharacter
+        | ControlWord::FontComplexScript(_)
+        | ControlWord::CharacterGrid(_)
+        | ControlWord::AssociatedFontNumber(_)
+        | ControlWord::AssociatedFontSize(_)
+        | ControlWord::AssociatedLanguage(_)
+        | ControlWord::Language(_)
+        | ControlWord::LanguageEastAsian(_)
+        | ControlWord::LanguageNoProof(_)
+        | ControlWord::LanguageEastAsianNoProof(_)
+        | ControlWord::Kerning(_) => {
+            *check_runs = true;
+            None
+        },
         ControlWord::UnderlineColor(_) => Some("underline color (\\ulc)"),
         ControlWord::CharScale(_) => Some("character scale (\\charscalex)"),
         ControlWord::ListOverrideIndex(_) => Some("list override (\\ls)"),

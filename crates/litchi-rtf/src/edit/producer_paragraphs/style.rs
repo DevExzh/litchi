@@ -3,6 +3,7 @@
 
 use super::{Error, Package};
 use crate::edit::{self, RunFormatPatch};
+mod word;
 use crate::style::Property as P;
 use crate::types::{Formatting, Paragraph};
 use litchi_core::Position;
@@ -89,33 +90,16 @@ fn lookup(source: &Package, at: Option<Position>, key: P) -> Option<&crate::styl
 }
 
 #[inline(never)]
-pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Characters, Error> {
+pub(super) fn apply(
+    source: &Package,
+    id: u16,
+    p: &mut Paragraph,
+    existing: Option<crate::text::Paragraph<'_>>,
+) -> Result<Characters, Error> {
     let previous = p.paragraph_style.and_then(|n| position(source, n));
     let next =
         position(source, id).ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
-    let mut ancestor = Some(next);
-    for _ in 0..source.styles().len() {
-        let Some(index) = ancestor else {
-            break;
-        };
-        if let Some(name) = source
-            .model()
-            .style_declarations
-            .get(index.get())
-            .and_then(|d| d.unsupported)
-        {
-            return Err(Error::Refused(edit::Refusal::new(
-                edit::RefusalKind::UnsupportedContent,
-                "apply paragraph style",
-                name,
-            )));
-        }
-        ancestor = source
-            .styles()
-            .get(index.get())
-            .and_then(|s| s.based_on)
-            .and_then(|id| position(source, id));
-    }
+    word::apply(source, previous, next, p, existing)?;
     let default = edit::paragraph_format::default_paragraph(source);
     let plain = Formatting::default();
     let mut runs = Characters::default();

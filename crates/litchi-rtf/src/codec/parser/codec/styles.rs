@@ -2618,7 +2618,8 @@ impl<'a> Parser<'a> {
                             ))
                             && declared.unsupported.is_none()
                         {
-                            declared.unsupported = declarations::unsupported(control);
+                            declared.unsupported =
+                                declarations::unsupported(control, &mut declared.check_runs);
                         }
                     },
                 },

@@ -61,6 +61,7 @@ impl ParagraphAppearance {
         &self,
         source: &Package,
         original: &Paragraph,
+        existing: Option<crate::text::Paragraph<'_>>,
     ) -> Result<(Paragraph, style::Characters), Error> {
         let mut p = *original;
         let mut run = style::Characters::default();
@@ -68,7 +69,7 @@ impl ParagraphAppearance {
             && style != p.paragraph_style
         {
             if let Some(id) = style {
-                run = style::apply(source, id, &mut p)?;
+                run = style::apply(source, id, &mut p, existing)?;
             }
             p.paragraph_style = style;
         }
@@ -218,7 +219,7 @@ impl Edit {
                 continue;
             }
             let original = paragraph.format().raw();
-            let (next, run) = patch.apply(&source, original)?;
+            let (next, run) = patch.apply(&source, original, Some(paragraph))?;
             if next != *original {
                 changes.push((i, next, run));
             }

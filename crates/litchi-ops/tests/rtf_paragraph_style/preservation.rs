@@ -352,3 +352,39 @@ fn nested_inheritance_and_unsorted_stops_survive_edits() {
     let same = f.set(P, props! {Key::wire("tabs")=>"720,360"}).unwrap();
     assert_eq!(same.to_bytes().unwrap(), f.to_bytes().unwrap());
 }
+
+#[test]
+fn word_paragraph_defaults_are_materialized_and_runs_are_checked_individually() {
+    let style = r"\wrapdefault\aspalpha\aspnum\faauto\adjustright\contextualspace\itap0";
+    let document = |extra: &str, text: &str| {
+        format!(r"{{\rtf1{{\stylesheet{{\s1\qc{style}{extra} Heading;}}{{\s2\sbasedon1 Child;}}}}\pard {text}\par second\par}}").into_bytes()
+    };
+    let f = open_bytes(document("", "first")).unwrap();
+    let next = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap();
+    assert_eq!(value(&next, P, "align"), "center");
+    let b = next.to_bytes().unwrap();
+    let body = std::str::from_utf8(&b)
+        .unwrap()
+        .split_once("Child;}}")
+        .unwrap()
+        .1;
+    for key in [
+        r"\aspalpha",
+        r"\aspnum",
+        r"\adjustright",
+        r"\contextualspace",
+    ] {
+        assert!(body.contains(key), "{body}");
+    }
+    let defaults = r"\rtlch\fcs1\af0\afs24\alang1025\ltrch\fcs0\lang1033\kerning2\cgrid";
+    let f = open_bytes(document(defaults, &format!("{defaults} first"))).unwrap();
+    let next = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap();
+    assert_eq!(value(&next, P, "style"), "Child");
+    let f = open_bytes(document(
+        defaults,
+        &format!(r"{defaults} first{{\lang1036 second}}"),
+    ))
+    .unwrap();
+    let err = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap_err();
+    assert!(err.message().contains("language"), "{err}");
+}

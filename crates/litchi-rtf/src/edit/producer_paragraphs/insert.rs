@@ -90,8 +90,11 @@ impl edit::Edit {
         let mut expected = None;
         let after = if properties.has_appearance() {
             group.append(br"{\pard\plain\uc1")?;
-            let (p, base) =
-                properties.apply(&source, &edit::paragraph_format::default_paragraph(&source))?;
+            let (p, base) = properties.apply(
+                &source,
+                &edit::paragraph_format::default_paragraph(&source),
+                None,
+            )?;
             appearance::write_controls(&mut group, &p, base.new, &source)?;
             let mut character = crate::types::Formatting::default();
             base.new.apply_to(&mut character);

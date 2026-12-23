@@ -92,7 +92,7 @@ impl super::RunTables {
                         "inconsistent RTF paragraph overrides",
                     ));
                 }
-                let (p, run) = patch.apply(&source, &default)?;
+                let (p, run) = patch.apply(&source, &default, None)?;
                 body.append(br"{\pard\plain\uc1")?;
                 appearance::write_controls(&mut body, &p, run.new, &source)?;
                 expected.push(super::ParagraphLayout::from_raw(&p));
@@ -126,7 +126,7 @@ impl super::RunTables {
         }
         let mut paragraphs = snapshot.body().paragraphs().enumerate();
         for (index, patch) in overrides {
-            let (p, _) = patch.apply(&source, &default)?;
+            let (p, _) = patch.apply(&source, &default, None)?;
             if paragraphs
                 .find(|(i, _)| i == index)
                 .is_none_or(|(_, actual)| *actual.format().raw() != p)
