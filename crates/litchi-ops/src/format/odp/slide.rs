@@ -96,6 +96,7 @@ pub(super) fn stage(
 }
 
 // Valid OfficeCLI forms that a solid ODP fill cannot express.
+#[cold]
 fn other_background(s: &str) -> bool {
     let s = s.trim().to_ascii_lowercase();
     if matches!(s.as_str(), "transparent" | "clear")
@@ -119,6 +120,7 @@ fn other_background(s: &str) -> bool {
         })
 }
 
+#[cold]
 fn other_transition(s: &str) -> bool {
     let mut parts = s.trim().split('-');
     let name = parts.next().unwrap_or("");
