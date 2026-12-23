@@ -2,7 +2,8 @@
 
 use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{
-    CharacterEffect, CharacterProperty, CharacterValue, ScriptFont, TextTarget,
+    CharacterEffect, CharacterProperty, CharacterValue, CharacterValueProperty, ScriptFont,
+    TextTarget,
 };
 use litchi_doc::parts::chp::{CharacterPosition, HighlightColor, UnderlineStyle};
 
@@ -658,8 +659,23 @@ impl Format {
         }
     }
 
+    fn paragraph_property(&self) -> Option<CharacterValueProperty> {
+        Some(match self {
+            Self::Bold(_) => CharacterValueProperty::Bold,
+            Self::Italic(_) => CharacterValueProperty::Italic,
+            Self::Size(_) => CharacterValueProperty::Size,
+            Self::Color(_) => CharacterValueProperty::Color,
+            Self::Underline(_) => CharacterValueProperty::Underline,
+            Self::Font(_) => CharacterValueProperty::Font,
+            _ => return None,
+        })
+    }
+
     fn shortcut_error(&self, error: Error, props: &crate::Props<'_>) -> Error {
-        let Some(key) = self.run_only_key() else {
+        let Some(key) = self.run_only_key().or_else(|| {
+            self.paragraph_property()
+                .map(CharacterValueProperty::wire_name)
+        }) else {
             return error;
         };
         // A paragraph shortcut may encounter a field or a reference mark
@@ -672,6 +688,23 @@ impl Format {
             return refused(props, key, error.message());
         }
         error
+    }
+}
+
+impl super::Target {
+    // A paragraph-wide undo fragment cannot describe different original
+    // values. Use the same per-run spans as the character shortcuts.
+    pub(super) fn has_mixed_format(&self, doc: &litchi_doc::Document, formats: &[Format]) -> bool {
+        let Self::Paragraph { runs, .. } = self else {
+            return false;
+        };
+        formats
+            .iter()
+            .filter_map(Format::paragraph_property)
+            .any(|property| {
+                runs.windows(2)
+                    .any(|pair| !property.same_direct(doc, &pair[0].0, &pair[1].0))
+            })
     }
 }
 

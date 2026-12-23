@@ -544,10 +544,13 @@ pub(super) fn paragraph_toggle(
         return Ok(None);
     };
     let enabled = matches!(format, Format::Bold(true) | Format::Italic(true));
-    let Target::Paragraph { .. } = Target::of(node, false)? else {
+    let target = Target::of(node, true)?;
+    if !matches!(target, Target::Paragraph { .. })
+        || !replay && target.has_mixed_format(node.doc.reader()?, std::slice::from_ref(&format))
+    {
         return Ok(None);
-    };
-    let holds = Target::of(node, true)?.holds(&format, replay);
+    }
+    let holds = target.holds(&format, replay);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -986,7 +989,13 @@ impl Doc {
                     ));
                 }
             }
-            let effects = run_key.is_some();
+            let reader = self.reader()?;
+            let per_run = run_key.is_some()
+                || (!replay
+                    && assignment.text.is_none()
+                    && targets
+                        .iter()
+                        .any(|t| t.has_mixed_format(reader, &assignment.formats)));
             // Identical direct sprmCKul bytes can be masked by a later
             // sprmCIstd or reset. Check effective formatting even on a no-op.
             let underline = assignment
@@ -1005,7 +1014,7 @@ impl Doc {
             let mut view_positions = Vec::new();
             if !assignment.layout.is_empty()
                 || mixed_style.is_some()
-                || effects && matches!(targets.first(), Some(Target::Paragraph { .. }))
+                || per_run && matches!(targets.first(), Some(Target::Paragraph { .. }))
             {
                 // CR-terminated edit slots exclude section marks. Resolve once,
                 // including for styles and text in the same assignment.
@@ -1017,7 +1026,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() || underline.is_some() || effects {
+                    if mixed_style.is_some() || underline.is_some() || per_run {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1084,7 +1093,7 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
-                if effects && let Target::Paragraph { position, runs } = target {
+                if per_run && let Target::Paragraph { position, runs } = target {
                     assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                     operations +=
@@ -1093,7 +1102,7 @@ impl Doc {
                 }
                 // A matching value might be inherited from the outgoing style.
                 let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
-                let leaf = if effects {
+                let leaf = if per_run {
                     target.effect_target(self)?
                 } else {
                     target.leaf()
@@ -1155,7 +1164,7 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
+            if per_run || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
                 let mut shift = 0;
                 let replacement = assignment
                     .text
@@ -1172,7 +1181,7 @@ impl Doc {
                             mixed_style,
                         )?,
                         Target::Run { .. } => {
-                            let formats = if effects || run_style.is_some() {
+                            let formats = if per_run || run_style.is_some() {
                                 &assignment.formats
                             } else {
                                 underline.unwrap_or_default()
