@@ -2,11 +2,10 @@
 
 use super::super::{children, spec, write};
 use super::{
-    Code, Commit, Error, FileFormat, Item, Nav, Operation, Props, Result, Scalar, SemanticLimits,
-    TargetArg, Xlsb, authored, xlsb,
+    Code, Commit, Error, FileFormat, Item, Kind, Nav, Node, Operation, Props, Result, Scalar,
+    SemanticLimits, TargetArg, Xlsb, authored, xlsb,
 };
 
-use super::{Kind, Node};
 use crate::path::{Path, PathArg, resolve};
 use litchi_sheet::{Column, Row};
 use xlsb::sheet::settings::{EditOptions, Layout, Resize};
@@ -170,6 +169,7 @@ impl Xlsb {
         sizes: &[(&str, &Props<'_>)],
         limits: &SemanticLimits,
         budget: usize,
+        mixed: bool,
     ) -> Result<(Commit, Vec<bool>)> {
         self.admit_edit_for_write()?;
         let invalid = || super::invalid("size", "expected a direct row height or column width");
@@ -181,7 +181,8 @@ impl Xlsb {
         };
         // A large grid can exceed the workbook cache. Pin it on the common
         // parent before resolving the individual row and column steps.
-        sheet.grid()?;
+        let grid = sheet.grid()?;
+        let mut rows = None;
         let mut requests = Vec::with_capacity(sizes.len());
         for &(path, props) in sizes {
             let target = TargetArg::parse(path)?;
@@ -196,6 +197,20 @@ impl Xlsb {
             requests.push(if matches!(node.item(), Item::Column(_)) {
                 Resize::Column(Column::new(plan.index).map_err(children::coordinate)?, size)
             } else {
+                // A cell insertion and a height insertion can attach the
+                // following row's compatibility prefix to different records.
+                // Preserve command order for gaps inside the existing rows.
+                if mixed {
+                    if rows.is_none() {
+                        rows = Some(grid.row_indices()?);
+                    }
+                    if let Some(rows) = &rows
+                        && rows.last().is_some_and(|last| plan.index < *last)
+                        && rows.binary_search(&plan.index).is_err()
+                    {
+                        return Err(invalid());
+                    }
+                }
                 Resize::Row(Row::new(plan.index).map_err(children::coordinate)?, size)
             });
         }

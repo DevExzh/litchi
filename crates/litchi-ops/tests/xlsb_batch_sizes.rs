@@ -124,3 +124,27 @@ fn mixed_sizes_match_single_commands_including_splits_and_retries() {
     );
     assert_eq!(file.to_bytes().unwrap(), original);
 }
+
+#[test]
+fn inserting_a_cell_before_a_height_preserves_the_next_rows_prefix() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/ooxml/xlsb/cond_format.xlsb").to_vec(),
+    )
+    .unwrap();
+    let items = [
+        size("/sheet[1]/col[A]".into(), "width", 16),
+        size("/sheet[1]/A2".into(), "value", 123),
+        size("/sheet[1]/row[2]".into(), "height", 21),
+    ];
+    let expected = items
+        .iter()
+        .fold(file.clone(), |file, item| {
+            file.apply(item).unwrap().into_file()
+        })
+        .to_bytes()
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch(&items, mode).unwrap();
+        assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    }
+}

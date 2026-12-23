@@ -19,6 +19,7 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+mod dimensions;
 pub(super) mod sparkline;
 
 use super::appearance;
@@ -308,7 +309,6 @@ feature_commit!(
 );
 
 mod cell_link;
-mod dimensions;
 mod titles;
 pub(super) use cell_link::cell_link_key;
 

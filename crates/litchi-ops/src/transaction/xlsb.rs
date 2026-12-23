@@ -25,7 +25,12 @@ impl Edit {
                 .limits
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes);
-            let (commit, changes) = file.resize(&requests, &self.limits, budget)?;
+            let (commit, changes) = file.resize(
+                &requests,
+                &self.limits,
+                budget,
+                requests.len() != items.len(),
+            )?;
             let (step, ()) = wrap_xlsb(file, commit, ())?;
             self.admit_published(step, Vec::new())?;
             self.operations += requests.len();

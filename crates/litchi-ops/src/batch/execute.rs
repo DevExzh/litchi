@@ -235,10 +235,11 @@ impl File {
     /// formatting sets in one native commit. Text, selectors, metadata and
     /// structural commands close the group. XLSX batches group distinct direct
     /// cell payload assignments; repeated cells, fonts and selectors close the
-    /// group. XLSB batches group explicit row heights, column widths, direct cell values and
-    /// removals; ranges, queries, and repeated cells close the group. PPTX
-    /// batches group distinct direct shape text/geometry sets; repeated shapes
-    /// and selectors close the group. Best effort isolates failures, retrying rejected XLSB groups in order.
+    /// group. XLSB batches group explicit row heights and column widths with
+    /// compatible direct cell values. Atomic batches also group direct cell
+    /// removals. Best effort retries failed XLSB groups in command order.
+    /// PPTX batches group distinct direct shape text and geometry sets.
+    /// Repeated shapes and selectors close the group.
     ///
     /// DOCX command run text sets update the first direct text node literally,
     /// retaining later text and control elements. Cached-result edits mark
