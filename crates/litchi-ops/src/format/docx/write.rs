@@ -68,6 +68,7 @@ pub(crate) enum StepPatch {
     Main {
         before: std::sync::Arc<Vec<u8>>,
         after: std::sync::Arc<Vec<u8>>,
+        parts: Option<Box<litchi_docx::document::Changes>>,
     },
 }
 
@@ -90,14 +91,28 @@ impl StepPatch {
         use litchi_docx::document::Changes;
         match self {
             Self::Native(patch, _) => Changes::native(&patch),
-            Self::Main { before, after } => Changes::main(before, after),
+            Self::Main {
+                before,
+                after,
+                parts,
+            } => {
+                let mut main = Changes::main(before, after);
+                if let Some(parts) = parts {
+                    main.append(*parts);
+                }
+                main
+            },
         }
     }
 
     fn is_noop(&self) -> bool {
         match self {
             Self::Native(patch, _) => patch.is_noop(),
-            Self::Main { before, after } => before == after,
+            Self::Main {
+                before,
+                after,
+                parts,
+            } => before == after && !parts.as_ref().is_some_and(|p| p.changed()),
         }
     }
 }
@@ -138,8 +153,25 @@ impl Commit {
     ) -> Self {
         Self {
             file,
-            patch: StepPatch::Main { before, after },
+            patch: StepPatch::Main {
+                before,
+                after,
+                parts: None,
+            },
             operations,
+        }
+    }
+
+    /// A mixed root set publishes both graph and layout changes. An
+    /// unchanged layout returns the original parts commit intact.
+    pub(super) fn with_parts(mut self, next: Self) -> Self {
+        if let StepPatch::Main { parts, .. } = &mut self.patch {
+            self.operations += next.operations;
+            self.file = next.file;
+            *parts = Some(Box::new(next.patch.into_changes()));
+            self
+        } else {
+            next
         }
     }
 
