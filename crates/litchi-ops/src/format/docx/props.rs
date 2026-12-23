@@ -249,6 +249,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
                 alias: control.alias()?.map(str::to_owned),
                 tag: control.tag()?.map(str::to_owned),
                 id: litchi_docx::document::raw::content_control_id(&control)?,
+                control,
             })),
             None => Props::None,
         },
@@ -394,6 +395,7 @@ pub(crate) struct CommentProps {
 
 /// A content control's identity.
 pub(crate) struct SdtProps {
+    control: litchi_docx::document::BlockContentControl,
     kind: litchi_docx::content_control::Kind,
     lock: litchi_docx::content_control::Lock,
     alias: Option<String>,
@@ -1850,7 +1852,7 @@ fn sdt_value<'a>(sdt: &SdtProps, index: usize) -> Option<NodeValue<'a>> {
         S_ALIAS => sdt.alias.as_deref().map(owned),
         S_TAG => sdt.tag.as_deref().map(owned),
         S_ID => sdt.id.map(NodeValue::from),
-        _ => None,
+        _ => super::control::value(sdt.control.details().ok()?, sdt.kind, sdt.lock, index),
     }
 }
 

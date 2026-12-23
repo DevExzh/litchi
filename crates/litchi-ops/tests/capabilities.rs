@@ -587,7 +587,8 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert_eq!(property.set(), property.name() == "action");
                 assert_eq!(property.get(), property.name() != "action");
                 assert!(!property.add());
-            } else if element.name() == "sdt" && property.name() == "lock" {
+            } else if element.name() == "sdt" && matches!(property.name(), "lock" | "tag" | "alias")
+            {
                 assert!(property.get() && property.set() && !property.add());
             } else if property.name() == "text" {
                 // A hyperlink's display text is write-only.

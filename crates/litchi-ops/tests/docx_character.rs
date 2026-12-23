@@ -407,3 +407,34 @@ fn refused_paragraph_formatting_names_the_paragraph() {
         assert!(!error.contains("cell"), "{error}");
     }
 }
+#[test]
+fn control_properties_are_direct_and_locked_or_bound_writes_fail() {
+    let file = document(
+        r#"
+        <w:sdt><w:sdtPr><w:dropDownList w:lastValue="D"><w:listItem w:displayText="Draft" w:value="D"/><w:listItem w:value="X"/></w:dropDownList></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Draft</w:t></w:r></w:p></w:sdtContent></w:sdt>
+        <w:sdt><w:sdtPr><w:lock w:val="contentLocked"/><w:date w:fullDate="2026-01-01T00:00:00Z"><w:dateFormat w:val="yyyy"/><w:lid w:val="en-US"/><w:calendar w:val="gregorian"/></w:date></w:sdtPr></w:sdt>
+        <w:sdt><w:sdtPr><w:dataBinding w:xpath="/n" w:storeItemID="{00000000-0000-0000-0000-000000000000}"/></w:sdtPr></w:sdt>"#,
+        "",
+    );
+    let path = "/body/sdt[1]";
+    assert_value(&file, path, "dropDown.lastValue", "D");
+    assert_value(&file, path, "items", "Draft|D,X");
+    assert_value(&file, "/body/sdt[2]", "editable", "false");
+    assert_value(&file, "/body/sdt[2]", "date.lid", "en-US");
+    let attrs = props(&[("tag", "a&b"), ("alias", "Label")]);
+    let edit = file.set(path, attrs.clone()).unwrap();
+    assert_value(&edit, path, "tag", "a&b");
+    assert_value(&edit, path, "alias", "Label");
+    assert_eq!(
+        edit.set(path, attrs.clone()).unwrap().to_bytes().unwrap(),
+        edit.to_bytes().unwrap()
+    );
+    for (target, reason) in [("/body/sdt[2]", "locked"), ("/body/sdt[3]", "data-bound")] {
+        assert!(
+            file.set(target, attrs.clone())
+                .unwrap_err()
+                .message()
+                .contains(reason)
+        );
+    }
+}

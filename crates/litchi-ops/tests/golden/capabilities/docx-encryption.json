@@ -3398,11 +3398,83 @@
         "alias": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tag": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "items": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "placeholder": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "placeholderText": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.fullDate": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.calendar": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.lid": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.storeMappedDataAs": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "comboBox.lastValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dropDown.lastValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "editable": {
+          "type": "bool",
           "add": false,
           "set": false,
           "get": true
