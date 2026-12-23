@@ -575,11 +575,48 @@ fn notes_with_a_lone_carriage_return_report_invalid_text() {
         let mut add = BatchItem::new("add");
         add.parent = Some("/slide[1]".into());
         add.kind = Some("notes".into());
-        add.props = Some(Props::from_wire([("text", input)]));
+        add.props = Some(Props::from_wire([("TeXt", input)]));
         let file = slide();
         let before = file.to_bytes().unwrap();
         let error = file.apply(add).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
+        assert_eq!(error.property_wire(), Some("TeXt"));
         assert_eq!(file.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn warning_names_the_skipped_notes_assignment_and_preserves_the_slide_name_edit() {
+    use litchi_ops::{
+        BatchItem, Props,
+        batch::{Options, Unsupported},
+    };
+    let mut set = BatchItem::new("set");
+    set.path = Some("/slide[1]".into());
+    set.props = Some(Props::from_wire([("NoTeS", "a\nb"), ("name", "Renamed")]));
+    let file = slide();
+    let result = file
+        .apply_with(&set, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings[0].property_wire(), Some("NoTeS"));
+    assert!(result.diagnostics().changed());
+}
+
+#[test]
+fn placeholder_soft_break_warning_keeps_the_type() {
+    use litchi_ops::{
+        BatchItem, Props,
+        batch::{Options, Unsupported},
+    };
+    let mut item = BatchItem::new("add");
+    item.kind = Some("placeholder".into());
+    item.parent = Some("/slide[1]".into());
+    item.props = Some(Props::from_wire([("phType", "body"), ("TeXt", "a\u{b}b")]));
+    let result = slide()
+        .apply_with(item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    let warning = &result.value().warnings[0];
+    assert_eq!(warning.property_wire(), Some("TeXt"));
+    assert_eq!(warning.code(), Code::UnsupportedProperty);
+    assert!(result.file().get("/slide[1]/shape[1]").is_ok());
 }

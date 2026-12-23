@@ -3,6 +3,7 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
+pub(super) use notes::notes_error;
 mod paint;
 mod reapply;
 pub(super) mod request;

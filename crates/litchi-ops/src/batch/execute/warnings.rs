@@ -107,6 +107,23 @@ fn apply_skipping(
         };
         #[cfg(any(feature = "xls", feature = "xlsb"))]
         let error = formula_warning(format, attempt, error);
+        // Registry validation may report a canonical spelling. A warning
+        // must identify the exact field it skipped in the caller's input.
+        let error = match (props, error.property_wire()) {
+            (Some(props), Some(name))
+                if format == Some(litchi_core::FileFormat::Pptx)
+                    && matches!(name, "notes" | "text") =>
+            {
+                match props
+                    .iter()
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+                {
+                    Some((key, _)) => error.with_property_wire(key.as_str()),
+                    None => error,
+                }
+            },
+            _ => error,
+        };
         let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
