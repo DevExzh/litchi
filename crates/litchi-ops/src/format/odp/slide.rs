@@ -49,35 +49,91 @@ pub(super) fn stage(
         (Setting::Hidden, Scalar::Bool(b)) => settings.hidden = Some(b),
         (Setting::Click, Scalar::Bool(b)) => settings.advance_click = Some(b),
         (Setting::Time, Scalar::Int(ms)) => {
-            settings.advance_time =
-                Some(u32::try_from(ms).map_err(|_| {
-                    Error::new(Code::OutOfRange, "invalid slide delay in milliseconds")
-                })?)
+            settings.advance_time = Some(u32::try_from(ms).map_err(|_| {
+                Error::new(Code::InvalidValue, "invalid slide delay in milliseconds")
+            })?)
         },
         (Setting::Transition, Scalar::Text(s)) => {
-            settings
-                .set_transition(s)
-                .map_err(|reason| Error::new(Code::InvalidValue, reason))?;
+            settings.set_transition(s).map_err(|reason| {
+                Error::new(
+                    if other_transition(s) {
+                        Code::UnsupportedProperty
+                    } else {
+                        Code::InvalidValue
+                    },
+                    reason,
+                )
+            })?;
         },
         (Setting::Background, Scalar::Text(s)) => {
             settings.background = Some(if s.eq_ignore_ascii_case("none") {
                 None
             } else {
-                Some(super::write::rgb(
-                    Color::parse(s, ColorContext::Drawing)
-                        .map_err(|_| Error::new(Code::InvalidValue, "invalid slide background"))?,
-                )?)
+                let rgb = match Color::parse(s, ColorContext::Drawing) {
+                    Ok(color) => super::write::rgb(color).ok(),
+                    Err(_) if other_background(s) => None,
+                    Err(_) => {
+                        return Err(Error::new(Code::InvalidValue, "invalid slide background"));
+                    },
+                };
+                Some(rgb.ok_or_else(|| {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP backgrounds require an opaque colour or none",
+                    )
+                })?)
             })
         },
         _ => unreachable!("slide property type"),
     }
     if settings.advance_click == Some(true) && settings.advance_time.is_some_and(|ms| ms > 0) {
         return Err(Error::new(
-            Code::InvalidArgument,
+            Code::UnsupportedProperty,
             "ODP slides advance manually or after a delay",
         ));
     }
     Ok(())
+}
+
+// Valid OfficeCLI forms that a solid ODP fill cannot express.
+fn other_background(s: &str) -> bool {
+    let s = s.trim().to_ascii_lowercase();
+    if matches!(s.as_str(), "transparent" | "clear")
+        || s.strip_prefix("image:")
+            .is_some_and(|path| !path.is_empty())
+    {
+        return true;
+    }
+    let mut parts = s
+        .trim_start_matches("linear;")
+        .trim_start_matches("radial:")
+        .trim_start_matches("path:")
+        .split(['-', ';']);
+    let color = |v: &str| Color::parse(v, ColorContext::Drawing).is_ok();
+    parts.next().is_some_and(color)
+        && parts.next().is_some_and(color)
+        && parts.all(|v| {
+            matches!(v, "tl" | "tr" | "bl" | "br" | "center")
+                || color(v)
+                || v.parse::<f64>().is_ok_and(f64::is_finite)
+        })
+}
+
+fn other_transition(s: &str) -> bool {
+    let mut parts = s.trim().split('-');
+    let name = parts.next().unwrap_or("");
+    const OTHER: &str = "morph cube cut circle diamond plus newsflash random wedge uncover wheel clock zoom blinds venetian checker checkerboard bars randombar strips diagonal flash honeycomb vortex switch flip ripple glitter prism rotate orbit doors window shred ferris flythrough warp gallery conveyor pan reveal box fallover drape curtains wind prestige fracture crush peeloff pagecurldouble pagecurlsingle airplane origami";
+    if OTHER
+        .split_ascii_whitespace()
+        .any(|effect| name.eq_ignore_ascii_case(effect))
+    {
+        return true;
+    }
+    let Some((base, speed)) = s.rsplit_once('-') else {
+        return false;
+    };
+    (matches!(speed, "fast" | "slow" | "medium") || speed.parse::<u32>().is_ok())
+        && PageSettings::default().set_transition(base).is_ok()
 }
 
 fn append_text(out: &mut String, objects: &[Object]) {
