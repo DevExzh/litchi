@@ -273,7 +273,7 @@ impl Ods {
                 &sheet.name,
                 tab.hidden || styles.hidden(sheet.style_name.as_deref()),
             )?;
-            let index = self.cache().sheet(self, sheets, pos)?;
+            let index = self.sheet_index(sheets, pos)?;
             let mut grid = book.grid();
             let sheet = display
                 .as_ref()

@@ -59,7 +59,7 @@ impl<'a> OdsSheet<'a> {
             )
             .with_format(FileFormat::Ods)
         })?;
-        let index = handle.cache().sheet(handle, sheets, position)?;
+        let index = handle.sheet_index(sheets, position)?;
         let epoch = null_date(handle.null_date().as_deref());
         Ok(Self {
             sheet,
