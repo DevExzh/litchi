@@ -102,7 +102,6 @@ pub(crate) use features::{FEATURE_ELEMENTS, PICTURE_TABLE};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
-pub(crate) use runs::RUN_WRITE_TABLE;
 pub(crate) use spec::{
     CELL_CAPABILITY_PROPS, COLUMN_CAPABILITY_PROPS, RANGE_CAPABILITY_PROPS, ROW_CAPABILITY_PROPS,
     SHEET_CAPABILITY_PROPS, SPEC, WORKBOOK_CAPABILITY_PROPS,

@@ -155,7 +155,11 @@ pub(super) fn stage(
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP text property value");
     let start = update.attributes.len();
-    let mut put = |attr, s: &str| update.attributes.push((attr, s.to_owned()));
+    #[inline(never)]
+    fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
+        out.push((attr, value.to_owned()));
+    }
+    let mut put = |attr, value: &str| assign(&mut update.attributes, attr, value);
     match (attr, value) {
         (Attr::Transform, Scalar::Token("small")) => put(Attr::Variant, "small-caps"),
         (Attr::Transform, Scalar::Token(s)) => {

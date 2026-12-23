@@ -52,7 +52,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     }
     let mut builder = Builder {
         xml: content,
-        prefixes: Prefixes::of_root(content),
+        prefixes: Prefixes::styles(content),
         nodes: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
@@ -75,7 +75,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     let automatic_names = super::names::index(&mut builder.styles, 0, content, &builder.prefixes);
     let mut has_common_formatting = false;
     let mut styles_out = builder.styles;
-    let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
+    let style_prefixes = styles.map(Prefixes::styles).unwrap_or_default();
     let mut common_names = Vec::new();
     let mut common_insert = None;
     let mut shared_automatic = None;
@@ -221,11 +221,11 @@ impl Builder<'_> {
     fn open(&mut self, tag: &BytesStart<'_>, start: u32, end: u32, empty: bool) -> Result<Open> {
         let name = tag.name();
         let name = name.as_ref();
-        let resolved = self.prefixes.resolve(name);
-        // Root bookkeeping outside the body.
         if !self.in_body() {
+            let resolved = self.prefixes.style_name(start, name);
             return Ok(self.open_outside(resolved, start, end, empty));
         }
+        let resolved = self.prefixes.resolve(name);
         let Some((ns, local)) = resolved else {
             self.segment = None;
             return Ok(Open::Plain);
@@ -493,7 +493,7 @@ fn common_styles(
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
                 let name = tag.name();
-                let resolved = prefixes.resolve(name.as_ref());
+                let resolved = prefixes.style_name(start, name.as_ref());
                 match resolved {
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
                         automatic = Some(start..end);
