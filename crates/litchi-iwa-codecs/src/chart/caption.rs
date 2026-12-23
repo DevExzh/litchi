@@ -313,7 +313,7 @@ pub enum WireResourceLimit {
     },
 }
 
-/// Failure from strict chart-caption preflight or the private Buffa view.
+/// Failure from strict chart-caption preflight or the hidden Buffa view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

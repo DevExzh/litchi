@@ -10,6 +10,14 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::keynote::document as keynote_document_codec;
+use litchi_iwa_codecs::keynote::show as keynote_show_codec;
+use litchi_iwa_codecs::keynote::slide_transition::{
+    DecodeOptions as TransitionDecodeOptions, TransitionSettingsSnapshot,
+    decode_slide_node_has_transition, decode_slide_transition,
+    validate_opaque_color as validate_codec_opaque_color,
+    validate_opaque_path as validate_codec_opaque_path,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{
@@ -18,15 +26,6 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    keynote_document_codec, keynote_show_codec,
-    keynote_slide_transition_codec::{
-        DecodeOptions as TransitionDecodeOptions, TransitionSettingsSnapshot,
-        decode_slide_node_has_transition, decode_slide_transition,
-        validate_opaque_color as validate_codec_opaque_color,
-        validate_opaque_path as validate_codec_opaque_path,
-    },
-};
 use thiserror::Error;
 
 use super::{Package, PhysicalSource, ReadError, SLIDE_MESSAGE_TYPE, SLIDE_NODE_MESSAGE_TYPE};
@@ -1000,7 +999,7 @@ fn validate_component_framing(package: &Package, component_name: &str) -> Result
 fn transition_projection(
     slide: &[u8],
     limits: WireLimits,
-) -> Result<litchi_iwa_protos::keynote_slide_transition_codec::SlideTransitionSnapshot<'_>, Error> {
+) -> Result<litchi_iwa_codecs::keynote::slide_transition::SlideTransitionSnapshot<'_>, Error> {
     preflight_selected_transition_payload(slide, limits)?;
     decode_transition_projection(slide, limits)
 }
@@ -1012,7 +1011,7 @@ fn transition_projection(
 fn decode_transition_projection(
     slide: &[u8],
     limits: WireLimits,
-) -> Result<litchi_iwa_protos::keynote_slide_transition_codec::SlideTransitionSnapshot<'_>, Error> {
+) -> Result<litchi_iwa_codecs::keynote::slide_transition::SlideTransitionSnapshot<'_>, Error> {
     decode_slide_transition(slide, transition_decode_options(slide, limits)?)
         .map_err(map_transition_codec_error)
 }
@@ -1154,15 +1153,15 @@ fn map_show_codec_error(error: keynote_show_codec::DecodeError) -> Error {
 }
 
 fn map_transition_codec_error(
-    error: litchi_iwa_protos::keynote_slide_transition_codec::DecodeError,
+    error: litchi_iwa_codecs::keynote::slide_transition::DecodeError,
 ) -> Error {
     if let Some(limit) = error.wire_resource_limit() {
         let (kind, observed, maximum) = match limit {
-            litchi_iwa_protos::keynote_slide_transition_codec::WireResourceLimit::Bytes {
+            litchi_iwa_codecs::keynote::slide_transition::WireResourceLimit::Bytes {
                 observed,
                 maximum,
             } => (LimitKind::WireBytes, observed as u64, maximum as u64),
-            litchi_iwa_protos::keynote_slide_transition_codec::WireResourceLimit::Nesting {
+            litchi_iwa_codecs::keynote::slide_transition::WireResourceLimit::Nesting {
                 observed,
                 maximum,
             } => (
@@ -1670,7 +1669,7 @@ fn one_message(messages: &[RawMessage], kind: u32) -> Result<(usize, &RawMessage
 }
 
 fn settings_from_snapshot(
-    animation: litchi_iwa_protos::keynote_slide_transition_codec::AnimationSnapshot<'_>,
+    animation: litchi_iwa_codecs::keynote::slide_transition::AnimationSnapshot<'_>,
 ) -> Result<Settings, Error> {
     let mut settings = Settings::new();
     settings
@@ -2172,12 +2171,12 @@ mod tests {
     use crate::transition::{
         Acceleration, Direction, Effect, MosaicType, TextDelivery, TimingCurveSlot,
     };
+    use litchi_iwa_codecs::keynote::slide_transition::{
+        AnimationSnapshot, TransitionSettingsSnapshot,
+    };
     use litchi_iwa_common::WireLimits;
     use litchi_iwa_protos::Message as _;
-    use litchi_iwa_protos::{
-        keynote_slide_transition_codec::{AnimationSnapshot, TransitionSettingsSnapshot},
-        kn, tsd, tsp,
-    };
+    use litchi_iwa_protos::{kn, tsd, tsp};
 
     fn length_delimited(number: u8, payload: &[u8]) -> Vec<u8> {
         assert!(number < 16 && payload.len() < 128);
