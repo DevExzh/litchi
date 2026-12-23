@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
@@ -66,6 +67,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can merge and unmerge cells, set column number formats and mark text with a quote prefix.
 - XLS users can group rows and columns and mark groups as collapsed. Column autofit in XLS and XLSB now measures formatted cell text.
 - XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS users can set cell borders and diagonal lines with palette colors, rotate or stack text, and choose the reading order.
@@ -464,6 +466,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Moved `litchi_iwa_protos::{annotation_author_codec, comment_storage_codec}` to `litchi_iwa_codecs::text::{annotation_author, comment_storage}`, `litchi_iwa_protos::{drawable_parent_codec, drawable_container_codec, image_adjustments_codec, movie_playback_codec, shape_properties_codec, shape_style_codec}` to `litchi_iwa_codecs::drawable::{parent, container, image_adjustments, movie_playback, shape_properties, shape_style}`, `litchi_iwa_protos::chart_style_codec` to `litchi_iwa_codecs::chart::style` and `litchi_iwa_protos::{theme_codec, theme_presets_codec}` to `litchi_iwa_codecs::theme::{archive, presets}`.
 - Moved `litchi_iwa_protos::hyperlink_codec` to `litchi_iwa_codecs::text::hyperlink` and `litchi_iwa_protos::number_attachment_codec` to `litchi_iwa_codecs::text::number_attachment`.
 - **Breaking:** Rust date APIs use `jiff` types in place of `chrono` types. In `litchi-core`, `Timestamp::Utc`, `utc()` and `From` use `jiff::Timestamp`; `Timestamp::Unzoned`, `unzoned()` and `From` use `jiff::civil::DateTime`; `naive()` returns `Option<jiff::civil::DateTime>`; and the new `Timestamp::Extended` holds leap seconds, local years outside −9999 to 9999 and UTC instants outside `jiff::Timestamp` (from 9999-12-30T22:00:01Z on, for example), for which `utc()` and `unzoned()` return `None` and `clock()` returns every field; `naive()` returns `None` only for leap seconds and years outside −9999 to 9999. In `litchi-odf-common`, `datatype::Date` uses `jiff::civil::Date` (years −9999 to 9999 only), `datatype::DateTime` uses `litchi_core::metadata::OffsetDateTime`, `datatype::Duration` uses `jiff::SignedDuration`, and `DurationValue::to_chrono()` is now `to_signed_duration()`. In `litchi-odt`, `DateValue::Date` and `DateValue::DateTime` follow those types and the new `DateValue::ExtendedDate` holds wider years. In `litchi-ole-common`, the `Metadata` times and `FileTime::{date_time, from_date_time}` use `jiff::Timestamp`, and `Metadata::edit_time` and `FileTime::{duration, from_duration}` use `jiff::SignedDuration`. In `litchi-ooxml-common`, `custom::Value::Time` and the conversions into `Value`, `W3c` and `DateTime` use `jiff::Timestamp`, and the new `Value::ExtendedTime` holds leap seconds and later instants.
 - Debug builds of this repository are faster and smaller: they keep only file names and lines for backtraces, and generated iWork sources are reused. A `release-fast` profile and an opt-in sccache setup are described in `docs/development.md`; the `profiling` profile now keeps line tables only.
@@ -807,6 +810,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.

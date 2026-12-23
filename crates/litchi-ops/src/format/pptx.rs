@@ -49,6 +49,8 @@ use crate::error::{Error, Result};
 use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
+mod advance;
+mod background;
 mod borders;
 mod chart;
 mod children;
@@ -68,6 +70,7 @@ mod node;
 mod order;
 mod owner;
 mod picture;
+mod properties;
 mod publish;
 mod remove;
 mod rows;
@@ -269,14 +272,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
         "slideLayout" => LAYOUT_CAPABILITY_PROPS,
         "col" => COLUMN_CAPABILITY_PROPS,
         "tr" => ROW_CAPABILITY_PROPS,
-        "table" => {
-            const {
-                &frame::properties::<{ TABLE_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Table,
-                    TABLE_CAPABILITY_PROPS,
-                )
-            }
-        },
+        "table" => TABLE_CAPABILITY_PROPS,
         "hyperlink" => HYPERLINK_CAPABILITY_PROPS,
         "video" | "audio" | "media" => {
             const {

@@ -448,6 +448,9 @@ PropertyKey: TypeAlias = Literal[
     "axisTitle",
     "axisVisible",
     "background",
+    "background.alpha",
+    "background.mode",
+    "background.scale",
     "bandedCols",
     "bandedRows",
     "base",
@@ -3555,6 +3558,9 @@ SlicerProps = TypedDict("SlicerProps", {}, total=False)
 SlideProps = TypedDict(
     "SlideProps",
     {
+        "advanceClick": bool,
+        "advanceTime": int,
+        "background": str,
         "duplicateFrom": int,
         "from": str,
         "hidden": bool,

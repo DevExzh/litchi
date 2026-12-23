@@ -14,12 +14,12 @@
 //! that publishes its own in-place rewrites; the bounded workspace layer
 //! serves `chart_style::{read_chart, write_chart}`.
 
+use litchi_iwa_codecs::chart::style::{self as codec, Limits as CodecLimits, Properties};
+use litchi_iwa_codecs::drawable::shape_style::native as stored;
 use litchi_iwa_common::color::Rgba;
 use litchi_iwa_common::shape::fill::Fill;
 use litchi_iwa_common::shape::stroke::{Pattern, Stroke, Width};
 use litchi_iwa_common::wire;
-use litchi_iwa_protos::chart_style_codec::{self as codec, Limits as CodecLimits, Properties};
-use litchi_iwa_protos::shape_style_codec::native as stored;
 
 use super::{decode, fill_at, inherited, invalid, workspace_payload};
 use crate::chart_style::chart::RadarSeriesStyle;
