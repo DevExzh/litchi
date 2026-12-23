@@ -30,7 +30,28 @@ impl Run {
     /// A text property in its native ODF spelling.
     pub fn property(&self, key: Property) -> Option<&str> {
         let (styles, i) = self.style.as_ref()?;
-        styles.property(*i, key, &self.text)
+        let column = if key.names().len() == 1 {
+            0
+        } else {
+            self.text.chars().find_map(styles::script).unwrap_or(0)
+        };
+        styles.property(*i, key, column)
+    }
+
+    /// Values for the scripts present in this run, in Western, Asian and
+    /// complex order. A missing attribute yields `None` for that script.
+    pub fn script_values(&self, key: Property) -> impl Iterator<Item = Option<&str>> {
+        let mut used = [false; 3];
+        for column in self.text.chars().filter_map(styles::script) {
+            used[column] = true;
+        }
+        if !used.contains(&true) {
+            used[0] = true;
+        }
+        (0..3).filter(move |&i| used[i]).map(move |column| {
+            let (styles, i) = self.style.as_ref()?;
+            styles.property(*i, key, column)
+        })
     }
 }
 

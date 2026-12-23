@@ -68,31 +68,28 @@ static COMMON_NAMES: [&str; 9] = [
     "style:text-underline-width",
 ];
 
-fn script(text: &str) -> usize {
-    for ch in text.chars() {
-        match ch as u32 {
-            0x2e80..=0xa4cf
-            | 0xac00..=0xd7ff
-            | 0xf900..=0xfaff
-            | 0xff01..=0xffef
-            | 0x1100..=0x11ff
-            | 0x1b000..=0x1b2ff
-            | 0x20000..=0x323af => return 1,
-            0x0590..=0x109f
-            | 0x1780..=0x18af
-            | 0xfb1d..=0xfdff
-            | 0xfe70..=0xfefc
-            | 0x11000..=0x11fff
-            | 0x1e900..=0x1eeff => return 2,
-            _ if ch.is_alphabetic() => break,
-            _ => {},
-        }
+pub(super) fn script(ch: char) -> Option<usize> {
+    match ch as u32 {
+        0x2e80..=0xa4cf
+        | 0xac00..=0xd7ff
+        | 0xf900..=0xfaff
+        | 0xff01..=0xffef
+        | 0x1100..=0x11ff
+        | 0x1b000..=0x1b2ff
+        | 0x20000..=0x323af => Some(1),
+        0x0590..=0x109f
+        | 0x1780..=0x18af
+        | 0xfb1d..=0xfdff
+        | 0xfe70..=0xfefc
+        | 0x11000..=0x11fff
+        | 0x1e900..=0x1eeff => Some(2),
+        _ if ch.is_alphabetic() => Some(0),
+        _ => None,
     }
-    0
 }
 
 impl Property {
-    fn names(self) -> &'static [&'static str] {
+    pub(super) fn names(self) -> &'static [&'static str] {
         let i = self as usize;
         if i < SCRIPT_NAMES.len() {
             &SCRIPT_NAMES[i]
@@ -162,9 +159,9 @@ pub(super) struct Styles {
 }
 
 impl Styles {
-    pub(super) fn property(&self, mut i: usize, key: Property, text: &str) -> Option<&str> {
+    pub(super) fn property(&self, mut i: usize, key: Property, col: usize) -> Option<&str> {
         let names = key.names();
-        let col = if names.len() == 1 { 0 } else { script(text) };
+        let col = if names.len() == 1 { 0 } else { col };
         // Resolve after collecting both parts. Parents may follow children,
         // and a cycle cannot extend the walk beyond the style inventory.
         for _ in 0..self.entries.len() {

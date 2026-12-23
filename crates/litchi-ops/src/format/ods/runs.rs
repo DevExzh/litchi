@@ -57,12 +57,8 @@ pub(super) fn value(run: &Run, index: usize) -> Option<Value<'_>> {
     let get = |k| run.property(k);
     Some(match key {
         K::Text => return None,
-        K::Bold => Value::Bool(match get(P::Weight)? {
-            "bold" => true,
-            "normal" => false,
-            n => n.parse::<u16>().ok()? >= 600,
-        }),
-        K::Italic => Value::Bool(matches!(get(P::Slant)?, "italic" | "oblique")),
+        K::Bold => return script_value(key, get(P::Weight)?),
+        K::Italic => return script_value(key, get(P::Slant)?),
         K::Strike | K::Underline => {
             // Calc can draw the line from its type or width alone, even if
             // the adjacent style says "none".
@@ -101,12 +97,55 @@ pub(super) fn value(run: &Run, index: usize) -> Option<Value<'_>> {
             return (position == if key == K::Subscript { -1 } else { 1 })
                 .then_some(Value::Bool(true));
         },
-        K::Size => Value::Length(Length::from_emu(
-            (formatting::points(get(P::Size)?)? * 12700.).round() as i64,
-        )),
+        K::Size => return script_value(key, get(P::Size)?),
         K::Color => features::color(get(P::Color)?)?,
         K::Font => Value::Text(get(P::Family).or_else(|| get(P::FontName))?.into()),
     })
+}
+
+fn script_value(key: K, value: &str) -> Option<Value<'_>> {
+    Some(match key {
+        K::Bold => Value::Bool(match value {
+            "bold" => true,
+            "normal" => false,
+            n => n.parse::<u16>().ok()? >= 600,
+        }),
+        K::Italic => Value::Bool(matches!(value, "italic" | "oblique")),
+        K::Size => Value::Length(Length::from_emu(
+            (formatting::points(value)? * 12700.).round() as i64,
+        )),
+        _ => return None,
+    })
+}
+
+fn equal(old: Value<'_>, new: &Scalar<'_>) -> bool {
+    // Font size is displayed to hundredths of a point (127 EMU).
+    old.as_scalar() == *new
+        || matches!((&old,new), (Value::Length(a), Scalar::Length(b))
+        if (a.emu().saturating_add(63) / 127) * 127 == b.emu())
+}
+
+fn unchanged(run: &Run, key: K, i: usize, new: &Scalar<'_>, replaces_text: bool) -> bool {
+    // The projected value describes the first script. Calc may use a
+    // different font or size for other characters in the same span.
+    let property = match key {
+        K::Bold => P::Weight,
+        K::Italic => P::Slant,
+        K::Size => P::Size,
+        K::Font => {
+            return !replaces_text
+                && matches!(new, Scalar::Text(name)
+            if run.script_values(P::FontName).all(|v| v == Some(*name))
+                && run.script_values(P::Family).flatten().all(|v| v == *name));
+        },
+        K::Text => return matches!(new, Scalar::Text(text) if *text == run.text.as_ref()),
+        _ => return value(run, i).is_some_and(|old| equal(old, new)),
+    };
+    !replaces_text
+        && run.script_values(property).all(|v| {
+            v.and_then(|s| script_value(key, s))
+                .is_some_and(|old| equal(old, new))
+        })
 }
 
 fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
@@ -139,20 +178,10 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
             .with_property_wire(entry.spec.name));
         }
         entry.prepare(operation, input, |key, scalar| {
-            let previous = current.and_then(|run| match key {
-                K::Text => Some(Value::Text(run.text.as_ref().into())),
-                _ => value(run, i),
-            });
-            if !(replaces_text && matches!(key, K::Bold | K::Italic | K::Size | K::Font)) {
-                if scalar.is_some() && previous.as_ref().map(Value::as_scalar) == scalar {
-                    return Ok(());
-                }
-                // Font size is displayed to hundredths of a point (127 EMU).
-                if let (Some(Value::Length(old)), Some(Scalar::Length(new))) = (&previous, &scalar)
-                    && (old.emu().saturating_add(63) / 127) * 127 == new.emu()
-                {
-                    return Ok(());
-                }
+            if let (Some(run), Some(new)) = (current, &scalar)
+                && unchanged(run, key, i, new, replaces_text)
+            {
+                return Ok(());
             }
             assign(&mut change, key, scalar)
         })?;

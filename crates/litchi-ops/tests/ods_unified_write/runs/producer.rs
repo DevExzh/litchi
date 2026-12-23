@@ -303,3 +303,56 @@ fn other_namespace_prefixes_are_not_corruption() {
     );
     assert_eq!(file.to_bytes().must(), xml.as_bytes());
 }
+
+#[test]
+fn equal_edits_repair_only_incomplete_script_formatting() {
+    let western = r#"fo:font-weight="bold" fo:font-style="italic" fo:font-size="20pt" fo:font-family="DejaVu Sans""#;
+    for word in ["Latin", "iPhone手机سلام", "手机سلامLatin"] {
+        for bytes in input(western, word) {
+            let file = open_bytes(bytes.clone()).must();
+            // Exception to byte equality: a family without a face, or a
+            // matching first script with missing or different later scripts,
+            // does not yet give Calc the requested formatting.
+            for props in [
+                props! {Key::wire("font")=>"DejaVu Sans",Key::wire("bold")=>true,Key::wire("size")=>"20pt",Key::wire("italic")=>true},
+                props! {Key::wire("italic")=>true,Key::wire("size")=>"20pt",Key::wire("bold")=>true,Key::wire("font")=>"DejaVu Sans"},
+            ] {
+                let edited = file.set(PATH, props.clone()).must();
+                let xml = content_xml(&edited);
+                assert!(xml.contains(r#"style:font-name="DejaVu Sans""#));
+                if word != "Latin" {
+                    for suffix in ["asian", "complex"] {
+                        for (name, value) in [
+                            ("name", "DejaVu Sans"),
+                            ("weight", "bold"),
+                            ("style", "italic"),
+                            ("size", "20pt"),
+                        ] {
+                            assert!(
+                                xml.contains(&format!(r#"style:font-{name}-{suffix}="{value}""#))
+                            );
+                        }
+                    }
+                }
+                assert_eq!(
+                    edited.set(PATH, props).must().to_bytes().must(),
+                    edited.to_bytes().must()
+                );
+            }
+        }
+    }
+    let calc = r#"style:font-name="DejaVu Sans" style:font-name-asian="DejaVu Sans" fo:font-weight="bold" style:font-weight-asian="700" fo:font-style="italic" style:font-style-asian="italic" fo:font-size="20pt" style:font-size-asian="20.0pt""#;
+    for bytes in input(calc, "iPhone手机") {
+        let file = open_bytes(bytes.clone()).must();
+        let same = file.set(PATH, props! {Key::wire("bold")=>true,Key::wire("italic")=>true,Key::wire("size")=>"20pt",Key::wire("font")=>"DejaVu Sans"}).must();
+        assert_eq!(same.to_bytes().must(), bytes);
+    }
+    for bytes in input(
+        r#"fo:font-weight="normal" style:font-weight-asian="bold""#,
+        "iPhone手机",
+    ) {
+        let file = open_bytes(bytes).must();
+        let edited = file.set(PATH, props! {Key::wire("bold")=>false}).must();
+        assert!(content_xml(&edited).contains(r#"style:font-weight-asian="normal""#));
+    }
+}
