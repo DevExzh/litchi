@@ -1829,6 +1829,7 @@ pub mod connector {
 pub mod document {
     pub use super::Alignment;
     pub use super::CharSpacingControl;
+    pub use super::GridType;
     pub use super::Protection;
     pub use super::RecalcFields;
 }

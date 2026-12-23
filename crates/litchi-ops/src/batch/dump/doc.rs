@@ -10,6 +10,10 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
     let mut skipped = false;
     for (key, value) in out.props(root, ElementKind::Document, Command::Set, &[])? {
         match key.as_str() {
+            // A fresh OLE container has the producer already.
+            "extended.application" if value.as_text() == Some(litchi_core::producer::NAME) => {
+                continue;
+            },
             "mirrorMargins" | "autoHyphenation" | "evenAndOddHeaders" => {
                 if matches!(value, crate::PropValue::Bool(true)) {
                     layout.push(key, value);
