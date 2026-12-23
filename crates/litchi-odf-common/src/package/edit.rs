@@ -242,6 +242,29 @@ pub fn replace_content_xml_spliced(
     )
 }
 
+/// Replace only `styles.xml` with an audited splice, retaining the source
+/// manifest and raw ZIP representation of every other member.
+///
+/// # Errors
+///
+/// Refuses a foreign publication, unsupported physical layout, signature,
+/// encryption or stale member size that prevents exact preservation.
+pub fn replace_styles_xml_spliced(
+    source: &OwnedPackage,
+    publication: XmlSplicePublication,
+) -> Result<Vec<u8>> {
+    if !publication.belongs_to(source) {
+        return invalid("styles.xml splice publication has different package provenance");
+    }
+    let (path, replacement, _) = publication.assemble()?;
+    if path != constants::ODF_STYLES {
+        return invalid("expected a styles.xml publication");
+    }
+    try_preserve_content_replacement(source, constants::ODF_STYLES, replacement, false).ok_or_else(
+        || Error::Unsupported("cannot preserve ZIP members during this style edit".into()),
+    )
+}
+
 /// Replace the content of an existing embedded chart, preserving every
 /// other member including the manifest and the host's replacement image.
 ///
