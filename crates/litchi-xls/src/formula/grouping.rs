@@ -25,6 +25,14 @@ impl Rendered {
         })
     }
 
+    /// The display spelling as shared text, without a copy where it has its
+    /// own allocation.
+    pub(crate) fn display_arc(&self) -> Arc<str> {
+        self.display
+            .clone()
+            .unwrap_or_else(|| Arc::from(self.display()))
+    }
+
     pub(crate) fn literal(text: Arc<str>) -> Self {
         Self {
             native: text,
@@ -35,6 +43,7 @@ impl Rendered {
 
 /// Start of a token's fully parenthesized text and, only when an inner
 /// operator loses a wrapper, its compact spelling.
+#[derive(Debug)]
 pub(super) struct Operand {
     pub(super) start: usize,
     op: Option<BinaryOp>,
@@ -59,14 +68,20 @@ impl Operand {
         Self::atom(start)
     }
 
-    fn text<'a>(&'a self, native: &'a str, minimum: u8) -> &'a str {
-        let text = self.inner.as_deref().unwrap_or(native);
+    /// Whether the operand's own parentheses are redundant beside an
+    /// operator of precedence `minimum`.
+    fn drops_parentheses(&self, minimum: u8) -> bool {
         // A comma can be bare at the root or on the left of another
         // union. In an argument it would separate two arguments.
-        if self.op.is_some_and(|op| {
+        self.op.is_some_and(|op| {
             op.precedence() >= minimum
                 && (op != BinaryOp::Union || minimum == 0 || minimum == op.precedence())
-        }) {
+        })
+    }
+
+    fn text<'a>(&'a self, native: &'a str, minimum: u8) -> &'a str {
+        let text = self.inner.as_deref().unwrap_or(native);
+        if self.drops_parentheses(minimum) {
             &text[1..text.len() - 1]
         } else {
             text
@@ -91,9 +106,28 @@ impl Operand {
 
     pub(super) fn binary(&mut self, right: &Self, op: BinaryOp, native: &str) {
         self.inner = if self.changed() || right.changed() {
-            let l = self.text(&native[self.start..right.start], op.precedence());
             let r = right.text(&native[right.start..], op.precedence() + 1);
-            Some(["(", l, op.text(), r, ")"].concat())
+            let additional = op.text().len() + r.len() + 2;
+            let drops = self.drops_parentheses(op.precedence());
+            // Extend the left operand's text in place: a chain of operators
+            // would otherwise copy it once for every operator.
+            let mut text = self.inner.take().unwrap_or_else(|| {
+                let left = &native[self.start..right.start];
+                let mut text = String::with_capacity(left.len() + additional);
+                text.push_str(left);
+                text
+            });
+            text.reserve(additional);
+            if drops {
+                // Its opening parenthesis becomes that of the result.
+                text.pop();
+            } else {
+                text.insert(0, '(');
+            }
+            text.push_str(op.text());
+            text.push_str(r);
+            text.push(')');
+            Some(text)
         } else {
             None
         };
@@ -103,7 +137,12 @@ impl Operand {
     pub(super) fn wrapped(self, before: &str, after: &str, native: &str) -> Self {
         let inner = if before == "(" {
             // PtgParen explicitly wraps the operand, including at the root.
-            Some(["(", self.text(&native[self.start..], 0), ")"].concat())
+            if self.op.is_some() {
+                // The text of an operator already has one pair.
+                self.inner.or_else(|| Some(native[self.start..].to_owned()))
+            } else {
+                Some(["(", self.text(&native[self.start..], 0), ")"].concat())
+            }
         } else if matches!(before, "+" | "-")
             && matches!(self.op, Some(BinaryOp::Range | BinaryOp::Intersect))
         {

@@ -361,6 +361,12 @@ impl Cell {
         self.rendered_formula().map(Rendered::display)
     }
 
+    /// [`display_formula`](Self::display_formula) as shared text.
+    #[must_use]
+    pub fn display_formula_arc(&self) -> Option<Arc<str>> {
+        self.rendered_formula().map(Rendered::display_arc)
+    }
+
     fn formula_text(&self) -> Option<&Arc<str>> {
         self.rendered_formula().map(Rendered::native)
     }

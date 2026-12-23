@@ -720,6 +720,14 @@ impl SourceBackedCell {
             .map(crate::formula::Rendered::display)
     }
 
+    /// [`display_formula`](Self::display_formula) as shared text.
+    #[must_use]
+    pub fn display_formula_arc(&self) -> Option<Arc<str>> {
+        self.formula_text
+            .as_ref()
+            .map(crate::formula::Rendered::display_arc)
+    }
+
     /// Zero-based row.
     #[must_use]
     pub const fn row(&self) -> u32 {
