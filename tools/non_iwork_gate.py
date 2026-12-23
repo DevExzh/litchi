@@ -95,8 +95,8 @@ IWORK_LEAF_PACKAGES = frozenset(
     }
 )
 IWORK_PACKAGE_PREFIX = "litchi-iwa-"
-EXPECTED_IWORK_PACKAGES = 18
-EXPECTED_EXCLUDED_PACKAGES = 21
+EXPECTED_IWORK_PACKAGES = 19
+EXPECTED_EXCLUDED_PACKAGES = 22
 EXPECTED_BULK_PACKAGES = 49
 
 # The unified operations layer depends on the iWork leaves under its
@@ -113,6 +113,7 @@ EXPECTED_IWORK_PACKAGE_NAMES = frozenset(
     {
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
@@ -135,6 +136,7 @@ EXPECTED_EXCLUDED_PACKAGE_NAMES = frozenset(
     {
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
@@ -229,6 +231,7 @@ EXPECTED_WORKSPACE_PACKAGE_NAMES = frozenset(
         "litchi-imgconv",
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
