@@ -69,48 +69,83 @@ fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'st
     Ok((image, content_type, extension))
 }
 
-fn picture_properties(
-    operation: Operation,
-    props: &Props<'_>,
-) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
-    use PictureKey::{Anchor, AnchorMode, Flip, FlipBoth, FlipH, FlipV, Height, Width, X, Y};
-    let values = admit(&features::PICTURE_TABLE, operation, props)?;
-    let mut flips = 0;
-    let mut anchor = false;
-    let mut dimensions = false;
-    let mut mode = false;
-    for (key, name, arg) in &values {
-        let axes = match key {
-            Flip | FlipBoth => 3,
-            FlipH => 1,
-            FlipV => 2,
-            _ => 0,
-        };
-        if flips & axes != 0 {
-            return Err(invalid(name, "a flip axis was assigned more than once"));
-        }
-        flips |= axes;
-        match key {
-            Anchor if !is_mode(&arg.text().unwrap_or_default()) => anchor = true,
-            Anchor | AnchorMode if mode => return Err(invalid(name, "duplicate anchor mode")),
-            Anchor | AnchorMode => mode = true,
-            X | Y | Width | Height => dimensions = true,
-            _ => {},
+fn flip(
+    axes: &mut [Option<bool>; 2],
+    key: PictureKey,
+    name: &'static str,
+    arg: &Arg,
+) -> Result<()> {
+    let values = match key {
+        PictureKey::Flip => {
+            let (h, v) = flip_value(name, &arg.text().unwrap_or_default())?;
+            [Some(h), Some(v)]
+        },
+        PictureKey::FlipH => [Some(arg.flag()), None],
+        PictureKey::FlipV => [None, Some(arg.flag())],
+        PictureKey::FlipBoth => [Some(arg.flag()); 2],
+        _ => return Err(invalid(name, "expected a picture flip")),
+    };
+    for (axis, value) in axes.iter_mut().zip(values) {
+        if let Some(value) = value
+            && axis.replace(value).is_some_and(|old| old != value)
+        {
+            return Err(invalid(name, "contradictory picture flips"));
         }
     }
-    if anchor && (mode || dimensions) {
-        return Err(invalid(
-            "anchor",
-            "a cell anchor already specifies position and size",
-        ));
-    }
-    Ok(values)
+    Ok(())
 }
 
-fn is_mode(value: &str) -> bool {
-    ["onecell", "twocell", "absolute"]
-        .iter()
-        .any(|mode| value.eq_ignore_ascii_case(mode))
+impl Geometry {
+    fn picture_anchor(&mut self, key: PictureKey, value: String) -> Result<()> {
+        if key == PictureKey::Anchor
+            && !["oneCell", "twoCell", "absolute"]
+                .iter()
+                .any(|s| value.eq_ignore_ascii_case(s))
+        {
+            self.anchor = Some(value);
+        } else if self
+            .mode
+            .as_ref()
+            .is_some_and(|m| !m.eq_ignore_ascii_case(&value))
+        {
+            return Err(invalid("anchorMode", "contradictory anchor modes"));
+        } else {
+            self.mode = Some(value);
+        }
+        Ok(())
+    }
+
+    fn picture_placement(&mut self) -> Result<Placement> {
+        if self.anchor.is_none() && self.mode.is_none() {
+            self.mode = Some("twoCell".to_owned());
+        }
+        let placement = self.placement(None, [0, 0, 5, 5])?;
+        if self.anchor.is_some()
+            && let Placement::TwoCell { from, to } = placement
+        {
+            if self
+                .mode
+                .as_ref()
+                .is_some_and(|m| !m.eq_ignore_ascii_case("twoCell"))
+            {
+                return Err(invalid("anchorMode", "a cell range requires twoCell"));
+            }
+            for (value, expected, unit) in [
+                (self.x, from.col, super::COLUMN_EMU),
+                (self.y, from.row, super::ROW_EMU),
+                (self.width, to.col - from.col, super::COLUMN_EMU),
+                (self.height, to.row - from.row, super::ROW_EMU),
+            ] {
+                if value.is_some_and(|v| super::emu(v, unit) != i64::from(expected) * unit) {
+                    return Err(invalid(
+                        "anchor",
+                        "the supplied position or size disagrees with the cell anchor",
+                    ));
+                }
+            }
+        }
+        Ok(placement)
+    }
 }
 
 impl Xlsb {
@@ -125,34 +160,25 @@ impl Xlsb {
         let mut description = None;
         let mut title = None;
         let mut rotation = None;
-        let (mut flip_h, mut flip_v) = (false, false);
+        let mut flips = [None; 2];
         let mut geometry = Geometry::default();
-        for (key, name_key, arg) in picture_properties(Operation::Add, props)? {
+        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
             match key {
                 PictureKey::Src => src = arg.text(),
                 PictureKey::Name => name = arg.text(),
                 PictureKey::Alt => description = arg.text(),
                 PictureKey::Title => title = arg.text(),
                 PictureKey::Rotation => rotation = Some(arg.number(name_key)?),
-                PictureKey::Flip => {
-                    (flip_h, flip_v) = flip_value(name_key, &arg.text().unwrap_or_default())?
+                PictureKey::Flip | PictureKey::FlipH | PictureKey::FlipV | PictureKey::FlipBoth => {
+                    flip(&mut flips, key, name_key, &arg)?
                 },
-                PictureKey::FlipH => flip_h = arg.flag(),
-                PictureKey::FlipV => flip_v = arg.flag(),
-                PictureKey::FlipBoth => (flip_h, flip_v) = (arg.flag(), arg.flag()),
                 PictureKey::X => geometry.x = Some(measure(name_key, &arg)?),
                 PictureKey::Y => geometry.y = Some(measure(name_key, &arg)?),
                 PictureKey::Width => geometry.width = Some(measure(name_key, &arg)?),
                 PictureKey::Height => geometry.height = Some(measure(name_key, &arg)?),
-                PictureKey::Anchor => {
-                    let value = arg.text().unwrap_or_default();
-                    if is_mode(&value) {
-                        geometry.mode = Some(value);
-                    } else {
-                        geometry.anchor = Some(value);
-                    }
+                PictureKey::Anchor | PictureKey::AnchorMode => {
+                    geometry.picture_anchor(key, arg.text().unwrap_or_default())?
                 },
-                PictureKey::AnchorMode => geometry.mode = arg.text(),
                 PictureKey::Decorative
                 | PictureKey::Hyperlink
                 | PictureKey::ContentType
@@ -165,12 +191,7 @@ impl Xlsb {
         })?;
         let (image, content_type, extension) =
             image_source(&src, xlsb::drawing::edit::MAX_IMAGE_BYTES)?;
-        let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
-            geometry.mode = Some("twocell".to_owned());
-            geometry.placement(None, [0, 0, 5, 5])?
-        } else {
-            geometry.placement(None, [0, 0, 5, 5])?
-        };
+        let placement = geometry.picture_placement()?;
         let name = match name {
             Some(name) => name,
             None => format!(
@@ -187,8 +208,8 @@ impl Xlsb {
             content_type: content_type.to_owned(),
             extension: extension.to_owned(),
             rotation,
-            flip_h,
-            flip_v,
+            flip_h: flips[0].unwrap_or(false),
+            flip_v: flips[1].unwrap_or(false),
         };
         let editor = self.editor_for_write()?;
         let mut edit = editor
@@ -215,7 +236,7 @@ impl Xlsb {
         let mut change = Change::default();
         let mut image = None;
         let mut geometry = Geometry::default();
-        let (mut flip_h, mut flip_v) = (None, None);
+        let mut flips = [None; 2];
         let picture = feature.kind == Kind::Picture;
         let style = if picture {
             appearance::take(
@@ -252,7 +273,7 @@ impl Xlsb {
             return publish!(self, edit, limits);
         }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            picture_properties(Operation::Set, props)?
+            admit(&features::PICTURE_TABLE, Operation::Set, props)?
                 .into_iter()
                 .map(|(key, name, arg)| (Some(key), None, name, arg))
                 .collect()
@@ -278,10 +299,22 @@ impl Xlsb {
                 (Some(PictureKey::Width), _) | (_, Some(ShapeKey::Width)) => "width",
                 (Some(PictureKey::Height), _) | (_, Some(ShapeKey::Height)) => "height",
                 (Some(PictureKey::Rotation), _) | (_, Some(ShapeKey::Rotation)) => "rotation",
-                (Some(PictureKey::Flip), _) | (_, Some(ShapeKey::Flip)) => "flip",
-                (Some(PictureKey::FlipH), _) | (_, Some(ShapeKey::FlipH)) => "flipH",
-                (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
-                (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
+                (
+                    Some(
+                        key @ (PictureKey::Flip
+                        | PictureKey::FlipH
+                        | PictureKey::FlipV
+                        | PictureKey::FlipBoth),
+                    ),
+                    _,
+                ) => {
+                    flip(&mut flips, key, name, &arg)?;
+                    continue;
+                },
+                (_, Some(ShapeKey::Flip)) => "flip",
+                (_, Some(ShapeKey::FlipH)) => "flipH",
+                (_, Some(ShapeKey::FlipV)) => "flipV",
+                (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
@@ -299,19 +332,18 @@ impl Xlsb {
                 "rotation" => change.rotation = Some(arg.number(name)?),
                 "flip" => {
                     let (h, v) = flip_value(name, &arg.text().unwrap_or_default())?;
-                    flip_h = Some(h);
-                    flip_v = Some(v);
+                    flips[0] = Some(h);
+                    flips[1] = Some(v);
                 },
-                "flipH" => flip_h = Some(arg.flag()),
+                "flipH" => flips[0] = Some(arg.flag()),
                 "flipBoth" => {
-                    flip_h = Some(arg.flag());
-                    flip_v = Some(arg.flag());
+                    flips[0] = Some(arg.flag());
+                    flips[1] = Some(arg.flag());
                 },
-                _ => flip_v = Some(arg.flag()),
+                _ => flips[1] = Some(arg.flag()),
             }
         }
-        change.flip_h = flip_h;
-        change.flip_v = flip_v;
+        [change.flip_h, change.flip_v] = flips;
         if !geometry.is_empty() {
             change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
         }

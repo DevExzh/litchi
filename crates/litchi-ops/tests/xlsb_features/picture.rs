@@ -217,3 +217,62 @@ fn path_edit_reuses_only_current_source_members() {
         .unwrap_err();
     assert_eq!(err.code(), super::Code::IoError);
 }
+
+#[test]
+fn redundant_picture_properties_must_agree_in_both_orders() {
+    for reverse in [false, true] {
+        for (anchor, key, value, accepted) in [
+            ("B2:D5", "anchorMode", "twoCell", true),
+            ("B2:D5", "anchorMode", "oneCell", false),
+            ("B2:D5", "anchorMode", "absolute", false),
+            ("oneCell", "anchorMode", "ONECELL", true),
+            ("oneCell", "anchorMode", "twoCell", false),
+            ("B2:D5", "x", "1", true),
+            ("B2:D5", "y", "1", true),
+            ("B2:D5", "width", "3", true),
+            ("B2:D5", "height", "4", true),
+            ("B2:D5", "x", "2", false),
+            ("B2:D5", "width", "4", false),
+        ] {
+            let mut add = NewNode::wire("picture").prop(Key::wire("src"), PNG);
+            let mut pair = [("anchor", anchor), (key, value)];
+            if reverse {
+                pair.reverse();
+            }
+            for (k, v) in pair {
+                add = add.prop(Key::wire(k), v);
+            }
+            let outcome = workbook().add("/Sheet1", add);
+            assert_eq!(outcome.is_ok(), accepted, "{pair:?}");
+            if let Ok(added) = outcome {
+                if anchor == "oneCell" {
+                    assert_eq!(
+                        prop(&added.file, PATH, "anchorMode").as_deref(),
+                        Some("oneCell")
+                    );
+                } else {
+                    for (key, v) in [("x", "1"), ("y", "1"), ("width", "3"), ("height", "4")] {
+                        assert_eq!(prop(&added.file, PATH, key).as_deref(), Some(v));
+                    }
+                }
+            }
+        }
+        let add = if reverse {
+            picture()
+                .prop(Key::wire("flipH"), true)
+                .prop(Key::wire("flip"), "h")
+        } else {
+            picture()
+                .prop(Key::wire("flip"), "h")
+                .prop(Key::wire("flipH"), true)
+        };
+        let book = workbook().add("/Sheet1", add).unwrap().file;
+        let props = if reverse {
+            props! {Key::wire("flipBoth")=>true,Key::wire("flip")=>"both"}
+        } else {
+            props! {Key::wire("flip")=>"both",Key::wire("flipBoth")=>true}
+        };
+        let updated = book.set(PATH, props).unwrap();
+        assert_eq!(prop(&updated, PATH, "flip").as_deref(), Some("both"));
+    }
+}
