@@ -571,13 +571,15 @@ fn command_add_allows_notes_and_placeholder_paragraphs() {
 #[test]
 fn notes_with_a_lone_carriage_return_report_invalid_text() {
     use litchi_ops::{BatchItem, Props};
-    let mut add = BatchItem::new("add");
-    add.parent = Some("/slide[1]".into());
-    add.kind = Some("notes".into());
-    add.props = Some(Props::from_wire([("text", "first\rsecond")]));
-    let file = slide();
-    let before = file.to_bytes().unwrap();
-    let error = file.apply(add).unwrap_err();
-    assert_eq!(error.code(), Code::InvalidValue, "{error}");
-    assert_eq!(file.to_bytes().unwrap(), before);
+    for input in ["first\rsecond", "first\rsecond\nthird", "a\r\nb\r"] {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some("notes".into());
+        add.props = Some(Props::from_wire([("text", input)]));
+        let file = slide();
+        let before = file.to_bytes().unwrap();
+        let error = file.apply(add).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{error}");
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
 }
