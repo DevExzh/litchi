@@ -1,4 +1,4 @@
-//! ODF fo:clip is a rectangle in source-image lengths. Its wire order
+//! ODF 1.3 Part 3 §20.186 defines fo:clip as a rectangle in source-image lengths. Its wire order
 //! starts at the top, while the unified crop shorthand starts at the left.
 use super::node::Node;
 use crate::{Code, Error, Result, format::odf_units::odf_length, node::Value, value::Length};
@@ -92,8 +92,8 @@ impl Crop {
                 )
             })?
             .map(str::to_owned);
-        let mut changed = false;
-        for (old, proposed) in current.iter_mut().zip(self.edges.into_iter()) {
+        let mut changed = raw.is_none();
+        for (old, proposed) in current.iter_mut().zip(self.edges) {
             let Some(value) = proposed else { continue };
             if value == *old {
                 continue;
@@ -111,7 +111,7 @@ impl Crop {
             changed = true;
         }
         if changed {
-            let [l, t, r, b] = current;
+            let [l, t, r, b] = current.map(|v| if v == "auto" { "0cm".to_owned() } else { v });
             graphic.push((Attr::Clip, format!("rect({t},{r},{b},{l})")));
         }
         Ok(())

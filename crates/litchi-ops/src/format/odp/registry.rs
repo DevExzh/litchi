@@ -20,7 +20,7 @@ pub(crate) enum Setter {
     Page(super::slide::Setting),
     Alt,
     Source,
-    Crop(usize),
+    Crop(u8),
     Link,
     /// `svg:x`.
     X,
@@ -396,7 +396,7 @@ static PICTURE: Properties<PICTURE_COUNT, 4> = {
     let mut i = 0;
     while i < super::crop::KEYS.len() {
         let mut edge = Entry::read(PropSpec::new(super::crop::KEYS[i], ValueType::Text));
-        edge.access = Access::SetAndAdd(Setter::Crop(i));
+        edge.access = Access::SetAndAdd(Setter::Crop(i as u8));
         entries[CROP_START + i] = edge;
         i += 1;
     }

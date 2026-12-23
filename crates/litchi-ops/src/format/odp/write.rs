@@ -815,7 +815,7 @@ fn leaf_error(error: litchi_odf_common::Error) -> Error {
 // add, remove, move, swap
 // ---------------------------------------------------------------------------
 
-/// Add a slide under `/`, a text box under a slide, or a paragraph under a
+/// Add a slide under `/`, a frame under a slide, or a paragraph under a
 /// text story (shape, notes, table cell).
 pub(crate) fn add_with_limits(
     file: &Odp,

@@ -192,7 +192,7 @@ pub(super) fn admit(
                             unreachable!("picture crop")
                         };
                         values.reads_style = true;
-                        crop.set(index, value)?;
+                        crop.set(usize::from(index), value)?;
                     },
                     Setter::Source => {
                         let Some(Scalar::Text(src)) = value else {

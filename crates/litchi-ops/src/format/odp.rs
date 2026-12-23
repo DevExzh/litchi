@@ -610,7 +610,7 @@ impl Odp {
         write::set_with_limits(self, target, props, limits)
     }
 
-    /// Add a slide, a text box or a paragraph.
+    /// Add a slide, text box, picture or paragraph.
     pub(crate) fn add<'p, 'n>(
         &self,
         parent: crate::path::PathArg<'p>,

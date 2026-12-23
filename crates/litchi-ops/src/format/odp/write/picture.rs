@@ -47,9 +47,9 @@ fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
 fn embed(package: &litchi_odp::Package, bytes: Vec<u8>, format: Format) -> Result<PictureSource> {
     let archive = Package::new(package.as_bytes()).map_err(super::core_error)?;
     let manifest = archive.manifest();
-    for path in manifest.entries.keys() {
+    for (path, entry) in &manifest.entries {
         if path.starts_with("Pictures/")
-            && manifest.get_media_type(path) == Some(format.media_type())
+            && entry.media_type == format.media_type()
             && archive
                 .member_materialized_size(path)
                 .map_err(super::core_error)?
@@ -107,13 +107,13 @@ pub(super) fn add(
         embed(package, bytes, format)?
     };
     // Default to a two-inch square at the slide origin.
-    let mut geometry = values.geometry.into_iter();
-    let geometry = ["0cm", "0cm", "5.08cm", "5.08cm"].map(|fallback| {
-        geometry
-            .next()
-            .flatten()
-            .unwrap_or_else(|| fallback.to_owned())
-    });
+    let [x, y, width, height] = values.geometry;
+    let geometry = [
+        x.unwrap_or_else(|| "0cm".into()),
+        y.unwrap_or_else(|| "0cm".into()),
+        width.unwrap_or_else(|| "5.08cm".into()),
+        height.unwrap_or_else(|| "5.08cm".into()),
+    ];
     let change = Change::InsertPicture {
         page,
         name: values.name,
