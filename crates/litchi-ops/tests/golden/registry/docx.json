@@ -1423,7 +1423,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 1638
+            "max": 3276
           },
           "clearable": true,
           "add": true,
@@ -2603,7 +2603,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 3277
+            "max": 3276
           },
           "clearable": true,
           "add": true,
@@ -5979,8 +5979,10 @@
           "get": true
         },
         "shading": {
-          "type": "color",
-          "colorContext": "word",
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "clearable": true,
           "add": true,
           "set": true,

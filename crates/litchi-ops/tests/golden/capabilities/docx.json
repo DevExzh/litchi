@@ -5228,7 +5228,7 @@
           "get": true
         },
         "shading": {
-          "type": "color",
+          "type": "string",
           "add": true,
           "set": true,
           "get": true
