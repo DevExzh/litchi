@@ -39,10 +39,10 @@ pub const ADJ: PropKey<Text> = PropKey::new("adj");
 /// `adjustRightInd` (bool): paragraph in docx.
 pub const ADJUST_RIGHT_IND: PropKey<bool> = PropKey::new("adjustRightInd");
 
-/// `advanceClick` (bool): slide in odp, ppt.
+/// `advanceClick` (bool): slide in odp, ppt, pptx.
 pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 
-/// `advanceTime` (int): slide in odp, ppt.
+/// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
 /// `alias` (string, read only): sdt in docx.
@@ -141,7 +141,7 @@ pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 /// `axisVisible` (bool): chart in docx, ods, pptx, xlsb, xlsx.
 pub const AXIS_VISIBLE: PropKey<bool> = PropKey::new("axisVisible");
 
-/// `background` (string): slide, slideMaster in odp, ppt, pptx.
+/// `background` (string): slide, slideLayout, slideMaster in odp, ppt, pptx.
 pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
 /// `bandedCols` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -2402,6 +2402,20 @@ pub mod axis {
     /// `visible` (bool), scoped to the `axis` element.
     /// Declared by docx, ods, pptx, xlsb, xlsx.
     pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
+}
+
+/// The `background.*` properties.
+pub mod background {
+    use super::*;
+
+    /// `background.alpha` (int): slide, slideLayout, slideMaster in pptx.
+    pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
+
+    /// `background.mode` (string): slide, slideLayout, slideMaster in pptx.
+    pub const MODE: PropKey<Text> = PropKey::new("background.mode");
+
+    /// `background.scale` (int): slide, slideLayout, slideMaster in pptx.
+    pub const SCALE: PropKey<i64> = PropKey::new("background.scale");
 }
 
 /// The `basedOn.*` properties.
@@ -10369,11 +10383,11 @@ pub mod slide {
     use super::*;
 
     /// `advanceClick` (bool), scoped to the `slide` element.
-    /// Declared by odp, ppt.
+    /// Declared by odp, ppt, pptx.
     pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 
     /// `advanceTime` (int), scoped to the `slide` element.
-    /// Declared by odp, ppt.
+    /// Declared by odp, ppt, pptx.
     pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
     /// `background` (string), scoped to the `slide` element.
@@ -10435,11 +10449,27 @@ pub mod slide {
     /// `transitionSpeed` (enum), scoped to the `slide` element.
     /// Declared by ppt.
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
+
+    /// `background.alpha` (int), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
+
+    /// `background.mode` (string), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const MODE: PropKey<Text> = PropKey::new("background.mode");
+
+    /// `background.scale` (int), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const SCALE: PropKey<i64> = PropKey::new("background.scale");
 }
 
 /// The `slideLayout.*` properties.
 pub mod slide_layout {
     use super::*;
+
+    /// `background` (string), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
     /// `displayName` (string, read only), scoped to the `slideLayout` element.
     /// Declared by odp.
@@ -10468,6 +10498,18 @@ pub mod slide_layout {
     /// `type` (enum, read only), scoped to the `slideLayout` element.
     /// Declared by pptx.
     pub const TYPE: PropKey<tokens::slide_layout::Type> = PropKey::new("type");
+
+    /// `background.alpha` (int), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
+
+    /// `background.mode` (string), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const MODE: PropKey<Text> = PropKey::new("background.mode");
+
+    /// `background.scale` (int), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const SCALE: PropKey<i64> = PropKey::new("background.scale");
 }
 
 /// The `slideMaster.*` properties.
@@ -10475,7 +10517,7 @@ pub mod slide_master {
     use super::*;
 
     /// `background` (string), scoped to the `slideMaster` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
     /// `bodySizePt` (int, read only), scoped to the `slideMaster` element.
@@ -10533,6 +10575,18 @@ pub mod slide_master {
     /// `titleSizePt` (int, read only), scoped to the `slideMaster` element.
     /// Declared by ppt.
     pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
+
+    /// `background.alpha` (int), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
+
+    /// `background.mode` (string), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const MODE: PropKey<Text> = PropKey::new("background.mode");
+
+    /// `background.scale` (int), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const SCALE: PropKey<i64> = PropKey::new("background.scale");
 }
 
 /// The `smartart.*` properties.
@@ -11269,11 +11323,11 @@ pub mod table {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `table` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.horizontal` (string), scoped to the `table` element.
@@ -11281,15 +11335,15 @@ pub mod table {
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.left` (string), scoped to the `table` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `table` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `table` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.vertical` (string), scoped to the `table` element.

@@ -54,16 +54,14 @@ fn cached<K: PartialEq + Copy, V: Clone>(
 
 /// Read the original slide part before the shape scene selects compatibility
 /// branches using its own set of supported drawing namespaces.
-fn read_transition(xml: &[u8]) -> Result<Option<String>> {
+fn read_transition(xml: &[u8]) -> Result<Option<litchi_pptx::transition::Transition>> {
     if memchr::memmem::find(xml, b"transition").is_none() {
         return Ok(None);
     }
-    Ok(litchi_pptx::transition::read(xml, Default::default())?
-        .as_ref()
-        .and_then(transition_name))
+    Ok(litchi_pptx::transition::read(xml, Default::default())?)
 }
 
-fn transition_name(transition: &litchi_pptx::transition::Transition) -> Option<String> {
+pub(super) fn transition_name(transition: &litchi_pptx::transition::Transition) -> Option<String> {
     use litchi_pptx::transition::{Kind, Shape};
     Some(
         match transition.kind() {
@@ -133,7 +131,7 @@ pub(crate) struct SlideFacts {
     /// `p:cSld@name`, when the slide has one.
     pub(crate) name: Option<String>,
     /// The visual effect selected from the slide transition.
-    pub(crate) transition: Option<String>,
+    pub(crate) transition: Option<litchi_pptx::transition::Transition>,
     /// `p:sld@show="0"`.
     pub(crate) hidden: bool,
     /// The layout's `p:cSld@name`, when it has one.
@@ -587,7 +585,7 @@ impl Pptx {
                     let Some(slide) = self.revised_slide(position)? else {
                         return Ok(None);
                     };
-                    let transition = slide.transition()?.as_ref().and_then(transition_name);
+                    let transition = slide.transition()?;
                     let name = slide.authored_name()?;
                     let hidden = slide.is_hidden()?;
                     let (layout, layout_type) = match slide.layout()? {

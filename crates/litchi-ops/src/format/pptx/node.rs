@@ -25,6 +25,7 @@
 #[path = "visual.rs"]
 mod visual;
 
+use super::background::Background;
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -51,8 +52,9 @@ use super::spec::{
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_PROPS, SLIDE_SIZE,
-    SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
+    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_READ_PROPS,
+    SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_READ_PROPS, THEME_PROPS,
+    TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -188,7 +190,7 @@ impl SlideItem {
         Ok(self.scene.get_or_init(|| scene))
     }
 
-    fn facts(&self, file: &Pptx) -> Result<&SlideFacts> {
+    pub(super) fn facts(&self, file: &Pptx) -> Result<&SlideFacts> {
         if let Some(facts) = self.facts.get() {
             return Ok(facts);
         }
@@ -1463,9 +1465,9 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Slide(slide) if slide.listed => (SLIDE_PROPS, PropKind::Empty),
+            Item::Slide(slide) if slide.listed => (SLIDE_READ_PROPS, PropKind::Empty),
             Item::Slide(slide) => (
-                SLIDE_PROPS,
+                SLIDE_READ_PROPS,
                 PropKind::Slide(
                     slide.facts(self.file)?,
                     visual::background(slide.scene(self.file)?)?,
@@ -1476,14 +1478,28 @@ impl<'f> Node<'f> {
             },
             Item::Master(master) => (
                 Kind::SlideMaster.spec().props,
-                PropKind::Master(master.facts(self.file)?),
+                PropKind::Master(
+                    master.facts(self.file)?,
+                    master
+                        .scene(self.file)
+                        .ok()
+                        .and_then(|scene| visual::background(scene).ok())
+                        .unwrap_or_default(),
+                ),
             ),
             Item::Layout(layout) if layout.listed => {
                 (Kind::SlideLayout.spec().props, PropKind::Empty)
             },
             Item::Layout(layout) => (
                 Kind::SlideLayout.spec().props,
-                PropKind::Layout(layout.facts(self.file)?),
+                PropKind::Layout(
+                    layout.facts(self.file)?,
+                    layout
+                        .scene(self.file)
+                        .ok()
+                        .and_then(|scene| visual::background(scene).ok())
+                        .unwrap_or_default(),
+                ),
             ),
             Item::Tree(tree) => match tree.kind {
                 Kind::Shape => {
@@ -1510,7 +1526,7 @@ impl<'f> Node<'f> {
                     // Its absence must not make an existing table unreadable.
                     let layout = tree.handle.table()?.display_layout().unwrap_or_default();
                     (
-                        TABLE_PROPS,
+                        TABLE_READ_PROPS,
                         PropKind::Table(Box::new(TableProps {
                             tree: frame,
                             rows,
@@ -1799,9 +1815,9 @@ enum PropKind<'a> {
         metadata: Option<&'a Metadata>,
         theme: Option<&'a litchi_drawingml::theme::Theme>,
     },
-    Slide(&'a SlideFacts, Option<String>),
-    Master(&'a MasterFacts),
-    Layout(&'a LayoutFacts),
+    Slide(&'a SlideFacts, Background),
+    Master(&'a MasterFacts, Background),
+    Layout(&'a LayoutFacts, Background),
     Shape(Box<TreeProps<'a>>),
     Frame(Box<TreeProps<'a>>),
     /// A picture or a group.
@@ -2227,9 +2243,19 @@ impl<'a> TableProps<'a> {
         let switch = |on: bool| on.then_some(Value::Bool(true));
         match key {
             TableKey::Name => Some(self.tree.name()),
-            TableKey::HorizontalBorder | TableKey::VerticalBorder => {
-                let border =
-                    layout.inner_borders[usize::from(matches!(key, TableKey::VerticalBorder))]?;
+            TableKey::HorizontalBorder
+            | TableKey::VerticalBorder
+            | TableKey::BorderLeft
+            | TableKey::BorderRight
+            | TableKey::BorderTop
+            | TableKey::BorderBottom
+            | TableKey::BorderAll => {
+                let border = match key {
+                    TableKey::HorizontalBorder => layout.inner_borders[0],
+                    TableKey::VerticalBorder => layout.inner_borders[1],
+                    TableKey::BorderAll => layout.all_borders,
+                    _ => layout.outer_borders[key as usize - TableKey::BorderLeft as usize],
+                }?;
                 super::borders::display(border).map(|value| Value::Text(Cow::Owned(value)))
             },
             TableKey::Alt => self.tree.alt(),
@@ -2407,6 +2433,7 @@ fn slide_size(width: i64, height: i64) -> Option<&'static str> {
 impl<'a> Props<'a> {
     pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         match &mut self.kind {
+            PropKind::Slide(_, background) => background.prepare_dump(),
             PropKind::Shape(props) => props.visual.prepare_dump(placeholder),
             _ => false,
         }
@@ -2490,13 +2517,18 @@ impl<'a> Props<'a> {
                 }
             },
             PropKind::Slide(facts, background) => match SlideKey::at(index)? {
-                SlideKey::Background => background
-                    .as_ref()
-                    .map(|s| Value::Text(Cow::Owned(s.clone()))),
-                SlideKey::Transition => facts
-                    .transition
-                    .as_deref()
-                    .map(|name| Value::Text(Cow::Borrowed(name))),
+                SlideKey::Background
+                | SlideKey::BackgroundMode
+                | SlideKey::BackgroundScale
+                | SlideKey::BackgroundAlpha => {
+                    background.value(index - SlideKey::Background as usize)
+                },
+                SlideKey::Transition => super::owner::transition_name(facts.transition.as_ref()?)
+                    .map(|name| Value::Text(Cow::Owned(name))),
+                SlideKey::AdvanceTime => Some(Value::Int(i64::from(
+                    facts.transition.as_ref()?.after()?.get(),
+                ))),
+                SlideKey::AdvanceClick => Some(Value::Bool(facts.transition.as_ref()?.click())),
                 SlideKey::Layout => facts
                     .layout
                     .as_deref()
@@ -2595,8 +2627,8 @@ impl<'a> Props<'a> {
                 CommentKey::X => Some(length(comment.location().0)),
                 CommentKey::Y => Some(length(comment.location().1)),
             },
-            PropKind::Master(facts) => master_value(facts, index),
-            PropKind::Layout(facts) => layout_value(facts, index),
+            PropKind::Master(facts, bg) => master_value(facts, index, bg),
+            PropKind::Layout(facts, bg) => layout_value(facts, index, bg),
             PropKind::ModernComment(comment) => modern_comment_value(comment, index),
             PropKind::Reply(reply, slide, comment) => reply_value(reply, *slide, *comment, index),
             PropKind::Section(section) => match super::spec::SECTION_PROPS.get(index)?.name {
@@ -2747,7 +2779,7 @@ impl<'a> ChartProps<'a> {
     }
 }
 
-fn master_value(facts: &MasterFacts, index: usize) -> Option<Value<'_>> {
+fn master_value<'a>(facts: &'a MasterFacts, index: usize, bg: &Background) -> Option<Value<'a>> {
     let key = Kind::SlideMaster.spec().props.get(index)?.name;
     match key {
         "name" => facts
@@ -2760,11 +2792,11 @@ fn master_value(facts: &MasterFacts, index: usize) -> Option<Value<'_>> {
         "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
         "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
         "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
-        _ => None,
+        _ => bg.value(index.checked_sub(6)?),
     }
 }
 
-fn layout_value(facts: &LayoutFacts, index: usize) -> Option<Value<'_>> {
+fn layout_value<'a>(facts: &'a LayoutFacts, index: usize, bg: &Background) -> Option<Value<'a>> {
     let key = Kind::SlideLayout.spec().props.get(index)?.name;
     match key {
         "name" => facts
@@ -2777,7 +2809,7 @@ fn layout_value(facts: &LayoutFacts, index: usize) -> Option<Value<'_>> {
         "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
         "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
         "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
-        _ => None,
+        _ => bg.value(index.checked_sub(6)?),
     }
 }
 
