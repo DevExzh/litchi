@@ -602,22 +602,21 @@ mod section_order_tests {
     }
 
     #[test]
-    fn explicit_page_geometry_is_retained_during_authoring() {
+    fn explicit_page_geometry_is_retained_during_authoring() -> Result<()> {
         let values = [
             SectionValue::PageWidth(12240),
             SectionValue::ColumnSeparator(false),
         ];
-        assert!(encoded_section_values(&[], &values).unwrap().is_none());
+        assert!(encoded_section_values(&[], &values)?.is_none());
         assert_eq!(
-            encode_layout(&[], &values, Origin::Authored)
-                .unwrap()
-                .unwrap(),
-            [0x1f, 0xb0, 0xd0, 0x2f]
+            encode_layout(&[], &values, Origin::Authored)?,
+            Some(vec![0x1f, 0xb0, 0xd0, 0x2f])
         );
+        Ok(())
     }
 
     #[test]
-    fn a_page_line_checks_both_generations_before_skipping() {
+    fn a_page_line_checks_both_generations_before_skipping() -> Result<()> {
         let line = SectionValue::PageBorder(
             0,
             Border {
@@ -629,25 +628,24 @@ mod section_order_tests {
                 shadow: true,
             },
         );
-        let mut bytes = encoded_section_values(&[], &[line]).unwrap().unwrap();
+        let mut bytes =
+            encoded_section_values(&[], &[line])?.ok_or_else(|| invalid("missing page border"))?;
         assert_eq!(bytes.len(), 17);
-        assert!(encoded_section_values(&bytes, &[line]).unwrap().is_none());
-        assert!(
-            encoded_section_values(&bytes[6..], &[line])
-                .unwrap()
-                .is_none()
-        );
+        assert!(encoded_section_values(&bytes, &[line])?.is_none());
+        assert!(encoded_section_values(&bytes[6..], &[line])?.is_none());
         let original = bytes.clone();
         bytes[2] = 16;
         assert_eq!(
-            encoded_section_values(&bytes, &[line]).unwrap().unwrap(),
-            original
+            encoded_section_values(&bytes, &[line])?.as_ref(),
+            Some(&original)
         );
         let mut unknown = vec![0x3a, 0x70, 1, 2, 3, 4];
         unknown.extend_from_slice(&bytes);
-        let changed = encoded_section_values(&unknown, &[line]).unwrap().unwrap();
+        let changed = encoded_section_values(&unknown, &[line])?
+            .ok_or_else(|| invalid("missing page border repair"))?;
         assert_eq!(&changed[..6], &unknown[..6]);
         assert_eq!(&changed[6..], &original);
+        Ok(())
     }
 
     #[test]
