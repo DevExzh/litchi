@@ -125,9 +125,10 @@ fn rich_cells_with_independent_values_refuse_all_run_edits_consistently() {
             let set = file.set("/S/A1/run[2]", props! {Key::wire("bold")=>true});
             let add = file.add("/S/A1", NewNode::wire("run").prop(Key::wire("text"), "x"));
             let remove = file.edit(|tx| tx.remove("/S/A1"));
-            for error in [set.err(), add.err(), remove.err()] {
-                assert_eq!(error.unwrap().code(), Code::UnsupportedCapability);
+            for error in [set.err(), add.err()] {
+                assert_eq!(error.unwrap().code(), Code::UnsupportedProperty);
             }
+            assert_eq!(remove.unwrap_err().code(), Code::UnsupportedCapability);
             assert_eq!(file.to_bytes().must(), bytes);
         }
     }

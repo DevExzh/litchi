@@ -4,7 +4,7 @@ use super::super::{
     OFFICE, STYLE, SVG, Splice, append_automatic_styles, drawing, escape_xml, render_tag, tag_parts,
 };
 use super::{Result, Span, attribute, container, descendants, invalid_error, is_element};
-use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
+use crate::advanced::{scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
 
 /// Character attributes of an ODF text style.
@@ -237,7 +237,7 @@ impl Styles {
                 .ok_or_else(|| invalid_error("missing ODS run style"))?;
             if old.automatic {
                 if old.opaque {
-                    return invalid("cannot copy nested ODS run styles");
+                    return Err(super::unsupported("cannot copy nested ODS run styles"));
                 }
                 (old.parent.clone(), old.attributes.clone())
             } else {
@@ -316,7 +316,10 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
                 if attribute(xml, s, b"svg:font-family")?
                     .is_some_and(|name| name.trim_matches(['\'', '"']) != family)
                 {
-                    return invalid("ODS font name denotes another family");
+                    return Err(super::unsupported_property(
+                        "font",
+                        "ODS font name denotes another family",
+                    ));
                 }
                 return Ok(());
             }

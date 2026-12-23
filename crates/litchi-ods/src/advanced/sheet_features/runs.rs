@@ -283,6 +283,13 @@ fn unsupported(reason: &'static str) -> litchi_core::Error {
     ))
 }
 
+// A property refusal identifies the one assignment that can be omitted.
+#[cold]
+fn unsupported_property(key: &'static str, reason: &'static str) -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(RefusalKind::UnsupportedProperty, key, reason))
+}
+
 fn check_prefix(xml: &str, spans: &[Span]) -> Result<()> {
     use crate::advanced::{FO, STYLE};
     // The splice writer addresses attributes by qualified name. Adding a

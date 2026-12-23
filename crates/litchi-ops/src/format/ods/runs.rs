@@ -187,23 +187,25 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
     for (name, input) in props.iter() {
         let (i, entry) = RUN_WRITE_TABLE
             .resolve(name.as_str())
-            .map_err(|e| e.with_property_wire(name.as_str().to_owned()))?;
-        if std::mem::replace(&mut seen[i], true)
-            || (seen[K::Superscript as usize] && seen[K::Subscript as usize])
-        {
-            return Err(
-                Error::new(Code::InvalidArgument, "conflicting ODS run keys")
-                    .with_property_wire(entry.spec.name),
-            );
-        }
-        entry.prepare(operation, input, |key, scalar| {
-            if let (Some(run), Some(new)) = (current, &scalar)
-                && unchanged(run, key, i, new, replaces_text)
-            {
-                return Ok(());
-            }
-            assign(&mut change, key, scalar)
-        })?;
+            .map_err(|e| e.with_property_wire(name.as_str()))?;
+        entry
+            .prepare(operation, input, |key, scalar| {
+                if std::mem::replace(&mut seen[i], true)
+                    || (seen[K::Superscript as usize] && seen[K::Subscript as usize])
+                {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "conflicting ODS run keys",
+                    ));
+                }
+                if let (Some(run), Some(new)) = (current, &scalar)
+                    && unchanged(run, key, i, new, replaces_text)
+                {
+                    return Ok(());
+                }
+                assign(&mut change, key, scalar)
+            })
+            .map_err(|e| e.with_property_wire(name.as_str()))?;
     }
     Ok(change)
 }
@@ -243,7 +245,7 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                 None => None,
                 _ => {
                     return Err(Error::new(
-                        Code::UnsupportedCapability,
+                        Code::UnsupportedProperty,
                         "underline is single, double or none",
                     ));
                 },
@@ -271,13 +273,17 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
         K::Color => (
             P::Color,
             match scalar {
-                Some(Scalar::Color(c)) if matches!(c.base(), Base::Rgb(v) if v.is_opaque()) => {
+                Some(Scalar::Color(c))
+                    if matches!(c.base(), Base::Rgb(v) if v.is_opaque())
+                        && c.transforms().is_empty()
+                        && c.spreadsheet_tint().is_none() =>
+                {
                     Some(feature_write::rgb("color", &c)?)
                 },
                 None => None,
                 _ => {
                     return Err(Error::new(
-                        Code::InvalidValue,
+                        Code::UnsupportedProperty,
                         "color needs an opaque RGB color",
                     ));
                 },
@@ -347,6 +353,32 @@ fn apply(
     Ok((commit, i))
 }
 
+// Preserve caller spelling so the command retry can find aliases. When the
+// target itself is blocked, every assignment is inapplicable, in input order.
+#[cold]
+fn refusal(error: Error, props: &Props<'_>) -> Error {
+    if error.code() == Code::UnsupportedProperty
+        && let crate::error::Source::Odf(source) = error.leaf()
+        && let Some(reason) = source.refusal()
+        && let Some((key, _)) = props.iter().find(|(key, _)| {
+            RUN_WRITE_TABLE
+                .lookup(key.as_str())
+                .is_some_and(|(_, entry)| entry.spec.name == reason.operation())
+        })
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    if matches!(
+        error.code(),
+        Code::UnsupportedCapability | Code::DocumentProtected
+    ) && let Some((key, _)) = props.iter().next()
+    {
+        return Error::new(Code::UnsupportedProperty, error.message().to_owned())
+            .with_property_wire(key.as_str());
+    }
+    error
+}
+
 pub(super) fn set(
     file: &Ods,
     sheet: u32,
@@ -364,7 +396,9 @@ pub(super) fn set(
         return write::finish(file, file.leaf_edit()?, 0, limits);
     }
     change.index = Some(index);
-    apply(file, sheet, at, &change, limits).map(|(commit, _)| commit)
+    apply(file, sheet, at, &change, limits)
+        .map(|(commit, _)| commit)
+        .map_err(|e| refusal(e, props))
 }
 
 #[cold]
@@ -376,6 +410,12 @@ pub(super) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let mut change = admit(node.props(), None)?;
+    if change.text.is_none() {
+        return Err(
+            Error::new(Code::MissingProperty, "a new ODS run needs text")
+                .with_property_wire("text"),
+        );
+    }
     change.index = match node.placement() {
         None | Some(Placement::End) => None,
         Some(Placement::Start) => Some(0),
@@ -387,7 +427,8 @@ pub(super) fn add(
             ));
         },
     };
-    let (commit, i) = apply(file, sheet, at, &change, limits)?;
+    let (commit, i) =
+        apply(file, sheet, at, &change, limits).map_err(|e| refusal(e, node.props()))?;
     let step = PathStep::at("run", Position::new(i));
     Ok((commit, path(sheet, at, step).to_path()))
 }

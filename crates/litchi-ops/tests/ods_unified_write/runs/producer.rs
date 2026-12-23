@@ -131,9 +131,9 @@ fn lossy_run_whitespace_is_refused_atomically() {
                     props! {Key::wire("bold")=>true,Key::wire("text")=>bad},
                 )
                 .unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert_eq!(err.code(), Code::UnsupportedProperty);
             let add = file.add("/S/A1", NewNode::wire("run").prop(Key::wire("text"), bad));
-            assert_eq!(add.err().unwrap().code(), Code::UnsupportedCapability);
+            assert_eq!(add.err().unwrap().code(), Code::UnsupportedProperty);
         }
         assert_eq!(file.to_bytes().must(), bytes);
     }
@@ -298,7 +298,7 @@ fn other_namespace_prefixes_are_not_corruption() {
             file.set(PATH, props! {Key::wire("bold")=>false})
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "{from}",
         );
         let add = file.add(
@@ -307,7 +307,7 @@ fn other_namespace_prefixes_are_not_corruption() {
         );
         assert_eq!(
             add.err().unwrap().code(),
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "{from}"
         );
         assert_eq!(file.to_bytes().must(), xml.as_bytes());

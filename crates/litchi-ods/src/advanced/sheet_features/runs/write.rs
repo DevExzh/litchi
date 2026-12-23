@@ -28,7 +28,8 @@ pub(crate) fn edit(
         if text.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\t'))
             || text.as_bytes().windows(2).any(|pair| pair == b"  ")
         {
-            return Err(super::unsupported(
+            return Err(super::unsupported_property(
+                "text",
                 "ODS run text cannot preserve line breaks, tabs or repeated spaces",
             ));
         }
@@ -310,7 +311,11 @@ fn inline(
                 .windows(b":span".len())
                 .any(|w| w == b":span"))
     {
-        return invalid("cannot overwrite nested ODS run markup");
+        return Err(if span.is_some() && change.text.is_some() {
+            super::unsupported_property("text", "cannot overwrite nested ODS run markup")
+        } else {
+            super::unsupported("cannot overwrite nested ODS run markup")
+        });
     }
     match change.text.as_deref() {
         None | Some("") if change.insert => return invalid("a new ODS run needs text"),

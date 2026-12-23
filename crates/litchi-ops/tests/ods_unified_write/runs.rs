@@ -4,6 +4,8 @@
 mod indented;
 #[path = "runs/producer.rs"]
 mod producer;
+#[path = "runs/warnings.rs"]
+mod warnings;
 use super::{
     BatchMode, FileFormat, Must, NewNode, Placement, content_xml, json, props, reopen,
     styled_inputs, text,
