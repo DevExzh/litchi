@@ -327,6 +327,7 @@ struct PptxState {
     /// Whether the opened source stays available for an editor
     /// ([`OpenOptions::retain_source`]).
     retain_source: bool,
+    one_shot: Option<Arc<crate::options::one_shot::Revision>>,
     /// Physical OPC limits retained with immutable facade revisions.
     /// Source promotion reuses the native package's admitted limits.
     ooxml_limits: opc::SourceLimits,
@@ -590,16 +591,23 @@ impl Pptx {
         self.0.owner.check_source()
     }
 
-    fn adopt_eager(&self, package: Arc<pptx::Package>) -> Self {
-        let source_guard = match &self.0.owner {
+    fn eager_source_guard(&self) -> Option<pptx::SourceBackedPresentation> {
+        match &self.0.owner {
+            // The promoted path owner has all its bytes, including after unsigning.
+            PptxOwner::Source(_) if self.origin().is_some() => None,
             PptxOwner::Source(source) => Some(source.clone()),
             PptxOwner::Eager(_) => self.0.source_guard.clone(),
-        };
+        }
+    }
+
+    fn adopt_eager(&self, package: Arc<pptx::Package>) -> Self {
+        let source_guard = self.eager_source_guard();
         Self(Opened::new(PptxState {
             owner: PptxOwner::Eager(package),
             source_guard,
             metadata: self.0.metadata.clone(),
             retain_source: self.0.retain_source,
+            one_shot: self.0.one_shot.clone(),
             ooxml_limits: self.0.ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -655,6 +663,7 @@ impl Pptx {
             source_guard: None,
             metadata,
             retain_source: options.retain_source,
+            one_shot: options.one_shot.clone(),
             ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -685,7 +694,7 @@ impl Pptx {
     /// Callers must supply a committed revision of this handle's native owner.
     pub(crate) fn adopt_source(&self, revision: pptx::source::Package) -> Result<Self> {
         self.check_owner()?;
-        let PptxOwner::Source(presentation) = &self.0.owner else {
+        let PptxOwner::Source(_) = &self.0.owner else {
             return Err(Error::from(pptx::Error::Invalid(
                 "source revision requires a source owner".into(),
             )));
@@ -701,10 +710,11 @@ impl Pptx {
         // Check the candidate's own freshness and execution fence before adoption.
         revision.presentation()?;
         let handle = Self(self.0.revised(PptxState {
-            owner: PptxOwner::Source(presentation.clone()),
+            owner: PptxOwner::Source(revision.source_presentation()),
             source_guard: self.0.source_guard.clone(),
             metadata: self.0.metadata.clone(),
             retain_source: self.0.retain_source,
+            one_shot: self.0.one_shot.clone(),
             ooxml_limits: self.0.ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -1281,6 +1291,11 @@ impl Pptx {
                     return self.finish(|| Ok(Editable::Source(package.clone())));
                 }
                 let package = self.finish(|| {
+                    if self.0.one_shot.is_none() && self.origin().is_some() {
+                        return Ok(pptx::source::Package::from_retained_presentation(
+                            presentation,
+                        )?);
+                    }
                     pptx::source::Package::from_presentation(presentation).map_err(Error::from)
                 })?;
                 *cached = Some(package.clone());
