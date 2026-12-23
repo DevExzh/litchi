@@ -43,20 +43,24 @@ pub(super) fn script_attributes(key: Key) -> Option<&'static [&'static str; 3]> 
     )
 }
 
-#[inline(never)]
 pub(super) fn script(text: &str) -> usize {
-    match text.chars().find(|c| c.is_alphabetic()).map(u32::from) {
-        Some(
+    scripts(text).next().unwrap_or(0)
+}
+
+// The script of each letter, as an index into the attribute tables.
+fn scripts(text: &str) -> impl Iterator<Item = usize> {
+    text.chars()
+        .filter(|c| c.is_alphabetic())
+        .map(|c| match u32::from(c) {
             0x1100..=0x11ff
             | 0x2e80..=0xa4cf
             | 0xac00..=0xd7ff
             | 0xf900..=0xfaff
             | 0xff66..=0xffdc
-            | 0x20000..=0x323af,
-        ) => 1,
-        Some(0x0590..=0x109f | 0x1780..=0x17ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff) => 2,
-        _ => 0,
-    }
+            | 0x20000..=0x323af => 1,
+            0x0590..=0x109f | 0x1780..=0x17ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff => 2,
+            _ => 0,
+        })
 }
 
 #[inline(never)]
@@ -101,8 +105,27 @@ fn group(key: Key) -> &'static str {
     }
 }
 
-#[inline(never)]
 pub(super) fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
+    script_value(doc, el, key, None)
+}
+
+/// Whether every script in `text` has the size or weight of the first one,
+/// which is the value a title reports.
+pub(super) fn uniform(doc: &Document<'_>, title: &Element, text: &str, key: Key) -> bool {
+    let first = script(text);
+    let value = |index| script_value(doc, title, key, Some(index));
+    (0..FACE_NAMES.len())
+        .filter(|&i| i != first && scripts(text).any(|s| s == i))
+        .all(|i| value(i) == value(first))
+}
+
+#[inline(never)]
+fn script_value(
+    doc: &Document<'_>,
+    el: &Element,
+    key: Key,
+    script_index: Option<usize>,
+) -> Option<String> {
     let run = if matches!(key, Font | Size | Bold | Color) {
         span(el).filter(|_| el.children()[0].text().trim().is_empty() || doc.starts_with_span())
     } else {
@@ -110,8 +133,10 @@ pub(super) fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<
     };
     let attrs = script_attributes(key);
     let index = if attrs.is_some() {
-        run.or_else(|| el.children().first())
-            .map_or(0, |r| script(r.text()))
+        script_index.unwrap_or_else(|| {
+            run.or_else(|| el.children().first())
+                .map_or(0, |r| script(r.text()))
+        })
     } else {
         0
     };

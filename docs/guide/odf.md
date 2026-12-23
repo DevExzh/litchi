@@ -58,7 +58,9 @@ Replacing a title keeps the formatting of its first run, including plain
 text before a styled span. When the runs have different styles, supply new
 text and formatting together. Formatting alone is refused even if it matches
 the first run. Title font, size and bold edits apply to Western, Asian and
-complex scripts.
+complex scripts. A title that mixes scripts reports the values of its first
+script. Setting the reported size or weight again also updates the other
+scripts, while setting the reported font again changes nothing.
 
 Use `query("chart")` or `query("axis")` to include embedded charts. General
 queries skip them. When the two primary axes have different visibility,

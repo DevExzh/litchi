@@ -461,6 +461,7 @@ type Settings<'a> = [Setting<'a>; Role as usize + 1];
 #[inline(never)]
 fn admit<'a>(
     settings: &mut Settings<'a>,
+    doc: &Document<'_>,
     title: Option<&Element>,
     axis: Option<usize>,
     props: &Props<'_>,
@@ -513,7 +514,7 @@ fn admit<'a>(
     let mut replacing = false;
     let mut new_script = false;
     for &key in fields {
-        let slot = &mut settings[key as usize];
+        let slot = &settings[key as usize];
         let Some(next) = slot.change.as_ref() else {
             continue;
         };
@@ -529,7 +530,19 @@ fn admit<'a>(
         if let Some(old) = slot.original
             && encode(key, Some(old.as_scalar())).as_ref().ok() == Some(next)
         {
-            slot.change = None;
+            // The other scripts of a mixed title can still differ.
+            let text = &settings[Title as usize];
+            if matches!(key, Size | Bold)
+                && let Some(title) = title
+                && let Some(text) = text
+                    .change
+                    .as_deref()
+                    .or_else(|| text.original.and_then(Value::as_str))
+                && !style::uniform(doc, title, text, key)
+            {
+                continue;
+            }
+            settings[key as usize].change = None;
         } else if key == Title {
             replacing = true;
             new_script = Some(style::script(next))
@@ -598,8 +611,10 @@ impl Model {
     ) -> Result<Option<String>> {
         let (_, fields) = keys(axis);
         let mut settings = Settings::default();
+        let doc = Document::parse(source.as_bytes())?;
         admit(
             &mut settings,
+            &doc,
             self.element(None, Title),
             axis,
             props,
@@ -612,7 +627,7 @@ impl Model {
         else {
             return Ok(None);
         };
-        if !Document::parse(source.as_bytes())?.canonical_prefixes(&[
+        if !doc.canonical_prefixes(&[
             ("chart", ns::CHARTNS),
             ("office", ns::OFFICENS),
             ("style", ns::STYLENS),
