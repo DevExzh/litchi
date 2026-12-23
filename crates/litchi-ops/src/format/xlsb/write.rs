@@ -2600,14 +2600,7 @@ pub(crate) mod import;
 #[cfg(feature = "eval")]
 pub(crate) mod refresh;
 
-/// The narrow direct-cell payload run used by explicit transactions.
-///
-/// A run fixes one worksheet and admits only distinct direct cell paths. A
-/// range, query, repeated cell, sheet property, read, or staged-byte boundary
-/// is a barrier owned by the transaction coordinator. This preserves the
-/// original mutation index for deferred native failures while letting a
-/// sequence of ordinary scalar writes or removals share one package-owned
-/// edit.
+/// Direct cell values and disjoint format ranges in explicit transactions.
 pub(crate) mod coalesce;
 
 struct Counted<W> {
