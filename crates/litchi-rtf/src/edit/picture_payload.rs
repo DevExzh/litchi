@@ -1140,7 +1140,7 @@ fn verify_removal_candidate(
     Ok(())
 }
 
-fn validate_supported_image(image_type: ImageType, payload: &[u8]) -> Result<(), Error> {
+pub(super) fn validate_supported_image(image_type: ImageType, payload: &[u8]) -> Result<(), Error> {
     let supported = match image_type {
         ImageType::Png => payload.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
         ImageType::Jpeg => payload.starts_with(&[0xff, 0xd8]) && payload.ends_with(&[0xff, 0xd9]),
@@ -1375,7 +1375,7 @@ const fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-const fn hex_digit(nibble: u8, uppercase: bool) -> u8 {
+pub(super) const fn hex_digit(nibble: u8, uppercase: bool) -> u8 {
     match nibble {
         0..=9 => b'0' + nibble,
         _ if uppercase => b'A' + nibble - 10,
