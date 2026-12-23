@@ -747,6 +747,8 @@ fn text(node: &Node<'_>) -> Result<String> {
 
 /// What the format's write verbs can rebuild of a word-processing body.
 struct Doc {
+    #[cfg(feature = "docx")]
+    blank_section: Option<litchi_docx::IndexedBlock>,
     /// Runs are added one by one (DOCX, ODT, RTF). Otherwise a paragraph is
     /// added with its text and its first run takes the run formatting
     /// (DOC).
@@ -765,11 +767,20 @@ struct Doc {
 
 fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     let blank = crate::create(format)?;
+    #[cfg(feature = "docx")]
+    let mut blank_section = None;
     let existing = match blank.get("/body") {
         Ok(body) => {
             let mut count = 0;
             for child in children(&body) {
-                if child?.kind() == ElementKind::Paragraph {
+                let child = child?;
+                #[cfg(feature = "docx")]
+                if child.kind() == ElementKind::Section
+                    && let Some(node) = child.as_docx()
+                {
+                    blank_section = node.block()?;
+                }
+                if child.kind() == ElementKind::Paragraph {
                     count += 1;
                 }
             }
@@ -778,6 +789,8 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Err(_) => 0,
     };
     let mut doc = Doc {
+        #[cfg(feature = "docx")]
+        blank_section,
         // DOC replay needs whole paragraphs before layout. Adding runs
         // individually splits the text pieces and inherits adjacent formatting.
         runs: format != FileFormat::Doc
@@ -821,6 +834,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc)?;
+        } else if format == FileFormat::Docx
+            && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
+        {
+            out.skip(&child);
         }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
@@ -983,8 +1000,20 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
             },
-            // Every created document has its final section already.
-            ElementKind::Section => {},
+            // Avoid loading the section inventory or adding a replay
+            // operation when the template already supplies this layout.
+            ElementKind::Section => {
+                #[cfg(feature = "docx")]
+                if let Some(node) = child.as_docx()
+                    && let Some(section) = node.block()?
+                    && doc
+                        .blank_section
+                        .as_ref()
+                        .is_none_or(|blank| blank.xml_bytes() != section.xml_bytes())
+                {
+                    out.skip(&child);
+                }
+            },
             _ => out.skip(&child),
         }
     }
