@@ -1,6 +1,10 @@
 fuzz/fuzz_targets/comment_storage_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+src/chart/mod.rs structural
+src/chart/style.rs raw
+src/chart/style/merge.rs raw
+src/chart/style/tests.rs test
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
 src/drawable/image_adjustments/parity_tests.rs test
@@ -8,6 +12,9 @@ src/drawable/mod.rs structural
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
 src/drawable/shape_properties.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
+src/drawable/shape_style.rs raw
+src/drawable/shape_style/native.rs raw
+src/drawable/shape_style/tests.rs test
 src/lib.rs structural
 src/text/annotation_author.rs lazy+bounded buffa_annotation_author_generated
 src/text/comment_storage.rs lazy buffa_comment_storage_generated

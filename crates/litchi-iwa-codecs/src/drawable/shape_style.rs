@@ -3,20 +3,20 @@
 //! `TSWP.ShapeInfoArchive` whose Bézier path source is one
 //! `moveTo`/`lineTo` pair along the x axis.
 //!
-//! [`line`](crate::shape_style_codec::line) reads the line's drawable
-//! geometry and path; [`rewrite_line`](crate::shape_style_codec::rewrite_line)
+//! [`line`](crate::drawable::shape_style::line) reads the line's drawable
+//! geometry and path; [`rewrite_line`](crate::drawable::shape_style::rewrite_line)
 //! moves it, patching the geometry components and natural width. A path
 //! with an independent local scale keeps its coordinates.
 //! Errors, limits and the borrowed candidate are those of
-//! [`chart_style_codec`](crate::chart_style_codec).
+//! [`chart::style`](crate::chart::style).
 
 use std::borrow::Cow;
 
-use crate::chart_style_codec::{
+use crate::chart::style::{
     Budget, Field, allocate, check_bytes, push_varint, read_f32, replace_payload, replace_scalar,
     require_wire_type, singular, visit_fields,
 };
-pub use crate::chart_style_codec::{Error, LimitKind, Limits, Rewrite};
+pub use crate::chart::style::{Error, LimitKind, Limits, Rewrite};
 
 const WIRE_VARINT: u8 = 0;
 const WIRE_LENGTH_DELIMITED: u8 = 2;

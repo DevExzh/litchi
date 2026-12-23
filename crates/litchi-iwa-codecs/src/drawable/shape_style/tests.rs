@@ -3,7 +3,7 @@
 use buffa::Message;
 
 use super::{Error, Geometry, LINE_FLAGS, Limits, line, rewrite_line};
-use crate::{tsd, tsp, tswp};
+use litchi_iwa_protos::{tsd, tsp, tswp};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -360,7 +360,7 @@ fn native_encoders_match_the_generated_encoder() -> TestResult {
 
 #[test]
 fn stroke_merges_keep_unknown_fields() -> TestResult {
-    use crate::chart_style_codec::merge::{merge, schema};
+    use crate::chart::style::merge::{merge, schema};
     let mut existing = tsd::StrokeArchive {
         color: Some(rgb(0.1)),
         width: Some(1.0),

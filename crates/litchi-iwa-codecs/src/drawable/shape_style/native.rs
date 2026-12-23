@@ -4,7 +4,7 @@
 //! `TSWP.ShapeStyleArchive`. The results are plain native fields; the
 //! semantic conversion lives in `litchi_iwa_common::shape::native`.
 
-use crate::chart_style_codec::{
+use crate::chart::style::{
     Budget, Error, Field, Limits, check_bytes, read_f32, require_wire_type, singular, visit_fields,
 };
 
@@ -375,7 +375,7 @@ pub fn shape_style(data: &[u8], limits: Limits) -> Result<ShapeStyle<'_>, Error>
 // present, repeated scalars unpacked (proto2).
 
 fn key(output: &mut Vec<u8>, number: u32, wire_type: u8) {
-    crate::chart_style_codec::push_varint(output, (u64::from(number) << 3) | u64::from(wire_type));
+    crate::chart::style::push_varint(output, (u64::from(number) << 3) | u64::from(wire_type));
 }
 
 fn put_float(output: &mut Vec<u8>, number: u32, value: Option<f32>) {
@@ -388,7 +388,7 @@ fn put_float(output: &mut Vec<u8>, number: u32, value: Option<f32>) {
 fn put_varint(output: &mut Vec<u8>, number: u32, value: Option<u64>) {
     if let Some(value) = value {
         key(output, number, WIRE_VARINT);
-        crate::chart_style_codec::push_varint(output, value);
+        crate::chart::style::push_varint(output, value);
     }
 }
 
@@ -398,7 +398,7 @@ fn put_enum(output: &mut Vec<u8>, number: u32, value: Option<i32>) {
 
 fn put_message(output: &mut Vec<u8>, number: u32, message: &[u8]) {
     key(output, number, WIRE_LENGTH_DELIMITED);
-    crate::chart_style_codec::push_varint(output, message.len() as u64);
+    crate::chart::style::push_varint(output, message.len() as u64);
     output.extend_from_slice(message);
 }
 

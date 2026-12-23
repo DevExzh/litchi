@@ -6,6 +6,7 @@
 //! [number attachments](text::number_attachment) shared by Pages, Numbers
 //! and Keynote. The schema and generated views live in `litchi-iwa-protos`.
 
+pub mod chart;
 pub mod drawable;
 pub mod text;
 

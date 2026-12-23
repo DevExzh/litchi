@@ -37,9 +37,9 @@ use crate::sheet::drawable::{
     AudioOptions, Drawable, DrawableSelector, Geometry, GeometryFlags, ImageOptions, Kind,
     MovieOptions,
 };
+use litchi_iwa_codecs::drawable::shape_style::LINE_FLAGS;
 use litchi_iwa_common::shape::line::Segment;
 use litchi_iwa_common::shape::path::Preset;
-use litchi_iwa_protos::shape_style_codec::LINE_FLAGS;
 
 use super::sheet_drawable_author::{self as author, Context};
 

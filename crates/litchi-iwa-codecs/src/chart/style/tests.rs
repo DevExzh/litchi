@@ -8,7 +8,7 @@ use super::{
     Archive, EXTENSION_FIELD, EmptyExtension, Error, LimitKind, Limits, Vector, Write, decode,
     references, rewrite,
 };
-use crate::{tsch, tsp, tss};
+use litchi_iwa_protos::{tsch, tsp, tss};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

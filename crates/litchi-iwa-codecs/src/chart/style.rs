@@ -8,9 +8,9 @@
 //! `TSCHArchives.GEN.proto`. This module reads and rewrites individual
 //! properties of that extension directly on the wire:
 //!
-//! - [`decode`](crate::chart_style_codec::decode) validates the outer framing and the extension once and
-//!   returns borrowed [`Properties`](crate::chart_style_codec::Properties);
-//! - [`rewrite`](crate::chart_style_codec::rewrite) applies a batch of [`Write`](crate::chart_style_codec::Write) values and returns the candidate
+//! - [`decode`](crate::chart::style::decode) validates the outer framing and the extension once and
+//!   returns borrowed [`Properties`](crate::chart::style::Properties);
+//! - [`rewrite`](crate::chart::style::rewrite) applies a batch of [`Write`](crate::chart::style::Write) values and returns the candidate
 //!   payload, borrowing the source when nothing changed.
 //!
 //! Byte semantics are those of the migration host's per-property patches: a
@@ -21,13 +21,13 @@
 //! when the batch sets at least one value. Every unrelated byte, including
 //! unknown fields, stays where it was.
 //!
-//! [`references`](crate::chart_style_codec::references) projects the style and paragraph-style references of one
+//! [`references`](crate::chart::style::references) projects the style and paragraph-style references of one
 //! `TSCH.ChartDrawableArchive` payload without decoding its data grid, so the
 //! shared chart engine can locate the objects it edits.
 //!
 //! The codec never resolves objects, allocates identifiers or touches an
 //! archive; those belong to the format owners. Native field numbers are
-//! exposed only through [`field`](crate::chart_style_codec::field), for the owners' private adapters.
+//! exposed only through [`field`](crate::chart::style::field), for the owners' private adapters.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -950,7 +950,7 @@ impl<'source> Properties<'source> {
     }
 
     /// The raw payload of a message-typed property (a stroke, fill or
-    /// shadow), for the `shape_style_codec::native` decoders.
+    /// shadow), for the `drawable::shape_style::native` decoders.
     ///
     /// # Errors
     ///

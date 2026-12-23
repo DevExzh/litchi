@@ -14,3 +14,6 @@ pub mod movie_playback;
 
 #[doc(hidden)]
 pub mod shape_properties;
+
+#[doc(hidden)]
+pub mod shape_style;

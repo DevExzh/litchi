@@ -26506,87 +26506,7 @@
           "replacement": "use rewrite_table_model_control_cell_spec_table"
         }
       ],
-      "families": [],
-      "required_signatures": [
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::decode",
-          "inputs": ["source", "archive", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::rewrite",
-          "inputs": ["source", "archive", "writes", "empty", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::references",
-          "inputs": ["chart_drawable", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::line",
-          "inputs": ["shape_info", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::rewrite_line",
-          "inputs": ["shape_info", "replacement", "width", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::style_reference",
-          "inputs": ["shape_info", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::native::color",
-          "inputs": ["data", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::native::stroke",
-          "inputs": ["data", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::native::fill",
-          "inputs": ["data", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::shape_style_codec::native::shape_style",
-          "inputs": ["data", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::legend_frame",
-          "inputs": ["chart_drawable", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::rewrite_legend_frame",
-          "inputs": ["chart_drawable", "frame", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        },
-        {
-          "method": "litchi_iwa_protos::chart_style_codec::parent",
-          "inputs": ["source", "limits"],
-          "limits_argument": "limits",
-          "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
-        }
-      ]
+      "families": []
     },
     {
       "id": "iwa-wire-codecs",
@@ -26605,7 +26525,87 @@
           "replacement": "use rewrite_drawable_archive; one name per entry point"
         }
       ],
-      "families": []
+      "families": [],
+      "required_signatures": [
+        {
+          "method": "litchi_iwa_codecs::chart::style::decode",
+          "inputs": ["source", "archive", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::chart::style::rewrite",
+          "inputs": ["source", "archive", "writes", "empty", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::chart::style::references",
+          "inputs": ["chart_drawable", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::line",
+          "inputs": ["shape_info", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::rewrite_line",
+          "inputs": ["shape_info", "replacement", "width", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::style_reference",
+          "inputs": ["shape_info", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::native::color",
+          "inputs": ["data", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::native::stroke",
+          "inputs": ["data", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::native::fill",
+          "inputs": ["data", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::drawable::shape_style::native::shape_style",
+          "inputs": ["data", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::chart::style::legend_frame",
+          "inputs": ["chart_drawable", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::chart::style::rewrite_legend_frame",
+          "inputs": ["chart_drawable", "frame", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        },
+        {
+          "method": "litchi_iwa_codecs::chart::style::parent",
+          "inputs": ["source", "limits"],
+          "limits_argument": "limits",
+          "limits_type": "litchi_iwa_codecs::chart::style::Limits"
+        }
+      ]
     },
     {
       "id": "equation-raw",

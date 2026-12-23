@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use litchi_iwa_codecs::drawable::movie_playback as playback_codec;
 use litchi_iwa_codecs::drawable::shape_properties as codec;
+use litchi_iwa_codecs::drawable::shape_style as line_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::media::playback::{
     MediaLoopMode, MediaPlaybackSettings, MediaVolume, TimeField,
@@ -25,7 +26,6 @@ use litchi_iwa_common::shape::line::Segment;
 use litchi_iwa_common::shape::path::Preset;
 use litchi_iwa_common::wire::{WireView, transform_length_delimited_field};
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::shape_style_codec as line_codec;
 use thiserror::Error as ThisError;
 
 use super::Package;

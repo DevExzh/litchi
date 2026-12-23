@@ -20,9 +20,9 @@ use litchi_iwa_common::shape::geometry::{FlipAxis, Point, Size};
 use litchi_iwa_common::wire::{patch_fixed32_field, transform_length_delimited_field};
 use thiserror::Error as ThisError;
 
+use litchi_iwa_codecs::drawable::shape_style as line_codec;
 use litchi_iwa_common::shape::line::Segment;
 use litchi_iwa_common::shape::path::Preset;
-use litchi_iwa_protos::shape_style_codec as line_codec;
 
 use super::Package;
 use super::body_drawable_graph::{
