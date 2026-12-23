@@ -20,14 +20,14 @@ pub(crate) fn occupied(xml: &[u8], area: Rect) -> Result<bool> {
     Ok(find(xml, Search::Occupied(area))?.is_some())
 }
 
-pub(crate) fn new_merge_overlap(xml: &[u8], area: Rect, before: Rect) -> Result<bool> {
+pub(crate) fn new_merge_overlap(xml: &[u8], area: Rect, before: Option<Rect>) -> Result<bool> {
     Ok(find(xml, Search::Merge(area, before))?.is_some())
 }
 
 enum Search<'a> {
     Formula(&'a mut dyn FnMut(&str) -> bool),
     Occupied(Rect),
-    Merge(Rect, Rect),
+    Merge(Rect, Option<Rect>),
 }
 
 fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
@@ -95,7 +95,7 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     let merged = Rect::from_a1(&reference)?;
                     if let Some(area) = area
                         && crate::merge::overlaps(area, merged)
-                        && !matches!(search, Search::Merge(_, old) if crate::merge::overlaps(old, merged))
+                        && !matches!(search, Search::Merge(_, Some(old)) if crate::merge::overlaps(old, merged))
                     {
                         return Ok(Some(area.start()));
                     }

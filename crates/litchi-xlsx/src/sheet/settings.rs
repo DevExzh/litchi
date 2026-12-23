@@ -9,6 +9,7 @@ use std::ops::Range;
 
 pub(crate) mod print;
 mod table_name;
+mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
 
 family!("worksheet settings");
@@ -151,20 +152,23 @@ impl Edit {
         &self,
         sheet: usize,
         table: &litchi_opc::PackURI,
-        before: Rect,
+        before: Option<Rect>,
         area: Rect,
     ) -> Result<()> {
         use litchi_opc::constants::relationship_type as rt;
 
         // Shrinking within the old rectangle cannot introduce an overlap.
-        if before.contains(area.start())
+        if let Some(before) = before
+            && before.contains(area.start())
             && area.end().0 <= before.end().0
             && area.end().1 <= before.end().1
         {
             return Ok(());
         }
-        let conflicts =
-            |other| crate::merge::overlaps(area, other) && !crate::merge::overlaps(before, other);
+        let conflicts = |other| {
+            crate::merge::overlaps(area, other)
+                && before.is_none_or(|old| !crate::merge::overlaps(old, other))
+        };
         let uri = self.staged.worksheet(sheet)?;
         let xml = self.staged.blob(&uri)?;
         let conflict = || Error::Unsupported {
@@ -257,7 +261,7 @@ impl Edit {
         };
         let mut changes = Vec::new();
         if range != before_range {
-            self.check_table_area(sheet, &uri, before_range, range)?;
+            self.check_table_area(sheet, &uri, Some(before_range), range)?;
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {

@@ -18,7 +18,7 @@ fn r1c1(name: &str) -> bool {
     upper.strip_prefix('C').is_some_and(digits)
 }
 
-fn valid(name: &str) -> bool {
+pub(super) fn valid(name: &str) -> bool {
     let mut chars = name.chars();
     name.encode_utf16().count() <= 255
         && chars
