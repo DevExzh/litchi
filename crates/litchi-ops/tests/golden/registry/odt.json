@@ -186,10 +186,6 @@
         },
         "columns": {
           "type": "int",
-          "constraint": {
-            "min": 1,
-            "max": 45
-          },
           "add": false,
           "set": true,
           "get": true
