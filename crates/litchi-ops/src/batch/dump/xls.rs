@@ -1,11 +1,15 @@
 //! XLS workbook settings and document properties in replay order.
 
+mod budget;
+
+type Sheet = (String, Props<'static>);
+
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
 
 pub(super) fn workbook(
     out: &mut Out,
     root: &Node<'_>,
-    mut sheet_settings: Vec<(String, Props<'static>)>,
+    mut sheet_settings: Vec<Sheet>,
 ) -> Result<()> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
@@ -61,25 +65,57 @@ pub(super) fn workbook(
             );
         }
     }
-    // Print areas and titles create workbook names. Set those before
-    // locking the structure, leaving sheet protection until afterwards.
-    if settings
+    let locking = settings
+        .get(crate::Key::wire("workbook.lockStructure"))
+        .is_some();
+    let added = settings
         .iter()
-        .any(|(key, _)| key.as_str() == "workbook.lockStructure")
+        .any(|(k, _)| k.as_str() != "workbook.date1904")
+        || metadata
+            .iter()
+            .any(|(k, _)| k.as_str().starts_with("extended."));
+    if added
+        && let Err(limit) = budget::plan(
+            &mut out.items,
+            &sheet_settings,
+            &settings,
+            &metadata,
+            locking,
+        )
     {
+        settings = settings
+            .into_iter()
+            .filter(|(k, _)| k.as_str() == "workbook.date1904")
+            .collect();
+        metadata = metadata
+            .into_iter()
+            .filter(|(k, _)| !k.as_str().starts_with("extended."))
+            .collect();
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped additional XLS workbook settings at the {limit}"),
+            )
+            .with_format(format),
+        );
+    } else if locking {
+        // Print names must precede a structure lock. Keep an unprotected
+        // sheet's settings together. Only protection itself must wait.
         for (path, sheet) in &mut sheet_settings {
-            let mut names = Props::new();
-            for (key, value) in std::mem::take(sheet) {
-                if matches!(
-                    key.as_str(),
-                    "printArea" | "printTitleRows" | "printTitleCols"
-                ) {
-                    names.push(key, value);
-                } else {
-                    sheet.push(key, value);
+            if !budget::print_before_lock(sheet) {
+                continue;
+            }
+            let mut before = std::mem::take(sheet);
+            if before.get(crate::Key::wire("protect")).is_some() {
+                for (key, value) in std::mem::take(&mut before) {
+                    if key.as_str() == "protect" {
+                        sheet.push(key, value);
+                    } else {
+                        before.push(key, value);
+                    }
                 }
             }
-            out.set(path, names);
+            out.set(path, before);
         }
     }
     out.set("/", settings);

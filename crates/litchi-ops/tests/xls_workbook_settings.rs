@@ -238,3 +238,54 @@ fn omitted_password_and_mixed_calculation_share_one_warning() {
         Some("true")
     );
 }
+
+#[test]
+fn lock_keeps_print_and_zoom_together_and_defers_only_protection() {
+    let mut file = book();
+    for path in ["/North", "/South"] {
+        file = file
+            .set(
+                path,
+                props! {Key::wire("printArea") => "A1:C3", Key::wire("zoom") => 120},
+            )
+            .unwrap();
+    }
+    let file = file
+        .set("/", props! {Key::wire("workbook.lockStructure") => true})
+        .unwrap()
+        .set("/South", props! {Key::wire("protect") => true})
+        .unwrap();
+    let dump = file.dump().unwrap();
+    let item = |name| {
+        dump.items()
+            .iter()
+            .position(|item| {
+                item.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire(name)).is_some())
+            })
+            .unwrap()
+    };
+    let lock = item("workbook.lockStructure");
+    let print: Vec<_> = dump
+        .items()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let props = item.props.as_ref()?;
+            props.get(Key::wire("printArea"))?;
+            assert!(index < lock && props.get(Key::wire("zoom")).is_some());
+            Some(index)
+        })
+        .collect();
+    assert_eq!(print.len(), 2);
+    assert!(item("protect") > lock);
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        value(replay.file(), "workbook.lockStructure").as_deref(),
+        Some("true")
+    );
+}
