@@ -360,7 +360,20 @@ impl Xlsx {
                 false,
                 FileFormat::Xlsx,
                 limits,
-            )?
+            )
+            .map_err(|e| {
+                // Appearance and placement still use separate writers.
+                // Attribute that combination refusal to the replacement fill.
+                if e.code() == Code::InvalidArgument
+                    && e.property_wire().is_none()
+                    && element.has_gradient()
+                    && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
+                {
+                    error(Code::UnsupportedProperty, e.message()).with_property_wire("fill")
+                } else {
+                    e
+                }
+            })?
         };
         if let Some(style) = style {
             // An explicit solid fill replaces a local gradient. Clear it in

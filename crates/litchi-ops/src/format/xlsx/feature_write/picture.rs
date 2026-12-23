@@ -75,6 +75,15 @@ pub(super) fn picture_property(
                     )
                     .with_property_wire(name));
                 }
+                if raw
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+                {
+                    return Err(invalid(
+                        name,
+                        "a drawing hyperlink cannot contain control characters",
+                    ));
+                }
                 Some(raw)
             });
         },

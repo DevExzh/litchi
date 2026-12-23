@@ -30,6 +30,7 @@ fn retries_name_the_wire_key_and_keep_the_other_assignments() {
         ("softEDGE", "-1", 4),
         ("GLOW", "bad-color", 4),
         ("reflection", "101", 4),
+        ("HyperLink", "https://example.org/\tinvalid", 4),
     ] {
         for mode in ["set", "batch", "best"] {
             std::fs::write(&path, &before).unwrap();

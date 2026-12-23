@@ -196,7 +196,18 @@ fn format_object(
         },
         _ => e,
     })?;
-    let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
+    let get = |slot: usize| {
+        slots[slot].as_ref().ok_or_else(|| {
+            if change.effects.is_some() || change.hyperlink.is_some() {
+                Error::ProtectedPaint(
+                    "effects",
+                    "the selected drawing lacks an identity or image reference",
+                )
+            } else {
+                ambiguous()
+            }
+        })
+    };
 
     if kind == ElementKind::Picture {
         get(BLIP)?;

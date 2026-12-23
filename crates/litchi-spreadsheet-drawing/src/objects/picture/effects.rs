@@ -319,17 +319,6 @@ impl Effects {
         if !add.is_empty() {
             props.insert(edits, at(LINE, FIRST_EFFECT), add)?;
         }
-        // An originally empty list disables inherited effects. Remove a bare
-        // wrapper only if this edit removed its last child. Comments and
-        // unknown children or attributes still belong to the producer.
-        if let Some(list) = list
-            && edits.len() > first_effect
-            && fill::only_attributes(&list.tag, &[]).is_some()
-            && emptied(xml, list, &edits[first_effect..])
-        {
-            edits.truncate(first_effect);
-            edits.push((list.start..list.end, String::new()));
-        }
         for t in slots[PAINT..].iter().flatten() {
             let Some((_, new)) = edits[first..]
                 .iter_mut()
@@ -359,6 +348,17 @@ impl Effects {
                 )?;
                 *new = String::from_utf8(mapped).map_err(|_| ambiguous())?;
             }
+        }
+        // An originally empty list disables inherited effects. Remove a bare
+        // wrapper only if this edit removed its last child. Comments and
+        // unknown children or attributes still belong to the producer.
+        if let Some(list) = list
+            && edits.len() > first_effect
+            && fill::only_attributes(&list.tag, &[]).is_some()
+            && emptied(xml, list, &edits[first_effect..])
+        {
+            edits.truncate(first_effect);
+            edits.push((list.start..list.end, String::new()));
         }
         Ok(())
     }

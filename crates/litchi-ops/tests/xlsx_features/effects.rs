@@ -367,6 +367,7 @@ fn state_refusals_identify_the_markup_owner_and_retry_the_other_keys() {
     let branches = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:other"><mc:Choice Requires="v"><a:effectLst/></mc:Choice><mc:Fallback><a:effectLst/></mc:Fallback></mc:AlternateContent>"#;
     for (markup, key, value) in [
         (foreign, "gLoW", "true"),
+        (foreign, "GlOw", "none"),
         (branches, "GlOw", "true"),
         (branches, "HyperLink", LINK),
         ("<a:effectLst/><a:effectLst/>", "GradientFill", "red-blue"),
