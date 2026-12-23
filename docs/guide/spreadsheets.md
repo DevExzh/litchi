@@ -300,6 +300,27 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
+## XLSX shape and picture effects
+
+Use these properties when adding or editing a shape or picture, for example
+at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
+Set an effect to `none`, `false` or null to clear it.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `glow` | `accent1-8-75` | Theme or RGB color, radius in points and opacity in percent |
+| `shadow` | `000000-4-45-3-40` | Outer shadow color, blur in points, angle in degrees, distance in points and opacity in percent |
+| `reflection` | `half` | `tight`, `half` or `full` |
+| `softEdge` | `2pt` | Radius in points |
+
+For `glow` and `shadow`, a color alone uses the default dimensions. Use
+`true` for the default color as well. Shapes also accept a linear
+`gradientFill` such as `FF0000-0000FF:45` or
+`FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
+`gradientFill` in a command. Each replaces the other. Set `hyperlink` on
+a shape to an external target. Use `none` or null to clear the link or
+gradient. A dump omits worksheet drawings.
+
 ## XLSX pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,

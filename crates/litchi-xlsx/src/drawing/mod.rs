@@ -35,7 +35,7 @@ pub use litchi_spreadsheet_drawing::shape::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DrawingLinks {
-    /// The sheet has a drawing part, even if its shapes have no media or charts.
+    /// The sheet has drawing content or a part too large for the empty-root probe.
     pub present: bool,
     /// The drawing refers to an image.
     pub images: bool,

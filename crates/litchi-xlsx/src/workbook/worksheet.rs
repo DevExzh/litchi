@@ -176,9 +176,12 @@ impl Worksheet {
         else {
             return Ok(DrawingLinks::default());
         };
-        Ok(DrawingLinks::inspect(
-            self.owner.package.get_part(&uri)?.rels(),
-        ))
+        let part = self.owner.package.get_part(&uri)?;
+        let mut links = DrawingLinks::inspect(part.rels());
+        if !links.images && !links.charts {
+            links.present = memchr::memmem::find(part.blob(), b"Anchor").is_some();
+        }
+        Ok(links)
     }
 }
 
