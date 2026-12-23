@@ -55,14 +55,9 @@ pub(super) fn stage(
                 })?)
         },
         (Setting::Transition, Scalar::Text(s)) => {
-            settings.transition = Some(
-                if s.eq_ignore_ascii_case("false") {
-                    "none"
-                } else {
-                    s
-                }
-                .to_owned(),
-            )
+            settings
+                .set_transition(s)
+                .map_err(|reason| Error::new(Code::InvalidValue, reason))?;
         },
         (Setting::Background, Scalar::Text(s)) => {
             settings.background = Some(if s.eq_ignore_ascii_case("none") {

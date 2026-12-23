@@ -22,15 +22,7 @@ pub struct PageSettings {
     pub advance_click: Option<bool>,
 }
 
-// PresentationML preset, SMIL type, SMIL subtype.
-static EFFECTS: &[(&str, &str, &str)] = &[
-    ("none", "", ""),
-    ("fade", "fade", "crossfade"),
-    ("wipe", "barWipe", "leftToRight"),
-    ("push", "pushWipe", "fromLeft"),
-    ("cover", "slideWipe", "fromLeft"),
-    ("dissolve", "dissolve", "default"),
-];
+mod transition;
 
 impl Scene {
     /// The direct settings of a page, without resolving its master.
@@ -47,17 +39,13 @@ impl Scene {
         let presentation = |key| get(&p.presentation, key);
         let auto = presentation("transition-type").as_deref() == Some("automatic");
         let effect = get(&p.smil, "type");
-        let subtype = get(&p.smil, "subtype");
         let transition = match effect.as_deref() {
             None => match presentation("transition-style").as_deref() {
                 None | Some("none") => Some("none"),
                 Some("dissolve") => Some("dissolve"),
                 _ => None,
             },
-            Some(kind) => EFFECTS
-                .iter()
-                .find(|(_, t, sub)| kind == *t && subtype.as_deref().is_none_or(|s| s == *sub))
-                .map(|e| e.0),
+            Some(kind) => transition::preset(kind),
         };
         let fill = get(&p.draw, "fill");
         let color = get(&p.draw, "fill-color");
@@ -151,17 +139,14 @@ impl Planner<'_> {
         if let Some(name) = &new.transition
             && new.transition != old.transition
         {
-            let &(_, kind, subtype) = EFFECTS
-                .iter()
-                .find(|e| name.eq_ignore_ascii_case(e.0))
-                .ok_or_else(|| invalid("unsupported ODP transition"))?;
+            let (kind, subtype, reverse) = transition::effect(name).map_err(invalid)?;
             set("transition-style", None)?;
             if !kind.is_empty() || prefixes.smil.is_some() {
                 let smil = self.prefix(prefixes.smil.as_ref(), "smil")?;
                 for (key, value) in [
                     ("type", kind),
                     ("subtype", subtype),
-                    ("direction", ""),
+                    ("direction", if reverse { "reverse" } else { "" }),
                     ("fadeColor", ""),
                 ] {
                     out.push((

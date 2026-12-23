@@ -290,3 +290,38 @@ fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
         }
     }
 }
+
+#[test]
+fn directional_transitions_report_the_preset_and_keep_the_direction() {
+    for file in presentations(FLAT) {
+        for (name, subtype, reverse) in [
+            ("push-right", "fromRight", false),
+            ("push-up", "fromBottom", false),
+            ("cover-up", "fromBottom", false),
+            ("cover-ld", "fromTopRight", false),
+            ("wipe-up", "topToBottom", true),
+            ("split", "horizontal", false),
+            ("split-v-in", "vertical", true),
+        ] {
+            let edited = file
+                .set(FIRST, props! {Key::wire("transition")=>name})
+                .unwrap();
+            let source = xml(&edited);
+            assert!(source.contains(&format!(r#"m:subtype="{subtype}""#)));
+            assert_eq!(source.contains(r#"m:direction="reverse""#), reverse);
+            let preset = name.split('-').next().unwrap();
+            check(&edited, FIRST, "transition", preset);
+            let same = edited
+                .set(FIRST, props! {Key::wire("transition")=>preset})
+                .unwrap();
+            assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
+        }
+        for wrong in ["unknown", "push-in", "split-in-out"] {
+            let error = file
+                .set(FIRST, props! {Key::wire("transition")=>wrong})
+                .unwrap_err();
+            assert_eq!(error.property_wire(), Some("transition"));
+            assert!(error.to_string().contains("push-right"));
+        }
+    }
+}
