@@ -43,6 +43,8 @@ fn warning_mode_preserves_only_supported_assignments() {
             (FIRST, "background", "FF0000@101-0000FF", Invalid),
             (FIRST, "background", "FF0000@-1-0000FF", Invalid),
             (FIRST, "background", "FF0000@30-0000FF", Skip),
+            (FIRST, "background", "linear-FF0000-0000FF-90", Skip),
+            (FIRST, "background", "gradient:LINEAR,red@20,blue,45", Skip),
             (FIRST, "Background", "FF0000-0000FF@75%", Skip),
             (
                 FIRST,
@@ -214,7 +216,7 @@ fn clearing_the_timer_restores_manual_advance_and_preserves_the_effect() {
                 let warn = Options::new().unsupported(Unsupported::Warn);
                 for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                     let batch = timed
-                        .batch_with(std::slice::from_ref(&cmd), &warn.clone().mode(mode))
+                        .batch_with(std::slice::from_ref(&cmd), &warn.mode(mode))
                         .unwrap();
                     check(batch.file(), FIRST, "advanceClick", "true");
                     check(batch.file(), FIRST, "advanceTime", "0");

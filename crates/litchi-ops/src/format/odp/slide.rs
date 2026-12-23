@@ -118,12 +118,15 @@ fn other_background(s: &str) -> bool {
     let s = s.strip_prefix("gradient:").unwrap_or(&s);
     let s = s.strip_suffix(";scaled=0").unwrap_or(s);
     let mut parts = s
-        .trim_start_matches("linear;")
         .trim_start_matches("radial:")
         .trim_start_matches("path:")
         .split(['-', ';', ','])
         .map(str::trim);
-    if !parts.next().is_some_and(stop) || !parts.next().is_some_and(stop) {
+    let first = match parts.next() {
+        Some("linear") => parts.next(),
+        other => other,
+    };
+    if !first.is_some_and(stop) || !parts.next().is_some_and(stop) {
         return false;
     }
     while let Some(v) = parts.next() {
