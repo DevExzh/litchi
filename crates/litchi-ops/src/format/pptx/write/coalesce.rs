@@ -20,6 +20,9 @@
 //! notes plans join a run on eager owners only; a source owner's notes
 //! writes keep the ordinary writer, which promotes it.
 
+mod failure;
+mod structure;
+
 use super::text::{self, TextValues};
 use super::{Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error};
 use crate::format::pptx::spec::{Kind, PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};
@@ -324,6 +327,7 @@ pub(crate) struct Run {
     /// replacing it when the slide changes bounds derived-cache retention.
     scene: Option<(usize, CachedScene)>,
     allow_repeated: bool,
+    custom_snapshot_limit: bool,
 }
 
 impl Pptx {
@@ -367,6 +371,8 @@ impl Run {
             seen: HashMap::new(),
             staged_bytes: 0,
             max_snapshot_bytes: remaining_snapshot,
+            custom_snapshot_limit: limits.max_snapshot_bytes()
+                != SemanticLimits::default().max_snapshot_bytes(),
             target_count: 0,
             max_staged_bytes: limits.max_staged_bytes(),
             max_expanded_targets: limits.max_expanded_targets(),
@@ -442,6 +448,7 @@ impl Run {
             .with_format(FileFormat::Pptx));
         }
         self.base.check_source_for_write()?;
+        self.check_first_format()?;
         self.items
             .try_reserve(1)
             .map_err(|source| TransactionError::Allocation { source })?;
@@ -478,6 +485,7 @@ impl Run {
             mut items,
             allow_repeated,
             max_snapshot_bytes,
+            custom_snapshot_limit,
             scene,
             seen,
             ..
@@ -548,7 +556,13 @@ impl Run {
         let freshness = base.check_source_for_write();
         match freshness.and(result) {
             Ok(value) => Ok(value),
-            Err(error) => Err(locate_failure(&base, &items, error, max_snapshot_bytes)),
+            Err(error) => Err(failure::locate_failure(
+                &base,
+                &items,
+                error,
+                max_snapshot_bytes,
+                custom_snapshot_limit,
+            )),
         }
     }
 }
@@ -694,13 +708,18 @@ fn shape_plan(
     }
     let request = super::Request::admit(kind, props, limits)?;
     let mut parsed = None;
+    let mut ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+    if let Ok(Some(plan)) = &mut ordinary
+        && let Some(format) = &mut plan.format
+    {
+        format.values.include_paragraph_mark = request.include_paragraph_mark;
+    }
     if !super::reapply::candidate(target, props) {
-        return ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+        return ordinary;
     }
     // A possible no-op must be resolved against the published owner. When
     // the ordinary plan overlaps a pending edit, the barrier publishes that
     // edit first and the replanned assignment is compared then.
-    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
     if let Ok(Some(plan)) = &ordinary
         && pending(plan)
     {
@@ -1141,6 +1160,7 @@ fn format_plan(
         staged_bytes,
         limits.max_staged_bytes(),
     )?;
+    let first_lookup = scene_cache.is_none();
     if scene_cache
         .as_ref()
         .is_none_or(|(cached_slide, cached)| *cached_slide != slide || cached.scene.is_none())
@@ -1162,6 +1182,46 @@ fn format_plan(
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
+    // A fill alone belongs to spPr. Every other coalescible shape
+    // assignment here needs the same text body as a text-only edit.
+    if values.has_shape_fill() {
+        // Leave a missing properties element to the ordinary writer. It
+        // can report this target immediately, before we collect more plans.
+        if first_lookup
+            && handle.view().bounds().is_none()
+            && memchr::memmem::find(handle.view().xml()?, b"spPr").is_none()
+        {
+            return Ok(None);
+        }
+        if file.signature() == crate::format::signature::Signature::Signed {
+            return Ok(None);
+        }
+        if !values.is_empty_except_shape_fill() {
+            let Ok(Some(body)) = handle.view().text_body() else {
+                return Ok(None);
+            };
+            *parsed = Some(Arc::new(body));
+        }
+        let shape = handle.position();
+        return Ok(Some(Plan {
+            target: Target {
+                slot: true,
+                slide,
+                position: shape.get(),
+                bounds: None,
+            },
+            text: None,
+            format: Some(Box::new(Format {
+                target: TextTarget::Shape { shape },
+                scope,
+                values,
+            })),
+            change: ChangeReport::AtCommit,
+            staged_bytes,
+            original_text: None,
+            notes: false,
+        }));
+    }
     let Ok(Some(body)) = handle.view().text_body() else {
         return Ok(None);
     };
@@ -1221,6 +1281,13 @@ fn format_plan(
         // Cell scopes are planned by `story_plan`.
         Scope::Cell(..) | Scope::CellParagraph(..) | Scope::CellRun(..) => return Ok(None),
     };
+    // The local character comparison does not cover tab stops, list
+    // markers or language. Use the actual per-assignment splice result.
+    let change = if values.has_paragraph_or_language() {
+        ChangeReport::AtCommit
+    } else {
+        ChangeReport::Known(changed)
+    };
     Ok(Some(Plan {
         target: Target {
             slot: true,
@@ -1234,7 +1301,7 @@ fn format_plan(
             scope,
             values,
         })),
-        change: ChangeReport::Known(changed),
+        change,
         staged_bytes,
         original_text,
         notes: false,
@@ -2164,6 +2231,8 @@ fn stage_notes(
 }
 
 fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
+    #[cfg(test)]
+    failure::SINGLE_STAGES.with(|count| count.set(count.get() + 1));
     if plan.notes {
         let Some(format) = &plan.format else {
             return Err(Error::new(
@@ -2192,6 +2261,13 @@ fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
             format.values.properties(),
         )];
         return match edit {
+            NativeEdit::Source(edit)
+                if format.scope != Scope::Shape && format.values.has_paragraph_or_language() =>
+            {
+                edit.set_text_property_chunks(Position::new(plan.target.slide), &[&edits])
+                    .map(|_| ())
+                    .map_err(native_error)
+            },
             NativeEdit::Source(edit) => edit
                 .set_text_properties(Position::new(plan.target.slide), &edits)
                 .map(|_| ())
@@ -2297,64 +2373,4 @@ fn commit_native(
             ))
         },
     }
-}
-
-fn replay_prefix(
-    base: &Pptx,
-    source: &Editable,
-    items: &[Item],
-    remaining_snapshot: usize,
-) -> Result<()> {
-    let mut edit = new_native_edit_with_snapshot_budget(base, source, remaining_snapshot)?;
-    for item in items {
-        stage_one(&mut edit, &item.plan).map_err(|error| error.with_item(item.index))?;
-    }
-    match edit {
-        NativeEdit::Source(edit) => edit.commit().map_err(native_error).map(|_| ()),
-        NativeEdit::Eager(edit) => edit.commit().map_err(native_error).map(|_| ()),
-    }
-}
-
-fn locate_failure(base: &Pptx, items: &[Item], error: Error, remaining_snapshot: usize) -> Error {
-    let Some(first) = items.first() else {
-        return error;
-    };
-    if matches!(
-        error.code(),
-        Code::IoError | Code::Cancelled | Code::InternalError | Code::DocumentProtected
-    ) {
-        return error.with_item(first.index);
-    }
-    let source = match if base.signature() == crate::format::signature::Signature::Signed {
-        base.editable_owner_for_write()
-    } else {
-        base.editable_owner()
-    } {
-        Ok(source) => source,
-        Err(error) => return error.with_item(first.index),
-    };
-    // Usually failure occurred while staging a particular native item.
-    // Replay once in wire order to recover that exact index, rather than
-    // replaying every prefix (quadratic native calls on a late failure).
-    let mut failure = match replay_prefix(base, &source, items, remaining_snapshot) {
-        Ok(()) => return error.with_item(first.index),
-        Err(failure) if failure.item().is_some() => return failure,
-        Err(failure) => failure,
-    };
-    // Only commit-level failures need prefix isolation. Distinct targets
-    // preserve shape topology; staging errors above already carry an index.
-    let mut low = 1;
-    let mut high = items.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match replay_prefix(base, &source, &items[..middle], remaining_snapshot) {
-            Ok(()) => low = middle + 1,
-            Err(error) if error.item().is_some() => return error,
-            Err(error) => {
-                failure = error;
-                high = middle;
-            },
-        }
-    }
-    failure.with_item(items[low - 1].index)
 }
