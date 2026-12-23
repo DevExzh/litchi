@@ -485,15 +485,26 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
-            Item::Range(_) => return Ok(Format::empty()),
+            Item::Range(range) => {
+                let (r, c, end, last) = range.rect;
+                let exact = self.file.cell_merge(self.sheet, (r, c))
+                    == Some(litchi_xls::sheet_features::Area::new(
+                        r as u16,
+                        c as u16,
+                        end as u16,
+                        last as u16,
+                    ));
+                (super::spec::RANGE_PROPS, Props::Range(exact))
+            },
             Item::Row(row) => (
                 ROW_PROPS,
                 Props::Row(self.sheet_handle()?.and_then_row(row.index)?),
             ),
-            Item::Column(column) => (
-                COLUMN_PROPS,
-                Props::Column(self.sheet_handle()?.and_then_column(column.index)?),
-            ),
+            Item::Column(column) => {
+                let layout = self.sheet_handle()?.and_then_column(column.index)?;
+                let format = layout.and_then(|l| super::layout::number_format(self.file, l.xf));
+                (COLUMN_PROPS, Props::Column(layout, format))
+            },
             Item::NamedRange(index) => {
                 let names = defined_names(self.file)?;
                 let Some(name) = names.get(*index) else {
@@ -569,8 +580,9 @@ pub(crate) enum Props<'a> {
         print: litchi_xls::sheet_features::edit::PrintSettings,
     },
     Cell(CellProps<'a>),
+    Range(bool),
     Row(Option<RowLayout>),
-    Column(Option<ColumnLayout>),
+    Column(Option<ColumnLayout>, Option<Value<'static>>),
     NamedRange {
         name: &'a litchi_xls::DefinedName,
         scope: Option<Cow<'a, str>>,
@@ -608,8 +620,9 @@ impl fmt::Debug for Props<'_> {
             Self::Workbook { .. } => "Workbook",
             Self::Sheet { .. } => "Sheet",
             Self::Cell(_) => "Cell",
+            Self::Range(_) => "Range",
             Self::Row(_) => "Row",
-            Self::Column(_) => "Column",
+            Self::Column(..) => "Column",
             Self::NamedRange { .. } => "NamedRange",
             Self::Feature(..) => "Feature",
         };
@@ -681,9 +694,11 @@ impl<'a> Props<'a> {
                 },
             },
             Self::Cell(cell) => cell.get(CellKey::at(index)?),
+            Self::Range(exact) => Some(Value::Bool(*exact)),
             Self::Feature(feature, sheet) => feature.value(index, sheet),
             Self::Row(row) => row.and_then(|layout| row_value(layout, RowKey::at(index)?)),
-            Self::Column(column) => {
+            Self::Column(_, code) if index == 5 => code.clone(),
+            Self::Column(column, _) => {
                 column.and_then(|layout| column_value(layout, ColumnKey::at(index)?))
             },
             Self::NamedRange { name, scope } => match NamedRangeKey::at(index)? {

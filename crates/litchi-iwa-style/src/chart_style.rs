@@ -23,12 +23,12 @@
 //!   `ensure_exclusive`), rewrite it in place under a residual [`Limits`]
 //!   profile and report the source-derived mutation scope.
 
+use litchi_iwa_codecs::chart::style::{
+    self as codec, Archive, Limits as CodecLimits, Properties, StyleReferences,
+};
 use litchi_iwa_common::chart::axis::Axis;
 use litchi_iwa_common::chart::axis::style::Visibility;
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
-use litchi_iwa_protos::chart_style_codec::{
-    self as codec, Archive, Limits as CodecLimits, Properties, StyleReferences,
-};
 
 use litchi_iwa_common::shape::shadow::Shadow as StoredShadow;
 
@@ -75,6 +75,10 @@ mod lighting_presets;
 
 /// The chart-level properties.
 pub mod chart {
+    use litchi_iwa_codecs::chart::style::{
+        self as codec, Archive, Limits as CodecLimits, Properties, Write, field, property,
+    };
+    use litchi_iwa_codecs::drawable::shape_style::native as stored;
     use litchi_iwa_common::chart::kind::Kind as ChartKind;
     use litchi_iwa_common::chart::{corner, donut, gaps, legend, pie, radar};
     use litchi_iwa_common::chart3d::{self, Scale};
@@ -82,10 +86,6 @@ pub mod chart {
     use litchi_iwa_common::shape::fill::{Angle, Fill, Gradient};
     use litchi_iwa_common::shape::shadow::Drop;
     use litchi_iwa_common::shape::stroke::{Pattern, Stroke, Width};
-    use litchi_iwa_protos::chart_style_codec::{
-        self as codec, Archive, Limits as CodecLimits, Properties, Write, field, property,
-    };
-    use litchi_iwa_protos::shape_style_codec::native as stored;
 
     use crate::drawing;
 
@@ -924,14 +924,14 @@ pub mod chart {
 
 /// The axis-style properties of a chart's primary value or category axis.
 pub mod axis {
+    use litchi_iwa_codecs::chart::style::{
+        self as codec, Archive, Limits as CodecLimits, Properties, Write,
+    };
+    use litchi_iwa_codecs::drawable::shape_style::native as stored;
     use litchi_iwa_common::chart::axis::style::Visibility;
     use litchi_iwa_common::chart::axis::{Axis, TickMarkLocation};
     use litchi_iwa_common::chart::kind::Kind as ChartKind;
     use litchi_iwa_common::wire;
-    use litchi_iwa_protos::chart_style_codec::{
-        self as codec, Archive, Limits as CodecLimits, Properties, Write,
-    };
-    use litchi_iwa_protos::shape_style_codec::native as stored;
 
     pub use litchi_iwa_common::chart::axis::label_angle::LabelAngle;
     pub use litchi_iwa_common::chart::axis::label_position_3d::LabelPosition3d;

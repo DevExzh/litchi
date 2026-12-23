@@ -437,6 +437,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "merge": {
+          "type": "scalar",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -858,6 +864,24 @@
           "set": true,
           "get": true
         },
+        "merge": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mergeAnchor": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "quotePrefix": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": true,
@@ -961,7 +985,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -977,7 +1001,14 @@
           "pathSegment": "<A1>"
         }
       ],
-      "properties": {}
+      "properties": {
+        "merge": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      }
     },
     {
       "format": "xls",
@@ -1109,6 +1140,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

@@ -10,6 +10,9 @@
 
 use std::sync::Arc;
 
+use litchi_iwa_codecs::text::comment_storage::{
+    self as comment_codec, CommentStorageLeafWrite, DateSnapshot, UuidSnapshot,
+};
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::comment::GENERATED_AUTHOR_NAME;
 use litchi_iwa_common::decode_varint_from_bytes;
@@ -20,9 +23,6 @@ use litchi_iwa_core::archive::{
     ObjectReferenceTransition,
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::comment_storage_codec::{
-    self as comment_codec, CommentStorageLeafWrite, DateSnapshot, UuidSnapshot,
-};
 use litchi_iwa_protos::numbers_table_cell_storage_codec as table_codec;
 use litchi_iwa_protos::table_info_codec;
 

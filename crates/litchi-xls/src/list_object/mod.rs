@@ -20,7 +20,7 @@ pub(crate) const LIST12_RECORD_TYPE: u16 = 0x0877;
 pub(crate) const FEATURE12_RECORD_TYPE: u16 = 0x0878;
 pub(crate) const AUTO_FILTER12_RECORD_TYPE: u16 = 0x087e;
 
-pub(super) const ISF_LIST: u16 = 5;
+pub(crate) const ISF_LIST: u16 = 5;
 pub(super) const MAX_PAYLOAD: usize = 8_224;
 pub(super) const MAX_CONTINUE_RGB: usize = 8_212;
 pub(super) const MAX_FEATURE_BYTES: usize = 1_048_576;

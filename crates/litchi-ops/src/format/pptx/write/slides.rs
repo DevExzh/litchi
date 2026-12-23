@@ -5,7 +5,7 @@ use super::{
 };
 use crate::format::pptx::Nav;
 use crate::format::pptx::node::Item;
-use crate::format::pptx::spec::{SLIDE_WRITE_TABLE, SlideProperty};
+use crate::format::pptx::spec::{Kind, SLIDE_WRITE_TABLE, SlideProperty};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -16,14 +16,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 pub(super) fn accepts(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
-    target.path().is_some_and(|path| {
-        path.path()
-            .steps()
-            .last()
-            .is_some_and(|step| step.name().eq_ignore_ascii_case("slide"))
-    }) || props.iter().any(|(key, _)| {
-        key.as_str().eq_ignore_ascii_case("name") || key.as_str().eq_ignore_ascii_case("hidden")
-    })
+    super::request::target_kind(target) == Some(Kind::Slide)
+        || props.iter().any(|(key, _)| {
+            key.as_str().eq_ignore_ascii_case("name") || key.as_str().eq_ignore_ascii_case("hidden")
+        })
 }
 
 impl Pptx {
@@ -33,6 +29,8 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        let mut background = None;
+        let mut advance = super::super::advance::Advance::default();
         let mut name = None;
         let mut hidden = None;
         // The layout retargets the slide's layout relationship.
@@ -50,6 +48,14 @@ impl Pptx {
                     "a slide property was assigned more than once",
                 )
                 .with_property_wire(entry.spec.name));
+            }
+            if entry.spec.name == "advanceTime"
+                && value
+                    .as_text()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("none"))
+            {
+                advance.assign(SlideProperty::AdvanceTime, None);
+                continue;
             }
             entry.prepare(Operation::Set, value, |setter, value| {
                 match setter {
@@ -76,6 +82,15 @@ impl Pptx {
                         };
                         hidden = Some(value);
                     },
+                    SlideProperty::Background => super::super::background::assign(
+                        &mut background,
+                        entry.spec.name,
+                        value,
+                        limits,
+                    )?,
+                    SlideProperty::AdvanceClick | SlideProperty::AdvanceTime => {
+                        advance.assign(setter, value)
+                    },
                     SlideProperty::Transition => {
                         transition = Some(match value {
                             Some(Scalar::Text(value)) => super::transition::parse(value)?,
@@ -97,7 +112,13 @@ impl Pptx {
                         owned.push_str(value);
                         layout = Some(owned);
                     },
-                    SlideProperty::Notes => unreachable!("notes are routed before slide metadata"),
+                    SlideProperty::Notes => {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "notes can only be written on a slide path",
+                        )
+                        .with_property_wire("notes"));
+                    },
                     SlideProperty::Title | SlideProperty::Text => {
                         unreachable!("the title and text shorthand is add only")
                     },
@@ -105,13 +126,23 @@ impl Pptx {
                 Ok(())
             })?;
         }
+        if advance.assigned() && matches!(transition, Some(None)) {
+            return Err(error(
+                Code::InvalidValue,
+                "cannot clear the transition and assign its timing together",
+            ));
+        }
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         let charge = name
             .as_ref()
             .map_or(0, String::len)
             .saturating_add(size_of::<usize>() + size_of::<Option<bool>>())
-            .saturating_add(if transition.is_some() { 64 } else { 0 })
+            .saturating_add(if transition.is_some() || advance.assigned() {
+                size_of::<litchi_pptx::transition::Transition>()
+            } else {
+                0
+            })
             .saturating_add(layout.as_ref().map_or(0, String::len));
         let metadata = name.is_some() || hidden.is_some();
         let mut append = |node: crate::format::pptx::Node<'_>| -> Result<()> {
@@ -137,7 +168,16 @@ impl Pptx {
             )?;
             targets.try_reserve(1).map_err(allocation)?;
             seen.try_reserve(1).map_err(allocation)?;
-            targets.push(Position::new(slide.position as usize));
+            let value = if advance.assigned() {
+                let effect = match &transition {
+                    Some(value) => value.clone(),
+                    None => slide.facts(self)?.transition.clone(),
+                };
+                Some(advance.apply(effect))
+            } else {
+                transition.clone()
+            };
+            targets.push((Position::new(slide.position as usize), value));
             seen.insert(slide.position);
             Ok(())
         };
@@ -167,23 +207,27 @@ impl Pptx {
         let source = self.editable_owner_for_write()?;
         // A layout change edits the slide's relationships, which the
         // source-backed slide edit does not stage: a source owner is promoted.
-        let promoted = match (&source, &layout) {
-            (Editable::Source(_), Some(_)) => Some(Editable::Eager(self.eager_base(&source)?)),
+        let promoted = match &source {
+            Editable::Source(_) if layout.is_some() || background.is_some() => {
+                Some(Editable::Eager(self.eager_base(&source)?))
+            },
             _ => None,
         };
         let owner = promoted.as_ref().unwrap_or(&source);
         let native_limit = native_snapshot_budget(limits);
+        let transition_error = |e| advance.edit_error(e, transition.is_some());
         let (target, proof, changed) = match owner {
             Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(native_error)?;
-                for position in &targets {
+                for (position, value) in &targets {
                     if metadata {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
-                    if let Some(value) = &transition {
-                        edit.set_slide_transition(*position, value.as_ref())?;
+                    if let Some(value) = value {
+                        edit.set_slide_transition(*position, value.as_ref())
+                            .map_err(transition_error)?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -194,16 +238,22 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(native_error)?;
-                for position in &targets {
+                for (position, value) in &targets {
                     if metadata {
                         edit.set_slide_properties(*position, name.as_deref(), hidden)?;
                     }
-                    if let Some(value) = &transition {
-                        edit.set_slide_transition(*position, value.as_ref())?;
+                    if let Some(value) = value {
+                        edit.set_slide_transition(*position, value.as_ref())
+                            .map_err(transition_error)?;
                     }
                     if let Some(layout) = &layout {
                         edit.set_slide_layout(*position, layout)?;
                     }
+                }
+                if let Some(bg) = &background {
+                    let positions = targets.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
+                    edit.set_slide_backgrounds(&positions, bg)
+                        .map_err(|e| super::super::background::edit_error(bg, e))?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();

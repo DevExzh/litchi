@@ -229,6 +229,7 @@ impl<'f> SheetHandle<'f> {
         let worksheet = self.eager_worksheet()?;
         Ok(worksheet.column_layout(column).map(|layout| ColumnLayout {
             width_256ths: layout.width_256ths(),
+            xf: layout.format_index(),
             hidden: layout.is_hidden(),
             user_set: layout.is_user_set(),
             outline_level: layout.outline_level(),
@@ -337,6 +338,7 @@ pub(crate) struct RowLayout {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ColumnLayout {
     pub(super) width_256ths: u16,
+    pub(super) xf: u16,
     pub(super) hidden: bool,
     pub(super) user_set: bool,
     pub(super) outline_level: u8,
