@@ -13,6 +13,8 @@ pub(crate) mod fill;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;
+#[cfg(any(feature = "xlsx", feature = "xls", feature = "ods"))]
+pub(crate) mod merge;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
 #[cfg(any(feature = "xlsx", feature = "ods"))]

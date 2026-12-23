@@ -267,6 +267,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "litchi-iwa-codecs"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "litchi-iwa-protos",
+]
+
+[[package]]
 name = "litchi-iwa-common"
 version = "0.1.0"
 dependencies = [
@@ -293,6 +301,7 @@ dependencies = [
 name = "litchi-numbers-wire"
 version = "0.1.0"
 dependencies = [
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-protos",
  "ryu",

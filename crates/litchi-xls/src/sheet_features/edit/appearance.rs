@@ -12,6 +12,8 @@ use crate::{Color, Font, FontEscapement, FontUnderline, Formatting, Palette};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use stream::{EXT_SST, INDEX, Raw, SST};
 
+mod column;
+pub use column::ColumnFormat;
 mod runs;
 pub use runs::RunEdit;
 
@@ -135,9 +137,26 @@ impl Edit {
         change: &CellAppearance,
     ) -> Result<()> {
         change.validate()?;
+        if targets.is_empty() {
+            return Err(invalid("a cell appearance change needs a target"));
+        }
         let next = self.next_operation()?;
         self.ensure_ready()?;
         let globals = globals(&self.stream)?;
+        if change.format.quote_prefix.is_some()
+            || (targets.len() > 4096
+                && change.format.fill_foreground.is_some()
+                && change.number_format.is_none()
+                && change.font == FontChange::default())
+        {
+            let mut checked = HashSet::new();
+            for &(sheet, _) in targets {
+                if checked.insert(sheet) {
+                    let layout = Sheet::parse(&self.stream, globals.worksheet(sheet)?)?;
+                    super::merges::editable(&self.stream, &globals, &layout)?;
+                }
+            }
+        }
         let mut styles = Styles::read(&self.stream, &globals)?;
         for color in [change.format.fill_foreground, change.format.fill_background]
             .into_iter()
@@ -225,9 +244,6 @@ fn resolve(
         {
             return Err(invalid("duplicate cell target"));
         }
-    }
-    if wanted.is_empty() {
-        return Err(invalid("a cell appearance change needs a target"));
     }
     let mut out = Locations {
         fields: Vec::new(),
@@ -527,6 +543,7 @@ struct Styles {
     xf_end: usize,
     new_fonts: Vec<u8>,
     new_formats: Vec<u8>,
+    format_ids: Vec<(String, u16)>,
     new_xfs: Vec<u8>,
     new_extensions: Vec<crate::XfExt>,
 }
@@ -630,6 +647,7 @@ impl Styles {
             xf_end,
             new_fonts: Vec::new(),
             new_formats: Vec::new(),
+            format_ids: Vec::new(),
             new_xfs: Vec::new(),
             new_extensions: Vec::new(),
         })
@@ -651,13 +669,20 @@ impl Styles {
         }) {
             return Ok(id);
         }
-        if formats.len() >= 218 {
+        if let Some((_, id)) = self.format_ids.iter().find(|(text, _)| text == code) {
+            return Ok(*id);
+        }
+        if formats.len() + self.format_ids.len() >= 218 {
             return Err(unsupported("the number format table is full"));
         }
         let id = (164..=392)
-            .find(|&id| self.formatting.number_format(id).is_none())
+            .find(|&id| {
+                self.formatting.number_format(id).is_none()
+                    && self.format_ids.iter().all(|(_, used)| *used != id)
+            })
             .ok_or_else(|| unsupported("no custom format identifier remains"))?;
         crate::writer::biff::write_format_record(&mut self.new_formats, id, code)?;
+        self.format_ids.push((code.to_owned(), id));
         Ok(id)
     }
 

@@ -16,10 +16,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 
+use litchi_iwa_codecs::chart::style::{self as codec, Limits as CodecLimits};
 use litchi_iwa_common::wire::{self, WireField};
 use litchi_iwa_common::{LimitKind as WireLimitKind, WireLimits};
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::chart_style_codec::{self as codec, Limits as CodecLimits};
 use litchi_iwa_text::character::{TextPointSize, TextStyle};
 use litchi_iwa_text::font::Font;
 use litchi_iwa_text_wire::paragraph_style::{

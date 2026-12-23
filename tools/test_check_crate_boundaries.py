@@ -8094,6 +8094,7 @@ fn rewrite_movie_title_operation(
                 encoding="utf-8",
             )
             tests = root / boundaries.KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_TEST_SOURCE
+            tests.parent.mkdir(parents=True, exist_ok=True)
             tests.write_text(
                 "#[test]\nfn lifecycle_rewrite_round_trip() { prepare_comment_storage_lifecycle_rewrite(); execution_requirements; execute; replacing_storage_uuid; unknown; }\n",
                 encoding="utf-8",
@@ -17006,7 +17007,7 @@ fn rewrite_movie_title_operation(
         )
         self.assertEqual(
             boundaries.NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_SOURCE,
-            Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
+            Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
         )
 
     def test_numbers_table_cell_comment_reply_mutation_is_dormant_until_production_marker(

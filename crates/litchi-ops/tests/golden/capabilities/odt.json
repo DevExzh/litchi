@@ -2035,11 +2035,11 @@
       "element": "style",
       "parent": "styles",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2049,8 +2049,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "displayName": {
@@ -2071,6 +2071,40 @@
           "set": false,
           "get": true
         },
+        "id": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "paragraph",
+            "character"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "basedOn": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "next": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "basedOn.path": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "align": {
           "type": "enum",
           "values": [
@@ -2079,38 +2113,159 @@
             "right",
             "justify"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceBefore": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceAfter": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "keepNext": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "keepLines": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "highlight": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "caps": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "smallCaps": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "outlineLvl": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3188,15 +3343,6 @@
       "code": "unsupported_capability",
       "followUp": "ODT drawing and media edits",
       "reason": "frames are created with their content (image or text box), which the body edits do not author yet"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "style",
-      "context": "common-styles",
-      "code": "unsupported_capability",
-      "followUp": "ODT style definitions",
-      "reason": "common styles in styles.xml are read-only; paragraph and run formatting derives automatic styles instead"
     },
     {
       "subject": "operation",

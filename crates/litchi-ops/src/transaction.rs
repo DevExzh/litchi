@@ -62,7 +62,8 @@ impl Diagnostics {
     pub const fn leaf_operations(self) -> usize {
         self.leaf_operations
     }
-    /// Cumulative native snapshot charge, including shared snapshots.
+    /// Cumulative native snapshot charge, including shared snapshots. A DOCX
+    /// run or paragraph added to an earlier result counts what it inserts.
     #[must_use]
     pub const fn snapshot_bytes(self) -> usize {
         self.snapshot_bytes
@@ -1441,9 +1442,7 @@ impl Edit {
             return Ok(None);
         }
         #[cfg(feature = "odt")]
-        if let File::Odt(handle) = &self.current
-            && !handle.is_flat()
-        {
+        if let File::Odt(_) = &self.current {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
             return self.append_odt(&parent, &node, _item);
@@ -1496,11 +1495,7 @@ impl Edit {
         if matches!(self.current, File::Docx(_)) {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
-            return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
-                self.add_docx(parent, node, true, _item).map(Some)
-            } else {
-                Ok(None)
-            };
+            return self.append_docx(&parent, &node, true, _item);
         }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
@@ -1558,10 +1553,7 @@ impl Edit {
             return self.rtf_replay;
         }
         #[cfg(feature = "odt")]
-        if let File::Odt(handle) = &self.current
-            && !handle.is_flat()
-            && self.limits == SemanticLimits::default()
-        {
+        if matches!(self.current, File::Odt(_)) && self.limits == SemanticLimits::default() {
             return true;
         }
         #[cfg(feature = "doc")]
@@ -2886,6 +2878,10 @@ impl Edit {
                 };
                 plan = replanned;
             }
+            if plan.unchanged_format() {
+                self.operations += 1;
+                return Ok(Some(false));
+            }
             let (had_prior, staged) = match &mut self.pending {
                 RunState::XlsCells(run) => (run.first_index().is_some(), run.stage(plan, _index)),
                 _ => {
@@ -3685,33 +3681,16 @@ impl Edit {
         command: bool,
         item: usize,
     ) -> Result<Path<'static>> {
-        use crate::format::docx::append::Run;
-        if Run::accepts(&parent, &node, command) {
-            if let RunState::DocxAppends(run) = &mut self.pending
-                && let Some(path) = run.push(&node, item)?
-            {
-                self.operations += 1;
-                return Ok(path);
-            }
-            // A full run can start again on its published predecessor. A new
-            // run that cannot prove this item leaves it to the ordinary writer.
-            self.flush_pending()?;
-            let File::Docx(handle) = &self.current else {
-                return Err(pending());
-            };
-            let budget = self
-                .limits
-                .max_snapshot_bytes()
-                .saturating_sub(self.snapshot_bytes);
-            if let Some(mut run) = Run::new(handle, budget, item)?
-                && let Some(path) = run.push(&node, item)?
-            {
-                self.begin(RunState::DocxAppends(run));
-                self.operations += 1;
-                return Ok(path);
-            }
+        if let Some(path) = self.append_docx(&parent, &node, command, item)? {
+            return Ok(path);
         }
 
+        // The history keeps the first source and the latest result, so a
+        // later run or paragraph holds only the bytes it inserts.
+        let inserts = self.snapshot_bytes > 0
+            && ["r", "run", "p", "paragraph"]
+                .iter()
+                .any(|kind| node.kind_name().eq_ignore_ascii_case(kind));
         self.flush_pending()?;
         let limits = self.limits.with_snapshot_budget(
             self.limits
@@ -3727,8 +3706,60 @@ impl Edit {
             } else {
                 handle.add_with_limits(parent, node, &limits)?
             };
-            wrap(handle, commit, path)
+            Ok((docx_step(handle, commit, inserts), path))
         })
+    }
+
+    /// Stage an addition at the end of the body in the pending append run, or
+    /// in a new one. `None` leaves it to the ordinary writer.
+    #[cfg(feature = "docx")]
+    fn append_docx(
+        &mut self,
+        parent: &crate::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        command: bool,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        use crate::format::docx::append::{Item, Run};
+        self.check()?;
+        let result = (|| {
+            let last = match &self.pending {
+                RunState::DocxAppends(run) => run.last(),
+                _ => None,
+            };
+            let Some(item) = Item::parse(parent, node, command, last) else {
+                return Ok(None);
+            };
+            self.admit_docx_operation()?;
+            if let RunState::DocxAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&item, index)?
+            {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            // A full run can start again on its published predecessor. A new
+            // run that cannot prove this item leaves it to the ordinary writer.
+            self.flush_pending()?;
+            if !item.starts_run() {
+                return Ok(None);
+            }
+            let File::Docx(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            if let Some(mut run) = Run::new(handle, budget, index)?
+                && let Some(path) = run.push(&item, index)?
+            {
+                self.begin(RunState::DocxAppends(run));
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            Ok(None)
+        })();
+        result.map_err(|error| self.poison(error, index))
     }
 
     /// Add to a Keynote presentation: a new slide, text box, shape or
@@ -3907,19 +3938,32 @@ fn wrap<T>(
     commit: crate::format::docx::write::Commit,
     value: T,
 ) -> Result<(Step, T)> {
+    Ok((docx_step(before, commit, false), value))
+}
+
+/// The step of a DOCX commit, charged with both document parts, or with
+/// `inserts` only with the bytes an insertion added to the main part.
+#[cfg(feature = "docx")]
+fn docx_step(
+    before: &crate::format::docx::Docx,
+    commit: crate::format::docx::write::Commit,
+    inserts: bool,
+) -> Step {
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
-    let snapshot_bytes = main.before().len().saturating_add(main.after().len());
-    Ok((
-        Step {
-            before: File::Docx(before.clone()),
-            after: File::Docx(after),
-            leaf: Leaf::Docx(Box::new(main.into_changes())),
-            leaf_operations,
-            snapshot_bytes,
-        },
-        value,
-    ))
+    let (old, new) = (main.before().len(), main.after().len());
+    let snapshot_bytes = if inserts && new > old {
+        new - old
+    } else {
+        old.saturating_add(new)
+    };
+    Step {
+        before: File::Docx(before.clone()),
+        after: File::Docx(after),
+        leaf: Leaf::Docx(Box::new(main.into_changes())),
+        leaf_operations,
+        snapshot_bytes,
+    }
 }
 
 #[cfg(feature = "doc")]
@@ -3986,11 +4030,15 @@ fn wrap_xls<T>(
     } = commit;
     Ok((
         Step {
+            snapshot_bytes: if before.same_snapshot(&after) {
+                0
+            } else {
+                snapshot_bytes
+            },
             before: File::Xls(before),
             after: File::Xls(after),
             leaf: Leaf::Xls(Box::new(patch)),
             leaf_operations: operations,
-            snapshot_bytes,
         },
         value,
     ))

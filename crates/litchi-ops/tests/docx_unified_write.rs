@@ -198,6 +198,7 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             // through its numId.
             "listStyle" => Props::new().with(litchi_ops::Key::wire(key), "bullet"),
             "start" => Props::new().with(litchi_ops::Key::wire(key), 3),
+            "font" => sample_run_props(key),
             _ if key.starts_with("markRPr.") => sample_run_props(key),
             _ => panic!("unhandled writable DOCX paragraph property {key}"),
         };
@@ -212,7 +213,13 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
 fn sample_run_props(key: &'static str) -> Props<'static> {
     match key.strip_prefix("markRPr.").unwrap_or(key) {
         "text" => Props::new().with(litchi_ops::Key::wire(key), "live run"),
-        "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
+        "kern" => Props::new().with(litchi_ops::Key::wire(key), 28),
+        "em" => Props::new().with(litchi_ops::Key::wire(key), "dot"),
+        "vertAlign" => Props::new().with(litchi_ops::Key::wire(key), "sub"),
+        "bdr" => Props::new().with(litchi_ops::Key::wire(key), "single;8;667788"),
+        "fill" | "shading" => Props::new().with(litchi_ops::Key::wire(key), "#112233"),
+        "rtl" | "snapToGrid" | "specVanish" => Props::new().with(litchi_ops::Key::wire(key), true),
+        "font" | "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
             Props::new().with(litchi_ops::Key::wire(key), "Arial")
         },
         "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" => {
@@ -342,11 +349,16 @@ fn every_advertised_paragraph_and_run_setter_is_live_after_reopen() {
             for property in writable {
                 let key = property.name();
                 let original = open();
-                let before = snapshot(&original, path);
+                let view = if kind == "paragraph" && key == "font" {
+                    "/body/p[1]/r[1]"
+                } else {
+                    path
+                };
+                let before = snapshot(&original, view);
                 let updated = original
                     .set(path, sample_props(kind, key))
                     .unwrap_or_else(|error| panic!("{mode} {kind} {key}: set failed: {error}"));
-                let after = snapshot(&updated, path);
+                let after = snapshot(&updated, view);
                 assert_ne!(before, after, "{mode} {kind} {key}: setter was inert");
 
                 let bytes = updated.to_bytes().unwrap_or_else(|error| {
@@ -355,7 +367,7 @@ fn every_advertised_paragraph_and_run_setter_is_live_after_reopen() {
                 let reopened = litchi_ops::open_bytes(bytes)
                     .unwrap_or_else(|error| panic!("{mode} {kind} {key}: reopen failed: {error}"));
                 assert_eq!(
-                    snapshot(&reopened, path),
+                    snapshot(&reopened, view),
                     after,
                     "{mode} {kind} {key}: readback"
                 );
