@@ -225,3 +225,65 @@ fn fills_share_a_slide_and_report_native_changes_across_chunks() {
         assert!(!same.diagnostics().changed());
     }
 }
+
+#[test]
+fn structural_runs_keep_paths_sequential_bytes_and_exact_undo() {
+    let bytes = fixture(3);
+    let adds: Vec<_> = (0..5)
+        .map(|i| {
+            let mut add = BatchItem::new("add");
+            add.parent = Some("/slide[1]".into());
+            add.kind = Some("shape".into());
+            let mut props = Props::new()
+                .with(litchi_ops::Key::wire("width"), "24pt")
+                .with(litchi_ops::Key::wire("height"), "42pt")
+                .with(litchi_ops::Key::wire("text"), "Hello & world");
+            if i % 2 == 0 {
+                props = props.with(litchi_ops::Key::wire("fill"), "#ABCDEF");
+            }
+            add.props = Some(props);
+            add
+        })
+        .collect();
+    let remove = |i| {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(format!("/slide[1]/shape[{i}]").into());
+        item
+    };
+    let removes = vec![remove(2), remove(1), remove(1)];
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for items in [&adds, &removes] {
+            let batch = file.batch(items, BatchMode::Atomic).unwrap();
+            let sequential = file.batch(items, BatchMode::BestEffort).unwrap();
+            assert_eq!(batch.diagnostics().commits(), 1, "eager {eager}");
+            assert_eq!(batch.diagnostics().operations(), items.len());
+            assert_eq!(
+                batch.file().to_bytes().unwrap(),
+                sequential.file().to_bytes().unwrap()
+            );
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            for (a, b) in batch.value().iter().zip(sequential.value()) {
+                let (ItemResult::Applied(a), ItemResult::Applied(b)) = (a, b) else {
+                    panic!("expected success")
+                };
+                assert_eq!(a.path, b.path);
+                assert!(a.changed && b.changed);
+            }
+        }
+        let err = file
+            .batch([remove(2), remove(3)], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(err.item(), Some(1));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

@@ -1,0 +1,137 @@
+//! Consecutive direct adds or removals. The caller retains the wire items
+//! until publication so a declined splice can use ordinary item dispatch.
+use super::{
+    Commit, DirectKind, NativeEdit, Pptx, SemanticLimits, commit_native, direct_path, index_of,
+    new_native_edit_with_snapshot_budget,
+};
+use crate::batch::BatchOp;
+use crate::format::pptx::shape_add::Addition;
+use litchi_core::Position;
+use litchi_core::selector::{Path, Predicate, Step};
+use litchi_pptx::opened::{ShapeAddition, ShapeBatch, TextAssignment, TextTarget};
+
+type Paths = Vec<Option<Box<Path<'static>>>>;
+
+fn slide(op: &BatchOp<'_>) -> Option<usize> {
+    match op {
+        BatchOp::Add { parent, node }
+            if parent.path().is_absolute()
+                && ["shape", "textbox"]
+                    .iter()
+                    .any(|k| node.kind_name().eq_ignore_ascii_case(k)) =>
+        {
+            let [step] = parent.path().steps() else {
+                return None;
+            };
+            index_of(step, &["slide"])
+        },
+        BatchOp::Remove { target } => Some(direct_path(target.path()?.path())?.0),
+        _ => None,
+    }
+}
+
+impl Pptx {
+    pub(crate) fn direct_shapes(
+        &self,
+        ops: &[BatchOp<'_>],
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, Paths)> {
+        if !self.supports_shape_add() || !self.supports_shape_removal() {
+            return None;
+        }
+        self.check_source_for_write().ok()?;
+        let source = self.editable_owner().ok()?;
+        let mut edit =
+            new_native_edit_with_snapshot_budget(self, &source, limits.max_snapshot_bytes())
+                .ok()?;
+        let mut paths = Vec::new();
+        let mut operations = ops.len();
+        let mut charge = 0usize;
+        for group in ops.chunk_by(|a, b| slide(a) == slide(b)) {
+            let pos = Position::new(slide(group.first()?)?);
+            let mut additions = Vec::new();
+            let mut ordinals = Vec::new();
+            for op in group {
+                match op {
+                    BatchOp::Add { node, .. } => {
+                        let add = Addition::parse(node, limits).ok()?;
+                        if add.name.is_some()
+                            || add
+                                .click
+                                .for_add(self.slides_in_catalog().ok()?)
+                                .ok()?
+                                .is_some()
+                        {
+                            return None;
+                        }
+                        charge = charge
+                            .checked_add(add.format.charge())?
+                            .checked_add(add.text.as_ref().map_or(0, String::len))?;
+                        if charge > limits.max_staged_bytes() {
+                            return None;
+                        }
+                        additions.push(add);
+                    },
+                    BatchOp::Remove { target } => {
+                        let (_, DirectKind::Shape, ordinal, None) =
+                            direct_path(target.path()?.path())?
+                        else {
+                            return None;
+                        };
+                        ordinals.push(ordinal);
+                    },
+                    _ => return None,
+                }
+            }
+            let mut shapes = Vec::new();
+            for a in &mut additions {
+                shapes.push(ShapeAddition {
+                    preset: a.format.take_geometry(),
+                    text: a.text.as_deref().unwrap_or(""),
+                    bounds: a.bounds,
+                });
+            }
+            let batch = if shapes.is_empty() {
+                ShapeBatch::Remove(&ordinals)
+            } else {
+                ShapeBatch::Append(&shapes)
+            };
+            let (scene, first) = match &mut edit {
+                NativeEdit::Source(e) => e.edit_direct_shapes(pos, batch),
+                NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch),
+            }
+            .ok()?;
+            paths.extend(ordinals.iter().map(|_| None));
+            let mut formats = Vec::new();
+            for (i, a) in additions.iter().enumerate() {
+                let path = Path::from_steps([
+                    Step::new("slide").with(Predicate::Index(pos)),
+                    Step::new("shape").with(Predicate::Index(Position::new(first + i))),
+                ]);
+                paths.push(Some(Box::new(path)));
+                if !a.format.is_empty() {
+                    formats.push(TextAssignment::new(
+                        TextTarget::Shape {
+                            shape: Position::new(scene + i),
+                        },
+                        a.format.properties(),
+                    ));
+                }
+            }
+            if !formats.is_empty() {
+                operations += formats.len();
+                let chunks: Vec<_> = formats
+                    .chunks(litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS)
+                    .collect();
+                match &mut edit {
+                    NativeEdit::Source(e) => e.set_text_property_chunks(pos, &chunks),
+                    NativeEdit::Eager(e) => e.set_text_property_chunks(pos.get(), &chunks),
+                }
+                .ok()?;
+            }
+        }
+        let (_, commit) = commit_native(self, source, edit, operations).ok()?;
+        self.check_source_for_write().ok()?;
+        Some((commit, paths))
+    }
+}

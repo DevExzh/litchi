@@ -20,6 +20,8 @@
 //! notes plans join a run on eager owners only; a source owner's notes
 //! writes keep the ordinary writer, which promotes it.
 
+mod structure;
+
 use super::text::{self, TextValues};
 use super::{Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error};
 use crate::format::pptx::spec::{Kind, PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};

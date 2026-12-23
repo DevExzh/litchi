@@ -14,6 +14,7 @@ mod ole_equation;
 mod picture;
 mod placeholders;
 mod settings;
+pub(super) mod shape_batch;
 mod smartart;
 mod table;
 mod text;

@@ -17,6 +17,8 @@ mod import;
 mod limits;
 mod merge;
 mod options;
+#[cfg(feature = "pptx")]
+mod pptx;
 mod refresh;
 mod steps;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
