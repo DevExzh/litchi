@@ -1,11 +1,11 @@
-//! Publish direct shape commands together when every item is admitted.
+//! Publish direct shape commands together up to the first refusal.
 use super::{Edit, File, Path, Result, SemanticLimits, wrap_pptx};
-use crate::batch::BatchOp;
+use crate::batch::BatchItem;
 
 impl Edit {
     pub(crate) fn pptx_shapes(
         &mut self,
-        ops: &[BatchOp<'_>],
+        ops: &[BatchItem<'_>],
     ) -> Result<Option<Vec<Option<Box<Path<'static>>>>>> {
         self.flush_pending()?;
         let File::Pptx(base) = &self.current else {
@@ -31,7 +31,7 @@ impl Edit {
         }
         let (step, paths) = wrap_pptx(base, commit, paths)?;
         self.admit_published(step, Vec::new())?;
-        self.operations += ops.len();
+        self.operations += paths.len();
         Ok(Some(paths))
     }
 }

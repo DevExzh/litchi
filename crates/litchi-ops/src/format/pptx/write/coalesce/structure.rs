@@ -4,7 +4,7 @@ use super::{
     Commit, DirectKind, NativeEdit, Pptx, SemanticLimits, commit_native, direct_path, index_of,
     new_native_edit_with_snapshot_budget,
 };
-use crate::batch::BatchOp;
+use crate::batch::{BatchItem, BatchOp};
 use crate::format::pptx::shape_add::Addition;
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
@@ -33,7 +33,7 @@ fn slide(op: &BatchOp<'_>) -> Option<usize> {
 impl Pptx {
     pub(crate) fn direct_shapes(
         &self,
-        ops: &[BatchOp<'_>],
+        items: &[BatchItem<'_>],
         limits: &SemanticLimits,
     ) -> Option<(Commit, Paths)> {
         if !self.supports_shape_add() || !self.supports_shape_removal() {
@@ -42,8 +42,9 @@ impl Pptx {
         self.check_source_for_write().ok()?;
         let source = self.editable_owner().ok()?;
         // As for one add, a custom name selects the eager editor.
+        let mut ops = items.iter().map(BatchOp::try_from).peekable();
         let promoted;
-        let owner = if matches!(ops.first()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
+        let owner = if matches!(ops.peek()?.as_ref().ok()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
         {
             promoted = super::Editable::Eager(
                 crate::format::pptx::smartart::eager(&source, self.0.ooxml_limits).ok()?,
@@ -55,16 +56,24 @@ impl Pptx {
         let mut edit =
             new_native_edit_with_snapshot_budget(self, owner, limits.max_snapshot_bytes()).ok()?;
         let mut paths = Vec::new();
-        let mut operations = ops.len();
+        let mut operations = 0;
         let mut charge = 0usize;
-        for group in ops.chunk_by(|a, b| slide(a) == slide(b)) {
-            let pos = Position::new(slide(group.first()?)?);
+        // Admit one slide at a time. On a malformed add, commit the
+        // already admitted prefix before dispatching the bad item alone.
+        let mut refused = false;
+        while let Some(Ok(first)) = ops.peek() {
+            let pos = Position::new(slide(first)?);
             let mut additions = Vec::new();
             let mut ordinals = Vec::new();
-            for op in group {
+            while let Some(Ok(op)) =
+                ops.next_if(|next| next.as_ref().is_ok_and(|op| slide(op) == Some(pos.get())))
+            {
                 match op {
                     BatchOp::Add { node, .. } => {
-                        let add = Addition::parse(node, limits).ok()?;
+                        let Ok(add) = Addition::parse(&node, limits) else {
+                            refused = true;
+                            break;
+                        };
                         if (add.name.is_some() && matches!(edit, NativeEdit::Source(_)))
                             || add
                                 .click
@@ -93,6 +102,9 @@ impl Pptx {
                     },
                     _ => return None,
                 }
+            }
+            if additions.is_empty() && ordinals.is_empty() {
+                break;
             }
             let mut shapes = Vec::new();
             for a in &mut additions {
@@ -142,8 +154,14 @@ impl Pptx {
                 }
                 .ok()?;
             }
+            if refused {
+                break;
+            }
         }
-        let (_, commit) = commit_native(self, source, edit, operations).ok()?;
+        if paths.is_empty() {
+            return None;
+        }
+        let (_, commit) = commit_native(self, source, edit, operations + paths.len()).ok()?;
         self.check_source_for_write().ok()?;
         Some((commit, paths))
     }
