@@ -25,6 +25,7 @@
 //! [`family!`].
 
 mod accounting;
+pub(crate) mod insertion;
 
 use accounting::RetainedAccounting;
 use std::collections::BTreeSet;
@@ -1885,15 +1886,22 @@ impl SheetLayout {
         self.units.iter().filter(move |unit| unit.kind == kind)
     }
 
-    /// Insert before the first higher-ranked unit. In [MS-XLSB] 2.1.7.62
-    /// the only alternate block immediately before BrtEndSheet is the
-    /// sheet's ACUID. Earlier ACUID blocks can belong to hyperlinks.
+    /// In [MS-XLSB] 2.1.7.62 an ACUID belongs to the following hyperlink
+    /// or, immediately before BrtEndSheet, to the sheet itself.
     pub(crate) fn insertion(&self, rank: Rank) -> usize {
-        self.units
-            .iter()
-            .find(|unit| unit.rank.is_some_and(|other| other > rank))
-            .or_else(|| self.units.last().filter(|unit| unit.kind == kind::AC_BEGIN))
-            .map_or(self.end_sheet, |unit| unit.span.start)
+        let mut previous = None;
+        for unit in &self.units {
+            if unit.rank.is_some_and(|other| other > rank) {
+                if unit.kind == kind::H_LINK
+                    && let Some(start) = previous
+                {
+                    return start;
+                }
+                return unit.span.start;
+            }
+            previous = (unit.kind == kind::AC_BEGIN).then_some(unit.span.start);
+        }
+        previous.unwrap_or(self.end_sheet)
     }
 }
 

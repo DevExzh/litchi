@@ -14,6 +14,7 @@ use super::codec::{parse_cache, parse_views, write_cache, write_views};
 use super::model::{Cache, MAX_CACHES, MAX_VIEWS, Views};
 use super::validation::{cache as validate_cache, views as validate_views};
 use crate::package::error::{Error, Result};
+use crate::part_edit::insertion::ViewCollection;
 use crate::raw::{Cursor, Encoder, Records, kind};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use std::char;
@@ -678,7 +679,7 @@ fn store_views_inner(
         package.remove_part(&PackURI::new(&old.part_name)?);
     }
     if views.items.is_empty() {
-        worksheet_blob = rewrite_block(&worksheet_blob, old_block, None, kind::END_SHEET)?;
+        worksheet_blob = ViewCollection::Slicers.rewrite(&worksheet_blob, old_block, None)?;
         crate::worksheet_index::maintain(
             package,
             worksheet,
@@ -698,12 +699,8 @@ fn store_views_inner(
     )))?;
     let replacement =
         write_single_ref(&relationship_id, kind::BEGIN_SLICER_EX, kind::END_SLICER_EX)?;
-    worksheet_blob = rewrite_block(
-        &worksheet_blob,
-        old_block,
-        Some(&replacement),
-        kind::END_SHEET,
-    )?;
+    worksheet_blob =
+        ViewCollection::Slicers.rewrite(&worksheet_blob, old_block, Some(&replacement))?;
     crate::worksheet_index::maintain(
         package,
         worksheet,

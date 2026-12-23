@@ -2,8 +2,8 @@
 //! Each run starts at its paragraph’s default character state.
 
 use super::{
-    Commit, EditOptions, NativeLimits, NewNode, ParagraphLayoutPatch, Path, PathArg, Position,
-    Result, Rtf, RunTables, SemanticLimits, coalesce,
+    Commit, NewNode, ParagraphLayoutPatch, Path, PathArg, Position, Result, Rtf, RunTables,
+    SemanticLimits, coalesce,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
@@ -14,6 +14,7 @@ pub(crate) struct Appends {
     base: Rtf,
     tables: RunTables,
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
+    overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
@@ -27,6 +28,10 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && matches!(node.placement(), None | Some(super::Placement::End))
         && node.props().get(Key::wire("align")).is_some()
         && node.props().get(Key::wire("text")).is_none()
+        && !node.props().iter().any(|(key, _)| {
+            matches!(key.as_str().len(), 5 | 7 | 9)
+                && super::super::paragraph::canonical(key.as_str()).eq_ignore_ascii_case("style")
+        })
 }
 
 impl Appends {
@@ -45,6 +50,7 @@ impl Appends {
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             paragraphs: Vec::new(),
+            overrides: Vec::new(),
             runs: Vec::new(),
             ordinal: 0,
             bytes: 0,
@@ -60,6 +66,13 @@ impl Appends {
         let path = if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
+            if !fields.appearance.is_empty() {
+                let patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
+                self.bytes = self
+                    .bytes
+                    .saturating_add(super::appearance::staged_bytes(&patch));
+                self.overrides.push((position, patch));
+            }
             self.paragraphs
                 .push((fields.alignment, fields.layout.unwrap_or_default()));
             self.ordinal = 0;
@@ -95,15 +108,13 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
-        let options = EditOptions::new().semantic_limits(
-            NativeLimits::builder()
-                .max_operations(limits.max_operations())?
-                .max_replacement_bytes(limits.max_staged_bytes())?
-                .build()?,
-        );
-        let native = self
-            .tables
-            .commit_body(&self.paragraphs, &self.runs, options)?;
+        let options = super::destination::native_options(limits)?;
+        let native = self.tables.commit_body_with_appearance(
+            &self.paragraphs,
+            &self.runs,
+            &self.overrides,
+            options,
+        )?;
         let commit = super::publish_format(&self.base, native, limits)?;
         Ok((self.base, commit))
     }

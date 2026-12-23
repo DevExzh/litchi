@@ -41,6 +41,10 @@ pub enum FileVersionPolicy {
 #[derive(Debug)]
 struct FileState {
     file: File,
+    // Only path opens own the cursor exclusively. Positional reads never
+    // use it, but two simultaneous file copies must not advance it together.
+    #[cfg(unix)]
+    copy_cursor: Option<Mutex<()>>,
     source_id: u64,
     version_policy: FileVersionPolicy,
     version: Mutex<FileVersionState>,
@@ -145,7 +149,11 @@ impl FileSource {
     /// [`io::ErrorKind::InvalidInput`] when the resolved object is not a
     /// regular file.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::from_regular_file(super::open_regular_file(path)?)
+        Self::from_regular_file(
+            super::open_regular_file(path)?,
+            #[cfg(unix)]
+            Some(Mutex::new(())),
+        )
     }
 
     /// Takes ownership of an already-open regular file without reading it.
@@ -155,10 +163,17 @@ impl FileSource {
     /// Returns an error from inspecting the file, or
     /// [`io::ErrorKind::InvalidInput`] when the handle is not a regular file.
     pub fn from_file(file: File) -> io::Result<Self> {
-        Self::from_regular_file(super::regular_file(file)?)
+        Self::from_regular_file(
+            super::regular_file(file)?,
+            #[cfg(unix)]
+            None,
+        )
     }
 
-    fn from_regular_file(file: File) -> io::Result<Self> {
+    fn from_regular_file(
+        file: File,
+        #[cfg(unix)] copy_cursor: Option<Mutex<()>>,
+    ) -> io::Result<Self> {
         let file = prepare_file(file)?;
         let metadata = file.metadata()?;
         let version_policy = version_policy(&metadata);
@@ -171,6 +186,8 @@ impl FileSource {
         Ok(Self {
             state: Arc::new(FileState {
                 file,
+                #[cfg(unix)]
+                copy_cursor,
                 source_id,
                 version_policy,
                 published: Published::new(&state),
@@ -204,6 +221,23 @@ impl ReadAt for FileSource {
                 other => return other,
             }
         }
+    }
+
+    #[cfg(unix)]
+    fn try_copy_file(&self, length: u64, to: &mut File) -> io::Result<bool> {
+        use std::io::{Read, Seek};
+        let Some(cursor) = &self.state.copy_cursor else {
+            return Ok(false);
+        };
+        let _guard = cursor
+            .lock()
+            .map_err(|_| io::Error::other("copy cursor poisoned"))?;
+        let mut input = &self.state.file;
+        input.rewind()?;
+        if io::copy(&mut input.take(length), to)? != length {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(true)
     }
 
     fn version(&self) -> io::Result<SourceVersion> {
@@ -540,7 +574,26 @@ fn metadata_fingerprint(metadata: &Metadata) -> MetadataFingerprint {
 mod tests {
     #![allow(clippy::expect_used, reason = "test assertions panic by design")]
 
-    use super::{metadata_fingerprint, probe_fingerprint};
+    use super::{FileSource, ReadAt, metadata_fingerprint, probe_fingerprint};
+
+    #[test]
+    fn file_copies_are_bounded_and_leave_caller_cursors_alone() -> std::io::Result<()> {
+        use std::io::Seek;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input");
+        std::fs::write(&path, b"abcdef")?;
+        let source = FileSource::open(&path)?;
+        for length in [6, 3] {
+            let mut output = tempfile::tempfile()?;
+            assert!(source.try_copy_file(length, &mut output)?);
+            assert_eq!(output.metadata()?.len(), length);
+        }
+        let mut input = std::fs::File::open(&path)?;
+        let shared = FileSource::from_file(input.try_clone()?)?;
+        assert!(!shared.try_copy_file(6, &mut tempfile::tempfile()?)?);
+        assert_eq!(input.stream_position()?, 0);
+        Ok(())
+    }
 
     /// The fast probe reads the fingerprint the locked path compares, so an
     /// unchanged file takes the fast path.
