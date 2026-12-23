@@ -17,6 +17,7 @@ mod elements;
 mod equations;
 pub(crate) mod find;
 mod table;
+mod text;
 
 use std::collections::HashSet;
 use std::mem::size_of;
@@ -558,7 +559,7 @@ fn plan_set(
         let requested = pending.subset(mask);
         let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
 
-        let formatting = elements::body_formats(&nodes, &requested, limits)?;
+        let formatting = elements::body_formats(&nodes, &requested, limits, &mut plans)?;
         let ordinary = if let Some((rest, extra)) = formatting {
             spans.extend(extra);
             rest
@@ -948,6 +949,8 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     }
     let mut level = None;
     let mut dependent = 0u128;
+    let mut language = 0u128;
+    let mut replace_run = false;
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
@@ -964,7 +967,9 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
             mask |= 1 << i;
             continue;
         }
-        if spec.name == "level" {
+        if spec.name == "lang" {
+            language = 1 << i;
+        } else if spec.name == "level" {
             level = Some(i);
         } else if super::spec::is_character_key(spec.name) {
             dependent |= 1 << i;
@@ -980,6 +985,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
             && let Ok(Some(text)) = node.text_member()
         {
             if requested.as_text() != Some(text.as_ref()) {
+                replace_run = kind == Kind::Run;
                 mask |= 1 << i;
             }
             continue;
@@ -1007,6 +1013,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         if !equal {
             mask |= 1 << i;
         }
+    }
+    // The new text can cover a different set of spelling runs.
+    if replace_run {
+        mask |= language;
     }
     // A new level changes the source of inherited paragraph, character
     // and ruler values. Their native owners compare with the destination
@@ -1885,11 +1895,9 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
-        let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ppt)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
+        let (index, entry) = table
+            .resolve(key.as_str())
+            .map_err(|error| text::property_error(key.as_str(), error))?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
                 Code::InternalError,

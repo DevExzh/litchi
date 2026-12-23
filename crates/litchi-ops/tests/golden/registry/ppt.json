@@ -1211,6 +1211,12 @@
           "set": true,
           "get": true
         },
+        "lang": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "link": {
           "type": "string",
           "clearable": true,
@@ -1557,6 +1563,12 @@
           "get": true
         },
         "font.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang": {
           "type": "string",
           "add": false,
           "set": true,
@@ -3424,6 +3436,12 @@
           "set": true,
           "get": true
         },
+        "lang": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -3541,6 +3559,12 @@
         },
         "subscript": {
           "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true
