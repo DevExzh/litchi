@@ -765,7 +765,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let mut splices = Vec::new();
     let mut regions: Option<Vec<section::Region>> = None;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
-    for mark in marks {
+    for (ordinal, mark) in marks.iter().enumerate() {
         match mark {
             Mark::FieldInstruction { field, instruction } => {
                 let group = field_group(&source, package, *field)?;
@@ -830,7 +830,8 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 let region = regions
                     .get(*section)
                     .ok_or(Error::DestinationOutOfRange("section"))?;
-                section_splices(&source, region, values, &mut splices)?;
+                section_splices(&source, region, values, &mut splices)
+                    .map_err(|e| e.at_update(ordinal))?;
             },
         }
     }
@@ -893,18 +894,11 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     if source.text() != candidate.text() {
         return refuse("the RTF mark edit changed the body text");
     }
-    let mut updates = vec![None; source.sections().len()];
-    let mut all_sections = true;
-    for mark in marks {
-        if let Mark::SectionValues { section, values } = mark {
-            *updates
-                .get_mut(*section)
-                .ok_or(Error::DestinationOutOfRange("section"))? = Some(values);
-        } else {
-            all_sections = false;
-        }
-    }
-    let marks = if all_sections { &[][..] } else { marks };
+    let marks = if section::verify(source, candidate, marks)? {
+        &[][..]
+    } else {
+        marks
+    };
     let before: Vec<_> = source.body().paragraphs().collect();
     let after: Vec<_> = candidate.body().paragraphs().collect();
     if before.len() != after.len() {
@@ -1006,25 +1000,6 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     for name in inserted {
         if !candidate.model().bookmarks().contains(name) {
             return refuse("an inserted RTF bookmark does not read back");
-        }
-    }
-    // Sections: the edited page setup, every other section unchanged.
-    let sections_before = source.sections();
-    let sections_after = candidate.sections();
-    if sections_before.len() != sections_after.len() {
-        return refuse("the RTF mark edit changed the section count");
-    }
-    for ((left, right), update) in sections_before.iter().zip(sections_after).zip(updates) {
-        let mut expected = left.properties.clone();
-        if let Some(values) = update {
-            for value in values {
-                value.apply(&mut expected);
-            }
-        }
-        if expected != right.properties
-            || format!("{:?}", left.headers_footers) != format!("{:?}", right.headers_footers)
-        {
-            return refuse("an RTF section does not read back as staged");
         }
     }
     let same_tables = source.tables().len() == candidate.tables().len()

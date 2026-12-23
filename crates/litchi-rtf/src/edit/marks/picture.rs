@@ -43,12 +43,41 @@ impl PicturePatch {
     /// Whether an assignment differs from the original displayed properties.
     #[must_use]
     pub fn changes(&self, picture: &Picture<'_>) -> bool {
-        geometry::resolve(picture, self).map_or(true, |v| v != [None; 8])
-            || self
-                .alt
-                .as_deref()
-                .is_some_and(|s| s != picture.alt_text().unwrap_or_default())
-            || self.data.as_deref().is_some_and(|b| b != picture.data())
+        self.check(picture).unwrap_or(true)
+    }
+
+    /// Check one update against its original picture and report whether it changes anything.
+    ///
+    /// # Errors
+    /// Refuses unrepresentable geometry, invalid alternative text or an unsupported image.
+    pub fn check(&self, picture: &Picture<'_>) -> Result<bool, Error> {
+        Ok(self.plan(picture)?.is_some())
+    }
+
+    fn plan(&self, picture: &Picture<'_>) -> Result<Option<Controls>, Error> {
+        let controls = geometry::resolve(picture, self)?;
+        let alt = self
+            .alt
+            .as_deref()
+            .filter(|s| *s != picture.alt_text().unwrap_or_default());
+        let data = self.data.as_deref().filter(|b| *b != picture.data());
+        if let Some(s) = alt
+            && (s.trim() != s || s.chars().any(char::is_control))
+        {
+            return Err(Error::unsupported_source(
+                "RTF picture alt text cannot have outer spaces or control characters",
+            ));
+        }
+        if let Some(bytes) = data {
+            picture_payload::validate_supported_image(
+                crate::picture::detect_image_type(bytes),
+                bytes,
+            )
+            .map_err(|_| {
+                Error::unsupported_source("RTF picture src requires PNG or JPEG image data")
+            })?;
+        }
+        Ok((alt.is_some() || data.is_some() || controls != [None; 8]).then_some(controls))
     }
 }
 
@@ -71,7 +100,9 @@ impl Package {
     }
 }
 
-const INVALID: Error = Error::unsupported_source("invalid or ambiguous RTF inline picture update");
+const INVALID: Error = Error::unsupported_source(
+    "cannot isolate or verify the RTF picture controls in the source group",
+);
 
 impl Edit {
     /// Publish a batch indexed by the source package's inline pictures.
@@ -88,10 +119,11 @@ impl Edit {
         let mut pending = vec![None; pictures.len()];
         let mut controls = Vec::with_capacity(updates.len());
         for (ordinal, (index, patch)) in updates.iter().enumerate() {
-            controls.push(geometry::resolve(
-                pictures.get(*index).ok_or(INVALID)?,
-                patch,
-            )?);
+            controls.push(
+                patch
+                    .plan(pictures.get(*index).ok_or(INVALID)?)
+                    .map_err(|e| e.at_update(ordinal))?,
+            );
             if pending
                 .get_mut(*index)
                 .ok_or(INVALID)?
@@ -113,7 +145,7 @@ impl Edit {
                 continue;
             };
             found += 1;
-            if !patch.changes(pictures.get(index).ok_or(INVALID)?) {
+            if controls.get(ordinal).ok_or(INVALID)?.is_none() {
                 *pending.get_mut(index).ok_or(INVALID)? = None;
                 continue;
             }
@@ -124,13 +156,15 @@ impl Edit {
                 .map_or(0, Vec::len)
                 .saturating_mul(2)
                 .saturating_add(patch.alt.as_ref().map_or(0, String::len));
-            self.charge_replacement(charge)?;
+            self.charge_replacement(charge)
+                .map_err(|e| e.at_update(ordinal))?;
             if anchor.wrapper == Some(Wrapper::ShapePicture)
                 && let Some(next) = anchors.get(i + 1)
                 && next.wrapper == Some(Wrapper::NonShapePicture)
                 && next.offset == anchor.offset
             {
-                self.charge_replacement(charge)?;
+                self.charge_replacement(charge)
+                    .map_err(|e| e.at_update(ordinal))?;
                 *pending.get_mut(next.index).ok_or(INVALID)? = Some((ordinal, patch));
             }
         }
@@ -169,9 +203,10 @@ impl Edit {
                 nested.get(..end).ok_or(INVALID)?,
                 pictures.get(index).ok_or(INVALID)?,
                 patch,
-                *controls.get(ordinal).ok_or(INVALID)?,
+                controls.get(ordinal).copied().flatten().ok_or(INVALID)?,
                 &mut out,
-            )?;
+            )
+            .map_err(|e| e.at_update(ordinal))?;
         }
         out.sort_by_key(|(range, _)| (range.start, range.end));
         if view.is_some() {
@@ -192,7 +227,7 @@ impl Edit {
         }
         for ((old, new), patch) in pictures.iter().zip(next.pictures()).zip(pending) {
             if let Some((ordinal, patch)) = patch {
-                let expected = controls.get(ordinal).ok_or(INVALID)?;
+                let expected = controls.get(ordinal).copied().flatten().ok_or(INVALID)?;
                 if expected
                     .iter()
                     .zip(fields(new))
@@ -207,7 +242,7 @@ impl Edit {
                     || new.alt_text().unwrap_or_default()
                         != patch.alt.as_deref().or(old.alt_text()).unwrap_or_default()
                 {
-                    return Err(INVALID);
+                    return Err(INVALID.at_update(ordinal));
                 }
             } else if old != new {
                 return Err(INVALID);
@@ -249,9 +284,6 @@ fn splice_picture(
     if let Some(alt) = &patch.alt
         && picture.alt_text().unwrap_or_default() != alt
     {
-        if alt.trim() != alt || alt.chars().any(char::is_control) {
-            return Err(INVALID);
-        }
         let value = format!("{{\\sv {}}}", escape(alt));
         let mut descriptions = picture
             .shape_properties
@@ -261,7 +293,9 @@ fn splice_picture(
             .filter(|(_, p)| p.name.eq_ignore_ascii_case("wzDescription"));
         if let Some((index, property)) = descriptions.next() {
             if descriptions.next().is_some() || property.binary_value.is_some() {
-                return Err(INVALID);
+                return Err(Error::unsupported_source(
+                    "RTF alt needs a single text description",
+                ));
             }
             let sv = groups
                 .iter()

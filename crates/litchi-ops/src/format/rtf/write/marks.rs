@@ -404,7 +404,7 @@ pub(super) fn set(
                     }
                 }
             }
-            section::publish(file, plans, limits)
+            section::publish(file, plans, &[], limits)
         },
         Some(Target::Bookmark(_)) => {
             admit_keys(props, spec::BOOKMARK_PROPS, false)?;

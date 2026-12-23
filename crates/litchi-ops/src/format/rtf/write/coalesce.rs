@@ -386,7 +386,7 @@ impl Run {
             let batch = self.sections.get_or_insert_with(|| {
                 Box::new(super::marks::section::Batch::new(&self.base, index))
             });
-            return batch.push(&self.base, section, props, &self.limits);
+            return batch.push(index, &self.base, section, props, &self.limits);
         }
         if self.sections.is_some() {
             return Ok(None);
@@ -401,7 +401,7 @@ impl Run {
             let batch = self
                 .pictures
                 .get_or_insert_with(|| Box::new(super::picture::Batch::new(&self.base, index)));
-            return batch.push(&self.base, path, props, &self.limits);
+            return batch.push(index, &self.base, path, props, &self.limits);
         }
         if self.pictures.is_some() {
             return Ok(None);

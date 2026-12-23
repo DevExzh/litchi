@@ -421,6 +421,64 @@ pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Regi
     Ok(result)
 }
 
+/// Check each section once and tell the other mark checks whether the
+/// entire batch consists of section updates.
+pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<bool, Error> {
+    let mut updates = vec![None; source.sections().len()];
+    let mut all_sections = true;
+    for (ordinal, mark) in marks.iter().enumerate() {
+        if let Mark::SectionValues { section, values } = mark {
+            *updates
+                .get_mut(*section)
+                .ok_or(Error::DestinationOutOfRange("section"))? = Some((ordinal, values));
+        } else {
+            all_sections = false;
+        }
+    }
+    // Sections: the edited page setup, every other section unchanged.
+    let sections_before = source.sections();
+    let sections_after = candidate.sections();
+    if sections_before.len() != sections_after.len() {
+        return Err(Error::unsupported_source(
+            "the RTF mark edit changed the section count",
+        ));
+    }
+    let mut last_update = None;
+    for ((left, right), update) in sections_before.iter().zip(sections_after).zip(updates) {
+        let previous = last_update;
+        let mut expected = left.properties.clone();
+        if let Some((ordinal, values)) = update {
+            last_update = Some(ordinal);
+            for value in values {
+                value.apply(&mut expected);
+            }
+        }
+        if expected != right.properties
+            || format!("{:?}", left.headers_footers) != format!("{:?}", right.headers_footers)
+        {
+            // If this section received all its own assignments, the
+            // discrepancy came from a preceding edit that carried over.
+            if let Some((_, values)) = update
+                && previous.is_some()
+            {
+                let mut applied = right.properties.clone();
+                for value in values {
+                    value.apply(&mut applied);
+                }
+                if applied == right.properties {
+                    last_update = previous;
+                }
+            }
+            let error = Error::unsupported_source("an RTF section does not read back as staged");
+            return Err(match last_update {
+                Some(i) => error.at_update(i),
+                None => error,
+            });
+        }
+    }
+    Ok(all_sections)
+}
+
 impl crate::edit::Edit {
     /// Publish one page setup per selected section in a single source pass.
     ///
@@ -435,7 +493,7 @@ impl crate::edit::Edit {
         }
         self.ensure_operation_room_for(updates.len())?;
         let mut seen = vec![false; self.source.sections().len()];
-        for (section, values) in updates {
+        for (ordinal, (section, values)) in updates.into_iter().enumerate() {
             let slot = seen
                 .get_mut(section)
                 .ok_or(Error::DestinationOutOfRange("section"))?;
@@ -450,8 +508,9 @@ impl crate::edit::Edit {
                 });
             }
             let mark = Mark::SectionValues { section, values };
-            super::admit(&self.source, &[], &mark)?;
-            self.charge_replacement(mark.replacement_bytes())?;
+            super::admit(&self.source, &[], &mark).map_err(|e| e.at_update(ordinal))?;
+            self.charge_replacement(mark.replacement_bytes())
+                .map_err(|e| e.at_update(ordinal))?;
             self.marks.push(mark);
         }
         self.commit()

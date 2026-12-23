@@ -36,6 +36,7 @@ mod metadata;
 mod picture;
 pub(crate) mod removal;
 mod table;
+mod update;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.

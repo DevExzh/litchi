@@ -565,6 +565,8 @@ impl HeaderFooterParagraph {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Error {
+    /// Failure associated with a zero-based input in a native update batch.
+    Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
     Refused(Refusal),
     /// The edit engine violated a checked internal invariant.
@@ -708,6 +710,13 @@ pub enum Error {
 pub use litchi_core::edit::{Refusal, RefusalKind};
 
 impl Error {
+    fn at_update(self, index: usize) -> Self {
+        Self::Update {
+            index,
+            source: Box::new(self),
+        }
+    }
+
     pub(crate) const fn unsupported_source(reason: &'static str) -> Self {
         Self::Refused(Refusal::new(
             RefusalKind::UnsupportedContent,
@@ -923,6 +932,7 @@ impl fmt::Display for Error {
             Self::History(reason) => write!(formatter, "RTF history refused commit: {reason}"),
             Self::Rtf(error) => error.fmt(formatter),
             Self::Write(error) => write!(formatter, "RTF candidate construction failed: {error}"),
+            Self::Update { index, source } => write!(formatter, "RTF update {index}: {source}"),
             Self::PatchConflict => {
                 formatter.write_str("RTF patch source does not match its expected snapshot")
             },

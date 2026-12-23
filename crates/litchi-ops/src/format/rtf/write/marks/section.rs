@@ -226,6 +226,7 @@ pub(in crate::format::rtf::write) struct Batch {
     pub(in crate::format::rtf::write) first: usize,
     items: Vec<(usize, Vec<SectionValue>)>,
     seen: Vec<bool>,
+    commands: Vec<usize>,
 }
 
 impl Batch {
@@ -233,12 +234,14 @@ impl Batch {
         Self {
             first,
             items: Vec::new(),
+            commands: Vec::new(),
             seen: vec![false; file.0.package.sections().len()],
         }
     }
 
     pub(in crate::format::rtf::write) fn push(
         &mut self,
+        command: usize,
         file: &Rtf,
         index: usize,
         props: &Props<'_>,
@@ -254,6 +257,7 @@ impl Batch {
         self.seen[index] = true;
         if changed {
             self.items.push((index, values));
+            self.commands.push(command);
         }
         Ok(Some(changed))
     }
@@ -263,7 +267,7 @@ impl Batch {
         file: &Rtf,
         limits: &SemanticLimits,
     ) -> Result<(Rtf, Commit)> {
-        let result = publish(file, self.items, limits)?;
+        let result = publish(file, self.items, &self.commands, limits)?;
         Ok((result.after.clone(), result))
     }
 }
@@ -271,10 +275,11 @@ impl Batch {
 pub(super) fn publish(
     file: &Rtf,
     updates: Vec<(usize, Vec<SectionValue>)>,
+    commands: &[usize],
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let native = super::super::native_edit(file, limits)?
         .commit_sections(updates)
-        .map_err(Error::from)?;
+        .map_err(|e| super::super::update::error(e, commands))?;
     super::super::publish_format(file, native, limits)
 }

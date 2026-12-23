@@ -93,10 +93,16 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
         let mut scratch = CoerceScratch::new();
         let scalar = value
             .coerce(PICTURE_PROPS[index].ty, &mut scratch)
-            .map_err(safe_coerce_error)?;
+            .map_err(|e| {
+                safe_coerce_error(e)
+                    .with_property_wire(name)
+                    .with_format(FileFormat::Rtf)
+            })?;
         match (index, scalar) {
             (0 | 1, Some(Scalar::Length(length))) => {
-                let n = length.checked_twips().ok_or_else(invalid)?;
+                let n = length
+                    .checked_twips()
+                    .ok_or_else(|| invalid().with_property_wire(name))?;
                 if n <= 0 {
                     return Err(invalid().with_property_wire(name));
                 }
@@ -138,11 +144,12 @@ fn charge(patch: &PicturePatch) -> usize {
 fn publish(
     file: &Rtf,
     updates: &[(usize, PicturePatch)],
+    commands: &[usize],
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let native = native_edit(file, limits)?
         .commit_pictures(updates)
-        .map_err(Error::from)?;
+        .map_err(|e| super::update::error(e, commands))?;
     publish_format(file, native, limits)
 }
 
@@ -168,7 +175,7 @@ pub(super) fn set(
         .copied()
         .zip(std::iter::repeat_n(patch, indices.len()))
         .collect();
-    publish(file, &updates, limits)
+    publish(file, &updates, &[], limits)
 }
 
 /// Picture edits never renumber paragraphs or pictures. Index the original
@@ -180,6 +187,7 @@ pub(super) struct Batch {
     seen: Vec<bool>,
     bytes: usize,
     updates: Vec<(usize, PicturePatch)>,
+    commands: Vec<usize>,
 }
 
 impl Batch {
@@ -202,11 +210,13 @@ impl Batch {
             indices,
             bytes: 0,
             updates: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
     pub(super) fn push(
         &mut self,
+        command: usize,
         file: &Rtf,
         (paragraph, ordinal): (usize, usize),
         props: &Props<'_>,
@@ -226,7 +236,10 @@ impl Batch {
         let patch = parse(props, limits.max_staged_bytes())?;
         let bytes = self.bytes.saturating_add(charge(&patch));
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
-        let changed = patch.changes(&file.0.package.pictures()[index]);
+        let changed = patch
+            .check(&file.0.package.pictures()[index])
+            .map_err(Error::from)?;
+        self.commands.push(command);
         self.seen[i] = true;
         self.bytes = bytes;
         self.updates.push((index, patch));
@@ -234,7 +247,7 @@ impl Batch {
     }
 
     pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
-        let commit = publish(file, &self.updates, limits)?;
+        let commit = publish(file, &self.updates, &self.commands, limits)?;
         Ok((commit.after.clone(), commit))
     }
 }
