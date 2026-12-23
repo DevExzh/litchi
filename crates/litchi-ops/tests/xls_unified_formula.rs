@@ -222,7 +222,9 @@ fn ranges_broadcast_one_formula_in_one_native_commit() {
 fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
     let bytes = fixture();
     let owner = open_owner(&bytes, true);
-    let cases: [(&str, Code); 4] = [
+    let overflow = "9".repeat(400);
+    let cases: [(&str, Code); 5] = [
+        (&overflow, Code::InvalidValue),
         ("=A1", Code::InvalidValue),
         ("", Code::InvalidValue),
         ("Other!A1", Code::InvalidValue),
@@ -387,7 +389,7 @@ fn written_parentheses_keep_replayable_numeric_literals() {
             .unwrap();
         bytes[start + 5] = 0x15;
         let file = open_owner(&bytes, true);
-        let expected = format!("(A1)*{literal}");
+        let expected = format!("(A1)*{}", literal.trim_end_matches(".0"));
         assert_eq!(property(&file, "/Sheet1/B1", "formula"), Some(expected));
         blank
             .batch(file.dump().unwrap().items(), BatchMode::Atomic)
@@ -396,17 +398,42 @@ fn written_parentheses_keep_replayable_numeric_literals() {
 }
 
 #[test]
-fn plain_formula_keeps_native_integer_spelling() {
-    // The row index in A22 has the same byte as PtgParen.
-    let book = litchi_ops::create(litchi_core::FileFormat::Xls)
-        .unwrap()
-        .set(
-            "/Sheet1/B1",
-            props! { litchi_ops::Key::wire("formula") => "A22*70000.0" },
-        )
-        .unwrap();
-    assert_eq!(
-        property(&book, "/Sheet1/B1", "formula").as_deref(),
-        Some("A22*70000")
-    );
+fn large_integers_keep_their_spelling_and_replay_to_identical_tokens() {
+    use litchi_ops::{BatchMode, Key, create};
+
+    fn tokens(bytes: &[u8]) -> Vec<u8> {
+        let package = litchi_xls::Package::from_bytes(bytes).unwrap();
+        let sheet = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        sheet
+            .get_cell(0, 1)
+            .unwrap()
+            .formula_bytes()
+            .unwrap()
+            .to_vec()
+    }
+
+    let blank = create(litchi_core::FileFormat::Xls).unwrap();
+    for (source, expected) in [
+        ("A1*100000.0", "A1*100000"),
+        ("ROUND((A1/1000000.0)*100,2)", "ROUND((A1/1000000)*100,2)"),
+        ("A1*65536.0", "A1*65536"),
+        ("A1*65535", "A1*65535"),
+    ] {
+        // Seed the large constants as PtgNum, as in imported workbooks.
+        let bytes = blank
+            .set("/Sheet1/B1", props! {Key::wire("formula") => source})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        for eager in [false, true] {
+            let file = open_owner(&bytes, eager);
+            assert_eq!(
+                property(&file, "/Sheet1/B1", "formula").as_deref(),
+                Some(expected)
+            );
+            let dump = file.dump().unwrap();
+            let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+            assert_eq!(tokens(&bytes), tokens(&replay.file().to_bytes().unwrap()));
+        }
+    }
 }

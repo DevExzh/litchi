@@ -515,16 +515,18 @@ impl FormulaTokenizer {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                if num_str.contains('.') {
+                // Only small whole numbers fit PtgInt. Larger ones use
+                // the same PtgNum encoding as decimal literals.
+                if let Ok(num) = num_str.parse::<u16>() {
+                    output.push(Ptg::Int(num));
+                } else {
                     let num = num_str.parse::<f64>().map_err(|_error| {
                         Error::InvalidData(format!("Invalid number: {num_str}"))
                     })?;
+                    if !num.is_finite() && !num_str.contains('.') {
+                        return Err(Error::InvalidFormula("Number is out of range".into()));
+                    }
                     output.push(Ptg::Num(num));
-                } else {
-                    let num = num_str.parse::<u16>().map_err(|_error| {
-                        Error::InvalidData(format!("Invalid integer: {num_str}"))
-                    })?;
-                    output.push(Ptg::Int(num));
                 }
                 expect_operand = false;
                 continue;

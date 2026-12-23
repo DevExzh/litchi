@@ -6,8 +6,8 @@
 //! returns `None`, so malformed or unsupported expressions remain lossless.
 
 mod grouping;
+use grouping::Operand;
 pub(crate) use grouping::Rendered;
-use grouping::{Operand, Projection};
 
 use super::external_link::{Links, NameBody};
 use litchi_sheet::formula::BinaryOp;
@@ -647,7 +647,7 @@ struct FormulaDecoder<'a> {
     base: usize,
     /// Each operand starts in `text`, bottom of the stack first.
     operands: Vec<Operand>,
-    projection: Projection,
+    project: bool,
     /// Scratch space an operator assembles its result in.
     scratch: String,
     name_x_operands: Vec<usize>,
@@ -709,7 +709,7 @@ impl<'a> FormulaDecoder<'a> {
             text: String::new(),
             base: 0,
             operands: Vec::new(),
-            projection: Projection::default(),
+            project: false,
             scratch: String::new(),
             name_x_operands: Vec::new(),
             context,
@@ -752,16 +752,10 @@ impl<'a> FormulaDecoder<'a> {
     }
 
     fn render_cell(mut self) -> Option<Rendered> {
-        self.projection.enabled = true;
+        self.project = true;
         self.decode().ok()?;
         if self.text.len() > MAX_RENDERED_FORMULA_BYTES {
             return None;
-        }
-        if self.projection.needs_decimal_retry() {
-            let mut retry =
-                Self::new(self.data, self.context, self.shared_origin).with_equals_sign();
-            retry.projection.decimal = true;
-            return retry.render_cell();
         }
         Some(self.operands.pop()?.finish(self.text))
     }
@@ -844,8 +838,7 @@ impl<'a> FormulaDecoder<'a> {
         let start = operand.start;
         let additional = before.len().checked_add(after.len()).ok_or(())?;
         reserve_operand_text(&mut self.text, self.base, additional)?;
-        let operand = if self.projection.enabled {
-            self.projection.note_grouping(&operand, before, after);
+        let operand = if self.project {
             operand.wrapped(before, after, &self.text)
         } else {
             operand
@@ -912,16 +905,6 @@ impl<'a> FormulaDecoder<'a> {
                 let value = self.f64()?;
                 if !value.is_finite() {
                     return Err(());
-                }
-                // The cell writer takes a digit-only token as PtgInt (u16).
-                // Keep a decimal point on larger integral PtgNum values.
-                if self.projection.needs_decimal(value) {
-                    let start = self.open_operand()?;
-                    fmt::write(&mut self.sink(), format_args!("{value}")).map_err(|_| ())?;
-                    let mut decimal = self.text[start..].to_owned();
-                    decimal.push_str(".0");
-                    self.operands.push(Operand::formatted(start, decimal));
-                    return Ok(());
                 }
                 if let Some(numbers) = self.numbers.take() {
                     let result = self.push_text(numbers.get(value)?);
@@ -1198,7 +1181,7 @@ impl<'a> FormulaDecoder<'a> {
         let additional = operator.len().checked_add(2).ok_or(())?;
         reserve_operand_text(&mut self.text, self.base, additional)?;
         let split = right.start;
-        let operand = if self.projection.enabled {
+        let operand = if self.project {
             left.binary(right, op, &self.text)
         } else {
             left
@@ -1268,7 +1251,7 @@ impl<'a> FormulaDecoder<'a> {
             },
         }
         self.text.push('(');
-        let mut inner = (self.projection.enabled && bounds[index..].iter().any(Operand::changed))
+        let mut inner = (self.project && bounds[index..].iter().any(Operand::changed))
             .then(|| self.text[from..].to_owned());
         for (argument, operand) in bounds.iter().enumerate().skip(index) {
             if argument != index {
