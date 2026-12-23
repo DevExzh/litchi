@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "odt")]
+mod odt;
 mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
@@ -824,6 +826,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
+    }
+    #[cfg(feature = "odt")]
+    if format == FileFormat::Odt {
+        odt::document_properties(out, root)?;
     }
     Ok(())
 }
