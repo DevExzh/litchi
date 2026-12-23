@@ -473,10 +473,10 @@ pub(super) fn paragraph_fields<'a>(
     if !appearance.is_empty()
         && let Some(name) = repeated
     {
-        return Err(
-            Error::new(Code::InvalidValue, "repeated RTF paragraph property")
-                .with_property_wire(name),
-        );
+        return Err(super::appearance::unsupported(
+            name,
+            "this RTF paragraph property is already set by another name in the same command",
+        ));
     }
     let text = values[0].map(|value| {
         value.as_text().ok_or_else(|| {

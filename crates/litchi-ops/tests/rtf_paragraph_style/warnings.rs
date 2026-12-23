@@ -109,10 +109,53 @@ fn conflicts_refuse_the_command_and_warn_keeps_the_first_choice() {
     for (a, b) in [
         (("shd", "pct25;FF0000"), ("shading", "00FF00")),
         (("lineSpacing", "2x"), ("lineRule", "exact")),
+        (("shading", "FF0000"), ("Fill", "FF0000")),
+        (("border.top", "single"), ("pBdr.Top", "double")),
     ] {
         check(PLAIN, P, a, b);
         check(PLAIN, P, b, a);
     }
+    let styled = br"{\rtf1{\stylesheet{\s1 Head;}}\pard A\par B\par}";
+    for (a, b) in [
+        (("style", "Head"), ("StyleId", "1")),
+        (("styleName", "Head"), ("style", "Head")),
+    ] {
+        check(styled, P, a, b);
+        check(styled, P, b, a);
+    }
+}
+
+#[test]
+fn an_added_paragraph_keeps_the_first_of_two_names() {
+    let file = open_bytes(br"{\rtf1{\stylesheet{\s1 Head;}}\pard A\par}".as_slice()).unwrap();
+    let add = |properties: &[(&'static str, &'static str)]| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/body".into());
+        item.kind = Some("paragraph".into());
+        item.props = Some(properties.iter().map(|&(k, v)| (Key::wire(k), v)).collect());
+        item
+    };
+    let both = add(&[
+        ("text", "B"),
+        ("style", "Head"),
+        ("StyleId", "1"),
+        ("align", "right"),
+    ]);
+    let error = file.apply(&both).unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::UnsupportedProperty, Some("StyleId"))
+    );
+    let expected = file
+        .apply(add(&[("text", "B"), ("style", "Head"), ("align", "right")]))
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let single = file.apply_with(&both, &warn).unwrap();
+    assert_eq!(single.value().warnings[0].property_wire(), Some("StyleId"));
+    assert_eq!(
+        single.file().to_bytes().unwrap(),
+        expected.file().to_bytes().unwrap()
+    );
 }
 
 #[test]

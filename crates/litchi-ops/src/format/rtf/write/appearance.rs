@@ -50,7 +50,7 @@ pub(super) fn key<'a>(fields: &ParagraphProperties<'a>) -> &'a str {
         .map_or("style", |&(_, name, _)| name)
 }
 
-fn unsupported(name: &str, reason: &'static str) -> Error {
+pub(super) fn unsupported(name: &str, reason: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, reason)
         .with_property_wire(name)
         .with_format(litchi_core::FileFormat::Rtf)
