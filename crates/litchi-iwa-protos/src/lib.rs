@@ -1215,11 +1215,9 @@ mod buffa_pages_media_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the parent edge of a native
-/// `TSD.DrawableArchive`. The complete drawable graph remains caller-owned;
-/// only the optional nested `TSP.Reference` is projected.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_drawable_parent_generated {
+pub mod buffa_drawable_parent_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1239,10 +1237,9 @@ mod buffa_drawable_parent_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for native container/group parent and
-/// child edges. Complete drawable and extension graphs remain caller-owned.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_drawable_container_generated {
+pub mod buffa_drawable_container_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1669,16 +1666,6 @@ pub mod pages_hidden_state_codec;
 /// remain private and caller-owned raw bytes remain authoritative.
 #[doc(hidden)]
 pub mod pages_media_codec;
-
-/// Internal strict TSD drawable-parent projection. Generated types remain
-/// private and the caller-owned drawable payload remains authoritative.
-#[doc(hidden)]
-pub mod drawable_parent_codec;
-
-/// Internal strict TSD container/group edge projection. Generated types
-/// remain private and caller-owned drawable payloads remain authoritative.
-#[doc(hidden)]
-pub mod drawable_container_codec;
 
 /// Internal strict Pages movie-caption metadata projection. Generated types
 /// remain private and caller-owned raw bytes remain authoritative.

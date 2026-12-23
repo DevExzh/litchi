@@ -1,21 +1,19 @@
-//! Strict lazy projection for native TSD container and group edges.
+//! Strict private Buffa projection for `TSD.DrawableArchive.parent`.
 //!
-//! Object-index construction needs only the parent and child references from
-//! `TSD.ContainerArchive` and `TSD.GroupArchive`.  This module keeps the
-//! caller-owned archive bytes authoritative: it performs a complete bounded
-//! wire scan before asking Buffa for borrowed lazy views of the selected
-//! fields, and publishes only non-zero object identifiers.
+//! Object-index construction visits a drawable payload for every native
+//! drawable.  The compatibility path needs only the optional parent edge;
+//! decoding the complete generated archive needlessly materializes unrelated
+//! geometry, wrapping, accessibility, and annotation state.  This codec
+//! performs a bounded canonical wire pass, then cross-checks the selected
+//! scalar through a borrowed Buffa lazy view.  The caller-owned payload stays
+//! authoritative for unknown fields and future rewrites.
 
 use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_drawable_container_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_drawable_parent_generated::LitchiIwaProjection as projection;
 
-const CONTAINER_PARENT_FIELD: u32 = 2;
-const CONTAINER_CHILDREN_FIELD: u32 = 3;
-const GROUP_SUPER_FIELD: u32 = 1;
-const GROUP_CHILDREN_FIELD: u32 = 2;
 const DRAWABLE_PARENT_FIELD: u32 = 2;
 const REFERENCE_IDENTIFIER_FIELD: u32 = 1;
 const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;
@@ -23,7 +21,7 @@ const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;
 const MAX_RECURSION_LIMIT: u32 = 64;
 const MIN_SIGN_EXTENDED_INT32: u64 = 0xffff_ffff_8000_0000;
 
-/// Finite resource policy for one native container or group payload.
+/// Finite resource policy for one native drawable payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodeOptions {
     max_message_bytes: usize,
@@ -31,7 +29,6 @@ pub struct DecodeOptions {
     max_work_bytes: usize,
     recursion_limit: u32,
     recursion_maximum: u32,
-    max_references: usize,
 }
 
 impl DecodeOptions {
@@ -49,7 +46,6 @@ impl DecodeOptions {
             max_work_bytes,
             recursion_limit,
             recursion_maximum: recursion_limit,
-            max_references: max_fields,
         }
     }
 
@@ -57,14 +53,12 @@ impl DecodeOptions {
     #[must_use]
     pub fn for_source(source: &[u8]) -> Self {
         let bytes = source.len().max(1);
-        Self {
-            max_message_bytes: bytes,
-            max_fields: bytes.saturating_mul(8).max(1),
-            max_work_bytes: bytes.saturating_mul(16).max(1),
-            recursion_limit: 8,
-            recursion_maximum: 8,
-            max_references: bytes,
-        }
+        Self::new(
+            bytes,
+            bytes.saturating_mul(4).max(1),
+            bytes.saturating_mul(8).max(1),
+            8,
+        )
     }
 
     /// Replace the strict field-visit ceiling.
@@ -86,13 +80,6 @@ impl DecodeOptions {
     pub const fn with_recursion_limit(mut self, maximum: u32) -> Self {
         self.recursion_limit = maximum;
         self.recursion_maximum = maximum;
-        self
-    }
-
-    /// Replace the number of published parent/child references permitted.
-    #[must_use]
-    pub const fn with_max_references(mut self, maximum: usize) -> Self {
-        self.max_references = maximum;
         self
     }
 
@@ -120,43 +107,30 @@ impl DecodeOptions {
     }
 }
 
-/// Validated object-index edges selected from one native container or group.
-///
-/// The parent, when present, is yielded first, followed by the archive's
-/// children in wire order.  IDs are compact `NonZeroU64` values, so callers
-/// never need to handle malformed zero references or raw protobuf objects.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ReferenceSnapshot {
+/// Borrow-free selected parent-edge facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DrawableParentSnapshot {
     parent: Option<NonZeroU64>,
-    children: Vec<NonZeroU64>,
 }
 
-impl ReferenceSnapshot {
-    /// Return the optional parent edge.
+impl DrawableParentSnapshot {
+    /// Return the optional non-zero parent object identifier.
     #[must_use]
-    pub const fn parent(&self) -> Option<NonZeroU64> {
+    pub const fn parent(self) -> Option<NonZeroU64> {
         self.parent
     }
 
-    /// Return child edges in their encoded order.
+    /// Return the optional parent identifier as its native wire value.
+    ///
+    /// A zero identifier is not a valid object-index target and is therefore
+    /// represented as absent by this semantic projection.
     #[must_use]
-    pub fn children(&self) -> impl ExactSizeIterator<Item = NonZeroU64> + '_ {
-        self.children.iter().copied()
-    }
-
-    /// Return parent first, followed by all children in encoded order.
-    pub fn references(&self) -> impl Iterator<Item = NonZeroU64> + '_ {
-        self.parent.into_iter().chain(self.children.iter().copied())
-    }
-
-    /// Split the compact snapshot into its optional parent and child edges.
-    #[must_use]
-    pub fn into_parts(self) -> (Option<NonZeroU64>, Vec<NonZeroU64>) {
-        (self.parent, self.children)
+    pub const fn parent_identifier(self) -> Option<NonZeroU64> {
+        self.parent
     }
 }
 
-/// Resource axis rejected by strict container/group ingress.
+/// Resource axis rejected by the strict drawable-parent ingress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeLimit {
@@ -168,11 +142,9 @@ pub enum DecodeLimit {
     Work { observed: usize, maximum: usize },
     /// Protobuf nesting exceeded the configured ceiling.
     Nesting { observed: u32, maximum: u32 },
-    /// Published parent/child references exceeded the configured ceiling.
-    References { observed: usize, maximum: usize },
 }
 
-/// Failure from strict container/group decoding or its Buffa parity check.
+/// Failure from strict drawable-parent decoding or its Buffa parity check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,
@@ -185,7 +157,6 @@ enum DecodeErrorKind {
     MissingRequired(&'static str),
     DuplicateSingular(&'static str),
     NonCanonical(&'static str),
-    Allocation(&'static str),
     Projection,
 }
 
@@ -214,12 +185,6 @@ impl DecodeError {
         }
     }
 
-    const fn allocation(resource: &'static str) -> Self {
-        Self {
-            kind: DecodeErrorKind::Allocation(resource),
-        }
-    }
-
     const fn projection() -> Self {
         Self {
             kind: DecodeErrorKind::Projection,
@@ -239,7 +204,6 @@ impl DecodeError {
             | DecodeErrorKind::MissingRequired(_)
             | DecodeErrorKind::DuplicateSingular(_)
             | DecodeErrorKind::NonCanonical(_)
-            | DecodeErrorKind::Allocation(_)
             | DecodeErrorKind::Projection => None,
         }
     }
@@ -253,7 +217,6 @@ impl DecodeError {
             | DecodeErrorKind::Limit(_)
             | DecodeErrorKind::DuplicateSingular(_)
             | DecodeErrorKind::NonCanonical(_)
-            | DecodeErrorKind::Allocation(_)
             | DecodeErrorKind::Projection => None,
         }
     }
@@ -267,7 +230,6 @@ impl DecodeError {
             | DecodeErrorKind::Limit(_)
             | DecodeErrorKind::MissingRequired(_)
             | DecodeErrorKind::NonCanonical(_)
-            | DecodeErrorKind::Allocation(_)
             | DecodeErrorKind::Projection => None,
         }
     }
@@ -281,7 +243,6 @@ impl DecodeError {
             | DecodeErrorKind::Limit(_)
             | DecodeErrorKind::MissingRequired(_)
             | DecodeErrorKind::DuplicateSingular(_)
-            | DecodeErrorKind::Allocation(_)
             | DecodeErrorKind::Projection => None,
         }
     }
@@ -293,23 +254,19 @@ impl fmt::Display for DecodeError {
             DecodeErrorKind::Wire(error) => error.fmt(formatter),
             DecodeErrorKind::Limit(DecodeLimit::Bytes { observed, maximum }) => write!(
                 formatter,
-                "TSD drawable-container projection byte limit exceeded: {observed} > {maximum}"
+                "TSD drawable-parent projection byte limit exceeded: {observed} > {maximum}"
             ),
             DecodeErrorKind::Limit(DecodeLimit::Fields { observed, maximum }) => write!(
                 formatter,
-                "TSD drawable-container projection field limit exceeded: {observed} > {maximum}"
+                "TSD drawable-parent projection field limit exceeded: {observed} > {maximum}"
             ),
             DecodeErrorKind::Limit(DecodeLimit::Work { observed, maximum }) => write!(
                 formatter,
-                "TSD drawable-container projection work limit exceeded: {observed} > {maximum}"
+                "TSD drawable-parent projection work limit exceeded: {observed} > {maximum}"
             ),
             DecodeErrorKind::Limit(DecodeLimit::Nesting { observed, maximum }) => write!(
                 formatter,
-                "TSD drawable-container projection nesting limit exceeded: {observed} > {maximum}"
-            ),
-            DecodeErrorKind::Limit(DecodeLimit::References { observed, maximum }) => write!(
-                formatter,
-                "TSD drawable-container projection reference limit exceeded: {observed} > {maximum}"
+                "TSD drawable-parent projection nesting limit exceeded: {observed} > {maximum}"
             ),
             DecodeErrorKind::MissingRequired(field) => {
                 write!(formatter, "missing required field {field}")
@@ -320,11 +277,8 @@ impl fmt::Display for DecodeError {
             DecodeErrorKind::NonCanonical(reason) => {
                 write!(formatter, "non-canonical protobuf representation: {reason}")
             },
-            DecodeErrorKind::Allocation(resource) => {
-                write!(formatter, "allocation failed while reserving {resource}")
-            },
             DecodeErrorKind::Projection => formatter.write_str(
-                "TSD drawable-container strict preflight disagrees with the Buffa projection",
+                "TSD drawable-parent strict preflight disagrees with the Buffa projection",
             ),
         }
     }
@@ -340,31 +294,28 @@ impl From<buffa::DecodeError> for DecodeError {
     }
 }
 
-/// Decode parent/child edges from a native `TSD.ContainerArchive`.
-pub fn decode_container_references(
+/// Decode only `TSD.DrawableArchive.parent` through a bounded borrowed view.
+///
+/// Every source field is still structurally scanned, so unknown fields and
+/// groups cannot bypass framing, field, work, or nesting limits. The lazy
+/// projection retains no source-owned allocation; only the optional non-zero
+/// identifier is returned.
+pub fn decode_parent(
     source: &[u8],
     options: DecodeOptions,
-) -> Result<ReferenceSnapshot, DecodeError> {
+) -> Result<DrawableParentSnapshot, DecodeError> {
     validate_input(source, options)?;
     let mut budget = Budget::new(options);
-    let strict = preflight_container(source, options, &mut budget)?;
-    let view: projection::ContainerArchiveLazyView<'_> =
-        options.buffa().decode_lazy_view(source)?;
-    force_container(&view, &strict)?;
-    strict.into_snapshot()
-}
-
-/// Decode parent/child edges from a native `TSD.GroupArchive`.
-pub fn decode_group_references(
-    source: &[u8],
-    options: DecodeOptions,
-) -> Result<ReferenceSnapshot, DecodeError> {
-    validate_input(source, options)?;
-    let mut budget = Budget::new(options);
-    let strict = preflight_group(source, options, &mut budget)?;
-    let view: projection::GroupArchiveLazyView<'_> = options.buffa().decode_lazy_view(source)?;
-    force_group(&view, &strict)?;
-    strict.into_snapshot()
+    let strict = preflight(source, options, &mut budget)?;
+    let view: projection::DrawableArchiveLazyView<'_> = options.buffa().decode_lazy_view(source)?;
+    let parent_view = view.parent.get()?;
+    let projected = parent_view.as_ref().map(project_reference).transpose()?;
+    if projected != strict {
+        return Err(DecodeError::projection());
+    }
+    Ok(DrawableParentSnapshot {
+        parent: strict.and_then(|reference| NonZeroU64::new(reference.identifier)),
+    })
 }
 
 fn validate_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeError> {
@@ -398,10 +349,8 @@ fn validate_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeErr
 struct Budget {
     fields: usize,
     work_bytes: usize,
-    references: usize,
     max_fields: usize,
     max_work_bytes: usize,
-    max_references: usize,
 }
 
 impl Budget {
@@ -409,10 +358,8 @@ impl Budget {
         Self {
             fields: 0,
             work_bytes: 0,
-            references: 0,
             max_fields: options.max_fields,
             max_work_bytes: options.max_work_bytes,
-            max_references: options.max_references,
         }
     }
 
@@ -439,18 +386,6 @@ impl Budget {
         self.work_bytes = observed;
         Ok(())
     }
-
-    fn charge_reference(&mut self) -> Result<(), DecodeError> {
-        let observed = self.references.saturating_add(1);
-        if observed > self.max_references {
-            return Err(DecodeError::limit(DecodeLimit::References {
-                observed,
-                maximum: self.max_references,
-            }));
-        }
-        self.references = observed;
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,118 +395,7 @@ struct RawReference {
     deprecated_is_external: Option<bool>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct StrictSnapshot {
-    parent: Option<RawReference>,
-    children: Vec<RawReference>,
-}
-
-impl StrictSnapshot {
-    fn into_snapshot(self) -> Result<ReferenceSnapshot, DecodeError> {
-        let mut children = Vec::new();
-        children
-            .try_reserve(self.children.len())
-            .map_err(|_allocation| DecodeError::allocation("container/group children"))?;
-        for reference in self.children {
-            if let Some(identifier) = NonZeroU64::new(reference.identifier) {
-                children.push(identifier);
-            }
-        }
-        Ok(ReferenceSnapshot {
-            parent: self
-                .parent
-                .and_then(|reference| NonZeroU64::new(reference.identifier)),
-            children,
-        })
-    }
-}
-
-fn preflight_container(
-    source: &[u8],
-    options: DecodeOptions,
-    budget: &mut Budget,
-) -> Result<StrictSnapshot, DecodeError> {
-    budget.charge_work(source.len())?;
-    let mut parent = None;
-    let mut children = Vec::new();
-    let mut remaining = source;
-    while let Some(field) = next_strict_field(
-        &mut remaining,
-        options.recursion_limit,
-        options.recursion_maximum,
-        budget,
-    )? {
-        match field.number {
-            CONTAINER_PARENT_FIELD => {
-                if parent.is_some() {
-                    return Err(DecodeError::duplicate_singular(
-                        "TSD.ContainerArchive.parent",
-                    ));
-                }
-                budget.charge_reference()?;
-                let payload = field.length_delimited()?;
-                parent = Some(preflight_reference(payload, options.descend()?, budget)?);
-            },
-            CONTAINER_CHILDREN_FIELD => {
-                budget.charge_reference()?;
-                let payload = field.length_delimited()?;
-                children
-                    .try_reserve(1)
-                    .map_err(|_allocation| DecodeError::allocation("container children"))?;
-                children.push(preflight_reference(payload, options.descend()?, budget)?);
-            },
-            _ => {},
-        }
-    }
-    Ok(StrictSnapshot { parent, children })
-}
-
-fn preflight_group(
-    source: &[u8],
-    options: DecodeOptions,
-    budget: &mut Budget,
-) -> Result<StrictSnapshot, DecodeError> {
-    budget.charge_work(source.len())?;
-    let mut super_parent = None;
-    let mut super_seen = false;
-    let mut children = Vec::new();
-    let mut remaining = source;
-    while let Some(field) = next_strict_field(
-        &mut remaining,
-        options.recursion_limit,
-        options.recursion_maximum,
-        budget,
-    )? {
-        match field.number {
-            GROUP_SUPER_FIELD => {
-                if super_seen {
-                    return Err(DecodeError::duplicate_singular("TSD.GroupArchive.super"));
-                }
-                super_seen = true;
-                let payload = field.length_delimited()?;
-                super_parent = preflight_drawable(payload, options.descend()?, budget)?;
-            },
-            GROUP_CHILDREN_FIELD => {
-                budget.charge_reference()?;
-                let payload = field.length_delimited()?;
-                children
-                    .try_reserve(1)
-                    .map_err(|_allocation| DecodeError::allocation("group children"))?;
-                children.push(preflight_reference(payload, options.descend()?, budget)?);
-            },
-            _ => {},
-        }
-    }
-    if !super_seen {
-        return Err(DecodeError::missing_required("TSD.GroupArchive.super"));
-    }
-    Ok(StrictSnapshot {
-        parent: super_parent,
-        children,
-    })
-}
-
-fn preflight_drawable(
+fn preflight(
     source: &[u8],
     options: DecodeOptions,
     budget: &mut Budget,
@@ -593,9 +417,9 @@ fn preflight_drawable(
                 "TSD.DrawableArchive.parent",
             ));
         }
-        budget.charge_reference()?;
+        let nested_options = options.descend()?;
         let payload = field.length_delimited()?;
-        parent = Some(preflight_reference(payload, options.descend()?, budget)?);
+        parent = Some(preflight_reference(payload, nested_options, budget)?);
     }
     Ok(parent)
 }
@@ -621,8 +445,7 @@ fn preflight_reference(
                 if identifier.is_some() {
                     return Err(DecodeError::duplicate_singular("TSP.Reference.identifier"));
                 }
-                let value = field.varint()?;
-                identifier = Some(value);
+                identifier = Some(field.varint()?);
             },
             REFERENCE_DEPRECATED_TYPE_FIELD => {
                 if deprecated_type.is_some() {
@@ -651,59 +474,9 @@ fn preflight_reference(
     })
 }
 
-fn force_container(
-    view: &projection::ContainerArchiveLazyView<'_>,
-    strict: &StrictSnapshot,
-) -> Result<(), DecodeError> {
-    let parent = view
-        .parent
-        .get()?
-        .map(|reference| force_reference(&reference))
-        .transpose()?;
-    if parent != strict.parent {
-        return Err(DecodeError::projection());
-    }
-    if view.children.len() != strict.children.len() {
-        return Err(DecodeError::projection());
-    }
-    for (reference, expected) in view.children.iter().zip(strict.children.iter()) {
-        let reference = reference?;
-        if force_reference(&reference)? != *expected {
-            return Err(DecodeError::projection());
-        }
-    }
-    Ok(())
-}
-
-fn force_group(
-    view: &projection::GroupArchiveLazyView<'_>,
-    strict: &StrictSnapshot,
-) -> Result<(), DecodeError> {
-    let super_view = view
-        .super_
-        .get()?
-        .ok_or_else(|| DecodeError::missing_required("TSD.GroupArchive.super"))?;
-    let parent = super_view
-        .parent
-        .get()?
-        .map(|reference| force_reference(&reference))
-        .transpose()?;
-    if parent != strict.parent {
-        return Err(DecodeError::projection());
-    }
-    if view.children.len() != strict.children.len() {
-        return Err(DecodeError::projection());
-    }
-    for (reference, expected) in view.children.iter().zip(strict.children.iter()) {
-        let reference = reference?;
-        if force_reference(&reference)? != *expected {
-            return Err(DecodeError::projection());
-        }
-    }
-    Ok(())
-}
-
-fn force_reference(view: &projection::ReferenceLazyView<'_>) -> Result<RawReference, DecodeError> {
+fn project_reference(
+    view: &projection::ReferenceLazyView<'_>,
+) -> Result<RawReference, DecodeError> {
     if !view.has_identifier() {
         return Err(DecodeError::missing_required("TSP.Reference.identifier"));
     }
@@ -949,22 +722,13 @@ fn canonical_varint_len(mut value: u64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tsd, tsp};
     use buffa::Message as _;
+    use litchi_iwa_protos::tsd;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::for_source(source)
             .with_max_fields(usize::MAX)
             .with_max_work_bytes(usize::MAX)
-            .with_max_references(usize::MAX)
-    }
-
-    fn reference(identifier: u64) -> tsp::Reference {
-        tsp::Reference {
-            identifier,
-            deprecated_type: Some(-7),
-            deprecated_is_external: Some(false),
-        }
     }
 
     fn varint_field(field: u32, value: u64) -> Vec<u8> {
@@ -974,14 +738,17 @@ mod tests {
         output
     }
 
-    fn length_field(field: u32, payload: &[u8]) -> Vec<u8> {
+    fn fixed32_field(field: u32, value: u32) -> Vec<u8> {
         let mut output = Vec::new();
-        push_varint(&mut output, (u64::from(field) << 3) | 2);
-        push_varint(
-            &mut output,
-            u64::try_from(payload.len()).expect("fixture length fits u64"),
-        );
-        output.extend_from_slice(payload);
+        push_varint(&mut output, (u64::from(field) << 3) | 5);
+        output.extend_from_slice(&value.to_le_bytes());
+        output
+    }
+
+    fn fixed64_field(field: u32, value: u64) -> Vec<u8> {
+        let mut output = Vec::new();
+        push_varint(&mut output, (u64::from(field) << 3) | 1);
+        output.extend_from_slice(&value.to_le_bytes());
         output
     }
 
@@ -994,6 +761,17 @@ mod tests {
     fn end_group(field: u32) -> Vec<u8> {
         let mut output = Vec::new();
         push_varint(&mut output, (u64::from(field) << 3) | 4);
+        output
+    }
+
+    fn length_field(field: u32, payload: &[u8]) -> Vec<u8> {
+        let mut output = Vec::new();
+        push_varint(&mut output, (u64::from(field) << 3) | 2);
+        push_varint(
+            &mut output,
+            u64::try_from(payload.len()).expect("fixture length fits u64"),
+        );
+        output.extend_from_slice(payload);
         output
     }
 
@@ -1011,76 +789,157 @@ mod tests {
         }
     }
 
-    #[test]
-    fn container_snapshot_matches_native_edges_and_skips_null_references() {
-        let native = tsd::ContainerArchive {
-            parent: Some(reference(7)),
-            children: vec![reference(0), reference(21), reference(21), reference(22)],
+    fn source_with_parent_values(
+        identifier: u64,
+        deprecated_type: Option<i32>,
+        deprecated_is_external: Option<bool>,
+    ) -> Vec<u8> {
+        let reference = tsd::DrawableArchive {
+            parent: Some(litchi_iwa_protos::tsp::Reference {
+                identifier,
+                deprecated_type,
+                deprecated_is_external,
+            }),
             ..Default::default()
         };
-        let source = native.encode_to_vec();
-        let snapshot = decode_container_references(&source, options(&source)).expect("snapshot");
+        reference.encode_to_vec()
+    }
 
-        assert_eq!(snapshot.parent().map(NonZeroU64::get), Some(7));
-        assert_eq!(
-            snapshot.children().map(NonZeroU64::get).collect::<Vec<_>>(),
-            [21, 21, 22]
-        );
-        assert_eq!(
-            snapshot
-                .references()
-                .map(NonZeroU64::get)
-                .collect::<Vec<_>>(),
-            [7, 21, 21, 22]
-        );
-        let decoded =
-            tsd::ContainerArchive::decode_from_slice(source.as_slice()).expect("native decode");
-        assert_eq!(decoded.parent, native.parent);
-        assert_eq!(decoded.children, native.children);
+    fn source_with_parent(identifier: u64) -> Vec<u8> {
+        source_with_parent_values(identifier, Some(-7), Some(false))
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ReferenceFacts {
+        identifier_present: bool,
+        identifier: u64,
+        deprecated_type: Option<i32>,
+        deprecated_is_external: Option<bool>,
+    }
+
+    fn native_reference_facts(reference: &litchi_iwa_protos::tsp::Reference) -> ReferenceFacts {
+        ReferenceFacts {
+            identifier_present: true,
+            identifier: reference.identifier,
+            deprecated_type: reference.deprecated_type,
+            deprecated_is_external: reference.deprecated_is_external,
+        }
+    }
+
+    fn buffa_reference_facts(reference: projection::ReferenceLazyView<'_>) -> ReferenceFacts {
+        ReferenceFacts {
+            identifier_present: reference.has_identifier(),
+            identifier: reference.identifier,
+            deprecated_type: reference.deprecated_type,
+            deprecated_is_external: reference.deprecated_is_external,
+        }
+    }
+
+    fn assert_native_parent_parity(source: &[u8]) -> Option<ReferenceFacts> {
+        let native = tsd::DrawableArchive::decode_from_slice(source).expect("native decode");
+        let view: projection::DrawableArchiveLazyView<'_> = DecodeOptions::for_source(source)
+            .with_max_fields(usize::MAX)
+            .with_max_work_bytes(usize::MAX)
+            .buffa()
+            .decode_lazy_view(source)
+            .expect("Buffa view");
+        let projected = view
+            .parent
+            .get()
+            .expect("parent view")
+            .map(buffa_reference_facts);
+        let expected = native.parent.as_ref().map(native_reference_facts);
+        assert_eq!(projected, expected);
+        expected
     }
 
     #[test]
-    fn group_snapshot_matches_required_super_with_optional_parent() {
-        let native = tsd::GroupArchive {
-            super_: tsd::DrawableArchive::default(),
-            children: vec![reference(0), reference(31)],
-            ..Default::default()
-        };
-        let source = native.encode_to_vec();
-        let snapshot = decode_group_references(&source, options(&source)).expect("snapshot");
+    fn parent_projection_matches_every_native_reference_field() {
+        for (identifier, deprecated_type, deprecated_is_external) in [
+            (41, Some(-7), Some(false)),
+            (0, None, None),
+            (7, Some(0), Some(true)),
+            (u64::MAX, Some(i32::MIN), Some(true)),
+        ] {
+            let source =
+                source_with_parent_values(identifier, deprecated_type, deprecated_is_external);
+            let expected = assert_native_parent_parity(&source).expect("parent is present");
+            assert_eq!(expected.identifier, identifier);
+            assert_eq!(expected.deprecated_type, deprecated_type);
+            assert_eq!(expected.deprecated_is_external, deprecated_is_external);
 
-        assert_eq!(snapshot.parent(), None);
+            let snapshot = decode_parent(&source, options(&source)).expect("projection");
+            assert_eq!(
+                snapshot.parent().map(NonZeroU64::get),
+                NonZeroU64::new(identifier).map(NonZeroU64::get)
+            );
+        }
+    }
+
+    #[test]
+    fn absent_parent_matches_native_and_returns_absent_snapshot() {
+        let source = tsd::DrawableArchive::default().encode_to_vec();
+        assert_eq!(assert_native_parent_parity(&source), None);
         assert_eq!(
-            snapshot
-                .references()
-                .map(NonZeroU64::get)
-                .collect::<Vec<_>>(),
-            [31]
+            decode_parent(&source, options(&source)).expect("absent parent"),
+            DrawableParentSnapshot::default()
         );
     }
 
     #[test]
-    fn group_requires_super_but_not_super_parent() {
-        let error = decode_group_references(&[], DecodeOptions::for_source(&[]))
-            .expect_err("required group super");
+    fn unknown_wire_kinds_and_balanced_groups_are_scanned_but_not_retained() {
+        let mut source = source_with_parent(9);
+        source.extend(varint_field(99, 0xfeed));
+        source.extend(fixed32_field(100, 0xfeed_face));
+        source.extend(fixed64_field(101, 0xfeed_face_cafe_beef));
+        source.extend(length_field(102, b"opaque"));
+        source.extend(start_group(103));
+        source.extend(varint_field(104, 7));
+        source.extend(fixed32_field(105, 0xdecafbad));
+        source.extend(start_group(106));
+        source.extend(length_field(107, b"nested"));
+        source.extend(end_group(106));
+        source.extend(end_group(103));
+
+        let snapshot = decode_parent(&source, options(&source)).expect("unknown is opaque");
+        assert_eq!(snapshot.parent().map(NonZeroU64::get), Some(9));
+    }
+
+    #[test]
+    fn malformed_unknown_groups_are_rejected() {
+        let cases = [
+            (
+                [start_group(99), end_group(100)].concat(),
+                buffa::DecodeError::InvalidEndGroup(100),
+            ),
+            (
+                [start_group(99), varint_field(100, 7)].concat(),
+                buffa::DecodeError::UnexpectedEof,
+            ),
+            (end_group(99), buffa::DecodeError::InvalidEndGroup(99)),
+        ];
+
+        for (source, expected) in cases {
+            let error = decode_parent(&source, options(&source)).expect_err("malformed group");
+            assert_eq!(error.kind, DecodeErrorKind::Wire(expected));
+        }
+    }
+
+    #[test]
+    fn duplicate_parent_is_rejected_without_publishing() {
+        let mut source = source_with_parent(9);
+        source.extend(length_field(2, &varint_field(1, 10)));
+        let error = decode_parent(&source, options(&source)).expect_err("duplicate parent");
         assert_eq!(
-            error.missing_required_field(),
-            Some("TSD.GroupArchive.super")
+            error.duplicate_singular_field(),
+            Some("TSD.DrawableArchive.parent")
         );
     }
 
     #[test]
-    fn malformed_late_child_is_rejected_before_snapshot_publication() {
-        let valid = tsd::ContainerArchive {
-            parent: Some(reference(7)),
-            children: vec![reference(21)],
-            ..Default::default()
-        };
-        let mut source = valid.encode_to_vec();
-        source.extend(length_field(CONTAINER_CHILDREN_FIELD, &varint_field(2, 1)));
-
-        let error = decode_container_references(&source, options(&source))
-            .expect_err("missing identifier in late child");
+    fn malformed_nested_reference_is_rejected() {
+        let source = length_field(2, &varint_field(2, 1));
+        let error = decode_parent(&source, options(&source)).expect_err("missing identifier");
         assert_eq!(
             error.missing_required_field(),
             Some("TSP.Reference.identifier")
@@ -1088,89 +947,114 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_parent_and_wrong_wire_are_rejected() {
-        let native = tsd::ContainerArchive {
-            parent: Some(reference(7)),
-            ..Default::default()
-        };
-        let mut duplicate = native.encode_to_vec();
-        duplicate.extend(length_field(
-            CONTAINER_PARENT_FIELD,
-            &reference(8).encode_to_vec(),
-        ));
-        let duplicate_error = decode_container_references(&duplicate, options(&duplicate))
-            .expect_err("duplicate parent");
-        assert_eq!(
-            duplicate_error.duplicate_singular_field(),
-            Some("TSD.ContainerArchive.parent")
-        );
-
-        let wrong_wire = varint_field(CONTAINER_PARENT_FIELD, 7);
-        let wrong_wire_error = decode_container_references(&wrong_wire, options(&wrong_wire))
-            .expect_err("wrong parent wire type");
-        assert!(matches!(
-            wrong_wire_error.kind,
-            DecodeErrorKind::Wire(buffa::DecodeError::WireTypeMismatch { .. })
-        ));
+    fn noncanonical_known_wire_is_rejected() {
+        // Re-encode the nested identifier with an overlong varint.
+        let source = length_field(2, &[0x08, 0xc9, 0x00]);
+        let error = decode_parent(&source, options(&source)).expect_err("overlong value");
+        assert_eq!(error.noncanonical_reason(), Some("protobuf varint value"));
     }
 
     #[test]
-    fn reference_varint_overflow_and_nonminimal_values_are_rejected() {
-        let mut overflow_reference = vec![0x08];
-        overflow_reference.extend([0x80; 9]);
-        overflow_reference.push(0x02);
-        let overflow_source = length_field(CONTAINER_CHILDREN_FIELD, &overflow_reference);
-        let overflow_error =
-            decode_container_references(&overflow_source, options(&overflow_source))
-                .expect_err("overflowing identifier");
-        assert!(matches!(
-            overflow_error.kind,
-            DecodeErrorKind::Wire(buffa::DecodeError::VarintTooLong)
-        ));
-
-        let nonminimal_reference = [0x08, 0x81, 0x00];
-        let nonminimal_source = length_field(CONTAINER_CHILDREN_FIELD, &nonminimal_reference);
-        let nonminimal_error =
-            decode_container_references(&nonminimal_source, options(&nonminimal_source))
-                .expect_err("non-minimal identifier");
-        assert_eq!(
-            nonminimal_error.noncanonical_reason(),
-            Some("protobuf varint value")
-        );
-    }
-
-    #[test]
-    fn balanced_unknown_groups_are_scanned_and_recursive_groups_are_bounded() {
-        let native = tsd::ContainerArchive {
-            parent: Some(reference(7)),
-            ..Default::default()
-        };
-        let mut valid_source = native.encode_to_vec();
-        valid_source.extend(start_group(99));
-        valid_source.extend(varint_field(100, 7));
-        valid_source.extend(end_group(99));
-        let snapshot = decode_container_references(&valid_source, options(&valid_source))
-            .expect("balanced unknown group");
-        assert_eq!(
-            snapshot
-                .references()
-                .map(NonZeroU64::get)
-                .collect::<Vec<_>>(),
-            [7]
-        );
-
-        let recursive_source = [
-            start_group(99),
-            start_group(100),
-            end_group(100),
-            end_group(99),
-        ]
-        .concat();
-        let error = decode_container_references(
-            &recursive_source,
-            options(&recursive_source).with_recursion_limit(1),
+    fn finite_field_budget_is_enforced_before_lazy_decode() {
+        let source = source_with_parent(3);
+        let error = decode_parent(
+            &source,
+            DecodeOptions::for_source(&source).with_max_fields(1),
         )
-        .expect_err("recursive unknown group");
+        .expect_err("field budget");
+        assert!(matches!(
+            error.resource_limit(),
+            Some(DecodeLimit::Fields { .. })
+        ));
+    }
+
+    #[test]
+    fn exact_and_one_under_message_byte_limits_are_enforced() {
+        let source = source_with_parent(3);
+        let exact = DecodeOptions::new(source.len(), usize::MAX, usize::MAX, 1);
+        assert!(decode_parent(&source, exact).is_ok());
+
+        let one_under = DecodeOptions::new(source.len() - 1, usize::MAX, usize::MAX, 1);
+        let error = decode_parent(&source, one_under).expect_err("one byte under");
+        assert_eq!(
+            error.resource_limit(),
+            Some(DecodeLimit::Bytes {
+                observed: source.len(),
+                maximum: source.len() - 1,
+            })
+        );
+    }
+
+    #[test]
+    fn exact_and_one_under_field_limits_are_enforced() {
+        let source = source_with_parent(3);
+        let exact = DecodeOptions::new(source.len(), 4, usize::MAX, 1);
+        assert!(decode_parent(&source, exact).is_ok());
+
+        let one_under = DecodeOptions::new(source.len(), 3, usize::MAX, 1);
+        let error = decode_parent(&source, one_under).expect_err("one field under");
+        assert_eq!(
+            error.resource_limit(),
+            Some(DecodeLimit::Fields {
+                observed: 4,
+                maximum: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn exact_and_one_under_work_limits_are_enforced() {
+        let identifier = 3;
+        let reference = litchi_iwa_protos::tsp::Reference {
+            identifier,
+            deprecated_type: Some(-7),
+            deprecated_is_external: Some(false),
+        };
+        let nested = reference.encode_to_vec();
+        let source = source_with_parent(identifier);
+        let exact_work = source.len().saturating_add(nested.len()).saturating_mul(2);
+        let exact = DecodeOptions::new(source.len(), usize::MAX, exact_work, 1);
+        assert!(decode_parent(&source, exact).is_ok());
+
+        let one_under = DecodeOptions::new(source.len(), usize::MAX, exact_work - 1, 1);
+        let error = decode_parent(&source, one_under).expect_err("one work byte under");
+        assert_eq!(
+            error.resource_limit(),
+            Some(DecodeLimit::Work {
+                observed: exact_work,
+                maximum: exact_work - 1,
+            })
+        );
+    }
+
+    #[test]
+    fn exact_and_one_under_recursion_limits_are_enforced() {
+        let source = source_with_parent(3);
+        let exact = DecodeOptions::new(source.len(), usize::MAX, usize::MAX, 1);
+        assert!(decode_parent(&source, exact).is_ok());
+
+        let one_under = DecodeOptions::new(source.len(), usize::MAX, usize::MAX, 0);
+        let error = decode_parent(&source, one_under).expect_err("one nesting level under");
+        assert_eq!(
+            error.resource_limit(),
+            Some(DecodeLimit::Nesting {
+                observed: 1,
+                maximum: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn nesting_limit_reports_the_caller_configured_ceiling() {
+        // Field 1 starts a group containing a second group. A recursion
+        // ceiling of one allows the outer group but rejects the attempted
+        // second level as observed depth two.
+        let source = [0x0b, 0x13, 0x14, 0x0c];
+        let error = decode_parent(
+            &source,
+            DecodeOptions::for_source(&source).with_recursion_limit(1),
+        )
+        .expect_err("nested group must exceed the configured ceiling");
         assert_eq!(
             error.resource_limit(),
             Some(DecodeLimit::Nesting {
@@ -1178,39 +1062,5 @@ mod tests {
                 maximum: 1,
             })
         );
-    }
-
-    #[test]
-    fn finite_reference_field_and_work_limits_are_enforced() {
-        let native = tsd::ContainerArchive {
-            parent: Some(reference(7)),
-            children: vec![reference(21)],
-            ..Default::default()
-        };
-        let source = native.encode_to_vec();
-        let reference_error =
-            decode_container_references(&source, options(&source).with_max_references(1))
-                .expect_err("reference cap");
-        assert!(matches!(
-            reference_error.resource_limit(),
-            Some(DecodeLimit::References { .. })
-        ));
-
-        let field_error = decode_container_references(&source, options(&source).with_max_fields(1))
-            .expect_err("field cap");
-        assert!(matches!(
-            field_error.resource_limit(),
-            Some(DecodeLimit::Fields { .. })
-        ));
-
-        let work_error = decode_container_references(
-            &source,
-            options(&source).with_max_work_bytes(source.len()),
-        )
-        .expect_err("work cap");
-        assert!(matches!(
-            work_error.resource_limit(),
-            Some(DecodeLimit::Work { .. })
-        ));
     }
 }

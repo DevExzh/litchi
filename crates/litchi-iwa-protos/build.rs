@@ -102,8 +102,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/drawable_parent_codec.rs");
-    println!("cargo:rerun-if-changed=src/drawable_container_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/movie_playback_codec.rs");
@@ -2661,16 +2659,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/pages_media_codec.rs",
             "crate::buffa_pages_media_generated::",
             "mod buffa_pages_media_generated {",
-        ),
-        (
-            "src/drawable_parent_codec.rs",
-            "crate::buffa_drawable_parent_generated::",
-            "mod buffa_drawable_parent_generated {",
-        ),
-        (
-            "src/drawable_container_codec.rs",
-            "crate::buffa_drawable_container_generated::",
-            "mod buffa_drawable_container_generated {",
         ),
         (
             "src/pages_movie_caption_codec.rs",
@@ -8492,15 +8480,6 @@ fn enforce_drawable_parent_projection_provenance(
     const TSP_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const TSD_DRAWABLE_PARENT: &str = "optional .TSP.Reference parent = 2;";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\noptional int32 deprecated_type = 2;\noptional bool deprecated_is_external = 3;\n}\nmessage DrawableArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\n}";
-    const CODEC_MARKERS: [&str; 7] = [
-        "const DRAWABLE_PARENT_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "pub struct DrawableParentSnapshot",
-        "pub fn decode_parent(",
-        "decode_lazy_view",
-        "crate::buffa_drawable_parent_generated::",
-        "fn preflight_reference(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8518,21 +8497,12 @@ fn enforce_drawable_parent_projection_provenance(
     let Some(drawable) = proto_message_block(&tsd, "DrawableArchive") else {
         return Err("TSD.DrawableArchive declaration disappeared from canonical schema".into());
     };
-    let codec = fs::read_to_string("src/drawable_parent_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if reference != TSP_REFERENCE
         || drawable.matches(TSD_DRAWABLE_PARENT).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
         || !lib.contains("mod buffa_drawable_parent_generated {")
         || !lib.contains("/buffa-drawable-parent/iwa_drawable_parent_buffa_protos.rs")
     {
@@ -8552,16 +8522,6 @@ fn enforce_drawable_container_projection_provenance(
     const TSD_GROUP_SUPER: &str = "required .TSD.DrawableArchive super = 1;";
     const TSD_GROUP_CHILDREN: &str = "repeated .TSP.Reference children = 2;";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\noptional int32 deprecated_type = 2;\noptional bool deprecated_is_external = 3;\n}\nmessage DrawableArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\n}\nmessage ContainerArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\nrepeated .LitchiIwaProjection.Reference children = 3;\n}\nmessage GroupArchive {\nrequired .LitchiIwaProjection.DrawableArchive super = 1;\nrepeated .LitchiIwaProjection.Reference children = 2;\n}";
-    const CODEC_MARKERS: [&str; 8] = [
-        "const CONTAINER_PARENT_FIELD: u32 = 2;",
-        "const CONTAINER_CHILDREN_FIELD: u32 = 3;",
-        "const GROUP_SUPER_FIELD: u32 = 1;",
-        "const GROUP_CHILDREN_FIELD: u32 = 2;",
-        "pub struct ReferenceSnapshot",
-        "pub fn decode_container_references(",
-        "pub fn decode_group_references(",
-        "fn preflight_reference(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8573,8 +8533,6 @@ fn enforce_drawable_container_projection_provenance(
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/drawable_container_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let Some(reference) = proto_message_block(&tsp, "Reference") else {
         return Err("TSP.Reference declaration disappeared from canonical schema".into());
@@ -8596,14 +8554,6 @@ fn enforce_drawable_container_projection_provenance(
         || group.matches(TSD_GROUP_CHILDREN).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.matches("decode_lazy_view(source)").count() != 2
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
         || !lib.contains("mod buffa_drawable_container_generated {")
         || !lib.contains("/buffa-drawable-container/iwa_drawable_container_buffa_protos.rs")
     {

@@ -109,3 +109,39 @@ fn production_codec_has_forbidden_public_function(
             .any(|fragment| name.contains(fragment))
     })
 }
+
+#[test]
+fn drawable_parent_routing_and_encoding() {
+    check_codec(
+        "drawable/parent",
+        &[
+            "const DRAWABLE_PARENT_FIELD: u32 = 2;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "pub struct DrawableParentSnapshot",
+            "pub fn decode_parent(",
+            "decode_lazy_view",
+            "litchi_iwa_protos::buffa_drawable_parent_generated::",
+            "fn preflight_reference(",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn drawable_container_routing_and_encoding() {
+    let source = check_codec(
+        "drawable/container",
+        &[
+            "const CONTAINER_PARENT_FIELD: u32 = 2;",
+            "const CONTAINER_CHILDREN_FIELD: u32 = 3;",
+            "const GROUP_SUPER_FIELD: u32 = 1;",
+            "const GROUP_CHILDREN_FIELD: u32 = 2;",
+            "pub struct ReferenceSnapshot",
+            "pub fn decode_container_references(",
+            "pub fn decode_group_references(",
+            "fn preflight_reference(",
+        ],
+        &["try_encode", ".encode("],
+    );
+    assert_eq!(source.matches("decode_lazy_view(source)").count(), 2);
+}

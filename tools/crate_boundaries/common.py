@@ -995,7 +995,7 @@ PAGES_BODY_CHART_ARRANGEMENT_OWNER_SOURCE = (
 )
 PAGES_BODY_CHART_ARRANGEMENT_PACKAGE_MODULE = "body_chart_arrangement"
 IWA_DRAWABLE_CONTAINER_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/drawable_container_codec.rs"
+    "crates/litchi-iwa-codecs/src/drawable/container.rs"
 )
 IWA_DRAWABLE_CONTAINER_CODEC_PUBLIC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/lib.rs"
@@ -1032,7 +1032,7 @@ IWA_DRAWABLE_CONTAINER_CODEC_REQUIRED_MARKERS = (
     "pub fn decode_group_references(",
     "fn preflight_reference(",
     "decode_lazy_view",
-    "crate::buffa_drawable_container_generated::",
+    "litchi_iwa_protos::buffa_drawable_container_generated::",
     IWA_DRAWABLE_CONTAINER_GENERATED_MODULE,
 )
 IWA_DRAWABLE_CONTAINER_PROJECTION_FIELDS = {
@@ -4309,12 +4309,12 @@ def audit_iwa_drawable_container_codec_source_topology(
         public = public_path.read_text(encoding="utf-8")
         if re.search(
             rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
-            rf"^\s*mod\s+{re.escape(IWA_DRAWABLE_CONTAINER_GENERATED_MODULE)}\b",
+            rf"^\s*pub\s+mod\s+{re.escape(IWA_DRAWABLE_CONTAINER_GENERATED_MODULE)}\b",
             public,
         ) is None:
             violations.append(
                 "focused TSD drawable-container generated Buffa projection must "
-                f"remain private: {IWA_DRAWABLE_CONTAINER_CODEC_PUBLIC_SOURCE}"
+                f"remain hidden: {IWA_DRAWABLE_CONTAINER_CODEC_PUBLIC_SOURCE}"
             )
         if IWA_DRAWABLE_CONTAINER_GENERATED_INCLUDE not in public:
             violations.append(
