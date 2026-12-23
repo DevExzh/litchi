@@ -44,7 +44,7 @@ pub(in crate::format::doc) fn read(
                 NumberFormat::try_from(u8::try_from(value).ok()?).ok()?,
             )),
             36 | 39 => {
-                Value::Token(*["continuous", "eachSect", "eachPage"].get(usize::from(value))?)
+                Value::Token(["continuous", "eachSect", "eachPage"].get(usize::from(value))?)
             },
             37 => Value::Token(match value {
                 1 => "pageBottom",
@@ -424,11 +424,11 @@ pub(in crate::format::doc) fn layout_error(
 
 /// A new DOC has one section. Collect representable properties even when
 /// an unrelated border or note setting needs a warning.
-pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) {
+pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     use crate::Key;
     let reader = doc.parsed();
     let sections = reader.sections();
-    let mut props = super::Props::new();
+    let mut props = Props::new();
     let [s] = sections else {
         return (props, !sections.is_empty());
     };
