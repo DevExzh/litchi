@@ -13,9 +13,10 @@ use super::{
 
 /// Formatting rewrites only the cell's XF reference, so formula cells and
 /// absent coordinates are admitted alike. The patch keeps the cell contents.
-pub(super) fn format_cells<'a>(
+pub(super) fn format_cells(
     file: &Xls,
-    targets: impl IntoIterator<Item = &'a CellTarget>,
+    targets: &[CellTarget],
+    absent_only: bool,
     change: &CellAppearance,
     limits: &SemanticLimits,
 ) -> Result<litchi_xls::Commit> {
@@ -23,7 +24,7 @@ pub(super) fn format_cells<'a>(
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
-    for target in targets {
+    for target in targets.iter().filter(|t| !(absent_only && t.present)) {
         edit.set_cell_format(
             Selector::Position(Position::new(target.sheet)),
             target.reference,
@@ -88,7 +89,7 @@ pub(super) fn set_cells_with_limits(
                 return Ok(commit);
             }
         }
-        let native = format_cells(file, &targets, change, limits)?;
+        let native = format_cells(file, &targets, false, change, limits)?;
         return finish_commit(file, native, 1, limits);
     }
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;

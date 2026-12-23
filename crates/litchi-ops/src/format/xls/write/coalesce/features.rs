@@ -18,62 +18,71 @@ use super::{
 use crate::format::xls::feature_write::{native, parse_area};
 use crate::format::xls::write::{self, WRITE_ENTRY_OVERHEAD, WriteCommit};
 use crate::path::PathArg;
-use litchi_xls::sheet_features::edit::{CellAppearance, ColumnFormat, MergeChange};
-use std::collections::{BTreeMap, HashSet};
+use litchi_xls::sheet_features::edit::{CellAppearance, MergeChange};
+use std::collections::HashSet;
 
-#[derive(PartialEq, Eq, Hash)]
-enum Key {
-    Column(usize, u8),
-    Prefix(usize, Reference),
-    Merge(usize, u16, u16),
-}
-
-fn keys(plan: &Plan) -> impl Iterator<Item = Key> + '_ {
+/// Visit the packed kind and coordinate of every target of a change.
+fn visit_targets(plan: &Plan, visit: &mut dyn FnMut(u64)) {
     let sheet = plan.target.sheet;
-    let (column, cells, areas): (_, &[CellTarget], &[Area]) = match &plan.action {
-        Action::Column(change) => (Some(change.column), &[], &[]),
-        Action::Prefix(cells, _) => (None, cells, &[]),
-        Action::Merge(areas, _) => (None, &[], areas),
-        _ => (None, &[], &[]),
+    let pack = |kind: u64, sheet: usize, row: u16, column: u16| {
+        kind << 62 | (sheet as u64) << 32 | u64::from(row) << 16 | u64::from(column)
     };
-    let column = column.map(|column| Key::Column(sheet, column));
-    let cells = cells.iter().map(|c| Key::Prefix(c.sheet, c.reference));
-    let areas = areas
-        .iter()
-        .map(move |a| Key::Merge(sheet, a.first_row, a.first_column));
-    column.into_iter().chain(cells).chain(areas)
+    match &plan.action {
+        Action::Column(change) => visit(pack(0, sheet, 0, change.column.into())),
+        Action::Prefix(cells, _) => {
+            for cell in cells {
+                let at = cell.reference;
+                visit(pack(1, cell.sheet, at.row(), at.column().into()));
+            }
+        },
+        Action::Merge(areas, _) => {
+            for area in areas {
+                visit(pack(2, sheet, area.first_row, area.first_column));
+            }
+        },
+        _ => {},
+    }
 }
 
 /// The targets of a feature run and the direction of its two-way kinds.
 #[derive(Default)]
 pub(super) struct Staged {
-    targets: HashSet<Key>,
+    targets: HashSet<u64>,
     prefix: Option<bool>,
     merge: Option<bool>,
 }
 
 impl Staged {
     pub(super) fn conflicts(&self, plan: &Plan) -> bool {
-        let opposite = match plan.action {
+        let mut conflict = match plan.action {
             Action::Prefix(_, on) => self.prefix == Some(!on),
             Action::Merge(_, add) => self.merge == Some(!add),
             _ => false,
         };
-        opposite || keys(plan).any(|key| self.targets.contains(&key))
+        visit_targets(plan, &mut |target| {
+            conflict |= self.targets.contains(&target)
+        });
+        conflict
     }
 
     pub(super) fn stage(&mut self, plan: &Plan) -> Result<()> {
-        for key in keys(plan) {
-            self.targets
-                .try_reserve(1)
-                .map_err(|source| TransactionError::Allocation { source })?;
-            self.targets.insert(key);
-        }
-        match plan.action {
-            Action::Prefix(_, on) => self.prefix = Some(on),
-            Action::Merge(_, add) => self.merge = Some(add),
-            _ => {},
-        }
+        let count = match &plan.action {
+            Action::Prefix(cells, on) => {
+                self.prefix = Some(*on);
+                cells.len()
+            },
+            Action::Merge(areas, add) => {
+                self.merge = Some(*add);
+                areas.len()
+            },
+            _ => 1,
+        };
+        self.targets
+            .try_reserve(count)
+            .map_err(|source| TransactionError::Allocation { source })?;
+        visit_targets(plan, &mut |target| {
+            self.targets.insert(target);
+        });
         Ok(())
     }
 }
@@ -280,29 +289,18 @@ pub(super) fn plan(
 }
 
 /// Apply the items to one feature edit, at one snapshot of the workbook.
+#[inline(never)]
 pub(super) fn apply(
     file: &Xls,
     items: &[super::Item],
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let mut formats: BTreeMap<usize, Vec<ColumnFormat>> = BTreeMap::new();
-    let mut merges: BTreeMap<usize, Vec<Area>> = BTreeMap::new();
     let mut cells = Vec::new();
     let mut appearance = CellAppearance::default();
-    let mut added = true;
     for item in items {
-        let sheet = item.plan.target.sheet;
-        match &item.plan.action {
-            Action::Column(change) => formats.entry(sheet).or_default().push(change.clone()),
-            Action::Prefix(targets, on) => {
-                cells.extend_from_slice(targets);
-                appearance.format.quote_prefix = Some(*on);
-            },
-            Action::Merge(areas, add) => {
-                merges.entry(sheet).or_default().extend_from_slice(areas);
-                added = *add;
-            },
-            _ => unreachable!("a feature run holds only feature changes"),
+        if let Action::Prefix(targets, on) = &item.plan.action {
+            cells.extend_from_slice(targets);
+            appearance.format.quote_prefix = Some(*on);
         }
     }
     let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
@@ -312,7 +310,10 @@ pub(super) fn apply(
         if edit.set_cell_appearance(&stored, &appearance).is_err() {
             // A worksheet layout the XF remap cannot represent.
             let commit = write::prefix::set(file, &cells, &appearance, limits)?;
-            if formats.is_empty() && merges.is_empty() {
+            if items
+                .iter()
+                .all(|item| matches!(item.plan.action, Action::Prefix(..)))
+            {
                 return Ok(commit);
             }
             edit = commit.after.feature_edit(
@@ -323,18 +324,42 @@ pub(super) fn apply(
             prior = Some(commit);
         }
     }
-    for (sheet, changes) in &formats {
-        edit.set_column_formats(*sheet, changes)
-            .map_err(|e| native(e).with_property_wire("numberformat"))?;
-    }
-    for (sheet, areas) in &merges {
-        let change = if added {
-            MergeChange::Add(areas)
-        } else {
-            MergeChange::Remove(areas)
-        };
-        edit.change_merges(*sheet, change)
-            .map_err(|e| native(e).with_property_wire("merge"))?;
+    let mut next = items.iter().map(|item| item.plan.target.sheet).min();
+    while let Some(sheet) = next {
+        next = None;
+        let mut formats = Vec::new();
+        let mut areas = Vec::new();
+        let mut added = true;
+        for item in items {
+            let other = item.plan.target.sheet;
+            if other > sheet && next.is_none_or(|next| other < next) {
+                next = Some(other);
+            }
+            if other != sheet {
+                continue;
+            }
+            match &item.plan.action {
+                Action::Column(change) => formats.push(change.clone()),
+                Action::Merge(ranges, add) => {
+                    areas.extend_from_slice(ranges);
+                    added = *add;
+                },
+                _ => {},
+            }
+        }
+        if !formats.is_empty() {
+            edit.set_column_formats(sheet, &formats)
+                .map_err(|e| native(e).with_property_wire("numberformat"))?;
+        }
+        if !areas.is_empty() {
+            let change = if added {
+                MergeChange::Add(&areas)
+            } else {
+                MergeChange::Remove(&areas)
+            };
+            edit.change_merges(sheet, change)
+                .map_err(|e| native(e).with_property_wire("merge"))?;
+        }
     }
     match prior {
         Some(commit) => commit.with_features(edit, limits),

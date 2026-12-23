@@ -24,7 +24,7 @@ pub(super) fn set(
     } else if stored.len() == targets.len() {
         Some(file.set_appearance(&stored, change, limits))
     } else {
-        let blanks = format_cells(file, targets.iter().filter(|t| !t.present), change, limits)?;
+        let blanks = format_cells(file, targets, true, change, limits)?;
         Some(
             blanks
                 .with_cell_appearance(&stored, change)
@@ -37,7 +37,7 @@ pub(super) fn set(
         Some(Err(error)) => Some(error.with_property_wire("quotePrefix")),
         None => None,
     };
-    format_cells(file, targets, change, limits)
+    format_cells(file, targets, false, change, limits)
         .and_then(|commit| finish_commit(file, commit, 1, limits))
         .map_err(|scalar| error.unwrap_or(scalar))
 }

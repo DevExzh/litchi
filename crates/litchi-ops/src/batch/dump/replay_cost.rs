@@ -75,13 +75,12 @@ pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
     let total = items.iter().map(added).sum::<usize>() + EMPTY_BOOK;
     // Repeated texts are stored once. The file bounds the replayed size,
     // unless it holds less than the empty workbook does.
-    let scale = |bytes: usize| {
-        if source > EMPTY_BOOK && source < total {
-            (bytes as u128 * source as u128 / total as u128) as usize
-        } else {
-            bytes
-        }
+    let ratio = if source > EMPTY_BOOK && source < total {
+        source as f64 / total as f64
+    } else {
+        1.0
     };
+    let both_copies = |size: usize| (2.0 * ratio * size as f64) as usize;
     let mut size = EMPTY_BOOK;
     let mut charge = 0_usize;
     let mut items = items.iter().peekable();
@@ -92,13 +91,13 @@ pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
         while let Some(next) = items.next_if(|next| run != Kind::Single && kind(next) == run) {
             let bytes = CHANGE + TEXT_COPIES * content(next).0;
             if run == Kind::Value && patch + bytes > RUN {
-                charge = charge.saturating_add(2 * scale(size) + patch);
+                charge = charge.saturating_add(both_copies(size) + patch);
                 patch = 0;
             }
             size += added(next);
             patch += bytes;
         }
-        charge = charge.saturating_add(2 * scale(size) + patch);
+        charge = charge.saturating_add(both_copies(size) + patch);
     }
     charge
 }
