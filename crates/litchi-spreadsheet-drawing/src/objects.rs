@@ -12,6 +12,9 @@
 //! The model is generic over the [`Color`] each format uses for an RGB value
 //! (`litchi_xlsx::Rgb`, or `0xRRGGBB` as a `u32` in XLSB).
 
+mod picture;
+pub use picture::{PictureFormat, format_picture};
+
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
@@ -520,6 +523,10 @@ pub struct Element<C> {
     pub decorative: bool,
     /// The click hyperlink target.
     pub hyperlink: Option<String>,
+    /// Explicit source rectangle edges in thousandths of a percent, left, top, right, bottom.
+    pub crop: Option<[i32; 4]>,
+    /// Fixed alpha modulation in thousandths of a percent.
+    pub opacity: Option<i32>,
     /// Clockwise rotation in degrees.
     pub rotation: Option<f64>,
     /// Horizontal flip.
@@ -561,6 +568,8 @@ impl<C> Element<C> {
             title: None,
             decorative: false,
             hyperlink: None,
+            crop: None,
+            opacity: None,
             rotation: None,
             flip_h: false,
             flip_v: false,
@@ -723,6 +732,10 @@ fn relationship_attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String
         })
 }
 
+fn decorative(tag: &BytesStart<'_>) -> bool {
+    attribute(tag, b"val").is_none_or(|v| !matches!(v.trim(), "0" | "false"))
+}
+
 fn flag(value: Option<String>) -> bool {
     value.is_some_and(|value| value == "1" || value == "true")
 }
@@ -730,6 +743,20 @@ fn flag(value: Option<String>) -> bool {
 #[derive(Default)]
 struct MarkerScan {
     values: [i64; 4],
+}
+
+// Both the projection and the picture splicer select the first object
+// after an anchor's markers. A group is one object, irrespective of its children.
+fn object_kind(local: &[u8]) -> Option<ElementKind> {
+    Some(match local {
+        b"from" | b"to" | b"pos" | b"ext" | b"clientData" => return None,
+        b"pic" => ElementKind::Picture,
+        b"sp" => ElementKind::Shape,
+        b"graphicFrame" => ElementKind::Frame,
+        b"grpSp" => ElementKind::Group,
+        b"cxnSp" => ElementKind::Connector,
+        _ => ElementKind::Other,
+    })
 }
 
 /// Scan a drawing part's top-level anchors. Names are matched by local name
@@ -792,15 +819,9 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                     },
                     b"clientData" => {},
                     object => {
-                        let kind = match object {
-                            b"pic" => ElementKind::Picture,
-                            b"sp" => ElementKind::Shape,
-                            b"graphicFrame" => ElementKind::Frame,
-                            b"grpSp" => ElementKind::Group,
-                            b"cxnSp" => ElementKind::Connector,
-                            _ => ElementKind::Other,
-                        };
-                        if current.is_none() {
+                        if current.is_none()
+                            && let Some(kind) = object_kind(object)
+                        {
                             current = Some(Element::new(kind, anchor_start..anchor_start));
                             paragraphs.clear();
                             first_run = true;
@@ -833,11 +854,22 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                             max_id = max_id.max(id);
                         }
                     },
+                    b"hlinkClick" if depth == 5 && object.kind == ElementKind::Picture => {
+                        object.link = picture::click_id(&element);
+                    },
                     b"hlinkClick" if depth == 5 => {
                         object.link = relationship_attribute(&element, b"id");
                     },
                     b"decorative" => {
-                        object.decorative = attribute(&element, b"val").is_none_or(|v| v != "0");
+                        object.decorative = decorative(&element);
+                    },
+                    b"srcRect" if depth == 4 && stack[3] == b"blipFill" => {
+                        object.crop = picture::read_crop(&element).ok().flatten();
+                    },
+                    b"alphaModFix"
+                        if depth == 5 && stack[3] == b"blipFill" && stack[4] == b"blip" =>
+                    {
+                        object.opacity = picture::read_opacity(&element);
                     },
                     b"xfrm" if depth == 4 && own => {
                         object.rotation = attribute(&element, b"rot")
