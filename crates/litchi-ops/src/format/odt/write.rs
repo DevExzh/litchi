@@ -532,7 +532,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
     if nodes
         .iter()
-        .any(|node| node.element_kind() == Kind::Metadata)
+        .any(|node| matches!(node.element_kind(), Kind::Document | Kind::Metadata))
     {
         if nodes.len() != 1 {
             return Err(refusal(
@@ -540,7 +540,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 "a metadata set cannot be combined with element targets",
             ));
         }
-        return metadata::set_metadata(file, &props, limits);
+        return metadata::set(file, nodes[0].element_kind(), &props, limits);
     }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
