@@ -818,6 +818,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
