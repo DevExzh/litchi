@@ -1,6 +1,6 @@
 //! Enforce the handwritten ingress rules independently of schema generation.
 
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 // The schema crate still applies the same scanner to its remaining codecs.
 #[path = "../../litchi-iwa-protos/src/production_codec_guard/source.rs"]
@@ -8,79 +8,200 @@ mod guard;
 
 use guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
-    production_codec_source,
+    production_codec_source, uses_retired_runtime,
 };
 
-const RAW: &[&str] = &["src/text/hyperlink.rs"];
-const LAZY: &[(&str, &str)] = &[(
-    "src/text/number_attachment.rs",
-    "buffa_number_attachment_generated",
-)];
+// One row per source, with the view module only for codecs that use one.
+// The workspace boundary checker gets the exposed modules from the same rows.
+const ROLES: &str = include_str!("source_rules/roles.txt");
 
 fn collect_sources(directory: &Path, files: &mut Vec<String>) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect_sources(&path, files);
+            if path != Path::new("./target") && path != Path::new("./fuzz/target") {
+                collect_sources(&path, files);
+            }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            files.push(path.to_str().unwrap().replace('\\', "/"));
+            files.push(
+                path.strip_prefix(".")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/"),
+            );
         }
     }
 }
 
-#[test]
-fn every_source_has_a_reviewed_role() {
-    let mut actual = Vec::new();
-    collect_sources(Path::new("src"), &mut actual);
-    let mut expected = vec!["src/lib.rs", "src/text/mod.rs"];
-    expected.extend_from_slice(RAW);
-    expected.extend(LAZY.iter().map(|(path, _)| *path));
-    expected.sort_unstable();
-    actual.sort_unstable();
-    assert_eq!(actual, expected, "production codec inventory drifted");
+fn generated_view(word: &str) -> bool {
+    word.starts_with("buffa_") && word.ends_with("_generated")
 }
 
-fn read_codec(path: &str) -> String {
-    let source = fs::read_to_string(path).unwrap();
-    assert!(
-        !has_forbidden_codec_marker(&source),
-        "focused codec {path} has a forbidden message operation"
-    );
-    let production = production_codec_source(&source);
+fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static str> {
+    // Standalone oracles can use owned schema messages just like inline tests.
+    if role == ["test"] {
+        if !path.starts_with("tests/")
+            && !path.ends_with("/tests.rs")
+            && !path.ends_with("_tests.rs")
+        {
+            return Err("expected a test source");
+        }
+        return if uses_retired_runtime(source) {
+            Err("retired runtime")
+        } else {
+            Ok(())
+        };
+    }
+    if has_forbidden_codec_marker(source) {
+        return Err("forbidden message operation");
+    }
+    let production = production_codec_source(source);
     for marker in FORBIDDEN_MESSAGE_MARKERS
         .iter()
         .chain(FORBIDDEN_BUFFA_OWNERSHIP_MARKERS)
     {
-        assert!(!production.contains(marker), "{path} contains {marker}");
+        if production.contains(marker) {
+            return Err(marker);
+        }
     }
-    production.into_owned()
+
+    let structural = path == "src/lib.rs" || path.ends_with("/mod.rs");
+    if structural != (role == ["structural"]) {
+        return Err("crate and module roots must be structural");
+    }
+    let code = if structural { source } else { &production };
+    let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let lazy = production.contains("decode_lazy_view");
+    let eager = production.contains("decode_view(");
+    match role {
+        ["structural" | "raw"] => {
+            if lazy || eager || words.any(|word| word == "buffa" || generated_view(word)) {
+                return Err("unexpected Buffa use");
+            }
+        },
+        [
+            mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded"),
+            module,
+        ] => {
+            if !generated_view(module)
+                || !production.contains(&format!("litchi_iwa_protos::{module}::"))
+                || words.any(|word| generated_view(word) && word != *module)
+            {
+                return Err("unexpected or missing projection");
+            }
+            if lazy != matches!(*mode, "lazy" | "lazy+bounded") || eager != (*mode == "eager") {
+                return Err("unexpected or missing view decode");
+            }
+            if matches!(*mode, "bounded" | "lazy+bounded")
+                && !(production.contains("try_encoded_len")
+                    && production.contains("try_encode_bounded"))
+            {
+                return Err("missing bounded encoding");
+            }
+        },
+        _ => return Err("unknown source role"),
+    }
+    Ok(())
 }
 
 #[test]
-fn raw_codecs_do_not_use_generated_views() {
-    for path in RAW {
-        let production = read_codec(path);
-        for marker in ["decode_lazy_view", "buffa::", "buffa_generated"] {
-            assert!(!production.contains(marker), "{path} contains {marker}");
+fn every_source_has_a_reviewed_role() {
+    let schema = include_str!("../../litchi-iwa-protos/src/lib.rs");
+    let mut roles = BTreeMap::new();
+    for row in ROLES.lines() {
+        let mut fields = row.split_ascii_whitespace();
+        let path = fields.next().unwrap();
+        let role = fields.collect::<Vec<_>>();
+        if let [_, module] = role.as_slice() {
+            let declaration = format!("mod {module} {{");
+            assert_eq!(schema.matches(&declaration).count(), 1, "{module}");
+            assert!(
+                schema.contains(&format!("#[doc(hidden)]\npub {declaration}")),
+                "{module}"
+            );
+        }
+        assert!(
+            roles.insert(path, role).is_none(),
+            "duplicate entry for {path}"
+        );
+    }
+
+    let mut actual = Vec::new();
+    collect_sources(Path::new("."), &mut actual);
+    actual.sort_unstable();
+    assert_eq!(
+        actual,
+        roles.keys().copied().collect::<Vec<_>>(),
+        "production codec inventory drifted"
+    );
+    for path in actual {
+        let source = fs::read_to_string(&path).unwrap();
+        if let Err(reason) = check_source(&path, &roles[path.as_str()], &source) {
+            panic!("{path}: {reason}");
         }
     }
 }
 
 #[test]
-fn lazy_codecs_use_their_hidden_projection() {
-    let schema = include_str!("../../litchi-iwa-protos/src/lib.rs");
-    for (path, module) in LAZY {
-        let production = read_codec(path);
-        assert!(production.contains("decode_lazy_view"), "{path}");
+fn structural_files_cannot_hide_message_operations() {
+    for path in ["src/lib.rs", "src/text/mod.rs"] {
+        for violation in [
+            "fn x() { Message::decode(input); }",
+            "use prost::Message;",
+            "use buffa as runtime;",
+            "fn x() { buffa::OwnedView::y(); decode_from_slice() }",
+            "use litchi_iwa_protos::buffa_example_generated as v;",
+        ] {
+            assert!(
+                check_source(path, &["structural"], violation).is_err(),
+                "{path}: {violation}"
+            );
+        }
+    }
+}
+
+#[test]
+fn raw_codecs_do_not_use_generated_views() {
+    for violation in [
+        "buffa::DecodeOptions",
+        "decode_lazy_view",
+        "buffa_generated",
+        "use litchi_iwa_protos::buffa_number_attachment_generated as v;",
+    ] {
         assert!(
-            production.contains(&format!("litchi_iwa_protos::{module}::")),
-            "{path}"
-        );
-        let declaration = format!("mod {module} {{");
-        assert_eq!(schema.matches(&declaration).count(), 1, "{module}");
-        assert!(
-            schema.contains(&format!("#[doc(hidden)]\npub {declaration}")),
-            "{module}"
+            check_source("raw.rs", &["raw"], violation).is_err(),
+            "{violation}"
         );
     }
+}
+
+#[test]
+fn view_roles_require_their_projection_and_operations() {
+    let view = "buffa_example_generated";
+    let check = |role: &str, source: &str| check_source("codec.rs", &[role, view], source);
+    let import = "use litchi_iwa_protos::buffa_example_generated::View;";
+    let eager = format!("{import} decode_view(input)");
+    let lazy = format!("{import} decode_lazy_view(input)");
+    let bounded = format!("{import} try_encoded_len() try_encode_bounded(limit, output)");
+    assert!(check("eager", &eager).is_ok());
+    assert!(check("lazy", &lazy).is_ok());
+    assert!(check("bounded", &bounded).is_ok());
+    assert!(check("lazy+bounded", &format!("{lazy} {bounded}")).is_ok());
+    assert!(check("lazy", &eager).is_err());
+    assert!(check("eager", &lazy).is_err());
+    assert!(check("lazy", "decode_lazy_view(input)").is_err());
+    assert!(check("lazy", import).is_err());
+    assert!(check("eager", &format!("{eager} {lazy}")).is_err());
+    for marker in ["try_encoded_len", "try_encode_bounded"] {
+        assert!(check("bounded", &bounded.replace(marker, "")).is_err());
+    }
+}
+
+#[test]
+fn test_files_can_use_owned_oracles_but_not_the_retired_runtime() {
+    let test = |source| check_source("src/text/tests.rs", &["test"], source);
+    assert!(test("Message::decode(input)").is_ok());
+    assert!(test("use prost::Message;").is_err());
+    assert!(check_source("src/lib.rs", &["test"], "").is_err());
 }

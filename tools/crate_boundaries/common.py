@@ -131,6 +131,12 @@ LOCAL_CANONICAL_SHEET_VIEW_TYPE = re.compile(
 FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
+IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
+IWA_CODEC_EXPOSED_VIEWS = frozenset(
+    fields[2]
+    for fields in map(str.split, IWA_CODEC_ROLES.read_text(encoding="utf-8").splitlines())
+    if len(fields) == 3
+)
 RETIRED_IWA_PROTOS_ROOT_ALIASES = frozenset(
     {
         "knsos",
@@ -7621,10 +7627,10 @@ def audit_iwa_table_merge_formula_codec_source_topology(
             f"table-merge formula codec module must be doc(hidden): "
             f"{IWA_PROTOS_FACADE_SOURCE}"
         )
-    # Only the hidden view consumed by litchi-iwa-codecs crosses the crate boundary.
-    private_views = facade_source.replace(
-        "#[doc(hidden)]\npub mod buffa_number_attachment_generated {", "", 1
-    )
+    # Each shared view may have one explicitly hidden declaration.
+    private_views = facade_source
+    for view in IWA_CODEC_EXPOSED_VIEWS:
+        private_views = private_views.replace(f"#[doc(hidden)]\npub mod {view} {{", "", 1)
     if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):
         violations.append(
             f"table-merge formula codec must keep generated Buffa modules private: "

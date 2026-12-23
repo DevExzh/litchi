@@ -22,7 +22,6 @@ from tools.crate_boundary_fixtures import (
     add_iwa_numbers_wire_formula_names_scaffold,
     add_iwa_numbers_wire_formula_render_scaffold,
     add_iwa_table_cell_read_scaffold,
-    add_iwa_view_import,
     add_keynote_audio_position_canonical_scaffold,
     add_keynote_chart_axis_title_canonical_scaffold,
     add_keynote_family_module,
@@ -897,16 +896,6 @@ class BoundaryPolicyTests(unittest.TestCase):
             violations,
         )
 
-
-    def test_only_codecs_import_generated_views(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            add_iwa_view_import(root, "litchi-iwa-codecs")
-            self.assertEqual(boundaries.audit_iwa_generated_view_imports(root), [])
-            add_iwa_view_import(root, "litchi-iwa-text-wire")
-            violations = boundaries.audit_iwa_generated_view_imports(root)
-            self.assertEqual(len(violations), 1)
-            self.assertIn("litchi-iwa-text-wire", violations[0])
 
     def test_iwa_protos_retired_root_aliases_stay_private(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -19581,11 +19570,12 @@ fn rewrite_movie_title_operation(
                 [],
             )
             valid_facade = facade.read_text(encoding="utf-8")
-            for declaration, permitted in (
-                ("#[doc(hidden)]\npub mod buffa_number_attachment_generated {}", True),
-                ("pub mod buffa_number_attachment_generated {}", False),
-                ("#[doc(hidden)]\npub mod buffa_formula_generated {}", False),
-            ):
+            cases = [("#[doc(hidden)]\npub mod buffa_unlisted_generated {}", False)]
+            for view in boundaries.IWA_CODEC_EXPOSED_VIEWS:
+                declaration = f"pub mod {view} {{}}"
+                hidden = "#[doc(hidden)]\n" + declaration
+                cases.extend([(hidden, True), (declaration, False), (hidden + "\n" + hidden, False)])
+            for declaration, permitted in cases:
                 with self.subTest(declaration=declaration):
                     facade.write_text(valid_facade + declaration, encoding="utf-8")
                     violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)

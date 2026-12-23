@@ -150,15 +150,6 @@ def copy_focused_table_merge_reader_fixture(root: Path, format_name: str) -> Non
         )
 
 
-def add_iwa_view_import(root: Path, crate: str) -> None:
-    source = root / "crates" / crate / "src/text/number_attachment.rs"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text(
-        "use litchi_iwa_protos::buffa_number_attachment_generated as views;\n",
-        encoding="utf-8",
-    )
-
-
 def add_iwa_common_formula_render_ownership_scaffold(
     root: Path,
     *,
