@@ -175,7 +175,7 @@ fn with_url(instruction: &str, url: &str) -> Result<String> {
 }
 
 /// A tab stop's alignment for a `val` token.
-fn tab_alignment(value: &str) -> TabAlignment {
+pub(super) fn tab_alignment(value: &str) -> TabAlignment {
     match value {
         "center" => TabAlignment::Center,
         "right" => TabAlignment::Right,
@@ -187,7 +187,7 @@ fn tab_alignment(value: &str) -> TabAlignment {
 }
 
 /// A tab stop's leader for a `leader` token.
-fn tab_leader(value: &str) -> TabLeader {
+pub(super) fn tab_leader(value: &str) -> TabLeader {
     match value {
         "dot" => TabLeader::Dots,
         "hyphen" => TabLeader::Hyphens,
