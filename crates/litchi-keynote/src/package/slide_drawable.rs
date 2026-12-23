@@ -39,54 +39,12 @@ use self::inventory::{ReadFailure, ReadLimits, SlideDrawables};
 use super::structure::workspace::Workspace;
 use super::structure::{StructureError, StructureLimit};
 use super::{Package, PhysicalSource, ReadError};
+pub(super) use crate::slide::drawable::Kind;
 use crate::{DrawableSelector, SlideSelector, SlideSelectorError};
 
 pub use self::text::{Style, TextRun, TextSpan};
 use litchi_iwa_common::shape::geometry::FlipAxis;
 use litchi_iwa_common::shape::path::{InnerRadiusRatio, PolygonSides, StarPoints};
-
-/// What a slide drawable is.
-///
-/// ```
-/// use litchi_keynote::slide::drawable::Kind;
-///
-/// assert!(Kind::TextBox.has_text());
-/// assert!(!Kind::Image.has_text());
-/// ```
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    /// A free text box.
-    TextBox,
-    /// A preset or custom shape (it may hold text).
-    Shape,
-    /// A straight or connection line.
-    Line,
-    /// A still image.
-    Image,
-    /// A movie.
-    Movie,
-    /// An audio-only movie.
-    Audio,
-    /// The slide's title placeholder.
-    TitlePlaceholder,
-    /// The slide's body placeholder.
-    BodyPlaceholder,
-    /// The slide's slide-number placeholder.
-    SlideNumberPlaceholder,
-    /// The slide's object (media) placeholder.
-    ObjectPlaceholder,
-    /// A placeholder of an unnamed native kind.
-    Placeholder,
-    /// A table.
-    Table,
-    /// A chart.
-    Chart,
-    /// A group of drawables.
-    Group,
-    /// A drawable of another native kind.
-    Other,
-}
 
 /// The non-text objects identified by a message type alone. Audio and
 /// video share a message type and need the movie payload to distinguish them.
@@ -100,34 +58,6 @@ pub(super) fn embedded_kind(message_type: u32) -> Option<Kind> {
 }
 
 impl Kind {
-    /// Whether drawables of this kind own a text storage.
-    #[must_use]
-    pub const fn has_text(self) -> bool {
-        matches!(
-            self,
-            Self::TextBox
-                | Self::Shape
-                | Self::TitlePlaceholder
-                | Self::BodyPlaceholder
-                | Self::SlideNumberPlaceholder
-                | Self::ObjectPlaceholder
-                | Self::Placeholder
-        )
-    }
-
-    /// Whether this kind is a placeholder.
-    #[must_use]
-    pub const fn is_placeholder(self) -> bool {
-        matches!(
-            self,
-            Self::TitlePlaceholder
-                | Self::BodyPlaceholder
-                | Self::SlideNumberPlaceholder
-                | Self::ObjectPlaceholder
-                | Self::Placeholder
-        )
-    }
-
     const fn geometry_editable(self) -> bool {
         matches!(self, Self::TextBox | Self::Shape | Self::Image) || self.is_placeholder()
     }
