@@ -132,3 +132,22 @@ fn fractional_padding_keeps_source_units_and_unwritable_edges_warn_once() {
         1
     );
 }
+
+#[test]
+fn a_numbered_paragraph_with_extra_markup_keeps_it_in_warning_mode() {
+    let source = document(
+        r#"<text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>"#,
+        r#"<text:numbered-paragraph xml:id="keep" text:list-id="group" text:style-name="L"><text:number>9</text:number><text:p>nine</text:p></text:numbered-paragraph>"#,
+    );
+    let edit = source
+        .apply_with(
+            set(P, &[("ListStyle", "none")]),
+            &Options::new().unsupported(Unsupported::Warn),
+        )
+        .unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("ListStyle"));
+    let bytes = edit.file().to_bytes().unwrap();
+    let xml = String::from_utf8_lossy(&bytes);
+    assert!(xml.contains("xml:id=\"keep\"") && xml.contains("<text:number>9</text:number>"));
+    assert_eq!(prop(edit.file(), P, "shading").as_deref(), Some("#112233"));
+}

@@ -52,6 +52,7 @@ impl super::NodeEdit {
 
 impl super::BodyEdits {
     // Check the source while the originating batch item is still known.
+    #[inline(never)]
     pub(super) fn stage_numbering(
         &mut self,
         node: Node<'_>,
@@ -60,7 +61,9 @@ impl super::BodyEdits {
         let Some(n) = numbering else {
             return Ok(None);
         };
-        check(node)?;
+        if !node.can_edit_numbering() {
+            return Err(invalid("the list contains markup outside this paragraph"));
+        }
         let label = self.label(node.body(), Some(node), n)?;
         Ok(Some(Box::new(label)))
     }
@@ -209,67 +212,77 @@ pub(super) fn close(body: Body<'_>, label: &str) -> String {
     out
 }
 
-fn check(node: Node<'_>) -> Result<()> {
-    if node.parent().is_some_and(|p| p.kind() == Kind::ListItem) {
-        return Err(invalid(
-            "a structured list item owns its paragraphs' numbering",
-        ));
-    }
-    if let Some(w) = node.wrapper() {
-        let source = node.body().content();
-        if w.group != 0 {
-            let head = &source[w.start as usize..node.range().start];
-            let p = node.body().prefixes();
-            let (level, start) = match node.numbering() {
-                Some(Numbering::Ordered(level, start)) => (level, start),
-                Some(Numbering::Bullet(level)) => (level, None),
-                _ => return Err(invalid("unknown list style")),
-            };
-            let name = xml::attribute(
-                &source[w.start as usize..w.open_end as usize],
-                p,
-                Ns::Text,
-                "style-name",
-            )
-            .unwrap_or_default();
-            let mut expected = String::new();
-            open(
-                &mut expected,
-                p.prefix(Ns::Text),
-                &name,
-                w.group,
-                level,
-                start,
-            );
-            if head != expected
-                || source[node.range().end..w.end as usize] != close(node.body(), head)
-            {
-                return Err(invalid("the list has additional content"));
-            }
-            return Ok(());
-        }
-        if xml::attributes(&source[w.start as usize..w.open_end as usize]).any(|(k, _)| {
-            !matches!(
-                node.body().prefixes().resolve(k.as_bytes()),
-                Some((
-                    Ns::Text,
-                    b"style-name" | b"list-id" | b"level" | b"continue-numbering" | b"start-value"
-                ))
-            )
-        }) {
-            return Err(invalid(
-                "clearing the numbered paragraph would discard additional attributes",
-            ));
-        }
-        if !source[w.open_end as usize..node.range().start]
-            .trim()
-            .is_empty()
-            || !source[node.range().end..w.close as usize].trim().is_empty()
+impl Node<'_> {
+    /// Can the complete wrapper be replaced without losing source content?
+    #[doc(hidden)]
+    #[must_use]
+    #[inline(never)]
+    pub fn can_edit_numbering(self) -> bool {
+        let node = self;
+        if node
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), Kind::ListItem | Kind::Annotation))
         {
-            return Err(invalid("the numbered paragraph has additional content"));
+            return false;
         }
+        if let Some(w) = node.wrapper() {
+            let source = node.body().content();
+            if w.group != 0 {
+                let head = &source[w.start as usize..node.range().start];
+                let p = node.body().prefixes();
+                let (level, start) = match node.numbering() {
+                    Some(Numbering::Ordered(level, start)) => (level, start),
+                    Some(Numbering::Bullet(level)) => (level, None),
+                    _ => return false,
+                };
+                let name = xml::attribute(
+                    &source[w.start as usize..w.open_end as usize],
+                    p,
+                    Ns::Text,
+                    "style-name",
+                )
+                .unwrap_or_default();
+                let mut expected = String::new();
+                open(
+                    &mut expected,
+                    p.prefix(Ns::Text),
+                    &name,
+                    w.group,
+                    level,
+                    start,
+                );
+                if head != expected
+                    || source[node.range().end..w.end as usize] != close(node.body(), head)
+                {
+                    return false;
+                }
+                return true;
+            }
+            if xml::attributes(&source[w.start as usize..w.open_end as usize]).any(|(k, _)| {
+                !matches!(
+                    node.body().prefixes().resolve(k.as_bytes()),
+                    Some((
+                        Ns::Text,
+                        b"style-name"
+                            | b"list-id"
+                            | b"level"
+                            | b"continue-numbering"
+                            | b"start-value"
+                    ))
+                )
+            }) {
+                return false;
+            }
+            if !source[w.open_end as usize..node.range().start]
+                .trim()
+                .is_empty()
+                || !source[node.range().end..w.close as usize].trim().is_empty()
+            {
+                return false;
+            }
+        }
+        true
     }
-    Ok(())
 }
 
 pub(super) fn wrap(target: Node<'_>, label: &str, splices: &mut Vec<Splice>, first: usize) {

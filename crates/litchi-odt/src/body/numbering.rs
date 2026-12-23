@@ -32,7 +32,13 @@ impl Body<'_> {
         Some(
             self.tree
                 .lists
-                .get_or_init(|| Parts::build(*self).ok().map(Box::new))
+                .get_or_init(|| {
+                    // The body index already recorded the start of office:text.
+                    // Only the style declarations before it can define labels.
+                    let mut styles = *self;
+                    styles.content = &self.content[..self.data(super::NodeId::BODY).start as usize];
+                    Parts::build(styles).ok().map(Box::new)
+                })
                 .as_ref()?
                 .view(*self),
         )

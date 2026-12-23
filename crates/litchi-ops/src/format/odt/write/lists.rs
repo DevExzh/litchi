@@ -33,14 +33,7 @@ pub(super) fn request(
         )
     };
     let leaf = node.and_then(Node::leaf);
-    let restricted = leaf.is_some_and(|p| {
-        p.parent().is_some_and(|owner| {
-            matches!(
-                owner.kind(),
-                litchi_odt::body::Kind::ListItem | litchi_odt::body::Kind::Annotation
-            )
-        })
-    });
+    let restricted = || leaf.is_some_and(|p| !p.can_edit_numbering());
     let original = leaf.and_then(|p| p.numbering()).unwrap_or(Numbering::None);
     let (mut bullet, mut level, mut start) = match original {
         Numbering::None => (false, 0, None),
@@ -84,7 +77,7 @@ pub(super) fn request(
                     "numLevel"
                 }));
             }
-            if restricted {
+            if restricted() {
                 return Err(unsupported(supplied));
             }
             return Ok(leaf
@@ -93,13 +86,16 @@ pub(super) fn request(
         }
         bullet = matches_any(name, "bullet ul unordered");
         if !bullet && !matches_any(name, "ordered ol numbered decimal") {
-            if matches_any(
-                name,
-                "upperLetter lowerLetter roman lowerRoman upperRoman alpha lowerAlpha upperAlpha",
-            ) {
-                return Err(unsupported("listStyle"));
-            }
-            return Err(wrong("listStyle"));
+            return Err(
+                if !matches_any(
+                    name,
+                    "upperLetter lowerLetter roman lowerRoman upperRoman alpha lowerAlpha upperAlpha upperLatin lowerLatin decimalZero ordinal cardinalText ordinalText hex chicago",
+                ) {
+                    wrong("listStyle")
+                } else {
+                    unsupported("listStyle")
+                },
+            );
         }
     }
     if bullet && first.is_some() {
@@ -117,7 +113,7 @@ pub(super) fn request(
     } else {
         Numbering::Ordered(level, start)
     };
-    if restricted && after != original {
+    if after != original && restricted() {
         return Err(unsupported(supplied));
     }
     Ok((after != original).then_some(after))
