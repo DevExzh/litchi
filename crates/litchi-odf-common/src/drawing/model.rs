@@ -67,6 +67,7 @@ crate::odf_keyword_enum! {
         AutoGrowHeight => "draw:auto-grow-height",
         AutoGrowWidth => "draw:auto-grow-width",
         FitToSize => "draw:fit-to-size",
+        WritingMode => "style:writing-mode",
         WrapOption => "fo:wrap-option",
         Padding => "fo:padding",
         PaddingLeft => "fo:padding-left",
