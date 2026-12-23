@@ -1,4 +1,4 @@
-//! Replace one physical string cell without regenerating its neighbors.
+//! Splice cell changes without regenerating neighboring text or annotations.
 
 use super::{CellValue, RowEdit, Span, TABLE_NAMESPACE, codec, is_element};
 use crate::advanced::sheet_features::{runs::split_markup, set_attr};
@@ -25,21 +25,18 @@ pub(super) fn splice(
         .zip(&after.cells)
         .take_while(|(a, b)| a == b)
         .count();
-    let Some(old) = before.cells.get(first) else {
-        return Ok(None);
-    };
-    let tail = &before.cells[first + 1..];
-    if !after.cells[first..].ends_with(tail) {
-        return Ok(None);
-    }
-    let changed = &after.cells[first..after.cells.len() - tail.len()];
-    if changed.is_empty()
-        || changed.len() > 3
-        || changed.iter().map(|c| c.repeat()).sum::<usize>() != old.repeat()
-    {
+    let suffix = before.cells[first..]
+        .iter()
+        .rev()
+        .zip(after.cells[first..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let original = &before.cells[first..before.cells.len() - suffix];
+    let changed = &after.cells[first..after.cells.len() - suffix];
+    if spans[row].empty || changed.is_empty() {
         return Ok(None);
     }
-    let Some((index, cell)) = spans
+    let mut cells = spans
         .iter()
         .enumerate()
         .skip(row + 1)
@@ -49,19 +46,20 @@ pub(super) fn splice(
                 && s.namespace.as_deref() == Some(TABLE_NAMESPACE)
                 && matches!(s.local.as_str(), "table-cell" | "covered-table-cell")
         })
-        .nth(first)
-    else {
-        return Ok(None);
+        .skip(first);
+    let next = cells.next();
+    let start = next.map_or(spans[row].close_start, |(_, s)| s.start);
+    let end = match original.len() {
+        0 => start,
+        1 => next.map_or(start, |(_, s)| s.end),
+        n => cells.nth(n - 2).map_or(start, |(_, s)| s.end),
     };
-    let raw = &xml[cell.start..cell.end];
-    let mut children = spans[index + 1..].iter().take_while(|s| s.start < cell.end);
-    let annotated = children
-        .clone()
-        .any(|s| is_element(s, super::OFFICE_NAMESPACE, "annotation"));
-    if !annotated {
-        if before.cells.len() == 1
-            || raw.contains(":string-value") && !matches!(old.value, CellValue::Text(_))
-        {
+    if !original.is_empty() && start == end {
+        return Ok(None);
+    }
+    let raw = &xml[start..end];
+    if !raw.contains(":annotation") {
+        if first == 0 && suffix == 0 {
             return Ok(None);
         }
         let mut attrs = super::RowAttributes::default();
@@ -72,24 +70,33 @@ pub(super) fn splice(
             super::RowRewriteMode::Owned,
             Some(&mut attrs),
         )?;
-        if attrs.calcext {
-            return Ok(None);
-        }
         let mut replacement = String::new();
         for c in changed {
-            replacement.push_str(&codec::write_cell_fragment(c, None)?);
+            codec::write_cell_bounded(&mut replacement, c, limit, attrs.calcext, true)?;
         }
         return Ok(Some(RowEdit {
-            start: cell.start,
-            end: cell.end,
+            start,
+            end,
             replacement,
         }));
     }
 
+    let ([old], Some((index, cell))) = (original, next) else {
+        return Ok(None);
+    };
+    let mut children = spans[index + 1..].iter().take_while(|s| s.start < cell.end);
+    if !children
+        .clone()
+        .any(|s| is_element(s, super::OFFICE_NAMESPACE, "annotation"))
+    {
+        return Ok(None);
+    }
     // Split a small repeated string without flattening its annotation.
     let tag = &xml[cell.start..cell.tag_end];
     // Named annotations cannot be copied onto the resulting cells.
     if old.repeat() == 1
+        || changed.len() > 3
+        || changed.iter().map(|c| c.repeat()).sum::<usize>() != old.repeat()
         || raw.contains("office:name")
         || raw.contains("xml:id")
         || !matches!(old.value, CellValue::Text(_))

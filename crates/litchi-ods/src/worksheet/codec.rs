@@ -3175,7 +3175,7 @@ fn write_row_with_calcext_bounded(
     }
     bounded_push(output, ">", max_bytes)?;
     for cell in &row.cells {
-        write_cell_bounded(output, cell, max_bytes, calcext && bind_namespaces)?;
+        write_cell_bounded(output, cell, max_bytes, calcext && bind_namespaces, false)?;
     }
     bounded_push(output, "</table:table-row>", max_bytes)
 }
@@ -3204,11 +3204,12 @@ fn write_fragment_namespaces(output: &mut String, max_bytes: usize, calcext: boo
     Ok(())
 }
 
-fn write_cell_bounded(
+pub(super) fn write_cell_bounded(
     output: &mut String,
     cell: &Cell,
     max_bytes: usize,
     calcext: bool,
+    bind_namespaces: bool,
 ) -> Result<()> {
     validation::validate_cell(cell)?;
     let covered = matches!(cell.merge, Merge::Covered);
@@ -3221,6 +3222,9 @@ fn write_cell_bounded(
         },
         max_bytes,
     )?;
+    if bind_namespaces {
+        write_fragment_namespaces(output, max_bytes, calcext)?;
+    }
     if cell.repeat() > 1 {
         bounded_push(output, " table:number-columns-repeated=\"", max_bytes)?;
         bounded_push(output, &cell.repeat().to_string(), max_bytes)?;

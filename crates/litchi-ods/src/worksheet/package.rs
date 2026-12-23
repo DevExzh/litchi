@@ -919,22 +919,31 @@ fn changed_row_edits(
             ));
         }
 
-        // A plain text edit can leave the rest of the physical row
-        // (including comments and producer whitespace) in the source.
-        if matches!(mode, RowRewriteMode::Owned)
-            && old_end == prefix + 1
-            && new_end == old_end
-            && let Some(edit) = cell_text::splice(
-                xml,
-                spans,
-                rows[prefix],
-                &before.rows[prefix],
-                &after.rows[prefix],
-                max_output_bytes,
-            )?
-        {
-            edits.push(edit);
-            continue;
+        // When row boundaries are stable, replace only the affected cells.
+        // Keep the row writer for structural changes or a whole-row rewrite.
+        if matches!(mode, RowRewriteMode::Owned) && new_end == old_end {
+            let checkpoint = edits.len();
+            for (i, &row) in rows.iter().enumerate().take(old_end).skip(prefix) {
+                if before.rows[i] == after.rows[i] {
+                    continue;
+                }
+                let Some(edit) = cell_text::splice(
+                    xml,
+                    spans,
+                    row,
+                    &before.rows[i],
+                    &after.rows[i],
+                    max_output_bytes,
+                )?
+                else {
+                    edits.truncate(checkpoint);
+                    break;
+                };
+                edits.push(edit);
+            }
+            if edits.len() != checkpoint {
+                continue;
+            }
         }
 
         // Cell edits can split a repeated row. Map visibility by logical

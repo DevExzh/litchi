@@ -267,3 +267,19 @@ fn cell_text_preserves_untouched_markup_and_repairs_a_stale_value() {
         assert_eq!(same.to_bytes().must(), fixed.to_bytes().must());
     }
 }
+
+#[test]
+fn appending_and_broadcasting_preserve_calc_cells_in_the_same_row() {
+    let keep = r#"<table:table-cell xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" calcext:value-type="string" office:value-type='string'><text:p>A&#33;<text:s text:c='2'/>B</text:p></table:table-cell>"#;
+    for rest in ["", "<table:table-cell/><table:table-cell/>"] {
+        let rows = format!("<table:table-row>{keep}{rest}</table:table-row>");
+        for bytes in styled_inputs("", &rows) {
+            let file = open_bytes(bytes).must();
+            let set = file
+                .set("/S/B1:C1", props! {Key::wire("value")=>" b\tc "})
+                .must();
+            assert!(content_xml(&set).contains(keep));
+            assert_eq!(text(&set, "/S/C1"), " b\tc ");
+        }
+    }
+}
