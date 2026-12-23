@@ -1,8 +1,9 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
+mod history;
 mod metadata;
 pub(super) use metadata::document_properties;
 
-use super::{ElementKind, Out};
+use super::{BatchItem, ElementKind, Out};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
@@ -17,20 +18,26 @@ pub(super) fn group(out: &mut Out, first: usize) {
         return;
     }
 
+    group_inlines(out, first);
+}
+
+fn group_inlines(out: &mut Out, first: usize) {
     // Body paragraphs have no text assignment here. Their inline children
     // address the finished paragraph sequence, independently of layout.
     let mut children = Vec::new();
     for item in out.items.split_off(first) {
-        if item
-            .parent
-            .as_deref()
-            .or(item.path.as_deref())
-            .is_some_and(|path| path.starts_with("/body/p["))
-        {
+        if body_inline(&item) {
             children.push(item);
         } else {
             out.items.push(item);
         }
     }
     out.items.extend(children);
+}
+
+fn body_inline(item: &BatchItem<'_>) -> bool {
+    item.parent
+        .as_deref()
+        .or(item.path.as_deref())
+        .is_some_and(|path| path.starts_with("/body/p["))
 }

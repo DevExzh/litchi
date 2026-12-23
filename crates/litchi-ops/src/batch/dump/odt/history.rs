@@ -1,0 +1,172 @@
+//! Budget the package retained at each ODT replay commit, including the
+//! last metadata edit. Count XML before compression so a repetitive input
+//! does not hide an expensive edit sequence.
+
+use super::{BatchItem, Out, body_inline, group_inlines};
+use crate::format::odt::write::coalesce::{MAX_APPEND_AUTHORED, MAX_RUN_AUTHORED};
+use crate::{File, PropValue, Result};
+use litchi_odt::body::{Body, authored_size};
+
+/// The blank package, with room for ZIP and manifest overhead.
+const EMPTY: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Paragraphs,
+    Runs,
+    Single,
+}
+
+struct Budget {
+    size: usize,
+    retained: usize,
+    group: Group,
+    authored: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            size: EMPTY,
+            retained: 0,
+            group: Group::Single,
+            authored: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.authored > 0 {
+            self.retained = self.retained.saturating_add(self.size);
+            self.authored = 0;
+        }
+    }
+
+    fn push(&mut self, body: Body<'_>, item: &BatchItem<'_>, next: Option<&BatchItem<'_>>) {
+        let props = item.props.as_ref().map_or(&[][..], |p| p.as_slice());
+        let mut group = match item.kind.as_deref() {
+            Some("paragraph") if item.parent.as_deref() == Some("/body") => Group::Paragraphs,
+            Some("run") => Group::Runs,
+            // A single formatting set on the next cell's blank paragraph
+            // joins the preceding runs when followed by its own run.
+            None if self.group == Group::Runs
+                && item.command.as_str() == "set"
+                && item
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("/body/tbl[") && p.ends_with("/p[1]"))
+                && next
+                    .is_some_and(|n| n.kind.as_deref() == Some("run") && n.parent == item.path) =>
+            {
+                Group::Runs
+            },
+            _ => Group::Single,
+        };
+        // The element, its automatic style and any escaped property text.
+        let mut bytes = 96usize;
+        let mut rows = 0;
+        let mut columns = 0;
+        for (key, value) in props {
+            match (key.as_str(), value) {
+                ("rows", PropValue::Int(n)) => rows = *n as usize,
+                ("cols", PropValue::Int(n)) => columns = *n as usize,
+                ("text", PropValue::Text(text)) => {
+                    bytes = bytes.saturating_add(text_size(body, text));
+                },
+                _ => {
+                    bytes = bytes.saturating_add(512).saturating_add(
+                        value
+                            .as_text()
+                            .map_or(0, |text| text.len().saturating_mul(6)),
+                    );
+                    if key.as_str() == "style" && group == Group::Runs {
+                        group = Group::Single;
+                    }
+                },
+            }
+        }
+        // A table creates every cell with an empty paragraph, including
+        // cells without any subsequent set or run in the dump.
+        if rows != 0 {
+            bytes = bytes.saturating_add(rows.saturating_mul(64 + columns.saturating_mul(80)));
+        }
+        // An append the current run declines is published individually.
+        if bytes > MAX_APPEND_AUTHORED
+            || (self.authored > 0
+                && (self.group != group || self.authored.saturating_add(bytes) > MAX_RUN_AUTHORED))
+        {
+            group = Group::Single;
+        }
+        if group == Group::Single {
+            self.flush();
+        }
+        self.group = group;
+        self.size = self.size.saturating_add(bytes);
+        self.authored = self.authored.saturating_add(bytes);
+        if group == Group::Single {
+            self.flush();
+            if (rows != 0 && props.len() > 2)
+                || (item.kind.as_deref() == Some("paragraph") && !props.is_empty())
+            {
+                // A standalone add can publish formatting in a second edit.
+                self.retained = self.retained.saturating_add(self.size);
+            }
+        }
+    }
+
+    fn fits(mut self, metadata: usize, limit: usize) -> bool {
+        self.flush();
+        self.retained
+            .saturating_add(self.size)
+            .saturating_add(metadata.saturating_mul(6))
+            <= limit
+    }
+}
+
+// Long plain runs need no character-by-character sizing. Soft breaks
+// in the wire text become newlines before ODT markup is authored.
+fn text_size(body: Body<'_>, text: &str) -> usize {
+    let bytes = text.as_bytes();
+    if memchr::memchr3(b' ', b'\t', 11, bytes).is_none()
+        && memchr::memchr3(b'&', b'<', b'>', bytes).is_none()
+        && memchr::memchr3(b'"', b'\'', b'\n', bytes).is_none()
+    {
+        return text.len();
+    }
+    let breaks = memchr::memchr_iter(11, bytes).count();
+    authored_size(body, text, &Default::default(), &Default::default())
+        .saturating_add(breaks.saturating_mul(96))
+}
+
+pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -> Result<bool> {
+    let Some(file) = blank.odt_family() else {
+        return Ok(false);
+    };
+    let body = file.body()?;
+    let items = &out.items[1..]; // The dump declaration is not an edit.
+    let mut budget = Budget::new();
+    for (i, item) in items.iter().enumerate() {
+        budget.push(body, item, items.get(i + 1));
+        if budget.retained > limit {
+            break;
+        }
+    }
+    if budget.fits(metadata, limit) {
+        return Ok(true);
+    }
+
+    // Plain paragraphs can alternate with their runs. Use the same order
+    // as formatted paragraphs only when it makes room for the metadata.
+    let mut grouped = Budget::new();
+    for inline in [false, true] {
+        for (i, item) in items.iter().enumerate() {
+            if body_inline(item) == inline {
+                grouped.push(body, item, items.get(i + 1));
+            }
+        }
+    }
+    if !grouped.fits(metadata, limit) {
+        return Ok(false);
+    }
+    group_inlines(out, 1);
+    Ok(true)
+}

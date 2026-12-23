@@ -7,8 +7,16 @@ use litchi_ops::batch::{self, Options, Unsupported};
 use litchi_ops::{BatchMode, Code, File, Key, PropValue, create, keys, open_bytes, props};
 
 fn flat(meta: &str) -> File {
+    with_body(meta, "<t:p>Keep me</t:p>")
+}
+
+fn with_body(meta: &str, body: &str) -> File {
+    with_styles(meta, "", body)
+}
+
+fn with_styles(meta: &str, styles: &str, body: &str) -> File {
     open_bytes(format!(
-        r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:d="http://purl.org/dc/elements/1.1/" o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">{meta}<o:body><o:text><t:p>Keep me</t:p></o:text></o:body></o:document>"#
+        r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:d="http://purl.org/dc/elements/1.1/" o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">{meta}{styles}<o:body><o:text>{body}</o:text></o:body></o:document>"#
     ).into_bytes()).unwrap()
 }
 
@@ -253,8 +261,151 @@ fn invalid_metadata_names_its_field_even_in_warning_mode() {
                 .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
                 .unwrap_err();
             assert_eq!(error.property_wire(), Some(key));
+            assert!(error.message().contains(key), "{}", error.message());
             assert_ne!(error.code(), Code::UnsupportedProperty);
             assert_eq!(property(&file, "subject"), None);
         }
     }
+}
+
+#[test]
+fn metadata_warnings_match_elements_not_template_attributes() {
+    for (element, omitted) in [
+        ("<d:language>en</d:language>", true),
+        (
+            r#"<m:user-defined m:name="X">custom</m:user-defined>"#,
+            true,
+        ),
+        (
+            r#"<m:template xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:title="Example" m:date="2020-01-01T00:00:00"/>"#,
+            false,
+        ),
+    ] {
+        let file = flat(&format!("<o:meta>{element}</o:meta>"));
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.property_wire() == Some("metadata"))
+                .count(),
+            usize::from(omitted),
+            "{element}"
+        );
+    }
+}
+
+const METADATA: &str =
+    "<o:meta><d:title>Report</d:title><m:initial-creator>Ada</m:initial-creator></o:meta>";
+
+fn table(rows: usize, columns: usize) -> String {
+    let cell = "<table:table-cell><t:p>cell</t:p></table:table-cell>";
+    let row = format!(
+        "<table:table-row>{}</table:table-row>",
+        cell.repeat(columns)
+    );
+    format!(
+        r#"<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="Data"><table:table-column table:number-columns-repeated="{columns}"/>{}</table:table>"#,
+        row.repeat(rows)
+    )
+}
+
+#[test]
+fn document_properties_replay_after_paragraphs_and_table_cells() {
+    let body = format!(
+        "{}{}<t:p>end</t:p>",
+        format!("<t:p>{}</t:p>", "x".repeat(3000)).repeat(300),
+        table(30, 10)
+    );
+    let source = with_body(METADATA, &body);
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("table"))
+    );
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+    assert_eq!(property(replay.file(), "author").as_deref(), Some("Ada"));
+    assert_eq!(replay.file().text().unwrap(), source.text().unwrap());
+    assert!(replay.diagnostics().commits() < 12);
+}
+
+#[test]
+fn the_last_batch_slot_fits_metadata_but_never_displaces_content() {
+    let body = "<t:p>ok</t:p>".repeat(4999);
+    let dump = with_body(METADATA, &body).dump().unwrap();
+    assert_eq!(dump.items().len(), 10000);
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+    assert!(replay.diagnostics().commits() <= 4);
+    let full = with_body(METADATA, &format!("{body}<t:p/>"))
+        .dump()
+        .unwrap();
+    assert_eq!(full.items().len(), 10000);
+    assert_eq!(
+        full.items().last().unwrap().kind.as_deref(),
+        Some("paragraph")
+    );
+    assert!(
+        full.warnings()
+            .iter()
+            .any(|w| w.message().contains("operation limit"))
+    );
+}
+
+#[test]
+fn formatted_cell_runs_share_history_and_keep_the_document_properties() {
+    let table = table(100, 10).replace("<t:p>", r#"<t:p t:style-name="Body">"#);
+    let styles = r#"<o:automatic-styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <style:style style:name="Body" style:family="paragraph">
+            <style:text-properties fo:font-weight="bold"/>
+        </style:style></o:automatic-styles>"#;
+    let file = with_styles(METADATA, styles, &table);
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.path.as_deref().is_some_and(|p| p.ends_with("/p[1]")))
+            .count(),
+        1000
+    );
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+    assert!(replay.diagnostics().commits() < 10);
+}
+
+#[test]
+fn table_snapshots_near_the_history_limit_keep_every_body_item() {
+    // The text of the first table is retained after each subsequent table
+    // add and rename. Keep the dump independent of ZIP compression ratios.
+    let mut state = 7_u32;
+    let text: String = (0..950_000)
+        .map(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            char::from(b'A' + ((state >> 24) % 26) as u8)
+        })
+        .collect();
+    let template = table(1, 1);
+    let mut body = template.replace(">cell<", &format!(">{text}<"));
+    let empty = template.replace(">cell<", "><");
+    for i in 1..=200 {
+        body.push_str(&empty.replace("Data", &format!("Grid{i}")));
+    }
+    let dump = with_body(METADATA, &body).dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("history limit"))
+    );
+    let plain = with_body("", &body).dump().unwrap();
+    assert_eq!(dump.items(), plain.items());
 }

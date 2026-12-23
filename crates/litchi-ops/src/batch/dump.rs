@@ -842,7 +842,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     if format == FileFormat::Odt {
-        odt::document_properties(out, root)?;
+        odt::document_properties(out, root, &blank)?;
     }
     Ok(())
 }
