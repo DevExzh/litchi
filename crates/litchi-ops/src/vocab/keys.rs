@@ -882,7 +882,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, bookmarkEnd, comment, connector, endnote, footnote, permEnd, permStart, picture, revision, section, style in doc, docx, odm, odt, oth, ppt, pptx, rtf.
+/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, footnote, group, permEnd, permStart, picture, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `imprint` (bool): paragraph, run in doc, docx, rtf.
@@ -927,7 +927,7 @@ pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 /// `items` (list): formfield in docx.
 pub const ITEMS: PropKey<List> = PropKey::new("items");
 
-/// `keepAspect` (bool): group in ppt.
+/// `keepAspect` (bool): group in ppt, pptx.
 pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
 
 /// `keepLines` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -3171,6 +3171,10 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const HOLE_SIZE: PropKey<i64> = PropKey::new("holeSize");
 
+    /// `id` (int, read only), scoped to the `chart` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
     /// `increaseColor` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const INCREASE_COLOR: PropKey<Text> = PropKey::new("increaseColor");
@@ -3984,6 +3988,10 @@ pub mod connector {
     /// Declared by pptx.
     pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
 
+    /// `fromSide` (enum), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FROM_SIDE: PropKey<tokens::connector::ToSide> = PropKey::new("fromSide");
+
     /// `headEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const HEAD_END: PropKey<tokens::connector::HeadEnd> = PropKey::new("headEnd");
@@ -3993,7 +4001,7 @@ pub mod connector {
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `id` (int, read only), scoped to the `connector` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `length` (number, read only), scoped to the `connector` element.
@@ -4051,6 +4059,10 @@ pub mod connector {
     /// `toIdx` (int), scoped to the `connector` element.
     /// Declared by pptx.
     pub const TO_IDX: PropKey<i64> = PropKey::new("toIdx");
+
+    /// `toSide` (enum), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const TO_SIDE: PropKey<tokens::connector::ToSide> = PropKey::new("toSide");
 
     /// `width` (length), scoped to the `connector` element.
     /// Declared by keynote, ppt, pptx.
@@ -5272,8 +5284,12 @@ pub mod group {
     /// Declared by keynote, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
+    /// `id` (int, read only), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
     /// `keepAspect` (bool), scoped to the `group` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
 
     /// `link` (string), scoped to the `group` element.
@@ -7449,7 +7465,7 @@ pub mod picture {
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
     /// `id` (int, read only), scoped to the `picture` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `link` (string), scoped to the `picture` element.
@@ -9889,6 +9905,10 @@ pub mod shape {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
+    /// `id` (int, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
     /// `indent` (length), scoped to the `shape` element.
     /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
@@ -11241,6 +11261,10 @@ pub mod table {
     /// `height` (length), scoped to the `table` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `id` (int, read only), scoped to the `table` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `indent` (int | length | string), scoped to the `table` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
