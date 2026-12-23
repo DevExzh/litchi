@@ -143,6 +143,7 @@ exits 9.
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
+Use `litchi query FILE chart` to include embedded charts that `*` omits.
 For a binary PowerPoint chart such as `/slide[1]/chart[1]`, use `get` on
 `series[1]` below the chart to read its name, categories and values.
 On an unshared Microsoft Graph object, `set` can change existing plain
@@ -257,6 +258,6 @@ output carries only results.
 | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 | 7 | Corrupt input | `corrupt_file`, `invalid_input` |
 | 8 | Protected | `document_protected` |
-| 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a PPT chart change that left a stale preview |
+| 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).
