@@ -1,6 +1,6 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
-mod compatibility;
+pub(super) mod compatibility;
 mod external;
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};

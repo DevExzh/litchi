@@ -1,9 +1,12 @@
 //! Direct paragraph layout in the PAPX of an ordinary main-story paragraph.
 
+mod decoration;
+
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
 use crate::parts::pap::{
-    Justification, LineSpacingType, ParagraphFlag, ParagraphProperties, PhysicalJustification,
+    Border, Justification, LineSpacingType, ParagraphFlag, ParagraphProperties,
+    PhysicalJustification, Shading, ShadingPattern, TabStop,
 };
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
@@ -30,6 +33,22 @@ pub enum ParagraphValue {
     LineRule(LineSpacingType),
     /// Clear background shading with an explicit RGB fill.
     Fill([u8; 3]),
+    /// Top, left, bottom, right, between or bar border (indices 0 through 5).
+    Border(u8, Border),
+    /// Replace both shading channels and the pattern.
+    Shading(Shading),
+    /// Update only the background of a shading pattern.
+    Background(Option<(u8, u8, u8)>),
+    /// Update only the foreground of a shading pattern.
+    Foreground(Option<(u8, u8, u8)>),
+    /// Update only the shading pattern.
+    Pattern(ShadingPattern),
+    /// One member of the replacement tab list. A single None clears the list.
+    Tab(Option<TabStop>),
+    /// Follow the vertical document grid.
+    SnapToGrid(bool),
+    /// Adjust the right indent to the document grid.
+    AdjustRightIndent(bool),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -61,6 +80,14 @@ impl ParagraphValue {
                 crate::sprm_operations::SPRM_P_SHD80,
                 crate::sprm_operations::SPRM_P_SHD,
             ],
+            Self::SnapToGrid(_) => &[crate::sprm_operations::SPRM_P_F_USE_PGSU_SETTINGS],
+            Self::AdjustRightIndent(_) => &[crate::sprm_operations::SPRM_P_F_ADJUST_RIGHT],
+            Self::Border(i, _) => decoration::BORDERS.get(usize::from(i)).map_or(&[], |b| b),
+            Self::Shading(_)
+            | Self::Pattern(_)
+            | Self::Background(_)
+            | Self::Foreground(_)
+            | Self::Tab(_) => &[],
             Self::LineRule(_) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
@@ -93,6 +120,9 @@ impl ParagraphValue {
     }
 
     fn encode(self, output: &mut Vec<u8>, line: Option<i16>) -> Result<()> {
+        if let Self::Border(side, line) = self {
+            return decoration::border(output, side, line);
+        }
         if let Self::Fill(rgb) = self {
             crate::body_text::append_fill(output, self.opcodes(), rgb);
             return Ok(());
@@ -111,7 +141,9 @@ impl ParagraphValue {
             },
             Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
-            Self::Flag(_, value)
+            Self::SnapToGrid(value)
+            | Self::AdjustRightIndent(value)
+            | Self::Flag(_, value)
             | Self::KeepNext(value)
             | Self::KeepLines(value)
             | Self::PageBreakBefore(value) => output.push(u8::from(value)),
@@ -157,6 +189,21 @@ impl ParagraphValue {
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
         match self {
+            Self::SnapToGrid(v) => Ok(p.use_page_setup_settings == Some(v)),
+            Self::AdjustRightIndent(v) => Ok(p.adjust_right_indent == Some(v)),
+            Self::Border(side, line) => Ok(decoration::border_matches(p, side, line)),
+            Self::Shading(v) => Ok(p.shading.unwrap_or_default() == v),
+            Self::Pattern(v) => Ok(p.shading.unwrap_or_default().pattern == v),
+            Self::Foreground(v) => Ok(p.shading.unwrap_or_default().foreground_color == v),
+            Self::Background(v) => Ok(p.shading.unwrap_or_default().background_color == v),
+            Self::Tab(None) => Ok(p.tab_stops.is_empty()),
+            Self::Tab(Some(stop)) => Ok(p.tab_stops.len()
+                == values
+                    .iter()
+                    .filter(|v| matches!(v, Self::Tab(Some(_))))
+                    .count()
+                    .max(1)
+                && p.tab_stops.contains(&stop)),
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
             Self::Fill([r, g, b]) => match p.shading {
                 None => Ok(false),
@@ -252,7 +299,10 @@ impl Edit {
         let mut encoded = Vec::new();
         let mut remove = Vec::new();
         for &value in values {
-            if remove.contains(&value.opcodes()[0]) {
+            if value.compound() {
+                continue;
+            }
+            if value.opcodes().is_empty() || remove.contains(&value.opcodes()[0]) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
             value.encode(&mut encoded, None)?;
@@ -418,7 +468,28 @@ impl Edit {
         };
         encoded.clear();
         remove.clear();
+        if values.iter().any(|v| v.compound()) {
+            decoration::encode(
+                values,
+                properties,
+                || {
+                    let rest = papx_body_without(
+                        body,
+                        &[
+                            crate::sprm_operations::SPRM_P_CHG_TABS_PAPX,
+                            crate::sprm_operations::SPRM_P_CHG_TABS,
+                        ],
+                    )?;
+                    Ok(resolve(style, &rest)?.tab_stops)
+                },
+                &mut encoded,
+                &mut remove,
+            )?;
+        }
         for &value in values {
+            if value.compound() {
+                continue;
+            }
             // A stored off must override Word's default even if the legacy
             // Boolean projection already reads false for an omitted setting.
             if !value.holds(properties, values)?
@@ -429,7 +500,7 @@ impl Edit {
                 remove.extend_from_slice(value.opcodes());
             }
         }
-        let after = if !encoded.is_empty() || style != original_style {
+        let after = if !remove.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
             if !properties.bi_directional
                 && !values.contains(&ParagraphValue::Flag(ParagraphFlag::RightToLeft, true))
@@ -438,7 +509,7 @@ impl Edit {
             {
                 let start = layout.len();
                 for &value in values {
-                    if remove.contains(&value.opcodes()[0]) {
+                    if !value.compound() && remove.contains(&value.opcodes()[0]) {
                         value.encode_physical(&mut layout);
                     }
                 }
