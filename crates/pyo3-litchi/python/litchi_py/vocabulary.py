@@ -3555,6 +3555,9 @@ SlicerProps = TypedDict("SlicerProps", {}, total=False)
 SlideProps = TypedDict(
     "SlideProps",
     {
+        "advanceClick": bool,
+        "advanceTime": int,
+        "background": str,
         "duplicateFrom": int,
         "from": str,
         "hidden": bool,
@@ -3562,6 +3565,7 @@ SlideProps = TypedDict(
         "name": str,
         "text": str,
         "title": str,
+        "transition": str,
     },
     total=False,
 )

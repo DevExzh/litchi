@@ -142,6 +142,7 @@ impl Planner<'_> {
             return Ok(());
         }
         let styles = self.scene.automatic_styles(self.xml)?;
+        let mut pages = super::page::Pages::plan(self, &styles)?;
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
@@ -179,6 +180,7 @@ impl Planner<'_> {
             .filter_map(|name| name[1..].parse().ok())
             .collect();
         crate::scene::parts::style_references(self.xml, |name| {
+            pages.reference(name);
             if let Some(edit) = targets.get_mut(name) {
                 edit.references += 1;
             }
@@ -266,6 +268,7 @@ impl Planner<'_> {
                 Change::SetGraphicProperties { object, properties } => {
                     (Some(self.object(object)?), properties)
                 },
+                Change::SetPageSettings { .. } => continue,
                 Change::InsertStyledTextBox { properties, .. } => (None, properties),
                 _ => unreachable!("only styled drawings are deferred"),
             };
@@ -318,7 +321,7 @@ impl Planner<'_> {
                     && edit.targets == edit.references
                 {
                     if !edit.applied {
-                        self.edit_graphic_style(base, style, changes)?;
+                        self.edit_properties(base, style, "graphic-properties", changes)?;
                         edit.applied = true;
                     }
                     continue;
@@ -385,6 +388,7 @@ impl Planner<'_> {
             definition.insert_str(at, &name);
             definitions.push_str(&definition);
         }
+        pages.apply(self, &styles, &mut definitions, &derived.used)?;
         if definitions.is_empty() {
             return Ok(());
         }
@@ -413,18 +417,22 @@ impl Planner<'_> {
         Ok(())
     }
 
-    fn edit_graphic_style(
+    pub(super) fn edit_properties(
         &mut self,
         base: &crate::scene::AutomaticStyle,
         style: &str,
+        kind: &str,
         changes: Vec<(String, Option<String>)>,
     ) -> Result<()> {
-        if let Some(tag) = self.scene.graphic_tag(self.xml, base) {
+        if let Some(tag) =
+            self.scene
+                .properties_tag(self.xml, base.start_tag.end..base.range.end, kind)
+        {
             for (key, value) in changes {
                 self.tag(&tag, key, value);
             }
         } else {
-            let markup = properties_tag(style, "graphic-properties", &changes);
+            let markup = properties_tag(style, kind, &changes);
             if base.empty {
                 self.expand(base.range(), &markup)?;
             } else {
@@ -508,6 +516,7 @@ impl Planner<'_> {
         let base = base.map(|base| {
             let kind = match family {
                 "graphic" | "presentation" => Some("graphic-properties"),
+                "drawing-page" => Some("drawing-page-properties"),
                 "table-cell" => Some("table-cell-properties"),
                 "table-row" => Some("table-row-properties"),
                 "table-column" => Some("table-column-properties"),

@@ -17,6 +17,9 @@ pub(crate) enum Setter {
     Text,
     /// `draw:name` of an object or page.
     Name,
+    Page(super::slide::Setting),
+    Alt,
+    Link,
     /// `svg:x`.
     X,
     /// `svg:y`.
@@ -246,6 +249,8 @@ pub(super) fn property_entry(
 ) -> crate::Result<(usize, Entry<Setter>)> {
     use super::Kind;
     let (specs, setters): (&[PropSpec], &[Option<Setter>]) = match kind {
+        Kind::Picture => (&PICTURE.specs, &PICTURE.setters),
+        Kind::Slide => (&SLIDE.specs, &SLIDE.setters),
         Kind::Cell => (&CELL.specs, &CELL.setters),
         Kind::Table => (&TABLE.specs, &TABLE.setters),
         Kind::Paragraph => (&PARAGRAPH.specs, &PARAGRAPH.setters),
@@ -254,6 +259,8 @@ pub(super) fn property_entry(
     };
     let name = |i: usize| specs[i].name;
     let index = match kind {
+        Kind::Picture => PICTURE.index.resolve(key, &name),
+        Kind::Slide => SLIDE.index.resolve(key, &name),
         Kind::Cell => CELL.index.resolve(key, &name),
         Kind::Table => TABLE.index.resolve(key, &name),
         Kind::Paragraph => PARAGRAPH.index.resolve(key, &name),
@@ -305,7 +312,7 @@ const NOTES_WRITABLE: &[&str] = &[
     "font",
 ];
 
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
+const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + super::slide::SETTINGS.len();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const FRAME_WRITE_COUNT: usize = FRAME_PROPS.len();
 const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len();
@@ -313,8 +320,18 @@ const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
 const RUN_WRITE_COUNT: usize = RUN_PROPS.len() + 1;
 const NOTES_WRITE_COUNT: usize = NOTES_PROPS.len();
 
-pub(crate) const SLIDE_WRITE_TABLE: crate::registry::Table<Setter, SLIDE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(SLIDE_PROPS, &["name"]), []);
+static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
+    let mut entries = write_entries::<SLIDE_WRITE_COUNT>(SLIDE_PROPS, &["name"]);
+    let mut i = SLIDE_PROPS.len();
+    while i < entries.len() {
+        let (setter, spec) = super::slide::SETTINGS[i - SLIDE_PROPS.len()];
+        entries[i] = Entry::read(spec);
+        entries[i].access = Access::SetAndAdd(setter);
+        i += 1;
+    }
+    entries[0].access = Access::SetAndAdd(Setter::Name);
+    compact(entries, [])
+};
 static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
     let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
         SHAPE_PROPS,
@@ -331,6 +348,8 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
                 min: 0,
                 max: u32::MAX as i64,
             };
+        } else if same_name(entry.spec.name, "link") {
+            entry.access = Access::Set(Setter::Link);
         } else if i >= super::spec::SHAPE_BASE.len() && i < SHAPE_PROPS.len() {
             let attr = super::graphic::SHAPE[i - super::spec::SHAPE_BASE.len()].0;
             entry.access = Access::Set(Setter::Graphic(attr));
@@ -345,6 +364,20 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
     }
     compact(entries, [])
 };
+static PICTURE: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
+    let mut entries = write_entries::<{ FRAME_WRITE_COUNT + 2 }>(FRAME_PROPS, GEOMETRY);
+    entries[2].access = Access::Set(Setter::Alt);
+    entries[FRAME_WRITE_COUNT] = Entry::read(PropSpec::new("link", ValueType::Text));
+    entries[FRAME_WRITE_COUNT].access = Access::Set(Setter::Link);
+    let opacity = &mut entries[FRAME_WRITE_COUNT + 1];
+    *opacity = Entry::read(PropSpec::new("opacity", ValueType::Number));
+    opacity.access = Access::Set(Setter::Graphic(
+        litchi_odf_common::drawing::GraphicAttribute::ImageOpacity,
+    ));
+    opacity.constraint = Constraint::Number { min: 0., max: 1. };
+    compact(entries, [])
+};
+pub(super) static PICTURE_PROPS: &[PropSpec] = &PICTURE.specs;
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
@@ -377,7 +410,7 @@ static RUN: Properties<RUN_WRITE_COUNT, 0> = compact(
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
-pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
+pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE.specs;
 pub(super) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut props = SHAPE.specs;
     let mut i = 0;
@@ -405,7 +438,8 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "slide" => SLIDE_CAPABILITY_PROPS,
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
-        "picture" | "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
+        "picture" => PICTURE_PROPS,
+        "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
         "connector" => CONNECTOR_CAPABILITY_PROPS,

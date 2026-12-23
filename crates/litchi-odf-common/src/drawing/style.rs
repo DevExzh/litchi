@@ -1,5 +1,8 @@
 //! Copy automatic drawing and paragraph styles, preserving unedited properties.
 
+mod prefixes;
+pub use prefixes::check_prefixes;
+
 use litchi_core::{Error, Result};
 use std::ops::Range;
 
@@ -260,6 +263,7 @@ pub fn copy_style(
 ) -> Result<String> {
     let kind = match family {
         "graphic" | "presentation" => "graphic-properties",
+        "drawing-page" => "drawing-page-properties",
         "table-cell" => "table-cell-properties",
         "table-row" => "table-row-properties",
         "table-column" => "table-column-properties",

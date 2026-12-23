@@ -1,7 +1,5 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{
-    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
     Code, Error, Result,
@@ -36,20 +34,26 @@ pub(super) fn admit(
     let mut current = None;
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
+    let mut all_scripts = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
         let property_entry;
         let (index, entry) = match kind {
-            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
-            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Shape
+            Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Slide
+            | Kind::Picture
+            | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
             | Kind::Run
             | Kind::Table
             | Kind::Cell => match super::super::registry::property_entry(kind, key) {
-                Ok((index, entry)) => {
+                Ok((index, mut entry)) => {
+                    // A new slide can have an empty name. A rename cannot.
+                    if target.is_none() && kind == Kind::Slide && entry.spec.name == "name" {
+                        entry.constraint = crate::registry::Constraint::None;
+                    }
                     property_entry = entry;
                     Ok((index, &property_entry))
                 },
@@ -69,7 +73,10 @@ pub(super) fn admit(
                 .with_property_wire(key.to_owned())
         })?;
         let bit = 1_u128 << (index % 128);
-        if seen & bit != 0 {
+        // New slides historically take the last supplied name.
+        if seen & bit != 0
+            && !(target.is_none() && kind == Kind::Slide && entry.spec.name == "name")
+        {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "an ODP property was assigned more than once",
@@ -81,6 +88,14 @@ pub(super) fn admit(
         entry
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
+                if let Some(node) = target
+                    && matches!(
+                        setter,
+                        Setter::Page(_) | Setter::Graphic(_) | Setter::Table(_)
+                    )
+                {
+                    node.file().automatic_styles()?;
+                }
                 values.reads_style |= matches!(
                     setter,
                     Setter::Style(_)
@@ -132,12 +147,8 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
-                        if values
-                            .format
-                            .font
-                            .as_deref()
-                            .is_some_and(|name| name != font)
-                        {
+                        all_scripts |= entry.spec.name == "font";
+                        if values.format.font.as_deref().is_some_and(|old| old != font) {
                             return Err(Error::new(
                                 Code::InvalidArgument,
                                 "font and font.latin disagree",
@@ -175,7 +186,35 @@ pub(super) fn admit(
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
                     },
+                    Setter::Alt | Setter::Link => {
+                        let Some(Scalar::Text(s)) = value else {
+                            unreachable!("drawing text")
+                        };
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                        if setter == Setter::Alt {
+                            if s.trim() != s {
+                                return Err(Error::new(
+                                    Code::InvalidValue,
+                                    "picture alt text cannot have outer whitespace",
+                                ));
+                            }
+                            values.alt = Some(s.to_owned());
+                        } else {
+                            values.link = Some(s.to_owned());
+                        }
+                    },
                     Setter::Graphic(key) => {
+                        if key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                            && let Some(node) = target
+                        {
+                            values.reads_style = true;
+                            if super::super::node::Props::new(node)?
+                                .get(index)
+                                .is_some_and(|v| Some(v.as_scalar()) == value)
+                            {
+                                return Ok(());
+                            }
+                        }
                         super::super::graphic::stage(
                             &mut values.graphic,
                             target,
@@ -204,6 +243,11 @@ pub(super) fn admit(
                         )?;
                         values.text = Some(text.to_owned());
                     },
+                    Setter::Page(setting) => super::super::slide::stage(
+                        &mut values.page,
+                        setting,
+                        value.expect("page value"),
+                    )?,
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
@@ -257,16 +301,29 @@ pub(super) fn admit(
             })
             .map_err(|error| error.with_format(FileFormat::Odp))?;
     }
-    if seen == 0 && (target.is_some() || kind != Kind::Paragraph) {
+    if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
         return Err(Error::new(
             Code::InvalidArgument,
             "the ODP write has no writable property",
         )
         .with_format(FileFormat::Odp));
     }
+    // The general font shortcut spans all scripts. A script-specific
+    // font in the same call takes precedence regardless of input order.
+    if all_scripts && let Some(font) = &values.format.font {
+        use litchi_odp::scene::TextAttribute::{Asian, Complex};
+        for attr in [Asian, Complex] {
+            if !values.format.attributes.iter().any(|(key, _)| *key == attr) {
+                values.format.attributes.push((attr, font.clone()));
+            }
+        }
+    }
     if let Some(node) = target
         && same_style
         && !values.format.is_empty()
+        && current
+            .as_ref()
+            .is_some_and(|p| p.scripts_agree(&values.format))
         && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
     {
         values.reads_style = true;

@@ -267,12 +267,14 @@ pub(super) static PRESENTATION_PROPS: &[PropSpec] = &{
 };
 
 /// A `draw:page`.
-pub(crate) const SLIDE_PROPS: &[PropSpec] = &[
+pub(crate) static SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("slideNumber", ValueType::Int),
     PropSpec::new("title", ValueType::Text),
     PropSpec::new("layout", ValueType::Text),
     PropSpec::new("master", ValueType::Text),
+    PropSpec::new("text", ValueType::Text),
+    PropSpec::new("notes", ValueType::Text),
 ];
 
 // The read view borrows the capability tables without the trailing
@@ -287,6 +289,7 @@ pub(super) static SHAPE_PLAIN: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("link", ValueType::Text),
     PropSpec::new("shapeType", ValueType::Text),
     PropSpec::new("placeholderType", ValueType::Text),
     PropSpec::new("isTitle", ValueType::Bool),
@@ -654,7 +657,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             &[],
             &["/slide[N]"],
-            SLIDE_PROPS,
+            super::registry::SLIDE_CAPABILITY_PROPS,
         ),
         element(
             Kind::Shape,
@@ -688,7 +691,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/picture[N]"],
-            FRAME_PROPS,
+            super::registry::PICTURE_PROPS,
         ),
         element(
             Kind::Table,
