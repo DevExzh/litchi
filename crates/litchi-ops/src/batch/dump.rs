@@ -213,7 +213,7 @@ impl File {
                 out.warnings.push(
                     Error::new(
                         Code::UnsupportedProperty,
-                        "DOC paragraph borders replay without shadow or frame effects",
+                        "DOC borders replay without shadow or frame effects",
                     )
                     .with_format(FileFormat::Doc)
                     .with_property_wire(key),
@@ -480,6 +480,10 @@ impl Out {
             && let Node::Doc(doc) = node
         {
             Some(doc.dump_paragraph(&mut dropped, &mut self.doc_border_effect)?)
+        } else if element == ElementKind::Run
+            && let Node::Doc(doc) = node
+        {
+            Some(doc.dump_run(&mut dropped, &mut self.doc_border_effect))
         } else {
             format
         };
@@ -1083,6 +1087,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // any layout, so absent indents and spacing stay absent on replay.
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
+    #[cfg(feature = "doc")]
+    if out.format == FileFormat::Doc {
+        doc::limit_run_settings(out);
+    }
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
     Ok(())
@@ -1428,26 +1436,7 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
             out.skip(&child);
             continue;
         }
-        // DOC's font assignment already preserves all script slots.
-        let excluded: &[&str] = if out.format == FileFormat::Doc {
-            &[
-                "text",
-                "direction",
-                "font.latin",
-                "font.ea",
-                "font.cs",
-                "font.ascii",
-                "font.hAnsi",
-                "hidden",
-                "shading.fill",
-                "shading.val",
-                "shading.color",
-                "fill",
-            ]
-        } else {
-            &["text"]
-        };
-        let props = out.props(&child, ElementKind::Run, Command::Set, excluded)?;
+        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {

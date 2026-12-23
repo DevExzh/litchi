@@ -168,3 +168,75 @@ fn unsupported_values_skip_only_the_named_key() {
         }
     }
 }
+
+#[test]
+fn paired_modifiers_match_word_records() {
+    let file = open_bytes(rich_doc()).unwrap();
+    let edited = file
+        .set(
+            RUN,
+            Props::from_wire([
+                ("lang.ea", "ja-JP"),
+                ("lang.latin", "en-CA"),
+                ("bdr", "single;4;auto;0"),
+                ("shading", "#C0C0C0"),
+                ("underline", "wave"),
+                ("underline.color", "#006FEE"),
+                ("font.hint", "eastAsia"),
+                ("em", "circle"),
+                ("snapToGrid", "false"),
+            ]),
+        )
+        .unwrap();
+    let saved = edited.to_bytes().unwrap();
+    // [MS-DOC] 2.6.1. Compatibility operands precede their full-color
+    // and current-language counterparts.
+    for record in [
+        &[0x6e, 0x48, 0x11, 4, 0x74, 0x48, 0x11, 4][..],
+        &[0x6d, 0x48, 9, 0x10, 0x73, 0x48, 9, 0x10],
+        &[
+            0x65, 0x68, 4, 1, 0, 0, 0x72, 0xca, 8, 0, 0, 0, 255, 4, 1, 0, 0,
+        ],
+        &[
+            0x66, 0x48, 0, 2, 0x71, 0xca, 10, 0, 0, 0, 255, 192, 192, 192, 0, 0, 0,
+        ],
+        &[0x3e, 0x2a, 11],
+        &[0x77, 0x68, 0, 0x6f, 0xee, 0],
+        &[0x6f, 0x28, 1],
+        &[0x34, 0x2a, 3],
+        &[0x68, 8, 0],
+    ] {
+        assert!(
+            saved.windows(record.len()).any(|w| w == record),
+            "{record:x?}"
+        );
+    }
+}
+
+#[test]
+fn script_conflicts_and_fill_preserve_independent_values() {
+    let file = open_bytes(rich_doc()).unwrap();
+    for [a, b] in [
+        [("font.latin", "Arial"), ("font.ascii", "Courier New")],
+        [("hidden", "true"), ("vanish", "false")],
+        [("scale", "150"), ("scale", "150")],
+        [("fill", "221133"), ("shading", "solid;224433;AAAABB")],
+    ] {
+        for pair in [[a, b], [b, a]] {
+            assert_eq!(
+                file.set(RUN, Props::from_wire(pair)).unwrap_err().code(),
+                Code::UnsupportedProperty
+            );
+        }
+    }
+    let pattern = file
+        .set(RUN, Props::from_wire([("shading", "pct25;FFFFFF;112233")]))
+        .unwrap();
+    let changed = pattern
+        .set(RUN, Props::from_wire([("fill", "332211")]))
+        .unwrap();
+    assert_eq!(
+        prop(&changed, RUN, "shading").as_deref(),
+        Some("pct25;332211;112233")
+    );
+}

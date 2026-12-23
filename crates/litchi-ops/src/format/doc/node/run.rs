@@ -218,3 +218,48 @@ fn shading(
         .into(),
     ))
 }
+
+// The font list and shading string carry their individual channels.
+// Skip the aliases before looking up fonts or printing colors.
+impl super::Node<'_> {
+    pub(crate) fn dump_run(
+        &self,
+        dropped: &mut Vec<&'static str>,
+        effect: &mut Option<&'static str>,
+    ) -> crate::node::Format<'_> {
+        use super::{Format, NodeProps, Source};
+        let Some(run) = self.run() else {
+            return Format::empty();
+        };
+        let p = run.properties();
+        let mut props = run_props(run);
+        if let Some(b) = p.border {
+            let line = b.line();
+            if line.is_none_or(|line| {
+                super::super::edit::decoration::border_issue(
+                    litchi_doc::body_text::ParagraphValue::Border(0, line),
+                )
+                .is_some()
+            }) {
+                dropped.push("bdr");
+                props = &props[..spec::RUN_SCRIPT + 23];
+            } else if b.has_shadow || b.has_frame {
+                effect.get_or_insert("bdr");
+            }
+        }
+        if let Some(s) = p.shading
+            && s.shading()
+                .is_none_or(|shade| !SHADING_PATTERNS.iter().any(|t| t.0 == shade.pattern as i64))
+        {
+            dropped.push("shading");
+        }
+        Format::new(
+            props,
+            Source::Doc(NodeProps::Run {
+                run,
+                doc: self.doc,
+                replay: true,
+            }),
+        )
+    }
+}

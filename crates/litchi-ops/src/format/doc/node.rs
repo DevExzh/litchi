@@ -504,7 +504,14 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 return self.paragraph_format(None);
             },
-            Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
+            Item::Run { run, .. } => (
+                run_props(run),
+                NodeProps::Run {
+                    run,
+                    doc,
+                    replay: false,
+                },
+            ),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
@@ -665,6 +672,7 @@ pub(crate) enum NodeProps<'a> {
     Run {
         run: &'a litchi_doc::Run,
         doc: &'a Doc,
+        replay: bool,
     },
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
@@ -782,7 +790,12 @@ impl<'a> NodeProps<'a> {
                     _ => None,
                 }
             },
-            Self::Run { run, doc } => run::value(run, doc, index),
+            Self::Run { run, doc, replay } => {
+                if replay && matches!(index,15|30..=34|36|37|47..=49) {
+                    return None;
+                }
+                run::value(run, doc, index)
+            },
             Self::Table(table) => table::table_value(table, index),
             Self::Row(row) => table::row_value(row, index),
             Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),

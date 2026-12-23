@@ -81,3 +81,45 @@ fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
 }
+
+// A run that previously needed no assignment can now consume the last
+// batch item. Drop only such extra items when the body reaches the limit.
+pub(super) fn limit_run_settings(out: &mut Out) {
+    let mut excess = out
+        .items
+        .len()
+        .saturating_sub(SemanticLimits::default().max_operations());
+    if excess == 0 {
+        return;
+    }
+    let original = excess;
+    out.items.retain(|item| {
+        if excess != 0
+            && item.path.as_deref().is_some_and(|p| p.ends_with("r[1]"))
+            && item.props.as_ref().is_some_and(|props| {
+                props.iter().all(|(k, _)| {
+                    matches!(
+                        k.as_str(),
+                        "font.hint"
+                            | "lang.latin"
+                            | "lang.ea"
+                            | "lang.cs"
+                            | "underline.color"
+                            | "scale"
+                            | "em"
+                            | "bdr"
+                            | "snapToGrid"
+                            | "shading"
+                    )
+                })
+            })
+        {
+            excess -= 1;
+            return false;
+        }
+        true
+    });
+    if excess != original {
+        warn(out, "dump skipped DOC run settings at the batch item limit");
+    }
+}
