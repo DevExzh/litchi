@@ -28,6 +28,11 @@ pub(super) struct Wrapper {
     pub end: u32,
 }
 
+#[inline(never)]
+pub(super) fn group_id(id: &str) -> Option<u32> {
+    id.strip_prefix("litchiList")?.parse().ok()
+}
+
 impl Wrapper {
     pub(super) fn nested(&self, node: Node<'_>) -> bool {
         node.body.content[self.open_end as usize..node.range().start].contains(":list>")
@@ -35,6 +40,7 @@ impl Wrapper {
 }
 
 impl Body<'_> {
+    #[inline(never)]
     pub(super) fn list_parts(&self) -> Option<PartsView<'_>> {
         Some(
             self.tree
@@ -53,6 +59,7 @@ impl Body<'_> {
 }
 
 impl<'a> Node<'a> {
+    #[inline(never)]
     pub(super) fn wrapper(self) -> Option<&'a Wrapper> {
         let entries = &self.body.tree.numbered;
         let i = entries.binary_search_by_key(&self.id.0, |w| w.node).ok()?;
@@ -163,6 +170,7 @@ impl<'a> Node<'a> {
     }
     // Node ids follow document order. Only the ancestors of the preceding
     // node need inspection, even for a paragraph at the end of a long list.
+    #[inline(never)]
     pub(super) fn previous_block(self) -> Option<Self> {
         let parent = self.parent()?;
         let mut n = self.body.node(super::NodeId(self.id.0.checked_sub(1)?))?;
@@ -175,6 +183,7 @@ impl<'a> Node<'a> {
         None
     }
 
+    #[inline(never)]
     fn continues(self) -> bool {
         self.raw_attribute(Ns::Text, "continue-list").is_some()
             || matches!(
@@ -184,6 +193,7 @@ impl<'a> Node<'a> {
             )
     }
 
+    #[inline(never)]
     pub(super) fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
         let tag = &self.body.content[w.start as usize..w.open_end as usize];
         xml::attribute(
@@ -198,6 +208,7 @@ impl<'a> Node<'a> {
         )
     }
 
+    #[inline(never)]
     fn first_in_group(self, w: &Wrapper) -> bool {
         self.group_name(w)
             .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))

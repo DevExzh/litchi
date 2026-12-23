@@ -4,7 +4,7 @@ use litchi_core::{Error, Result};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use super::xml::{Ns, Prefixes};
+use super::xml::{Ns, Prefixes, attribute};
 use super::{AutomaticInsert, Kind, NONE, NodeData, StyleData, StylePart, Tree};
 
 /// The most nodes one body index holds.
@@ -118,19 +118,6 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         column_defaults: Default::default(),
         automatic_insert,
         shared_automatic,
-    })
-}
-
-fn attribute<'t>(
-    tag: &'t str,
-    prefixes: &Prefixes,
-    ns: Ns,
-    local: &str,
-) -> Option<std::borrow::Cow<'t, str>> {
-    super::xml::attributes(tag).find_map(|(name, value)| {
-        prefixes
-            .is(name.as_bytes(), ns, local)
-            .then(|| super::xml::unescape(value))
     })
 }
 
@@ -274,24 +261,23 @@ impl Builder<'_> {
                     return Ok(Open::Plain);
                 }
             }
-            let group = if local == b"list"
-                && !empty
-                && tag.contains("litchiList")
-                && tag.contains("litchi_")
-            {
+            let legacy = local == b"numbered-paragraph";
+            let id = if legacy {
+                attribute(tag, &self.prefixes, Ns::Text, "list-id")
+            } else if local == b"list" && tag.contains("litchi_") {
                 attribute(tag, &self.prefixes, Ns::Text, "continue-list")
-                    .and_then(|s| s.strip_prefix("litchiList")?.parse::<u32>().ok())
-                    .unwrap_or_default()
             } else {
-                0
+                None
             };
-            if group != 0 || (!empty && local == b"numbered-paragraph") {
-                let key = if group == 0 {
-                    "list-id"
-                } else {
-                    "continue-list"
-                };
-                if let Some(id) = attribute(tag, &self.prefixes, Ns::Text, key)
+            let group = if legacy {
+                0
+            } else {
+                id.as_deref()
+                    .and_then(super::numbering::group_id)
+                    .unwrap_or_default()
+            };
+            if !empty && (legacy || group != 0) {
+                if let Some(id) = id
                     && self
                         .list_ids
                         .last()

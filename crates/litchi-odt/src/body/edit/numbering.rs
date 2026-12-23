@@ -160,18 +160,16 @@ impl super::BodyEdits {
             if lists.last_id == 0 {
                 lists.last_id = body
                     .content()
-                    .split("litchiList")
-                    .skip(1)
-                    .filter_map(|s| s.split(['"', '\'']).next()?.parse::<u32>().ok())
+                    .split(['"', '\''])
+                    .filter_map(super::super::numbering::group_id)
                     .max()
                     .unwrap_or_default();
                 if lists.last_id != 0
-                    && target.is_some_and(|n| {
-                        body.content()[..n.block_range().start].ends_with(&format!(
-                            "<{t}:list xml:id=\"litchiList{}\"/>",
-                            lists.last_id
-                        ))
-                    })
+                    && let Some(n) = target
+                    && body.content()[..n.block_range().start].ends_with(&format!(
+                        "<{t}:list xml:id=\"litchiList{}\"/>",
+                        lists.last_id
+                    ))
                     && !body
                         .tree()
                         .numbered
