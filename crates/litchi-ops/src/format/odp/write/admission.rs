@@ -2,7 +2,7 @@
 use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
-    Code, Error, Result,
+    Code, Error, PropValue, Result,
     props::Props,
     registry::Operation,
     transaction::{LimitKind, SemanticLimits},
@@ -37,6 +37,7 @@ pub(super) fn admit(
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
+    let mut clear_time = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -87,6 +88,18 @@ pub(super) fn admit(
             .with_property_wire(key));
         }
         seen |= bit;
+        // Clearing is a distinct request even on a slide timed at zero.
+        let value = if entry.spec.name == "advanceTime" && clears_timer(value) {
+            clear_time = true;
+            &PropValue::Int(0)
+        } else if kind == Kind::Slide
+            && value.is_null()
+            && matches!(entry.spec.name, "background" | "transition")
+        {
+            &PropValue::Text(std::borrow::Cow::Borrowed("none"))
+        } else {
+            value
+        };
         entry
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
@@ -282,6 +295,15 @@ pub(super) fn admit(
                             setting,
                             value.expect("page value"),
                         )?;
+                        if clear_time {
+                            if values.page.advance_click == Some(false) {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "an ODP slide without a timer requires manual advance",
+                                ));
+                            }
+                            values.page.advance_click = Some(true);
+                        }
                         if let Some(node) = target
                             && let Some(page) =
                                 node.slide_position().and_then(|i| node.scene().page(i))
@@ -440,7 +462,7 @@ pub(super) fn admit(
 }
 
 // OfficeCLI also accepts percentage opacity. Keep invalid numbers strict.
-fn percentage(value: &crate::PropValue<'_>) -> bool {
+fn percentage(value: &PropValue<'_>) -> bool {
     use crate::PropValue::*;
     match value {
         Int(n) => (2..=100).contains(n),
@@ -479,4 +501,12 @@ fn agrees<'a>(
         .as_ref()
         .and_then(|p| p.get(index))
         .is_some_and(|v| Some(v.as_scalar()) == value))
+}
+
+fn clears_timer(value: &PropValue<'_>) -> bool {
+    matches!(value, PropValue::Bool(false) | PropValue::Null)
+        || value.as_text().is_some_and(|s| {
+            let s = s.trim();
+            s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false")
+        })
 }

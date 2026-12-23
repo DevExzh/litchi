@@ -937,10 +937,8 @@ fn rewrite_build_payload(
 ) -> Result<Option<Vec<u8>>, Error> {
     let options = lifecycle_decode_options(payload);
     let (snapshot, report) =
-        litchi_iwa_protos::keynote_media_lifecycle_codec::decode_build_with_report(
-            payload, options,
-        )
-        .map_err(map_lifecycle_decode_error)?;
+        litchi_iwa_codecs::keynote::media_lifecycle::decode_build_with_report(payload, options)
+            .map_err(map_lifecycle_decode_error)?;
     charge_decode_report(budget, report)?;
     let source = snapshot
         .drawable()
@@ -951,10 +949,10 @@ fn rewrite_build_payload(
         return Ok(None);
     };
     budget.charge_allocations(payload.len().saturating_mul(2))?;
-    let edit = litchi_iwa_protos::keynote_media_lifecycle_codec::BuildLifecycleEdit::drawable(
-        litchi_iwa_protos::keynote_media_lifecycle_codec::IdentifierRewrite::new(source, target),
+    let edit = litchi_iwa_codecs::keynote::media_lifecycle::BuildLifecycleEdit::drawable(
+        litchi_iwa_codecs::keynote::media_lifecycle::IdentifierRewrite::new(source, target),
     );
-    match litchi_iwa_protos::keynote_media_lifecycle_codec::rewrite_build_with_report(
+    match litchi_iwa_codecs::keynote::media_lifecycle::rewrite_build_with_report(
         payload, edit, options,
     ) {
         Ok((output, report)) => {
@@ -973,7 +971,7 @@ fn rewrite_build_chunk_payload(
 ) -> Result<Option<Vec<u8>>, Error> {
     let options = lifecycle_decode_options(payload);
     let (snapshot, report) =
-        litchi_iwa_protos::keynote_media_lifecycle_codec::decode_build_chunk_with_report(
+        litchi_iwa_codecs::keynote::media_lifecycle::decode_build_chunk_with_report(
             payload, options,
         )
         .map_err(map_lifecycle_decode_error)?;
@@ -986,11 +984,10 @@ fn rewrite_build_chunk_payload(
     }
 
     budget.charge_allocations(payload.len().saturating_mul(2))?;
-    let mut edit =
-        litchi_iwa_protos::keynote_media_lifecycle_codec::BuildChunkLifecycleEdit::empty();
+    let mut edit = litchi_iwa_codecs::keynote::media_lifecycle::BuildChunkLifecycleEdit::empty();
     if let Some(target) = target_build {
         edit = edit.with_build(
-            litchi_iwa_protos::keynote_media_lifecycle_codec::IdentifierRewrite::new(
+            litchi_iwa_codecs::keynote::media_lifecycle::IdentifierRewrite::new(
                 source_build,
                 target,
             ),
@@ -1003,19 +1000,19 @@ fn rewrite_build_chunk_payload(
             .map(|uuid| uuid.uuid())
             .ok_or(Error::InvalidSource)?;
         edit = edit.with_uuid(
-            litchi_iwa_protos::keynote_media_lifecycle_codec::UuidRewrite::new(
-                litchi_iwa_protos::keynote_media_lifecycle_codec::Uuid::new(
+            litchi_iwa_codecs::keynote::media_lifecycle::UuidRewrite::new(
+                litchi_iwa_codecs::keynote::media_lifecycle::Uuid::new(
                     source_uuid.lower(),
                     source_uuid.upper(),
                 ),
-                litchi_iwa_protos::keynote_media_lifecycle_codec::Uuid::new(
+                litchi_iwa_codecs::keynote::media_lifecycle::Uuid::new(
                     target_uuid.lower,
                     target_uuid.upper,
                 ),
             ),
         );
     }
-    match litchi_iwa_protos::keynote_media_lifecycle_codec::rewrite_build_chunk_with_report(
+    match litchi_iwa_codecs::keynote::media_lifecycle::rewrite_build_chunk_with_report(
         payload, edit, options,
     ) {
         Ok((output, report)) => {
@@ -1348,13 +1345,13 @@ fn contains_sorted(
 
 fn lifecycle_decode_options(
     payload: &[u8],
-) -> litchi_iwa_protos::keynote_media_lifecycle_codec::DecodeOptions {
-    litchi_iwa_protos::keynote_media_lifecycle_codec::DecodeOptions::for_source(payload)
+) -> litchi_iwa_codecs::keynote::media_lifecycle::DecodeOptions {
+    litchi_iwa_codecs::keynote::media_lifecycle::DecodeOptions::for_source(payload)
 }
 
 fn build_target_identifier(payload: &[u8], budget: &mut LifecycleBudget) -> Result<u64, Error> {
     budget.charge_allocations(payload.len().saturating_mul(2))?;
-    match litchi_iwa_protos::keynote_media_lifecycle_codec::decode_build_with_report(
+    match litchi_iwa_codecs::keynote::media_lifecycle::decode_build_with_report(
         payload,
         lifecycle_decode_options(payload),
     ) {
@@ -1376,7 +1373,7 @@ fn build_chunk_target_identifier(
     budget: &mut LifecycleBudget,
 ) -> Result<u64, Error> {
     budget.charge_allocations(payload.len().saturating_mul(2))?;
-    match litchi_iwa_protos::keynote_media_lifecycle_codec::decode_build_chunk_with_report(
+    match litchi_iwa_codecs::keynote::media_lifecycle::decode_build_chunk_with_report(
         payload,
         lifecycle_decode_options(payload),
     ) {
@@ -1392,7 +1389,7 @@ fn build_chunk_target_identifier(
 
 fn charge_decode_report(
     budget: &mut LifecycleBudget,
-    report: litchi_iwa_protos::keynote_media_lifecycle_codec::DecodeReport,
+    report: litchi_iwa_codecs::keynote::media_lifecycle::DecodeReport,
 ) -> Result<(), Error> {
     budget.charge_wire_fields(report.fields())?;
     budget.charge_wire_work(report.work_bytes())?;
@@ -1406,7 +1403,7 @@ fn charge_decode_report(
 
 fn charge_rewrite_report(
     budget: &mut LifecycleBudget,
-    report: litchi_iwa_protos::keynote_media_lifecycle_codec::RewriteReport,
+    report: litchi_iwa_codecs::keynote::media_lifecycle::RewriteReport,
 ) -> Result<(), Error> {
     budget.charge_wire_fields(report.fields())?;
     budget.charge_wire_work(report.work_bytes())?;
@@ -1420,9 +1417,9 @@ fn charge_rewrite_report(
 }
 
 fn map_lifecycle_decode_error(
-    error: litchi_iwa_protos::keynote_media_lifecycle_codec::DecodeError,
+    error: litchi_iwa_codecs::keynote::media_lifecycle::DecodeError,
 ) -> Error {
-    use litchi_iwa_protos::keynote_media_lifecycle_codec::DecodeLimit;
+    use litchi_iwa_codecs::keynote::media_lifecycle::DecodeLimit;
     if let Some(limit) = error.resource_limit() {
         return match limit {
             DecodeLimit::Bytes { observed, maximum } => Error::Limit {
@@ -1536,8 +1533,8 @@ pub(super) fn replace_slide_message_with_lifecycle_refs(
     limits: ArchiveObjectLimits,
     budget: &mut LifecycleBudget,
 ) -> Result<(), Error> {
+    use litchi_iwa_codecs::keynote::media_lifecycle as codec;
     use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
-    use litchi_iwa_protos::keynote_media_lifecycle_codec as codec;
     let source = object.messages.get(index).ok_or(Error::InvalidSource)?;
     let (before, before_report) = codec::decode_slide_lifecycle_with_report(
         &source.data,
@@ -1756,7 +1753,7 @@ pub(super) fn replace_slide_message_with_lifecycle_refs(
 
 fn collect_reference_ids<'source>(
     references: impl ExactSizeIterator<
-        Item = litchi_iwa_protos::keynote_media_lifecycle_codec::Reference<'source>,
+        Item = litchi_iwa_codecs::keynote::media_lifecycle::Reference<'source>,
     >,
     budget: &mut LifecycleBudget,
 ) -> Result<Vec<u64>, Error> {
