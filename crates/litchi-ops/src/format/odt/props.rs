@@ -174,15 +174,27 @@ impl<'a> Props<'a> {
 
     /// Skip contiguous blocks of absent layout and list keys during iteration.
     pub(crate) fn next_paragraph_property(&mut self, index: usize) -> usize {
-        if let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self {
-            if (index == 2 && leaf.effective().is_some())
-                || (index == 26 && leaf.effective().is_some_and(Style::has_paragraph_layout))
-            {
-                return index;
+        let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self else {
+            return index;
+        };
+        if index < 42
+            && let Some(style) = leaf.effective()
+        {
+            let (paragraph, text, layout) = style.formatting_groups();
+            if index == 2 && paragraph {
+                return 2;
             }
-            return if leaf.node.is_numbered() { 42 } else { 46 };
+            if index <= 12 && text {
+                return 12;
+            }
+            if index <= 12 && paragraph {
+                return 24;
+            }
+            if index == 26 && layout {
+                return 26;
+            }
         }
-        index
+        if leaf.node.is_numbered() { 42 } else { 46 }
     }
 
     /// The value at `index` of the kind's property table.

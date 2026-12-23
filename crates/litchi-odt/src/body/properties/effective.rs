@@ -9,15 +9,19 @@ pub(in crate::body) struct Resolved {
     text: TextProperties<'static>,
     paragraph: ParagraphProperties<'static>,
     tabs: Option<u32>,
+    has_text: bool,
+    has_paragraph: bool,
 }
 
 impl Resolved {
     fn apply(&mut self, style: Style<'_>) {
         let data = style.data();
         if let Some((tag, p)) = style.property_tag(data.text.as_ref()) {
+            self.has_text = true;
             self.text.overlay(tag, p, super::shared);
         }
         if let Some((tag, p)) = style.property_tag(data.paragraph.as_ref()) {
+            self.has_paragraph = true;
             self.paragraph.overlay(tag, p, super::shared);
             if style.tab_range().is_ok_and(|r| r.is_some()) {
                 self.tabs = Some(style.index);
@@ -27,6 +31,7 @@ impl Resolved {
 }
 
 impl<'a> Style<'a> {
+    #[inline(never)]
     fn effective(self) -> &'a Resolved {
         let slot = &self.data().effective;
         if let Some(value) = slot.get() {
@@ -103,16 +108,16 @@ impl<'a> Style<'a> {
         }
     }
 
-    /// Whether a paragraph has any layout values beyond the basic spacing,
-    /// character style and pagination properties.
+    /// Presence of paragraph, character and extended layout declarations.
     #[doc(hidden)]
     #[must_use]
-    pub fn has_paragraph_layout(self) -> bool {
+    pub fn formatting_groups(self) -> (bool, bool, bool) {
         let v = self.effective();
-        v.tabs.is_some()
+        let layout = v.tabs.is_some()
             || !v.paragraph.edges.is_empty()
             || v.paragraph.fields[9].is_some()
-            || v.paragraph.fields[10].is_some()
+            || v.paragraph.fields[10].is_some();
+        (v.has_paragraph, v.has_text, layout)
     }
 
     /// Whether this style or an ancestor declares a tab collection.

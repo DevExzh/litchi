@@ -75,7 +75,7 @@ pub(super) fn omitted(
     if *warned & 6 != 6
         && let Some(name) = p.style_name()
         && let Some(style) = p.formatting_style(&name)
-        && style.has_paragraph_layout()
+        && style.formatting_groups().2
     {
         if *warned & 2 == 0
             && style.has_tab_stops()

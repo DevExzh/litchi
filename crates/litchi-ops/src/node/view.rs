@@ -513,7 +513,7 @@ impl<'a> Format<'a> {
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
         while self.next < self.props.len() {
             #[cfg(feature = "odt")]
-            if matches!(self.next, 2 | 26 | 42)
+            if matches!(self.next, 2 | 12 | 26 | 42)
                 && let Source::Odt(source) = &mut self.source
             {
                 self.next = source.next_paragraph_property(self.next);
