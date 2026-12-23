@@ -14,7 +14,10 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+mod content;
+pub mod drawing;
 pub mod layout;
+pub(super) use content::splice_sheet;
 pub(crate) mod view;
 pub use view::ViewChange;
 
@@ -778,7 +781,7 @@ fn style_properties(
         let Some(name) = attribute(xml, span, b"style:name").ok().flatten() else {
             continue;
         };
-        let tags: String = children(spans, index, STYLE, properties)
+        let tags: String = drawing::direct(spans, index, STYLE, properties)
             .into_iter()
             .filter_map(|child| xml.get(spans[child].start..spans[child].tag_end))
             .collect();
@@ -801,10 +804,15 @@ fn attr_in(tag: &str, name: &str) -> Option<String> {
 /// Returns an error when the sheet does not exist or the XML is malformed.
 pub fn read(content_xml: &str, sheet: &str) -> Result<Features> {
     let spans = scan(content_xml)?;
-    read_spans(content_xml, &spans, sheet)
+    read_spans(content_xml, &spans, sheet, &mut Vec::new())
 }
 
-fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
+fn read_spans(
+    xml: &str,
+    spans: &[Span],
+    sheet: &str,
+    drawings: &mut Vec<usize>,
+) -> Result<Features> {
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
@@ -832,7 +840,7 @@ fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
         }
         let kind = match span.local.as_str() {
             "frame" => {
-                if children(spans, index, DRAW, "image").is_empty() {
+                if drawing::direct(spans, index, DRAW, "image").is_empty() {
                     continue;
                 }
                 DrawingKind::Picture
@@ -840,6 +848,7 @@ fn read_spans(xml: &str, spans: &[Span], sheet: &str) -> Result<Features> {
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => continue,
         };
+        drawings.push(index);
         out.drawings
             .push(drawing(xml, spans, index, kind, cell, &graphics)?);
     }
@@ -983,7 +992,7 @@ fn child_text(
     namespace: &str,
     local: &str,
 ) -> Option<String> {
-    children(spans, parent, namespace, local)
+    drawing::direct(spans, parent, namespace, local)
         .first()
         .map(|child| text_of(xml, &spans[*child]))
         .filter(|text| !text.is_empty())
@@ -1004,11 +1013,11 @@ fn drawing(
     let end_cell = attribute(xml, span, b"table:end-cell-address")?
         .and_then(|address| parse_address(&address))
         .map(|(_, rect)| (rect.0, rect.1));
-    let image = children(spans, index, DRAW, "image")
+    let image = drawing::direct(spans, index, DRAW, "image")
         .first()
         .and_then(|image| attribute(xml, &spans[*image], b"xlink:href").ok().flatten());
     let geometry = match span.local.as_str() {
-        "custom-shape" => children(spans, index, DRAW, "enhanced-geometry")
+        "custom-shape" => drawing::direct(spans, index, DRAW, "enhanced-geometry")
             .first()
             .and_then(|geometry| {
                 attribute(xml, &spans[*geometry], b"draw:type")
@@ -1021,7 +1030,7 @@ fn drawing(
     };
     let text = (kind == DrawingKind::Shape)
         .then(|| {
-            let paragraphs: Vec<String> = children(spans, index, TEXT, "p")
+            let paragraphs: Vec<String> = drawing::direct(spans, index, TEXT, "p")
                 .into_iter()
                 .map(|paragraph| text_of(xml, &spans[paragraph]))
                 .collect();
@@ -1229,6 +1238,10 @@ fn is_start_tag(bytes: &[u8]) -> bool {
         && bytes.iter().filter(|byte| **byte == b'<').count() == 1
 }
 
+fn sort_edits(edits: &mut [Splice]) {
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+}
+
 /// Apply splices to one XML part of a package in one publication.
 fn splice_part(
     source: &[u8],
@@ -1239,7 +1252,7 @@ fn splice_part(
     if edits.is_empty() {
         return Ok(source.to_vec());
     }
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    sort_edits(&mut edits);
     for pair in edits.windows(2) {
         if pair[0].0.end > pair[1].0.start {
             return invalid("ODS feature splices overlap");
@@ -1247,6 +1260,11 @@ fn splice_part(
     }
     let package = Archive::from_bytes(source.to_vec())?;
     let part = XmlSourcePart::load(package.package(), path)?;
+    let publication = publication(&part, edits)?;
+    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+}
+
+fn publication(part: &XmlSourcePart, edits: Vec<Splice>) -> Result<XmlSplicePublication> {
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, replacement) in edits {
         let expected = part
@@ -1267,7 +1285,7 @@ fn splice_part(
         };
         publication.replace(proof, fragment)?;
     }
-    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+    Ok(publication)
 }
 
 fn content(source: &[u8]) -> Result<(String, Vec<Span>)> {
@@ -2183,7 +2201,7 @@ fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)
 
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
-    Ok(read_spans(xml, spans, sheet)?.validations)
+    Ok(read_spans(xml, spans, sheet, &mut Vec::new())?.validations)
 }
 
 /// Add a validation bound to `spec.ranges`; returns the package and its
@@ -2849,7 +2867,9 @@ fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> R
             continue;
         }
         let this = match span.local.as_str() {
-            "frame" if !children(spans, index, DRAW, "image").is_empty() => DrawingKind::Picture,
+            "frame" if !drawing::direct(spans, index, DRAW, "image").is_empty() => {
+                DrawingKind::Picture
+            },
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => continue,
         };
@@ -3012,11 +3032,10 @@ pub(crate) fn add_drawing(
         return invalid("ODS sheet has more than one shapes container");
     }
     match shapes.first() {
-        Some(shapes) if !is_self_closing_span(&xml, &spans[*shapes])? => {
-            let at = spans[*shapes].close_start;
-            edits.push((at..at, element.into_bytes()));
+        Some(shapes) => {
+            let parent = &spans[*shapes];
+            edits.push(drawing::insert(&xml, parent, parent.close_start, element)?);
         },
-        Some(_) => return invalid("ODS sheet shapes container is empty"),
         None => {
             // `table:shapes` precedes the columns and rows (ODF 1.3 9.1.2).
             let at = spans
@@ -3043,13 +3062,10 @@ pub(crate) fn add_drawing(
                 "table",
                 TABLE,
             );
-            edits.push((at..at, markup.into_bytes()));
+            edits.push(drawing::insert(&xml, &spans[table], at, markup)?);
         },
     }
-    Ok((
-        splice_part(source, "content.xml", edits, max_output)?,
-        position,
-    ))
+    Ok((splice_sheet(source, edits, max_output)?, position))
 }
 
 /// Text escaped for character data, spaces kept as `text:s` where a run
@@ -3148,7 +3164,7 @@ pub(crate) fn set_drawing(
             (None, None) => {},
         }
     }
-    splice_part(source, "content.xml", edits, max_output)
+    splice_sheet(source, edits, max_output)
 }
 
 /// Remove a drawing (and the shapes container with its last child) and the
@@ -3174,8 +3190,6 @@ pub(crate) fn remove_drawing(
                 .ok()
                 .flatten()
         });
-    let style = attribute(&xml, span, b"draw:style-name")?
-        .filter(|name| name.starts_with(LITCHI_SHAPE_STYLE));
     let parent = span
         .parent
         .ok_or_else(|| invalid_error("ODS drawing has no parent"))?;
@@ -3189,36 +3203,14 @@ pub(crate) fn remove_drawing(
         span.start..span.end
     };
     let mut edits = vec![(range, Vec::new())];
-    if let Some(style) = style {
-        let uses = xml
-            .matches(&format!("draw:style-name=\"{}\"", escape_xml(&style)))
-            .count();
-        let (container, _) = automatic_styles(&xml, &spans);
-        if let (1, Some(container)) = (uses, container) {
-            let all = spans
-                .iter()
-                .filter(|candidate| candidate.parent == Some(container))
-                .count();
-            for child in children(&spans, container, STYLE, "style") {
-                if attribute(&xml, &spans[child], b"style:name")?.as_deref() == Some(style.as_str())
-                {
-                    if all == 1 {
-                        // The container held only this editor's style.
-                        edits.push((spans[container].start..spans[container].end, Vec::new()));
-                    } else {
-                        edits.push((spans[child].start..spans[child].end, Vec::new()));
-                    }
-                }
-            }
-        }
-    }
+    drawing::release_styles(&xml, &spans, at, &mut edits);
     let shared = image.as_ref().is_some_and(|image| {
         xml.matches(&format!("xlink:href=\"{}\"", escape_xml(image)))
             .count()
             > 1
     });
     Ok((
-        splice_part(source, "content.xml", edits, max_output)?,
+        splice_sheet(source, edits, max_output)?,
         image.filter(|_| !shared),
     ))
 }
