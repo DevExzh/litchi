@@ -2349,7 +2349,7 @@ impl Edit {
                 .into());
             }
             let stage = |run: &mut crate::format::doc::write::Run| {
-                let changed = run.stage(plan, _index, _spelling)?;
+                let changed = run.stage(plan, _index, _spelling, _props)?;
                 Ok::<_, crate::Error>((changed, run.snapshot_bytes()?))
             };
             let staged = match &mut self.pending {

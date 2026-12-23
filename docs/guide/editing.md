@@ -7,6 +7,19 @@ new `File`; the input stays readable and unchanged, including when a write
 fails. Untouched content is preserved as it was read: parts, records and
 markup that an edit does not reach are carried over, not regenerated.
 
+## Confidential content in PPT and XLS files
+
+Replacing a picture or editing text in a PPT or XLS file can leave the old
+content recoverable, even after you remove the slide or delete the replacement
+picture from the workbook. **Do not use these edits to redact confidential
+content.** Converting to PPTX or XLSX with `litchi convert` writes the current
+slides or sheets to a new file, but it is not a redaction either. It carries
+over other data that can still show the old content, for example the preview image of the
+first slide (`docProps/thumbnail.*`), the document properties such as the title
+(`docProps/core.xml` and `docProps/app.xml`), and the cached source data of
+pivot tables (`xl/pivotCache/`). These do not appear on the slides or in the
+cells, so inspect the files inside the converted package before sharing it.
+
 ## The write verbs
 
 | Verb | Effect |
