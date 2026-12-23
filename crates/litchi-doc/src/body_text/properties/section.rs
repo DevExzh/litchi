@@ -1,7 +1,7 @@
 //! Direct section layout in SEPX records.
 use super::{Change, Edit, Error, MarkChange, Refusal, Result, grpprl_without, invalid};
 use crate::parts::numbering::NumberFormat;
-use crate::parts::pap::Border;
+use crate::parts::pap::{Border, BorderStyle};
 use crate::section::{
     BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart, TextFlow,
     VerticalJustification, borders,
@@ -213,13 +213,30 @@ impl SectionValue {
             ),
             Self::PageBorder(side @ 0..=3, line) => {
                 let side = u16::from(side);
+                // Brc80 cannot encode outset or inset ([MS-DOC] 2.9.17).
+                // Word substitutes the corresponding compound line.
+                let mut fallback = line;
+                let style = match line.style {
+                    BorderStyle::Outset => {
+                        fallback.style = BorderStyle::ThickThinLargeGap;
+                        Some(0x1a)
+                    },
+                    BorderStyle::Inset => {
+                        fallback.style = BorderStyle::ThinThickLargeGap;
+                        Some(0x1b)
+                    },
+                    _ => None,
+                };
                 let mut pair = Vec::new();
                 super::paragraph::decoration::border_pair(
                     &mut pair,
                     0x702b + side,
                     0xd234 + side,
-                    line,
+                    fallback,
                 )?;
+                if let Some(style) = style {
+                    pair[14] = style;
+                }
                 encoded.push((0x702b + side, pair[2..6].to_vec()));
                 (0xd234 + side, pair[8..].to_vec())
             },
@@ -417,19 +434,28 @@ fn encode_layout(
         let start = encoded.len();
         value.encode(&mut encoded)?;
         if let SectionValue::PageBorder(_, line) = value {
-            // Brc has a length byte on disk. Compare the decoded operands of
-            // *both* forms, including the nearest Word 97 palette colour.
-            let [legacy, current] = &encoded[start..] else {
-                unreachable!()
+            // Word can choose a different Ico (even automatic) for the
+            // same RGB. When the full line agrees, preserve that palette
+            // entry while checking the fallback's width, style and spacing.
+            let [legacy, current] = &mut encoded[start..] else {
+                return Err(Error::Refused(Refusal::InvalidProperty));
             };
             let last = |op| stored.iter().filter(|s| s.opcode == op).last();
             let old = last(legacy.0);
             let new = last(current.0);
-            if (old.is_some()
-                || new.is_some()
-                || line.style == crate::parts::pap::BorderStyle::None)
+            // Brc has a length byte on disk, stripped by Grpprl.
+            let matching = new
+                .as_ref()
+                .is_some_and(|r| r.operand_bytes() == &current.1[1..]);
+            if matching
+                && let Some(r) = &old
+                && r.operand_bytes()[2] <= 16
+            {
+                legacy.1[2] = r.operand_bytes()[2];
+            }
+            if (old.is_some() || new.is_some() || line.style == BorderStyle::None)
                 && old.is_none_or(|r| r.operand_bytes() == legacy.1)
-                && new.is_none_or(|r| r.operand_bytes() == &current.1[1..])
+                && (new.is_none() || matching)
             {
                 encoded.truncate(start);
             }
@@ -621,7 +647,7 @@ mod section_order_tests {
             0,
             Border {
                 width: 8,
-                style: crate::parts::pap::BorderStyle::Single,
+                style: BorderStyle::Single,
                 color: Some((18, 52, 86)),
                 spacing: 4,
                 frame: false,
@@ -633,6 +659,8 @@ mod section_order_tests {
         assert_eq!(bytes.len(), 17);
         assert!(encoded_section_values(&bytes, &[line])?.is_none());
         assert!(encoded_section_values(&bytes[6..], &[line])?.is_none());
+        bytes[4] = 0;
+        assert!(encoded_section_values(&bytes, &[line])?.is_none());
         let original = bytes.clone();
         bytes[2] = 16;
         assert_eq!(

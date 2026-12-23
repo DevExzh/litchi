@@ -354,3 +354,28 @@ fn column_gaps_are_per_section_and_survive_other_edits() {
         Some("220,320")
     );
 }
+
+#[test]
+fn compatible_page_line_fallbacks_survive_equal_edits() {
+    let file = create(litchi_core::FileFormat::Doc).unwrap();
+    for (name, legacy) in [("double", 3), ("outset", 0x12), ("inset", 0x11)] {
+        let line = format!("{name};8;FFCC99;2");
+        let settings = Props::from_wire([("pgBorders.top", line.as_str())]);
+        let mut bytes = file
+            .set(FIRST, settings.clone())
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let pos = bytes
+            .windows(4)
+            .rposition(|b| b == [0x2b, 0x70, 8, legacy])
+            .unwrap();
+        bytes[pos + 4] = 0;
+        let imported = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            imported.set(FIRST, settings).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(prop(&replay(&imported), FIRST, "pgBorders.top"), Some(line));
+    }
+}

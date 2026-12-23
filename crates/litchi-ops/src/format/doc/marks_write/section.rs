@@ -317,10 +317,6 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) 
                 let Some(edge) = lines.and_then(|l| l[i - 24]) else {
                     continue;
                 };
-                if matches!(edge.style, BorderStyle::Inset | BorderStyle::Outset) {
-                    skipped = true;
-                    continue;
-                }
                 skipped |= edge.shadow || edge.frame;
                 read(s, doc, lines, i)
             },
