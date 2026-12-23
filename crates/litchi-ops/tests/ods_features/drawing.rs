@@ -26,8 +26,8 @@ fn formatting_survives_reopen_and_undo() {
         Ok(())
     }).must();
     let updated = reopen(commit.file(), true);
+    assert_eq!(prop(&updated, SHAPE, "fill").as_deref(), Some("#123456"));
     for (key, expected) in [
-        ("fill", "#123456"),
         ("font", "Liberation Sans"),
         ("valign", "middle"),
         ("bold", "true"),
@@ -98,7 +98,7 @@ fn pictures_and_shapes_share_one_style_publication() {
         .must();
     assert_eq!(commit.diagnostics().commits(), 1);
     let updated = reopen(commit.file(), false);
-    assert_eq!(prop(&updated, PICTURE, "opacity").as_deref(), Some("50%"));
+    assert_eq!(prop(&updated, PICTURE, "opacity").as_deref(), Some("0.5"));
     assert_eq!(prop(&updated, SHAPE, "bold").as_deref(), Some("true"));
     let xml = part(&updated, "content.xml");
     assert!(xml.contains("draw:image-opacity=\"50%\""));

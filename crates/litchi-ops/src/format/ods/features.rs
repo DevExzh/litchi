@@ -942,7 +942,7 @@ pub(crate) enum PictureKey {
     Pending,
 }
 
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
+keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     clearable(read("title", TEXT), Access::Add(PictureKey::Title)) => Title,
@@ -974,6 +974,20 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     alias("image", 14),
     alias("path", 14),
 ]);
+
+// As in XLSX, accept percentage strings and expose opacity as a fraction.
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [PICTURE_INPUT[0]; PICTURE_INPUT.len()];
+    let mut i = 0;
+    while i < props.len() {
+        props[i] = PICTURE_INPUT[i];
+        if matches!(PICTURE_KEYS[i], PictureKey::Opacity) {
+            props[i].ty = NUMBER;
+        }
+        i += 1;
+    }
+    props
+};
 
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

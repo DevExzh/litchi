@@ -2391,7 +2391,7 @@
           }
         },
         "opacity": {
-          "type": "string",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true

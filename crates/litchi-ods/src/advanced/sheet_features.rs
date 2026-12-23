@@ -2201,7 +2201,7 @@ fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)
 
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
-    Ok(read_spans(xml, spans, sheet, &mut Vec::new()).validations)
+    Ok(read_spans(xml, spans, sheet, &mut Vec::new())?.validations)
 }
 
 /// Add a validation bound to `spec.ranges`; returns the package and its

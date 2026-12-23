@@ -340,7 +340,7 @@ impl Cache {
 
     /// The worksheet features of the sheet at `position` of `count`
     /// sheets, read by `read` once.
-    pub(crate) fn features(
+    pub(super) fn features(
         &self,
         count: usize,
         position: usize,

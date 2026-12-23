@@ -88,7 +88,7 @@ pub(super) fn value(format: &[(A, String)], key: A) -> Option<Value<'_>> {
             if !(0.0..=100.0).contains(&percent) {
                 return None;
             }
-            Value::Text(Cow::Owned(format!("{}%", DotNetDouble(percent))))
+            Value::Number(percent / 100.0)
         },
         A::Padding => {
             let mut parts = Vec::new();
@@ -217,7 +217,15 @@ pub(super) fn stage(
             if !(0.0..=100.).contains(&n) {
                 return Err(bad());
             }
-            put(key, &format!("{}%", DotNetDouble(n)));
+            if let Some(Value::Number(current)) = value(original, key)
+                && current == n / 100.0
+            {
+                return Ok(());
+            }
+            put(
+                key,
+                &format!("{}%", DotNetDouble((n * 1000.0).round() / 1000.0)),
+            );
         },
         _ => return Err(bad()),
     }
