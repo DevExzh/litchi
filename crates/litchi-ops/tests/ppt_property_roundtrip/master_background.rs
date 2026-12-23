@@ -149,3 +149,43 @@ fn invalid_and_unsupported_background_keys_are_distinct() {
         }
     }
 }
+
+#[test]
+fn office_pictures_are_markers_and_masters_share_the_store() {
+    let deck = open("microsoft-office/powerpoint/powerpoint-master-motion.ppt");
+    let path = "/slideMaster[1]";
+    let values = props(&deck, path);
+    assert_eq!(values["background"], "image");
+    assert_eq!(values["background.mode"], "stretch");
+    same(
+        &deck,
+        path,
+        &["background=image", "background.mode=stretch"],
+    );
+    let edited = set(&deck, path, &["background=336699"]);
+    assert_eq!(props(&edited, path)["background"], "#336699");
+    for i in 2..=5 {
+        assert_eq!(
+            props(&edited, &format!("/slideMaster[{i}]"))["background"],
+            "image"
+        );
+    }
+}
+
+#[test]
+fn native_shades_include_scheme_derived_and_reflected_colors() {
+    for name in [
+        "govdocs1/ppt/213579.ppt",
+        "poi/test-data/slideshow/45543.ppt",
+    ] {
+        let file = open(name);
+        for (i, paint) in [
+            (1, "linear;0066CC;002F5E;90"),
+            (2, "linear;002F5E;0066CC;002F5E;90"),
+        ] {
+            let path = format!("/slideMaster[{i}]");
+            assert_eq!(props(&file, &path)["background"], paint);
+            same(&file, &path, &[&format!("background={paint}")]);
+        }
+    }
+}

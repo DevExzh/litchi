@@ -14,7 +14,14 @@ fn unsupported() -> Error {
     )
 }
 
-pub(super) fn parse(text: &str) -> Result<Change> {
+pub(super) fn parse(text: &str, background: bool) -> Result<Change> {
+    let malformed = || {
+        if background {
+            super::invalid()
+        } else {
+            unsupported()
+        }
+    };
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -34,7 +41,7 @@ pub(super) fn parse(text: &str) -> Result<Change> {
             .unwrap_or(last)
             .trim_end_matches("deg")
             .parse::<u16>()
-            .map_err(|_| unsupported())?
+            .map_err(|_| malformed())?
             % 360
     } else {
         0
@@ -43,7 +50,10 @@ pub(super) fn parse(text: &str) -> Result<Change> {
     if !linear && count > 2 && last.len() == 3 && last.bytes().all(|b| b.is_ascii_digit()) {
         return Err(unsupported());
     }
-    if !(2..=MAX_STOPS).contains(&count) {
+    if count < 2 {
+        return Err(malformed());
+    }
+    if count > MAX_STOPS {
         return Err(unsupported());
     }
     let positioned = parts[0].contains('@');
@@ -56,14 +66,14 @@ pub(super) fn parse(text: &str) -> Result<Change> {
                 .strip_suffix('%')
                 .unwrap_or(pos)
                 .parse::<f64>()
-                .map_err(|_| unsupported())?;
+                .map_err(|_| malformed())?;
             if !positioned || !(0.0..=100.0).contains(&pct) {
-                return Err(unsupported());
+                return Err(malformed());
             }
             (color, (pct * 65536. / 100.).round() as i32)
         } else {
             if positioned {
-                return Err(unsupported());
+                return Err(malformed());
             }
             (part, even(i, count))
         };
@@ -72,8 +82,14 @@ pub(super) fn parse(text: &str) -> Result<Change> {
         }
         previous = raw;
         let [r, g, b] = paint(name)
-            .map_err(|_| unsupported())?
-            .ok_or_else(unsupported)?;
+            .map_err(|_| {
+                if background && super::Color::parse(name, super::ColorContext::Drawing).is_err() {
+                    malformed()
+                } else {
+                    unsupported()
+                }
+            })?
+            .ok_or_else(malformed)?;
         if count == 2 {
             end_colors[i] = [r, g, b];
         }

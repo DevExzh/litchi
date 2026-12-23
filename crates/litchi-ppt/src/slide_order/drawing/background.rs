@@ -100,7 +100,13 @@ fn properties(shape: &[u8], limits: Limits) -> Result<Props<'_>> {
         let (record, _) = Record::parse(child, 0, limits).map_err(PackageError::from)?;
         let props = Props::parse(&record, limits).map_err(PackageError::from)?;
         if kind != RecordKind::Opt.raw() {
-            if props.iter().any(|p| (384..=447).contains(&p.raw_id())) {
+            // PowerPoint writes fUseShapeAnchor and fRecolorFillAsPicture
+            // in a tertiary FOPT. Neither owns the primary fill or fFilled.
+            if props.iter().any(|p| match p.raw_id() {
+                447 => p.is_complex() || p.raw_value() & !0x0060_0060 != 0,
+                384..=446 => true,
+                _ => false,
+            }) {
                 return Err(unsupported("the slide has additional fill properties"));
             }
             continue;
@@ -185,18 +191,68 @@ fn read(props: &Props<'_>, page: &[u8], reader: &crate::Presentation) -> Result<
                 break;
             }
         }
-        DrawingChange::read_gradient(props, &defaults).or_else(|| {
-            DrawingChange::read_bitmap(
-                props,
-                &defaults,
-                &mut crate::presentation::FillPictures::new(reader),
-            )
-        })
+        DrawingChange::read_gradient(props, &defaults)
+            .or_else(|| reflected_shade(props, &defaults))
+            .or_else(|| {
+                DrawingChange::read_bitmap(
+                    props,
+                    &defaults,
+                    &mut crate::presentation::FillPictures::new(reader),
+                )
+            })
     };
     Ok(BackgroundEdit {
         paint,
         opacity: defaults.uniform_opacity(props),
         tiled: None,
+    })
+}
+
+// PowerPoint also writes a single scheme color with a darkened
+// background endpoint ([MS-ODRAW] 2.2.2) and symmetric shaded fills.
+fn reflected_shade(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<DrawingChange> {
+    use crate::odraw::prop::gradient::{Position as Offset, Stop};
+    if props.get_int(Id::FillType) != Some(7)
+        || defaults.has_shade_stops(props)
+        || defaults.uniform_opacity(props).is_none()
+    {
+        return None;
+    }
+    let angle = props.get_int(Id::FillAngle).unwrap_or(0);
+    if angle % 65536 != 0 {
+        return None;
+    }
+    let front = defaults.rgb(props.get_int(Id::FillColor)?)?;
+    let raw = props.get_int(Id::FillBackColor)?;
+    let back = if raw & !0x00ff_0000 == 0x1000_01f0 {
+        front.map(|channel| (u16::from(channel) * u16::from(raw.to_le_bytes()[2]) / 255) as u8)
+    } else {
+        defaults.rgb(raw)?
+    };
+    let degrees = (90 - angle / 65536).rem_euclid(360) as u16;
+    let focus = props.get_int(Id::FillFocus).unwrap_or(0);
+    if matches!(focus, 0 | 100) {
+        let (_, swap) = super::LinearGradient::direction(props, defaults)?;
+        return Some(DrawingChange::Gradient(super::LinearGradient {
+            colors: if swap { [back, front] } else { [front, back] },
+            angle: degrees,
+        }));
+    }
+    let [edge, middle] = match focus {
+        50 => [front, back],
+        -50 => [back, front],
+        _ => return None,
+    };
+    let stop =
+        |[r, g, b], pos| Stop::new(ColorRef::from_raw(u32::from_le_bytes([r, g, b, 0])), pos);
+    Some(DrawingChange::GradientStops {
+        stops: [
+            stop(edge, Offset::START),
+            stop(middle, Offset::new(32768)?),
+            stop(edge, Offset::END),
+        ]
+        .into(),
+        angle: degrees,
     })
 }
 
@@ -268,9 +324,8 @@ fn effective(
             if inherited & (FOLLOW_SCHEME | FOLLOW_BACKGROUND) != 0 {
                 main = master_record(snapshot, read_payload_u32(parent_atom, 20)?, false)?.0;
                 crate::slide_order::order::background(&main)?;
-                // An explicit title-master background still paints over the
-                // main master when both levels follow their parent. Only a
-                // missing background passes the main master's fill through.
+                // A title master with an enabled fill can paint over its
+                // parent even when both pages follow their masters.
                 // The scheme can come from a different level than the fill.
                 if inherited & FOLLOW_BACKGROUND != 0
                     && match find_nested(&master, PATH)? {
@@ -413,6 +468,22 @@ impl Transaction {
         let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
         let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
         let current = effective(&self.working, &page, atom, &local, &reader)?;
+        // The read projection identifies the local picture. A dormant
+        // texture is not necessarily the one inherited from the master.
+        let local_image;
+        let change = if inherited
+            && matches!(change.paint, Some(DrawingChange::KeepImage))
+            && matches!(local.get_int(Id::FillType), Some(2 | 3))
+            && local.get_bool(Id::Filled) != Some(false)
+        {
+            local_image = BackgroundEdit {
+                paint: Some(read(&local, &page, &reader)?.paint.ok_or_else(missing)?),
+                ..change.clone()
+            };
+            &local_image
+        } else {
+            change
+        };
         let edits = change.edits(&current, inherited, &local)?;
         if edits.is_empty() {
             return Ok(());

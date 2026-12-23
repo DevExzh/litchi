@@ -354,7 +354,7 @@ pub(super) fn admit(
         ("gradient", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
             ClearGradient
         },
-        ("gradient", crate::value::Scalar::Text(s)) => gradient::parse(s)?,
+        ("gradient", crate::value::Scalar::Text(s)) => gradient::parse(s, false)?,
         ("image", crate::value::Scalar::Text(s)) => bitmap::image(s, limit)?,
         ("pattern", crate::value::Scalar::Text(s)) => bitmap::pattern(s)?,
         ("fill", crate::value::Scalar::Text(s)) if s.eq_ignore_ascii_case("image") => KeepImage,

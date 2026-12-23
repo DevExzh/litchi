@@ -120,16 +120,19 @@ fn shade(text: &str) -> Result<Change> {
             "only linear PPT background gradients are editable",
         ));
     }
-    let text = text.strip_suffix(";scaled=0").unwrap_or(text);
-    if let Some((stops, angle)) = text.rsplit_once('-')
+    if text.ends_with(";scaled=0") {
+        return Err(unsupported("PPT has no independent gradient scaling flag"));
+    }
+    let normalized;
+    let text = if let Some((stops, angle)) = text.rsplit_once('-')
         && stops.contains('-')
         && angle.len() == 3
         && angle.parse::<u16>().is_ok()
     {
-        return gradient::parse(&format!("{stops}-angle={angle}"));
-    }
-    if !text.contains([';', ',', '-']) {
-        return Err(invalid());
-    }
-    gradient::parse(text)
+        normalized = format!("{stops}-angle={angle}");
+        normalized.as_str()
+    } else {
+        text
+    };
+    gradient::parse(text, true)
 }
