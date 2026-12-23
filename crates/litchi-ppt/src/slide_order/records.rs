@@ -109,7 +109,7 @@ pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>>
     }
 }
 
-/// An inserted style or click pair shifts later slide-list child indices.
+/// Inserting formatting, proofing or click records shifts later slide-list child indices.
 /// Keep the exact slide references, text and every unrelated record.
 fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
     fn list(snapshot: &Snapshot) -> Option<&crate::Record> {
@@ -128,6 +128,13 @@ fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
     };
     if long.len() - short.len() == 2 && one_click_difference(short, long, before.limits) {
         return true;
+    }
+    if long.len() == short.len() + 1 {
+        let at = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+        if long[at].record_type == crate::RecordType::TextSpecInfoAtom {
+            return long[at + 1..] == short[at..]
+                && crate::text_edit::runs::language::valid_insertion(long, at);
+        }
     }
     let keep = |r: &&crate::Record| r.record_type != crate::RecordType::StyleTextPropAtom;
     a.children

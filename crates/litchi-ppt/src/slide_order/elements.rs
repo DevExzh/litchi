@@ -6,6 +6,8 @@
 //! [`Transaction::stage_records`], which keeps every other record byte for
 //! byte and carries the change through exact, inverse and durable patches.
 
+mod language;
+
 use std::io::Cursor;
 
 use super::records::Replacement;
