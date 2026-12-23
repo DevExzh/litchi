@@ -50,10 +50,25 @@ pub(in crate::format::ppt) static CHART_FRAME: crate::registry::Table<
 > = {
     use crate::registry::{Access as WriteAccess, Alias, Table};
     let mut entries = shape_write_entries(CHART_PROPS, Kind::Chart);
-    entries[7].access = WriteAccess::Set(ShapeSetter::Graph);
-    let mut i = 14;
-    while i < CHART_PROPS.len() - 1 {
-        entries[i].access = WriteAccess::Set(ShapeSetter::Graph);
+    use crate::format::biff_chart::ChartKey::*;
+    entries[7].access = WriteAccess::Set(ShapeSetter::Graph(Title));
+    let settings = [
+        Minimum,
+        Maximum,
+        Major,
+        Minor,
+        CatTitle,
+        AxisTitle,
+        GapWidth,
+        Overlap,
+        VaryColors,
+        Orientation,
+        Gridlines,
+        MinorGridlines,
+    ];
+    let mut i = 0;
+    while i < settings.len() {
+        entries[14 + i].access = WriteAccess::Set(ShapeSetter::Graph(settings[i]));
         i += 1;
     }
     Table::new(

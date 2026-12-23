@@ -6,37 +6,26 @@ use super::{
     Node, Ppt, ShapeSetter, SidePatch, StepPatch, WriteCommit, bound, identity_commit, remaining,
     unsupported_target,
 };
+use crate::format::biff_chart;
 use crate::registry::{Access, Operation};
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{Scalar, Tokens};
 use crate::{Code, Error, Props, Result};
 use litchi_core::FileFormat;
 use litchi_ppt::embedded::object;
-use litchi_xls::chart::{AxisKind, Graph, Property, ValueAxisChange};
+use litchi_xls::chart::{Graph, Property, ValueAxisChange};
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
     props.iter().any(|(k, _)| {
         CHART_FRAME
             .lookup(k.as_str())
-            .is_some_and(|(_, entry)| matches!(entry.access, Access::Set(ShapeSetter::Graph)))
+            .is_some_and(|(_, entry)| matches!(entry.access, Access::Set(ShapeSetter::Graph(_))))
     })
 }
 
 fn settings<'a>(props: &'a Props<'_>) -> Result<(Vec<Property<'a>>, ValueAxisChange)> {
-    static ORDER: Tokens = Tokens::new(
-        "axisOrientation",
-        &["minMax", "maxMin"],
-        &[("false", 0), ("true", 1)],
-    );
-    static LINES: Tokens = Tokens::new(
-        "gridlines",
-        &["none", "true"],
-        &[("false", 0), ("hide", 0), ("show", 1)],
-    );
     let mut seen = 0u32;
     let mut changes = Vec::new();
     let mut scale = ValueAxisChange::default();
-    let axis = AxisKind::ValueOrVertical;
     for (key, value) in props.iter() {
         let (i, entry) = CHART_FRAME
             .resolve(key.as_str())
@@ -50,42 +39,16 @@ fn settings<'a>(props: &'a Props<'_>) -> Result<(Vec<Property<'a>>, ValueAxisCha
         }
         seen |= 1 << i;
         entry.prepare(Operation::Set, value, |setter, scalar| {
-            if !matches!(setter, ShapeSetter::Graph) {
+            let ShapeSetter::Graph(key) = setter else {
                 return Err(unsupported_target(
                     "set slide frame properties separately from chart content",
                 ));
+            };
+            if let Some(property) =
+                biff_chart::setting(key, scalar, value.as_text(), None, &mut scale)?
+            {
+                changes.push(property);
             }
-            let bad = || Error::new(Code::InvalidValue, "invalid chart property value");
-            let flag =
-                |tokens: &Tokens, text: &str| tokens.index(text).map(|n| n == 1).ok_or_else(bad);
-            changes.push(match (i, scalar) {
-                (7, _) => Property::Title(value.as_text().ok_or_else(bad)?),
-                (14..=17, Some(Scalar::Number(n))) => {
-                    let slot = match i {
-                        14 => &mut scale.minimum,
-                        15 => &mut scale.maximum,
-                        16 => &mut scale.major_unit,
-                        _ => &mut scale.minor_unit,
-                    };
-                    *slot = Some(n);
-                    return Ok(());
-                },
-                (18 | 19, _) => Property::AxisTitle(
-                    if i == 18 {
-                        AxisKind::CategoryOrHorizontal
-                    } else {
-                        axis
-                    },
-                    value.as_text().ok_or_else(bad)?,
-                ),
-                (20, Some(Scalar::Int(v))) => Property::GapWidth(v.try_into().map_err(|_| bad())?),
-                (21, Some(Scalar::Int(v))) => Property::Overlap(v.try_into().map_err(|_| bad())?),
-                (22, Some(Scalar::Bool(v))) => Property::VaryColors(v),
-                (23, Some(Scalar::Text(s))) => Property::Reversed(axis, flag(&ORDER, s)?),
-                (24, Some(Scalar::Text(s))) => Property::MajorGridlines(axis, flag(&LINES, s)?),
-                (25, Some(Scalar::Text(s))) => Property::MinorGridlines(axis, flag(&LINES, s)?),
-                _ => return Err(bad()),
-            });
             Ok(())
         })?;
     }

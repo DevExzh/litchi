@@ -1908,7 +1908,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
-                ShapeSetter::Graph => {
+                ShapeSetter::Graph(_) => {
                     Err(unsupported_target("set chart properties on a chart frame"))
                 },
                 ShapeSetter::Order => {

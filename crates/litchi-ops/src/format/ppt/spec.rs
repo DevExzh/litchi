@@ -1562,7 +1562,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Order,
-    Graph,
+    Graph(crate::format::biff_chart::ChartKey),
     Drawing,
     Border(litchi_ppt::slide_order::TableEdge),
     Text,
