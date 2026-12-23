@@ -170,3 +170,29 @@ fn picture_run_charges_only_the_drawing_endpoints() {
         .unwrap();
     assert!(end.file().get("/Sheet1/picture[1]").is_err());
 }
+
+#[test]
+fn a_late_staging_error_cannot_hide_an_earlier_commit_failure() {
+    let source = create(FileFormat::Xlsx).unwrap();
+    let first = add("picture");
+    let bytes = source.apply(&first).unwrap().diagnostics().snapshot_bytes();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(bytes - 1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new().edit_options(EditOptions::new().semantic_limits(limits));
+    let expected = source.apply_with(&first, &options).unwrap_err();
+    let invalid = set(
+        "/Sheet1/picture[1]".into(),
+        props! {Key::wire("opacity") => 2},
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let failed = source
+            .batch_with([&first, &invalid], &options.mode(mode))
+            .unwrap_err();
+        assert_eq!(failed.item(), Some(0));
+        assert_eq!(failed.code(), expected.code());
+        assert_eq!(failed.message(), expected.message());
+    }
+}

@@ -5,8 +5,10 @@ use super::{
     BlobPart, Change, Commit, Edit, ElementKind, Limits, PackURI, PictureFormat, PictureSpec,
     Placement, Result, ShapeSpec, invalid, objects, rt, unsupported_drawing,
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
+
+static EXTENSIONS: [&str; 5] = ["png", "jpeg", "gif", "bmp", "tiff"];
 
 struct Anchor {
     span: Range<usize>,
@@ -15,8 +17,7 @@ struct Anchor {
 }
 
 /// A single worksheet's drawing commands. An error discards the run at the
-/// caller. Removals are last so later additions can reuse freed media names
-/// and object ids in a fresh run.
+/// caller. Removed media names and drawing ids can be reused immediately.
 pub struct Batch {
     edit: Edit,
     drawing: PackURI,
@@ -26,11 +27,13 @@ pub struct Batch {
     anchors: Vec<Anchor>,
     pictures: VecDeque<usize>,
     shapes: VecDeque<usize>,
-    next_id: u32,
+    ids: BinaryHeap<(u32, usize)>,
+    checked: bool,
     next_rel: usize,
     media: HashSet<String>,
     next_media: [usize; 5],
-    released: HashSet<String>,
+    references: HashMap<String, usize>,
+    owners: HashMap<String, usize>,
     bytes: usize,
     removed: usize,
 }
@@ -47,22 +50,40 @@ impl Edit {
         let mut pictures = VecDeque::new();
         let mut shapes = VecDeque::new();
         let mut anchors = Vec::new();
+        let mut ids = BinaryHeap::new();
         for element in self.elements(sheet)? {
             match element.kind {
                 ElementKind::Picture => pictures.push_back(anchors.len()),
                 ElementKind::Shape => shapes.push_back(anchors.len()),
                 _ => {},
             }
+            ids.push((element.id.unwrap_or(0), anchors.len()));
             anchors.push(Anchor {
                 span: element.anchor_span(),
                 placement: element.placement,
                 replacement: None,
             });
         }
+        let mut references = HashMap::new();
+        quotes(&mut references, xml, true);
+        let mut owners = HashMap::new();
+        for link in crate::part_edit::internal_links(self.staged.opc()) {
+            if let Ok(target) = link.target_partname() {
+                *owners
+                    .entry(target.as_str().to_ascii_lowercase())
+                    .or_default() += 1;
+            }
+        }
+        // A group or compatibility branch may contain additional ids.
+        let next = objects::next_id(xml, &limits)?;
+        if next > ids.peek().map_or(1, |v| v.0).saturating_add(1).max(2) {
+            ids.push((next - 1, usize::MAX));
+        }
         Ok(Batch {
             bytes: xml.len(),
             strict: super::picture::strict_drawing(xml),
-            next_id: objects::next_id(xml, &limits)?,
+            ids,
+            checked: false,
             next_rel: 1,
             next_media: [1; 5],
             media: self
@@ -78,13 +99,36 @@ impl Edit {
             anchors,
             pictures,
             shapes,
-            released: HashSet::new(),
+            references,
+            owners,
             removed: 0,
         })
     }
 }
 
+// Match the full-part quoted-value test in objects::detach, including
+// references inside unprojected anchors and extension content.
+fn quotes(counts: &mut HashMap<String, usize>, data: &[u8], add: bool) {
+    for value in data.split(|b| *b == b'"').filter(|s| s.starts_with(b"rId")) {
+        if let Ok(value) = std::str::from_utf8(value) {
+            if let Some(n) = counts.get_mut(value) {
+                *n = if add { *n + 1 } else { n.saturating_sub(1) };
+            } else if add {
+                counts.insert(value.to_owned(), 1);
+            }
+        }
+    }
+}
+
 impl Batch {
+    fn next_id(&self) -> u32 {
+        self.ids
+            .peek()
+            .map_or(1, |pair| pair.0)
+            .saturating_add(1)
+            .max(2)
+    }
+
     fn indices(&self, kind: ElementKind) -> Result<&VecDeque<usize>> {
         match kind {
             ElementKind::Picture => Ok(&self.pictures),
@@ -120,12 +164,13 @@ impl Batch {
         fragment: String,
     ) -> Result<usize> {
         let fragment = super::picture::picture_markup(fragment, self.strict);
-        if self.removed != 0
-            || self.anchors.len() >= self.limits.max_elements
+        if self.anchors.len() - self.removed >= self.limits.max_elements
             || fragment.len() > self.limits.max_drawing_bytes - self.bytes
         {
             return Err(unsupported_drawing());
         }
+        self.ids.push((self.next_id(), self.anchors.len()));
+        quotes(&mut self.references, fragment.as_bytes(), true);
         let slots = if kind == ElementKind::Picture {
             &mut self.pictures
         } else {
@@ -138,28 +183,27 @@ impl Batch {
             placement: Some(placement),
             replacement: Some(fragment.into_bytes()),
         });
-        self.next_id = self.next_id.saturating_add(1);
         Ok(slots.len() - 1)
     }
 
     /// Append a preset shape, returning its position among shapes.
     ///
     /// # Errors
-    /// Returns the shape writer's errors or refuses an add after removal.
+    /// Returns the shape writer's errors.
     pub fn add_shape(&mut self, spec: &ShapeSpec) -> Result<usize> {
         spec.placement.validate()?;
-        let fragment = objects::shape_fragment(spec, self.next_id, &self.limits)?;
+        let fragment = objects::shape_fragment(spec, self.next_id(), &self.limits)?;
         self.append(ElementKind::Shape, spec.placement, fragment)
     }
 
     /// Append a picture, returning its position among pictures.
     ///
     /// # Errors
-    /// Returns the picture writer's errors or refuses an add after removal.
+    /// Returns the picture writer's errors.
     pub fn add_picture(&mut self, spec: &PictureSpec) -> Result<usize> {
         objects::check_picture(spec, &self.limits)?;
         let ext = &spec.extension;
-        let bucket = ["png", "jpeg", "gif", "bmp", "tiff"]
+        let bucket = EXTENSIONS
             .iter()
             .position(|s| s == ext)
             .ok_or_else(unsupported_drawing)?;
@@ -175,6 +219,7 @@ impl Batch {
             }
         };
         let media = PackURI::new(name).map_err(|_| unsupported_drawing())?;
+        let object_id = self.next_id();
         let opc = self.edit.staged.opc_mut()?;
         let part = opc.get_part_mut(&self.drawing)?;
         let id = loop {
@@ -184,7 +229,7 @@ impl Batch {
                 break id;
             }
         };
-        let fragment = objects::picture_fragment(spec, self.next_id, &id, &self.limits)?;
+        let fragment = objects::picture_fragment(spec, object_id, &id, &self.limits)?;
         part.rels_mut().add_relationship(
             if self.strict {
                 rt::STRICT_IMAGE
@@ -202,6 +247,8 @@ impl Batch {
             spec.image.clone(),
         )));
         self.edit.staged.touch(&media);
+        self.edit.staged.touch(&self.drawing);
+        self.owners.insert(media.as_str().to_owned(), 1);
         self.append(ElementKind::Picture, spec.placement, fragment)
     }
 
@@ -245,14 +292,17 @@ impl Batch {
         change: &Change,
         format: &PictureFormat,
     ) -> Result<bool> {
-        if self.removed != 0 || format.hyperlink.is_some() {
+        if format.hyperlink.is_some() {
             return Err(unsupported_drawing());
         }
         let (mut xml, range) = self.single(kind, index)?;
         let tail = xml.len() - range.end;
         let mut changed = false;
         if format != &PictureFormat::default() {
-            self.edit.checked_drawing(self.sheet)?;
+            if !self.checked {
+                self.edit.checked_drawing(self.sheet)?;
+                self.checked = true;
+            }
             let rels = self.edit.staged.opc().get_part(&self.drawing)?.rels();
             if let Some((updated, _)) =
                 objects::format_picture(&xml, rels, 0, format, &self.limits)?
@@ -269,26 +319,41 @@ impl Batch {
         }
         if changed {
             let body = &xml[range.start..xml.len() - tail];
-            self.bytes = self.bytes - range.len() + body.len();
-            if self.bytes > self.limits.max_drawing_bytes {
+            let bytes = self.bytes - range.len() + body.len();
+            if bytes > self.limits.max_drawing_bytes {
                 return Err(unsupported_drawing());
             }
             let slot = self.indices(kind)?[index];
             let anchor = &mut self.anchors[slot];
+            self.bytes = bytes;
+            let old = anchor
+                .replacement
+                .as_deref()
+                .unwrap_or(&self.edit.staged.blob(&self.drawing)?[anchor.span.clone()]);
+            quotes(&mut self.references, old, false);
+            quotes(&mut self.references, body, true);
             anchor.replacement = Some(body.to_vec());
             anchor.placement = change.placement.or(anchor.placement);
         }
         Ok(changed)
     }
 
-    /// Detach an anchor. Cleanup of unreferenced images happens at commit.
+    /// Detach an anchor and release its unreferenced images.
     ///
     /// # Errors
     /// Returns the anchor writer's errors for an invalid object.
     pub fn remove(&mut self, kind: ElementKind, index: usize) -> Result<()> {
         let (xml, range) = self.single(kind, index)?;
         let detached = objects::detach(&xml, kind, 0, &self.limits)?;
-        self.released.extend(detached.released);
+        quotes(&mut self.references, &xml[range.clone()], false);
+        for id in detached.released {
+            if !id.starts_with("rId") {
+                return Err(unsupported_drawing());
+            }
+            if self.references.get(&id).copied().unwrap_or(0) == 0 {
+                self.release(&id)?;
+            }
+        }
         let slots = if kind == ElementKind::Picture {
             &mut self.pictures
         } else {
@@ -298,6 +363,51 @@ impl Batch {
         self.anchors[slot].replacement = Some(Vec::new());
         self.bytes -= range.len();
         self.removed += 1;
+        while self.ids.peek().is_some_and(|&(_, slot)| {
+            self.anchors
+                .get(slot)
+                .is_some_and(|a| a.replacement.as_ref().is_some_and(Vec::is_empty))
+        }) {
+            self.ids.pop();
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, id: &str) -> Result<()> {
+        self.edit.staged.touch(&self.drawing);
+        let part = self.edit.staged.opc_mut()?.get_part_mut(&self.drawing)?;
+        let Some(rel) = part.rels_mut().remove(id) else {
+            return Ok(());
+        };
+        if let Ok(n) = id[3..].parse::<usize>() {
+            self.next_rel = self.next_rel.min(n.max(1));
+        }
+        if rel.is_external() {
+            return Ok(());
+        }
+        let target = rel.target_partname()?;
+        let name = target.as_str().to_ascii_lowercase();
+        let count = self.owners.get_mut(&name).ok_or_else(unsupported_drawing)?;
+        *count -= 1;
+        if *count == 0
+            && let Some(part) = self.edit.staged.opc().part_metadata(&target)
+        {
+            if !part.rels().is_empty() {
+                return Err(unsupported_drawing());
+            }
+            let stored = part.partname().clone();
+            self.edit.staged.touch(&stored);
+            self.edit.staged.opc_mut()?.remove_part(&stored);
+            self.media.remove(&name);
+            if let Some((n, ext)) = name
+                .strip_prefix("/xl/media/image")
+                .and_then(|s| s.split_once('.'))
+                && let Ok(n) = n.parse::<usize>()
+                && let Some(i) = EXTENSIONS.iter().position(|&e| e == ext)
+            {
+                self.next_media[i] = self.next_media[i].min(n.max(1));
+            }
+        }
         Ok(())
     }
 
@@ -326,37 +436,6 @@ impl Batch {
                 std::str::from_utf8(&added).map_err(|_| invalid("invalid anchor"))?,
                 &self.limits,
             )?;
-        }
-        if !self.released.is_empty() {
-            for word in data.split(|b| *b == b'"') {
-                if let Ok(word) = std::str::from_utf8(word) {
-                    self.released.remove(word);
-                }
-            }
-            let opc = self.edit.staged.opc_mut()?;
-            let part = opc.get_part_mut(&self.drawing)?;
-            let mut targets = Vec::new();
-            for id in self.released {
-                if let Some(rel) = part.rels_mut().remove(&id)
-                    && !rel.is_external()
-                    && let Ok(target) = rel.target_partname()
-                {
-                    targets.push(target);
-                }
-            }
-            let linked: HashSet<_> = crate::part_edit::internal_links(opc)
-                .filter_map(|r| r.target_partname().ok())
-                .map(|p| p.as_str().to_ascii_lowercase())
-                .collect();
-            for target in targets {
-                if !linked.contains(&target.as_str().to_ascii_lowercase())
-                    && let Some(part) = self.edit.staged.opc().part_metadata(&target)
-                {
-                    let stored = part.partname().clone();
-                    self.edit.staged.opc_mut()?.remove_part(&stored);
-                    self.edit.staged.touch(&stored);
-                }
-            }
         }
         self.edit.staged.replace_blob(&self.drawing, data)?;
         self.edit.commit()
