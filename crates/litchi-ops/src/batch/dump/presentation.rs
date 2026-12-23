@@ -64,6 +64,20 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             slides -= 1;
             continue;
         };
+        #[cfg(feature = "pptx")]
+        if child.as_pptx().is_some_and(|slide| slide.has_notes_page()) {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump omitted the speaker notes page on {}",
+                        child.positional_path()
+                    ),
+                )
+                .with_format(FileFormat::Pptx)
+                .with_property_wire("notes"),
+            );
+        }
         let mut omitted = Omissions::default();
         let mut props = shape_props(
             out,

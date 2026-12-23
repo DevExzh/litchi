@@ -620,3 +620,33 @@ fn placeholder_soft_break_warning_keeps_the_type() {
     assert_eq!(warning.code(), Code::UnsupportedProperty);
     assert!(result.file().get("/slide[1]/shape[1]").is_ok());
 }
+
+#[test]
+fn dumping_a_notes_page_reports_one_omission_per_slide() {
+    use litchi_ops::Key;
+    let blank = slide();
+    assert!(blank.dump().unwrap().warnings().is_empty());
+    let deck = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file
+        .set("/slide[1]", props! {Key::wire("notes") => "First\nline"})
+        .unwrap()
+        .set("/slide[2]", props! {Key::wire("notes") => "Second"})
+        .unwrap();
+    let source = deck.to_bytes().unwrap();
+    for file in [deck, litchi_ops::open_bytes(source).unwrap()] {
+        let dump = file.dump().unwrap();
+        let notes = dump
+            .warnings()
+            .iter()
+            .filter(|e| e.property_wire() == Some("notes"))
+            .collect::<Vec<_>>();
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].message().contains("/slide[1]"));
+        assert!(notes[1].message().contains("/slide[2]"));
+    }
+}
