@@ -114,6 +114,27 @@ fn adding_at_the_back_returns_the_new_path_and_the_dump_uses_final_order() {
         assert_eq!(added.path.to_string(), SHAPE);
         file = added.file;
     }
+    let mut add = BatchItem::new("add");
+    add.kind = Some("textbox".into());
+    add.path = Some("/slide[1]".into());
+    add.props = Some(Props::from_wire([
+        ("width", "2cm"),
+        ("height", "1cm"),
+        ("text", "new"),
+        ("zorder", "back"),
+    ]));
+    let batch = file.batch(&[add], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        batch
+            .file()
+            .get(SHAPE)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("new")
+    );
     let dump = file.dump().unwrap();
     assert!(!serde_json::to_string(&dump).unwrap().contains("zorder"));
     let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();

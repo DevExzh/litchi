@@ -176,7 +176,10 @@ impl Pptx {
         {
             return self.add_inner(parent, node, limits);
         }
-        if orders.next().is_some() || node.placement().is_some() {
+        // Batch adds supply End when no placement was specified.
+        if orders.next().is_some()
+            || !matches!(node.placement(), None | Some(crate::Placement::End))
+        {
             return Err(error(
                 Code::InvalidArgument,
                 "drawing placement was assigned twice",
