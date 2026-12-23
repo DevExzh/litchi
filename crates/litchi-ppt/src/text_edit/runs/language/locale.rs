@@ -28,11 +28,13 @@ impl TextLanguage {
 }
 
 // [MS-LCID] 2.2, permanent language tags above 0x0400. Exclude
-// reserved identifiers, sort suffixes and temporary user locales.
+// reserved identifiers, sort suffixes and temporary user locales. The
+// traditional Spanish sort has no other tag and occurs in old decks.
 #[rustfmt::skip]
 static LANGUAGES: &[(u16, &str)] = &[
     (0x0401, "ar-SA"), (0x0402, "bg-BG"), (0x0403, "ca-ES"), (0x0404, "zh-TW"), (0x0405, "cs-CZ"),
-    (0x0406, "da-DK"), (0x0407, "de-DE"), (0x0408, "el-GR"), (0x0409, "en-US"), (0x040b, "fi-FI"),
+    (0x0406, "da-DK"), (0x0407, "de-DE"), (0x0408, "el-GR"), (0x0409, "en-US"),
+    (0x040a, "es-ES_tradnl"), (0x040b, "fi-FI"),
     (0x040c, "fr-FR"), (0x040d, "he-IL"), (0x040e, "hu-HU"), (0x040f, "is-IS"), (0x0410, "it-IT"),
     (0x0411, "ja-JP"), (0x0412, "ko-KR"), (0x0413, "nl-NL"), (0x0414, "nb-NO"), (0x0415, "pl-PL"),
     (0x0416, "pt-BR"), (0x0417, "rm-CH"), (0x0418, "ro-RO"), (0x0419, "ru-RU"), (0x041a, "hr-HR"),
@@ -96,3 +98,18 @@ static LANGUAGES: &[(u16, &str)] = &[
     (0x7c5c, "chr-Cher"), (0x7c5d, "iu-Latn"), (0x7c5f, "tzm-Latn"), (0x7c67, "ff-Latn"),
     (0x7c68, "ha-Latn"), (0x7c92, "ku-Arab"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_identifier_and_tag_resolves_to_the_other() {
+        assert!(LANGUAGES.is_sorted_by(|a, b| a.0 < b.0));
+        for &(id, tag) in LANGUAGES {
+            assert_eq!(TextLanguage::tag(id), Some(tag));
+            assert_eq!(TextLanguage::from_tag(tag), Some(TextLanguage(id)));
+        }
+        assert_eq!(TextLanguage::tag(0x040a), Some("es-ES_tradnl"));
+    }
+}
