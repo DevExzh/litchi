@@ -1,6 +1,7 @@
 //! Bounded ODF master-page and header/footer reader.
 
 use crate::core::{ResolvedReader, XmlStreamLimits};
+use crate::text::{Whitespace, space_count};
 use std::collections::HashSet;
 
 type OdfResult<T> = std::result::Result<T, crate::Error>;
@@ -63,7 +64,9 @@ struct RegionBuilder {
     start: usize,
     depth: usize,
     text: String,
-    expanded_spaces: usize,
+    remaining: usize,
+    whitespace: Option<Whitespace>,
+    seen_paragraph: bool,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -473,10 +476,15 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                         start: event_start,
                         depth: 1,
                         text: String::new(),
-                        expanded_spaces: 0,
+                        remaining: MAX_EXPANDED_SPACES,
+                        whitespace: None,
+                        seen_paragraph: false,
                     });
                 } else if let Some(region) = active_region.as_mut() {
                     region.depth += 1;
+                    if text_element {
+                        region.start(&reader, &element)?;
+                    }
                 }
             },
             Event::Empty(element)
@@ -508,12 +516,10 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                 let region = active_region.as_mut().ok_or_else(|| {
                     Error::InvalidFormat("missing active header/footer region".to_string())
                 })?;
-                append_empty_text_element(
-                    &reader,
-                    &element,
-                    &mut region.text,
-                    &mut region.expanded_spaces,
-                )?;
+                region.start(&reader, &element)?;
+                if matches!(element.local_name().as_ref(), b"p" | b"h") {
+                    region.whitespace = None;
+                }
             },
             Event::Text(value) if active_region.is_some() => {
                 let decoded = value
@@ -524,13 +530,13 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                 let region = active_region.as_mut().ok_or_else(|| {
                     Error::InvalidFormat("missing active header/footer region".to_string())
                 })?;
-                region.text.push_str(&decoded);
+                region.push(&decoded);
             },
             Event::GeneralRef(reference) if active_region.is_some() => {
                 let region = active_region.as_mut().ok_or_else(|| {
                     Error::InvalidFormat("missing active header/footer region".to_string())
                 })?;
-                region.text.push_str(&decode_reference(&reference)?);
+                region.push(&decode_reference(&reference)?);
             },
             Event::CData(value) if active_region.is_some() => {
                 let decoded = value
@@ -541,12 +547,14 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                 let region = active_region.as_mut().ok_or_else(|| {
                     Error::InvalidFormat("missing active header/footer region".to_string())
                 })?;
-                region.text.push_str(&decoded);
+                region.push(&decoded);
             },
             Event::End(element) if active_master.is_some() => {
                 if let Some(active) = active_region.as_mut() {
                     if text_element && matches!(element.local_name().as_ref(), b"p" | b"h") {
-                        active.text.push('\n');
+                        if let Some(mut state) = active.whitespace.take() {
+                            state.finish(&mut active.text);
+                        }
                     }
                     active.depth = active.depth.checked_sub(1).ok_or_else(|| {
                         Error::InvalidFormat("invalid header/footer nesting".to_string())
@@ -561,7 +569,7 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                         master.page.regions.push(Region {
                             kind: finished_region.kind,
                             xml: xml[finished_region.start..event_end].to_string(),
-                            text: finished_region.text.trim_end_matches('\n').to_string(),
+                            text: finished_region.text,
                             blocks: Vec::new(),
                         });
                     }
@@ -672,52 +680,40 @@ fn namespaced_attr(
     Ok(None)
 }
 
-fn append_empty_text_element(
-    reader: &ResolvedReader<'_>,
-    element: &BytesStart<'_>,
-    output: &mut String,
-    expanded_spaces: &mut usize,
-) -> Result<()> {
-    match element.local_name().as_ref() {
-        b"s" => {
-            let count = style_independent_text_count(reader, element)?.unwrap_or(1);
-            *expanded_spaces = expanded_spaces.checked_add(count).ok_or_else(|| {
-                Error::InvalidFormat("header text:s count exceeds safety limit".to_string())
-            })?;
-            if *expanded_spaces > MAX_EXPANDED_SPACES {
-                return Err(Error::InvalidFormat(
-                    "header text:s count exceeds safety limit".to_string(),
-                ));
-            }
-            output.extend(std::iter::repeat_n(' ', count));
-        },
-        b"tab" => output.push('\t'),
-        b"line-break" => output.push('\n'),
-        _ => {},
-    }
-    Ok(())
-}
-
-fn style_independent_text_count(
-    reader: &ResolvedReader<'_>,
-    element: &BytesStart<'_>,
-) -> Result<Option<usize>> {
-    for raw_attribute in element.attributes() {
-        let attribute = raw_attribute
-            .map_err(|error| Error::InvalidFormat(format!("invalid text:s attribute: {error}")))?;
-        let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
-        if matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == TEXT_NAMESPACE)
-            && local.as_ref() == b"c"
-        {
-            let value = attribute
-                .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                .map_err(|error| Error::XmlError(error.to_string()))?;
-            return value.parse().map(Some).map_err(|error| {
-                Error::InvalidFormat(format!("invalid text:c count in header/footer: {error}"))
-            });
+impl RegionBuilder {
+    fn push(&mut self, value: &str) {
+        if let Some(state) = &mut self.whitespace {
+            state.push(&mut self.text, value);
         }
     }
-    Ok(None)
+
+    fn start(&mut self, reader: &ResolvedReader<'_>, element: &BytesStart<'_>) -> Result<()> {
+        let local = element.local_name();
+        if matches!(local.as_ref(), b"p" | b"h") {
+            if self.seen_paragraph {
+                self.text.push('\n');
+            }
+            self.seen_paragraph = true;
+            self.whitespace = Some(Whitespace::Start);
+        } else if let Some(state) = &mut self.whitespace {
+            let (ch, n) = match local.as_ref() {
+                b"s" => (
+                    ' ',
+                    space_count(element, reader.resolver(), reader.decoder())?,
+                ),
+                b"tab" => ('\t', 1),
+                b"line-break" => ('\n', 1),
+                b"span" | b"a" => return Ok(()),
+                _ => {
+                    // A field occupies a position even without cached text.
+                    *state = Whitespace::Content;
+                    return Ok(());
+                },
+            };
+            state.explicit(&mut self.text, ch, n, &mut self.remaining)?;
+        }
+        Ok(())
+    }
 }
 
 fn bound_to(namespace: &ResolveResult<'_>, expected: &[u8]) -> bool {

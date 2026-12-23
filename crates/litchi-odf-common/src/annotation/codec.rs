@@ -56,7 +56,7 @@ impl Builder {
     /// limit.
     pub fn start(&mut self, start: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
         let element = parse_element(start, decoder, &self.limits)?;
-        self.reserve_element()?;
+        self.reserve_element(&element)?;
         self.stack.push(element);
         Ok(())
     }
@@ -69,7 +69,7 @@ impl Builder {
     /// limit.
     pub fn empty(&mut self, start: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
         let element = parse_element(start, decoder, &self.limits)?;
-        self.reserve_element()?;
+        self.reserve_element(&element)?;
         self.add_element(element);
         Ok(())
     }
@@ -137,7 +137,10 @@ impl Builder {
         Ok(self.annotation)
     }
 
-    fn reserve_element(&mut self) -> Result<()> {
+    fn reserve_element(&mut self, element: &Element) -> Result<()> {
+        if super::model::local_name(element.name()) == "s" {
+            self.charge_text(element.space_count()?)?;
+        }
         if self.stack.len() >= MAX_ANNOTATION_NESTING.min(self.limits.max_depth()) {
             return Err(Error::InvalidFormat(
                 "annotation XML exceeds the nesting limit".to_string(),
@@ -153,12 +156,19 @@ impl Builder {
     }
 
     fn append_text(&mut self, value: String) -> Result<()> {
-        let Some(parent) = self.stack.last_mut() else {
-            return Ok(());
-        };
+        if !self.stack.is_empty() {
+            self.charge_text(value.len())?;
+            if let Some(parent) = self.stack.last_mut() {
+                parent.children.push(Node::Text(value));
+            }
+        }
+        Ok(())
+    }
+
+    fn charge_text(&mut self, size: usize) -> Result<()> {
         let text_bytes = self
             .text_bytes
-            .checked_add(value.len())
+            .checked_add(size)
             .ok_or_else(|| Error::InvalidFormat("annotation text size overflow".to_string()))?;
         let max_text_bytes = usize::try_from(self.limits.max_bytes())
             .unwrap_or(usize::MAX)
@@ -169,7 +179,6 @@ impl Builder {
             ));
         }
         self.text_bytes = text_bytes;
-        parent.children.push(Node::Text(value));
         Ok(())
     }
 
