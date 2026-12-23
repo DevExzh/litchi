@@ -304,7 +304,8 @@ enum RunState {
     #[cfg(feature = "xlsx")]
     XlsxCells(crate::format::xlsx::write::coalesce::Run),
     #[cfg(feature = "xlsx")]
-    DataBars(Box<crate::format::xlsx::data_bars::Run>),
+    /// Data bars, and whether they extend an earlier step.
+    DataBars(Box<crate::format::xlsx::data_bars::Run>, bool),
     #[cfg(feature = "xlsb")]
     XlsbCells(crate::format::xlsb::write::coalesce::Run),
     #[cfg(feature = "xls")]
@@ -453,11 +454,9 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_xls(&base, commit, ())),
             ),
             #[cfg(feature = "xlsx")]
-            Self::DataBars(run) => published(
-                Some(run.first),
-                run.commit()
-                    .and_then(|(base, commit)| wrap_xlsx(&base, commit, ())),
-            ),
+            Self::DataBars(run, extends) => {
+                published(Some(run.first), data_bars::publish(*run, extends))
+            },
             #[cfg(feature = "xlsx")]
             Self::XlsxCells(run) => published(
                 run.first_index(),
@@ -1404,8 +1403,8 @@ impl Edit {
                 return Ok(None);
             };
             let path = self
-                .data_bars(sheet, _item)?
-                .add(reference.as_deref(), node.props())?;
+                .data_bars(_item)?
+                .add(sheet, reference.as_deref(), node.props())?;
             self.operations += 1;
             return Ok(Some(path));
         }
@@ -3019,11 +3018,17 @@ impl Edit {
             if let Some((sheet, index)) =
                 crate::format::xlsx::data_bars::set_target(handle, _target, _props)?
             {
-                let changed = self.data_bars(sheet, _index)?.set(index, _props)?;
-                self.operations += 1;
-                return Ok(Some(changed));
+                let run = self.data_bars(_index)?;
+                if run.holds(sheet, index)? {
+                    let changed = run.set(sheet, index, _props)?;
+                    self.operations += 1;
+                    return Ok(Some(changed));
+                }
+                // The ordinary path names the missing rule.
+                self.flush_pending()?;
+                return Ok(None);
             }
-            if matches!(self.pending, RunState::DataBars(_)) {
+            if matches!(self.pending, RunState::DataBars(..)) {
                 self.flush_pending()?;
                 return Ok(None);
             }

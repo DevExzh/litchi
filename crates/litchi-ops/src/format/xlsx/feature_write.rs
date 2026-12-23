@@ -2545,8 +2545,8 @@ impl Xlsx {
             if !matches!(implied, None | Some("" | "dataBar")) {
                 return Err(invalid("type", "these settings require a data bar"));
             }
-            let mut run = data_bars::Run::new(self, parent.sheet, *limits, 0)?;
-            let path = run.add(parent.reference.as_deref(), props)?;
+            let mut run = data_bars::Run::new(self, *limits, 0)?;
+            let path = run.add(parent.sheet, parent.reference.as_deref(), props)?;
             return Ok((run.commit()?.1, path));
         }
         let mut request = cf_request(Operation::Add, props)?;
@@ -2618,8 +2618,8 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         if data_bars::requested(props) {
-            let mut run = data_bars::Run::new(self, sheet, *limits, 0)?;
-            run.set(feature.index as usize, props)?;
+            let mut run = data_bars::Run::new(self, *limits, 0)?;
+            run.set(sheet, feature.index as usize, props)?;
             return Ok(run.commit()?.1);
         }
         if props.iter().any(|(key, _)| {

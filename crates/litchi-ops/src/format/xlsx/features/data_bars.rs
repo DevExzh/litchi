@@ -1,5 +1,7 @@
 //! Project a linked data bar once, from its classic rule. The extension
 //! rule has no independently replayable priority.
+use std::collections::BTreeMap;
+
 use super::{CfData, Data, Item, Kind, Node, SheetHandle, list, ranges};
 use crate::{Key, Props, Result};
 use litchi_xlsx::conditional_formatting::{
@@ -7,43 +9,64 @@ use litchi_xlsx::conditional_formatting::{
 };
 
 impl Node<'_> {
+    /// The bars of a sheet in the order of their priorities, so that a
+    /// replay, which numbers them as it adds them, lets the same bar win.
     pub(crate) fn dump_data_bars(&self) -> Result<(Vec<Props<'static>>, bool)> {
-        let mut bars = Vec::new();
-        let mut skipped = false;
         let Item::Sheet(sheet) = self.item() else {
-            return Ok((bars, false));
+            return Ok((Vec::new(), false));
         };
-        if sheet.handle.is_grid() {
-            use litchi_xlsx::workbook::worksheet::DataBarMarkup;
-            let markup = match &sheet.handle {
-                SheetHandle::Eager { sheet, .. } => sheet.data_bar_markup()?,
-                SheetHandle::Source { sheet } => sheet.data_bar_markup()?,
+        if !sheet.handle.is_grid() {
+            return Ok((Vec::new(), false));
+        }
+        use litchi_xlsx::workbook::worksheet::DataBarMarkup;
+        let markup = match &sheet.handle {
+            SheetHandle::Eager { sheet, .. } => sheet.data_bar_markup()?,
+            SheetHandle::Source { sheet } => sheet.data_bar_markup()?,
+        };
+        let same_color = match markup {
+            DataBarMarkup::Absent => return Ok((Vec::new(), false)),
+            DataBarMarkup::Other => return Ok((Vec::new(), true)),
+            DataBarMarkup::Candidate { same_color } => same_color,
+        };
+        // Priority and position of a bar, and the bar while it can replay.
+        let mut bars = BTreeMap::new();
+        let features = list(self.file(), sheet, Kind::Cf)?;
+        for feature in &features {
+            let Data::Cf(cf) = &feature.data else {
+                continue;
             };
-            match markup {
-                DataBarMarkup::Absent => return Ok((bars, false)),
-                DataBarMarkup::Other => return Ok((bars, true)),
-                DataBarMarkup::Candidate => {},
-            }
-            for feature in list(self.file(), sheet, Kind::Cf)? {
-                let Data::Cf(cf) = feature.data else { continue };
-                for (index, rule) in cf.formatting.rules.iter().enumerate() {
-                    if !matches!(rule.payload, Some(Payload::DataBar(_)))
-                        || matches!(rule.extension_association, Association::EnhancesCore { .. })
+            for (index, rule) in cf.formatting.rules.iter().enumerate() {
+                if !matches!(rule.payload, Some(Payload::DataBar(_))) {
+                    continue;
+                }
+                if let Association::EnhancesCore { priority } = rule.extension_association {
+                    let id = rule.extension_id.as_ref();
+                    if let Some(slot) = bars.get_mut(&priority)
+                        && (id.is_some_and(|id| same_color.contains(id))
+                            || !matches!(slot, Some((owner, _)) if *owner == &cf.formatting.ranges))
                     {
-                        continue;
+                        *slot = None;
                     }
-                    if index == 0
-                        && rule.source == Source::Core
-                        && let Some(props) = replay(&cf)
-                    {
-                        bars.push(props);
-                    } else {
-                        skipped = true;
-                    }
+                } else {
+                    let props = (index == 0 && rule.source == Source::Core)
+                        .then(|| replay(cf))
+                        .flatten();
+                    bars.insert(
+                        // Independent extension rules carry a priority too.
+                        rule.priority.unwrap_or(i32::MAX),
+                        props.map(|props| (&cf.formatting.ranges, props)),
+                    );
                 }
             }
         }
-        Ok((bars, skipped))
+        let skipped = bars.values().any(Option::is_none);
+        Ok((
+            bars.into_values()
+                .flatten()
+                .map(|(_, props)| props)
+                .collect(),
+            skipped,
+        ))
     }
 }
 

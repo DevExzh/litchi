@@ -1,5 +1,5 @@
 //! Linked SpreadsheetML and Office 2010 data bars, staged per worksheet.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 use std::fmt::Write as _;
 
 use litchi_core::id::generate_guid_braced;
@@ -19,12 +19,25 @@ const XM: &str = "http://schemas.microsoft.com/office/excel/2006/main";
 const LINK: &str = "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}";
 const COLLECTION: &str = "{78C0D931-6437-407D-A8EE-F0AAD7539E65}";
 
-fn unsupported() -> Error {
+/// Why a stored rule cannot take the settings.
+type Reason = &'static str;
+const OTHER_RULE: Reason = "the conditional format is not a data bar";
+const LINK_ID: Reason = "the data bar's extension id is missing, repeated or has no match";
+const RANGES: Reason = "the data bar and its extension cover different ranges";
+const COLORS: Reason = "the data bar stores a negative or axis color more than once";
+const ALTERNATE: Reason = "the worksheet holds alternate content";
+const MARKUP: Reason = "the worksheet's data-bar extension markup is not supported";
+
+fn refuse(reason: Reason) -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
         "set_data_bar_style",
-        "expected a data bar with an unambiguous extension and matching ranges",
+        reason,
     )
+}
+
+fn unsupported() -> Error {
+    refuse(MARKUP)
 }
 
 /// Office 2010 data-bar settings. An omitted field preserves its current value.
@@ -34,19 +47,19 @@ pub struct DataBarStyle {
     pub negative: Option<Rgb>,
     /// Opaque color of the visible axis.
     pub axis: Option<Rgb>,
-    /// Axis placement. A hidden axis has no color.
+    /// Axis placement. Hiding the axis removes its color.
     pub position: Option<Axis>,
     /// Display direction.
     pub direction: Option<Direction>,
 }
 
 impl DataBarStyle {
-    fn read(bar: &DataBar) -> Result<Self> {
+    fn read(bar: &DataBar) -> std::result::Result<Self, Reason> {
         let color = |role| {
             let mut colors = bar.colors.iter().filter(|c| c.role == role);
             let rgb = colors.next().and_then(|c| c.color.rgb);
             if colors.next().is_some() {
-                return Err(unsupported());
+                return Err(COLORS);
             }
             Ok(rgb.map(|v| Rgb::new(v.red(), v.green(), v.blue())))
         };
@@ -58,9 +71,14 @@ impl DataBarStyle {
         })
     }
 
-    fn merge(self, change: Self) -> Result<Self> {
+    /// `tinted` tells that the stored axis color is not a plain RGB value.
+    fn merge(self, change: Self, tinted: bool) -> Result<Self> {
         let position = change.position.or(self.position);
-        if position == Some(Axis::None) && change.axis.is_some()
+        let hidden = self.position == Some(Axis::None);
+        let hide = position == Some(Axis::None);
+        // Some producers keep the color of a hidden axis. Repeating it is
+        // not a conflict, and other edits leave it alone.
+        if hide && change.axis.is_some() && !(hidden && change.axis == self.axis)
             || [change.negative, change.axis]
                 .into_iter()
                 .flatten()
@@ -70,13 +88,12 @@ impl DataBarStyle {
                 "data-bar colors must be opaque and a hidden axis cannot have a color",
             ));
         }
-        let axis = match position {
-            Some(Axis::None) => None,
-            _ if self.position == Some(Axis::None) => {
-                Some(change.axis.unwrap_or(Rgb::new(0, 0, 0)))
-            },
-            _ => change.axis.or(self.axis),
-        };
+        let mut axis = change.axis.or(self.axis);
+        if hide && !hidden {
+            axis = None;
+        } else if hidden && !hide && !tinted {
+            axis = axis.or(Some(Rgb::new(0, 0, 0)));
+        }
         Ok(Self {
             negative: change.negative.or(self.negative),
             axis,
@@ -89,17 +106,16 @@ impl DataBarStyle {
 fn bar(rule: &Rule) -> Result<&DataBar> {
     match &rule.payload {
         Some(Payload::DataBar(bar)) => Ok(bar),
-        _ => Err(unsupported()),
+        _ => Err(refuse(OTHER_RULE)),
     }
 }
 
-/// Edits to the data bars of one worksheet. The sheet is parsed once for
-/// the run and all changes are spliced together at commit.
+/// Edits to the data bars of a workbook. Each sheet is parsed once for the
+/// run and its changes are spliced together at commit.
 #[derive(Debug)]
 pub struct DataBars {
     edit: Edit,
-    sheet: usize,
-    plan: Plan,
+    plans: BTreeMap<usize, Plan>,
 }
 
 #[derive(Debug)]
@@ -113,31 +129,51 @@ struct Plan {
     bars: HashMap<i32, Binding>,
 }
 
-#[derive(Debug)]
+/// A classic data bar and the settings of its extension.
+#[derive(Debug, Default)]
 struct Binding {
-    group: usize,
     original: Option<DataBarStyle>,
     staged: Option<DataBarStyle>,
+    /// Edits of this bar are refused; the others stay editable.
+    damage: Option<Reason>,
+    tinted_axis: bool,
 }
 
 impl Edit {
     /// Start a run of changes to classic data bars and their Office 2010 extensions.
-    pub fn data_bars(self, sheet: usize) -> Result<DataBars> {
-        let plan = Plan::read(&self, sheet)?;
-        Ok(DataBars {
+    pub fn data_bars(self) -> DataBars {
+        DataBars {
             edit: self,
-            sheet,
-            plan,
-        })
+            plans: BTreeMap::new(),
+        }
     }
 }
 
 impl DataBars {
-    /// Append one classic data-bar rule with the next available priority.
-    /// Returns the zero-based position of the classic conditional format.
-    pub fn append(&mut self, mut group: Formatting, style: DataBarStyle) -> Result<usize> {
+    fn plan(&mut self, sheet: usize) -> Result<&mut Plan> {
+        Ok(match self.plans.entry(sheet) {
+            Entry::Occupied(plan) => plan.into_mut(),
+            Entry::Vacant(place) => place.insert(Plan::read(&self.edit, sheet)?),
+        })
+    }
+
+    /// The number of conditional formats the worksheet at `sheet` holds in this run.
+    pub fn len(&mut self, sheet: usize) -> Result<usize> {
+        let plan = self.plan(sheet)?;
+        Ok(plan.core.len() + plan.extensions.len())
+    }
+
+    /// Append one classic data-bar rule to the worksheet at `sheet` with the
+    /// next available priority. Returns the zero-based position of the
+    /// classic conditional format.
+    pub fn append(
+        &mut self,
+        sheet: usize,
+        mut group: Formatting,
+        style: DataBarStyle,
+    ) -> Result<usize> {
         let [rule] = group.rules.as_mut_slice() else {
-            return Err(unsupported());
+            return Err(refuse(OTHER_RULE));
         };
         let data = bar(rule)?;
         if rule.rule_type != Some(Kind::DataBar)
@@ -145,62 +181,52 @@ impl DataBars {
             || data.thresholds.len() != 2
             || group.pivot
         {
-            return Err(unsupported());
+            return Err(refuse(OTHER_RULE));
         }
-        let index = self.plan.core.len();
+        let plan = self.plan(sheet)?;
+        let index = plan.core.len();
         LimitKind::Formats.check(index + 1)?;
-        let priority = self
-            .plan
+        let priority = plan
             .priority
             .checked_add(1)
             .ok_or_else(|| invalid("rule priorities exhausted"))?;
         rule.priority = Some(priority);
-        let value = initial().merge(style)?;
-        self.plan.core.push(group);
-        self.plan.priority = priority;
-        self.plan.bars.insert(
+        let staged = Some(initial().merge(style, false)?);
+        plan.core.push(group);
+        plan.priority = priority;
+        plan.bars.insert(
             priority,
             Binding {
-                group: index,
-                original: None,
-                staged: Some(value),
+                staged,
+                ..Binding::default()
             },
         );
-        self.plan.extensions.push(Some(priority));
+        plan.extensions.push(Some(priority));
         Ok(index)
     }
 
-    /// Style the first rule of the classic conditional format at `index`.
-    /// Returns whether this assignment changes the staged rule.
-    pub fn set(&mut self, index: usize, style: DataBarStyle) -> Result<bool> {
-        let priority = if let Some(group) = self.plan.core.get(index) {
-            let rule = group.rules.first().ok_or_else(unsupported)?;
+    /// Style the first rule of the conditional format at `index` of the
+    /// worksheet at `sheet`. Returns whether this changes the staged rule.
+    pub fn set(&mut self, sheet: usize, index: usize, style: DataBarStyle) -> Result<bool> {
+        let plan = self.plan(sheet)?;
+        let priority = if let Some(group) = plan.core.get(index) {
+            let rule = group.rules.first().ok_or_else(|| refuse(OTHER_RULE))?;
             bar(rule)?;
-            let priority = rule.priority.ok_or_else(unsupported)?;
-            if rule.extension_id.is_some()
-                && self
-                    .plan
-                    .bars
-                    .get(&priority)
-                    .is_none_or(|b| b.original.is_none())
-            {
-                return Err(unsupported());
-            }
-            priority
+            rule.priority
         } else {
-            self.plan
-                .extensions
-                .get(index - self.plan.core.len())
+            plan.extensions
+                .get(index - plan.core.len())
                 .copied()
                 .flatten()
-                .ok_or_else(unsupported)?
         };
-        self.plan.set(priority, style)
+        plan.set(priority.ok_or_else(|| refuse(LINK_ID))?, style)
     }
 
-    /// Publish the complete run as a reversible worksheet edit.
+    /// Publish the complete run as one reversible edit.
     pub fn commit(mut self) -> Result<Commit> {
-        self.plan.apply(&mut self.edit, self.sheet)?;
+        for (sheet, plan) in self.plans {
+            plan.apply(&mut self.edit, sheet)?;
+        }
         self.edit.commit()
     }
 }
@@ -219,61 +245,83 @@ impl Plan {
         let uri = edit.staged.worksheet(sheet)?;
         let xml = edit.staged.blob(&uri)?;
         if memchr::memmem::find(xml, b"AlternateContent").is_some() {
-            return Err(unsupported());
+            return Err(refuse(ALTERNATE));
         }
         let formats = parse_conditional_formattings(xml, edit.differentials()?.1)?;
-        let mut core = Vec::new();
-        let mut extensions = Vec::new();
-        let mut bars = HashMap::new();
+        let mut ids = HashMap::<_, usize>::new();
         let mut priority = 0;
-        let mut ids = HashSet::new();
-        for group in formats {
-            for rule in &group.rules {
-                priority = priority.max(rule.priority.unwrap_or(0));
-                if let Some(id) = &rule.extension_id
-                    && !ids.insert((rule.source, id.to_ascii_uppercase()))
-                {
-                    return Err(unsupported());
-                }
+        for rule in formats.iter().flat_map(|group| &group.rules) {
+            priority = priority.max(rule.priority.unwrap_or(0));
+            if let Some(id) = &rule.extension_id {
+                *ids.entry((rule.source, id.to_ascii_uppercase()))
+                    .or_default() += 1;
             }
-            let first = group.rules.first().ok_or_else(unsupported)?;
-            if first.source == Source::Core {
-                if !extensions.is_empty() {
-                    return Err(unsupported());
-                }
-                for rule in &group.rules {
-                    if let Some(priority) = rule.priority
-                        && matches!(rule.payload, Some(Payload::DataBar(_)))
-                    {
+        }
+        let unique = |id: &str| {
+            !id.is_empty()
+                && [Source::Core, Source::Office2010]
+                    .into_iter()
+                    .all(|source| ids.get(&(source, id.to_ascii_uppercase())) == Some(&1))
+        };
+        let mut core = Vec::<Formatting>::new();
+        let mut extensions = Vec::new();
+        let mut bars = HashMap::<i32, Binding>::new();
+        let mut owners = HashMap::new();
+        for group in formats {
+            let classic = group.rules.iter().all(|r| r.source == Source::Core);
+            if classic && !extensions.is_empty() {
+                return Err(unsupported());
+            }
+            for rule in &group.rules {
+                let Some(Payload::DataBar(data)) = &rule.payload else {
+                    continue;
+                };
+                if classic {
+                    if let Some(priority) = rule.priority {
+                        let id = rule.extension_id.as_deref();
+                        let damage = id.is_some_and(|id| !unique(id)).then_some(LINK_ID);
                         bars.insert(
                             priority,
                             Binding {
-                                group: core.len(),
-                                original: None,
-                                staged: None,
+                                damage,
+                                ..Binding::default()
                             },
                         );
+                        owners.insert(priority, core.len());
+                    }
+                } else if let Association::EnhancesCore { priority } = rule.extension_association
+                    && let Some(binding) = bars.get_mut(&priority)
+                    && binding.damage.is_none()
+                {
+                    match DataBarStyle::read(data) {
+                        _ if core[owners[&priority]].ranges != group.ranges => {
+                            binding.damage = Some(RANGES);
+                        },
+                        Ok(style) => {
+                            binding.original = Some(style);
+                            binding.tinted_axis = style.axis.is_none()
+                                && data.colors.iter().any(|c| c.role == ColorRole::Axis);
+                        },
+                        Err(reason) => binding.damage = Some(reason),
                     }
                 }
+            }
+            if classic {
                 core.push(group);
             } else {
-                extensions.push(match first.extension_association {
-                    Association::EnhancesCore { priority } => Some(priority),
+                extensions.push(match group.rules.first().map(|r| r.extension_association) {
+                    Some(Association::EnhancesCore { priority }) => Some(priority),
                     _ => None,
                 });
-                for rule in &group.rules {
-                    if let Association::EnhancesCore { priority } = rule.extension_association
-                        && let Some(Payload::DataBar(data)) = &rule.payload
-                    {
-                        let binding = bars.get_mut(&priority).ok_or_else(unsupported)?;
-                        if core[binding.group].ranges != group.ranges
-                            || rule.extension_id.as_deref() == Some("")
-                        {
-                            return Err(unsupported());
-                        }
-                        binding.original = Some(DataBarStyle::read(data)?);
-                    }
-                }
+            }
+        }
+        // An id that differs only by case names no rule for the reader.
+        for rule in core.iter().flat_map(|group| &group.rules) {
+            if rule.extension_id.is_some()
+                && let Some(binding) = rule.priority.and_then(|n| bars.get_mut(&n))
+                && binding.original.is_none()
+            {
+                binding.damage.get_or_insert(LINK_ID);
             }
         }
         Ok(Self {
@@ -286,12 +334,20 @@ impl Plan {
     }
 
     fn set(&mut self, priority: i32, change: DataBarStyle) -> Result<bool> {
+        let binding = self
+            .bars
+            .get_mut(&priority)
+            .ok_or_else(|| refuse(OTHER_RULE))?;
+        if let Some(reason) = binding.damage {
+            return Err(refuse(reason));
+        }
         if change == DataBarStyle::default() {
             return Ok(false);
         }
-        let binding = self.bars.get_mut(&priority).ok_or_else(unsupported)?;
         let before = binding.staged.or(binding.original);
-        let after = before.unwrap_or_else(initial).merge(change)?;
+        let after = before
+            .unwrap_or_else(initial)
+            .merge(change, binding.tinted_axis)?;
         if before == Some(after) {
             return Ok(false);
         }
@@ -317,7 +373,7 @@ impl Plan {
                 if let Association::EnhancesCore { priority } = rule.extension_association
                     && let Some(expected) = self.bars.get(&priority).and_then(|b| b.staged)
                 {
-                    if DataBarStyle::read(bar(rule)?)? != expected {
+                    if DataBarStyle::read(bar(rule)?) != Ok(expected) {
                         return Err(unsupported());
                     }
                     verified += 1;
@@ -337,10 +393,13 @@ pub(super) fn linked(edit: &mut Edit, sheet: usize, id: &str, style: DataBarStyl
         .core
         .iter()
         .flat_map(|g| &g.rules)
-        .find(|rule| rule.extension_id.as_deref() == Some(id))
+        .find(|rule| {
+            rule.extension_id
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(id))
+        })
         .and_then(|r| r.priority)
-        .filter(|p| plan.bars.get(p).is_some_and(|b| b.original.is_some()))
-        .ok_or_else(unsupported)?;
+        .ok_or_else(|| refuse(LINK_ID))?;
     plan.set(priority, style)?;
     plan.apply(edit, sheet)
 }

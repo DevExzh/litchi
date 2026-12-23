@@ -80,37 +80,35 @@ pub(crate) struct Run {
     base: Xlsx,
     source: Package,
     bars: DataBars,
-    pub(crate) sheet: usize,
     pub(crate) first: usize,
     limits: SemanticLimits,
 }
 
 impl Run {
-    pub(crate) fn new(
-        file: &Xlsx,
-        sheet: usize,
-        limits: SemanticLimits,
-        first: usize,
-    ) -> Result<Self> {
-        let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+    /// `limits` bounds the workbook images this run needs at a time.
+    pub(crate) fn new(file: &Xlsx, limits: SemanticLimits, first: usize) -> Result<Self> {
+        let maximum = limits.max_snapshot_bytes();
+        let source = file.editor_for_write_with_snapshot_limit(maximum)?;
         let bars = source
-            .edit_conditional_formats_with_options(part_edit_options(
-                &source,
-                limits.max_snapshot_bytes(),
-            ))?
-            .data_bars(sheet)?;
+            .edit_conditional_formats_with_options(part_edit_options(&source, maximum))?
+            .data_bars();
         Ok(Self {
             base: file.clone(),
             source,
             bars,
-            sheet,
             first,
             limits,
         })
     }
 
+    /// Whether the worksheet holds a conditional format at `index`.
+    pub(crate) fn holds(&mut self, sheet: usize, index: usize) -> Result<bool> {
+        Ok(index < self.bars.len(sheet).map_err(authored)?)
+    }
+
     pub(crate) fn add(
         &mut self,
+        sheet: usize,
         reference: Option<&str>,
         props: &Props<'_>,
     ) -> Result<Path<'static>> {
@@ -159,11 +157,14 @@ impl Run {
         let mut rule = Rule::new(RuleKind::DataBar, 1).map_err(authored)?;
         apply_cf(&mut rule, &request, &ranges, true)?;
         let group = Formatting::new(ranges, vec![rule]).map_err(authored)?;
-        let index = self.bars.append(group, request.bar).map_err(authored)?;
-        Ok(feature_path(self.sheet, "cf", Some(index)))
+        let index = self
+            .bars
+            .append(sheet, group, request.bar)
+            .map_err(authored)?;
+        Ok(feature_path(sheet, "cf", Some(index)))
     }
 
-    pub(crate) fn set(&mut self, index: usize, props: &Props<'_>) -> Result<bool> {
+    pub(crate) fn set(&mut self, sheet: usize, index: usize, props: &Props<'_>) -> Result<bool> {
         appearance::check_staged(
             props,
             size_of::<DataBarStyle>(),
@@ -174,7 +175,7 @@ impl Run {
         for (key, name, arg) in admit(&features::CF_TABLE, Operation::Set, props)? {
             assign(&mut style, key, name, &arg)?;
         }
-        self.bars.set(index, style).map_err(authored)
+        self.bars.set(sheet, index, style).map_err(authored)
     }
 
     pub(crate) fn commit(self) -> Result<(Xlsx, Commit)> {

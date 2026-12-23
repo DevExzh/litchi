@@ -96,8 +96,9 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
     }
     let mut reader = NsReader::from_reader(xml);
     let mut path = Vec::new();
-    let mut collection = None;
-    let mut sheet_list = None;
+    let mut collections = Vec::new();
+    let mut sheet_lists = Vec::new();
+    let mut containers = 0;
     let mut link_owner = None;
     let mut linked = false;
     let mut pending = None;
@@ -218,9 +219,9 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     slot.insert(list(prefix, &binding), &mut edits);
                 }
             },
-            SheetList => record(&mut sheet_list, slot)?,
-            Collection => record(&mut collection, slot)?,
-            Container if collection.is_none() => return Err(unsupported()),
+            SheetList => sheet_lists.push(slot),
+            Collection => collections.push(slot),
+            Container => containers += 1,
             Bar => {
                 if let Some(c) = colors.take() {
                     c.finish(start, &mut edits);
@@ -233,20 +234,26 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
         return Err(unsupported());
     }
     if !extensions.is_empty() {
-        if let Some(slot) = collection {
+        // Only a new extension needs one unambiguous place.
+        if collections.len() != containers || containers > 1 || sheet_lists.len() > 1 {
+            return Err(unsupported());
+        }
+        if let Some(slot) = collections.pop() {
             slot.insert(extensions, &mut edits);
         } else {
             let text = format!(
                 r#"<{prefix}ext uri="{COLLECTION}" xmlns:x14="{X14}"><x14:conditionalFormattings>{extensions}</x14:conditionalFormattings></{prefix}ext>"#
             );
-            if let Some(slot) = sheet_list {
+            if let Some(slot) = sheet_lists.pop() {
                 slot.insert(text, &mut edits);
             } else {
                 edits.push((layout.root_close..layout.root_close, list(prefix, &text)));
             }
         }
     }
-    let out = crate::workbook::settings::splice(xml, edits)?;
+    let mut out = crate::workbook::settings::splice(xml, edits)?;
+    // The history is charged for the capacity.
+    out.shrink_to_fit();
     if out.len() > package::MAX_WORKSHEET_BYTES {
         return Err(unsupported());
     }
@@ -274,13 +281,6 @@ enum Owner {
 struct Slot {
     at: usize,
     close: Option<String>,
-}
-
-fn record(place: &mut Option<Slot>, slot: Slot) -> Result<()> {
-    if place.replace(slot).is_some() {
-        return Err(unsupported());
-    }
-    Ok(())
 }
 
 impl Slot {
@@ -318,8 +318,12 @@ impl Colors {
         {
             attrs.push(("direction", Some(v.as_str().to_owned())));
         }
-        if old.negative.is_none() && new.negative.is_some() {
-            attrs.push(("negativeBarColorSameAsPositive", Some("0".to_owned())));
+        // A new negative color has no effect while this flag is on.
+        const SAME: &str = "negativeBarColorSameAsPositive";
+        if old.negative != new.negative
+            && memchr::memmem::find(&xml[span.clone()], SAME.as_bytes()).is_some()
+        {
+            attrs.push((SAME, None));
         }
         if !attrs.is_empty() {
             edits.push((

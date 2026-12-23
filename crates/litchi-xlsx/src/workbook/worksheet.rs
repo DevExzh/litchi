@@ -76,14 +76,18 @@ fn part(sheet: &Worksheet) -> Result<&dyn Part> {
 }
 
 /// A worksheet hint for readers interested in borderless gradient data bars.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DataBarMarkup {
     /// No data-bar marker.
     Absent,
     /// Only classic bars or extensions with a border or solid fill.
     Other,
     /// A linked gradient bar may be present.
-    Candidate,
+    Candidate {
+        /// Extension ids of the bars that draw negative values in the
+        /// positive color, whatever negative color they store.
+        same_color: Vec<String>,
+    },
 }
 
 impl DataBarMarkup {
@@ -100,29 +104,47 @@ impl DataBarMarkup {
         else {
             return Self::Other;
         };
+        const SAME: &[u8] = b"negativeBarColorSameAsPositive";
+        let flagged = find(&xml[at..], SAME).is_some();
+        let mut same_color = Vec::new();
+        let mut candidate = false;
+        let mut id = String::new();
         let mut reader = quick_xml::Reader::from_reader(&xml[at..]);
         loop {
             match reader.read_event() {
-                Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"dataBar" => {
-                    let opaque = litchi_ooxml_common::xml::attributes::first_wins(&tag)
-                        .flatten()
-                        .any(|a| {
-                            matches!(
-                                (a.key.as_ref(), a.value.as_ref()),
-                                (b"gradient", b"0" | b"false") | (b"border", b"1" | b"true")
-                            )
-                        });
-                    if !opaque {
-                        return Self::Candidate;
+                Ok(Event::Start(tag)) => {
+                    let local = tag.local_name();
+                    let rule = flagged && local.as_ref() == b"cfRule";
+                    if !rule && local.as_ref() != b"dataBar" {
+                        continue;
+                    }
+                    let mut opaque = rule;
+                    for a in litchi_ooxml_common::xml::attributes::first_wins(&tag).flatten() {
+                        let on = matches!(a.value.as_ref(), b"1" | b"true");
+                        match a.key.as_ref() {
+                            b"id" if rule => id = String::from_utf8_lossy(&a.value).into_owned(),
+                            b"border" => opaque |= on,
+                            b"gradient" => opaque |= matches!(a.value.as_ref(), b"0" | b"false"),
+                            SAME if on => same_color.push(std::mem::take(&mut id)),
+                            _ => {},
+                        }
+                    }
+                    candidate |= !opaque;
+                    if candidate && !flagged {
+                        break;
                     }
                 },
                 Ok(Event::End(tag)) if tag.local_name().as_ref() == b"conditionalFormattings" => {
-                    return Self::Other;
+                    if !candidate {
+                        return Self::Other;
+                    }
+                    break;
                 },
-                Err(_) | Ok(Event::Eof) => return Self::Candidate,
+                Err(_) | Ok(Event::Eof) => break,
                 _ => {},
             }
         }
+        Self::Candidate { same_color }
     }
 }
 
