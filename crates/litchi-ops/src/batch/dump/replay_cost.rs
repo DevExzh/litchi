@@ -86,27 +86,11 @@ fn cost(item: &BatchItem<'_>) -> Cost {
 
 /// The bytes of a text inside a JSON string, and in the shared string table.
 fn text_bytes(text: &str) -> (usize, usize) {
-    // At most five more bytes for each byte keep a block's sum in a `u8`.
-    let mut escapes = 0;
-    let mut ascii = true;
-    for block in text.as_bytes().chunks(48) {
-        let mut more = 0_u8;
-        let mut high = 0_u8;
-        for &byte in block {
-            let short = matches!(byte, b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12);
-            more += if short {
-                1
-            } else if byte < 0x20 {
-                5
-            } else {
-                0
-            };
-            high |= byte;
-        }
-        escapes += usize::from(more);
-        ascii &= high < 0x80;
-    }
-    let stored = if ascii {
+    let (blocks, rest) = text.as_bytes().as_chunks();
+    let mut last = [b' '; BLOCK];
+    last[..rest.len()].copy_from_slice(rest);
+    let escapes = blocks.iter().map(escapes).sum::<usize>() + escapes(&last);
+    let stored = if text.is_ascii() {
         text.len()
     } else if text.chars().all(|c| u32::from(c) < 256) {
         text.chars().count()
@@ -114,6 +98,33 @@ fn text_bytes(text: &str) -> (usize, usize) {
         2 * text.encode_utf16().count()
     };
     (text.len() + escapes, stored)
+}
+
+/// Blocks of a fixed size compile to vector code. A block's sum fits a `u8`.
+const BLOCK: usize = 48;
+
+/// The bytes that JSON escapes add to a block.
+fn escapes(block: &[u8; BLOCK]) -> usize {
+    let mut quotes = 0_u8;
+    let mut controls = 0_u8;
+    for &byte in block {
+        quotes += u8::from(byte == b'"') + u8::from(byte == b'\\');
+        controls |= u8::from(byte < 0x20);
+    }
+    let mut more = 0_u8;
+    if controls != 0 {
+        for &byte in block {
+            let short = matches!(byte, b'\n' | b'\r' | b'\t' | 8 | 12);
+            more += if short {
+                1
+            } else if byte < 0x20 {
+                5
+            } else {
+                0
+            };
+        }
+    }
+    usize::from(quotes) + usize::from(more)
 }
 
 /// The history charge of all `items`, for a source file of `source` bytes.
@@ -204,6 +215,7 @@ mod tests {
         for (text, stored) in [
             (String::new(), 0),
             ("plain".into(), 5),
+            ("block boundary \"".repeat(9), 144),
             ("\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f}".repeat(40), 360),
             ("é\"".into(), 2),
             ("日本\u{1f600}\\".into(), 10),
