@@ -58,6 +58,7 @@ mod columns;
 mod comments;
 pub(crate) mod create;
 mod drawing;
+mod effective;
 mod elements;
 mod equations;
 mod frame;
@@ -165,9 +166,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// The root's capability table: its document-property keys are settable on
 /// `/`.
-static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec;
-    spec::PRESENTATION_PROPS.len()] =
-    crate::format::metadata::root_capability(spec::PRESENTATION_PROPS);
+static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec; spec::ROOT_READ.len()] =
+    crate::format::metadata::root_capability(spec::ROOT_READ);
 
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[

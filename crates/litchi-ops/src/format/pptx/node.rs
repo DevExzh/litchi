@@ -20,7 +20,7 @@
 //! weighted scene memo is the only retention policy.
 //!
 //! The view's `format` member reads typed values from those leaf values with
-//! OfficeCLI's keys ([`super::spec`]), local properties only.
+//! OfficeCLI's keys ([`super::spec`]), including inherited text on a direct object read.
 
 #[path = "visual.rs"]
 mod visual;
@@ -93,6 +93,7 @@ pub struct Node<'f> {
     /// The paths of an address of more than four steps, written on first
     /// use; shorter paths are written on each request.
     deep: OnceLock<Box<DeepPaths>>,
+    direct: bool,
 }
 
 /// The paths of a deep address, each written on first use.
@@ -820,7 +821,23 @@ impl<'f> Node<'f> {
             file,
             item,
             deep: OnceLock::new(),
+            direct: false,
         }
+    }
+
+    pub(crate) fn direct(mut self) -> Self {
+        self.direct = true;
+        self
+    }
+
+    pub(crate) fn view_format(&self, depth: u32) -> Result<Format<'_>> {
+        self.file
+            .finish(|| self.project_format(self.direct && depth != 0))
+    }
+
+    pub(crate) fn key_format(&self, name: &str) -> Result<Format<'_>> {
+        self.file
+            .finish(|| self.project_format(super::effective::is_key(name)))
     }
 
     pub(super) fn file(&self) -> &'f Pptx {
@@ -1317,6 +1334,15 @@ impl<'f> Node<'f> {
     /// does not decode the text body; a read error of an input
     /// the key does not use is not reported here, but by `format`.
     pub(super) fn prop_member(&self, index: usize) -> Result<Option<Value<'_>>> {
+        let inherited = match &self.item {
+            Item::Presentation => index >= PRESENTATION_PROPS.len(),
+            Item::Run(_) => index >= RUN_PROPS.len(),
+            Item::Tree(t) if t.kind == Kind::Shape => index >= SHAPE_READ_PROPS.len(),
+            _ => false,
+        };
+        if inherited {
+            return Ok(self.project_format(true)?.get(index));
+        }
         if let Item::Cell(cell) = &self.item
             && let Some(key) = CellKey::at(index)
             && !matches!(
@@ -1431,11 +1457,18 @@ impl<'f> Node<'f> {
 
     /// The `format` member's values.
     pub(super) fn format_member(&self) -> Result<Format<'_>> {
+        self.project_format(false)
+    }
+
+    fn project_format(&self, resolve: bool) -> Result<Format<'_>> {
         let (table, kind) = match &self.item {
             Item::Presentation => {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
-                let theme = optional(self.file.presentation_theme())?.map(AsRef::as_ref);
+                let theme = match resolve.then(|| self.file.named_theme()).flatten() {
+                    Some(named) => Some(&named.0),
+                    None => optional(self.file.presentation_theme())?.map(AsRef::as_ref),
+                };
                 let (settings, font) = self.file.finish(|| {
                     use super::PptxOwner;
                     let mut settings = optional(match &self.file.0.owner {
@@ -1644,7 +1677,19 @@ impl<'f> Node<'f> {
             Item::Hyperlink(item) => (HYPERLINK_PROPS, PropKind::Hyperlink(item)),
             Item::Equation(item) => (EQUATION_PROPS, PropKind::Equation(item)),
         };
-        Ok(Format::new(table, Source::Pptx(Props { kind })))
+        let mut props = Props { kind };
+        let mut visible = table;
+        if resolve && let Some(full) = super::effective::table(self) {
+            props = Props {
+                kind: PropKind::Resolved(Box::new((
+                    props,
+                    table.len(),
+                    super::effective::read(self),
+                ))),
+            };
+            visible = full;
+        }
+        Ok(Format::new(visible, Source::Pptx(props)))
     }
 }
 
@@ -1806,6 +1851,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 }
 
 enum PropKind<'a> {
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
     Section(&'a SectionItem),
     Animation(&'a litchi_pptx::animations::EffectInstance),
     Root {
@@ -1922,7 +1968,6 @@ impl Needs {
             visual::drawing_keys!() => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
-            | ShapeKey::PhIndex
             | ShapeKey::Id
             | ShapeKey::IsTitle
             | ShapeKey::Zorder
@@ -2126,7 +2171,7 @@ impl<'a> TreeProps<'a> {
             visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
-            ShapeKey::PhIndex | ShapeKey::Id => None,
+            ShapeKey::Id => None,
             ShapeKey::Alt => self.alt(),
             ShapeKey::IsTitle => Some(Value::Bool(tree.is_title())),
             ShapeKey::X => self.x(),
@@ -2442,6 +2487,14 @@ impl<'a> Props<'a> {
     /// The value of the property at `index` of the node's table, if set.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {
+            PropKind::Resolved(values) => {
+                let (local, start, extra) = &**values;
+                if index < *start {
+                    local.get(index)
+                } else {
+                    extra.get(index - *start)?.clone()
+                }
+            },
             PropKind::Root {
                 size,
                 settings: s,

@@ -12,6 +12,7 @@
 //! Only keys the leaf answers are declared; the others are listed in
 //! [`SPEC`]'s gaps.
 
+mod keys;
 use super::properties::Properties;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
@@ -655,13 +656,12 @@ props! {
     /// A `p:sp` (`ShapeToNode`): semantic name, placeholder kind and geometry,
     /// then the first run's character properties and the first paragraph's.
     ///
-    /// The producer `cNvPr@id` and placeholder `ph@idx` are native metadata.
-    /// They remain usable only through the raw path/property surface and are
+    /// The producer `cNvPr@id` is native metadata.
+    /// It remains usable only through the raw path/property surface and is
     /// intentionally absent from this ordinary property registry.
     SHAPE_PROPS, ShapeKey {
         Name = "name": ValueType::Text,
         PhType = "phType": ValueType::Token(&PLACEHOLDER_TYPE),
-        PhIndex = "phIndex": ValueType::Int; raw,
         Alt = "alt": ValueType::Text,
         Id = "id": ValueType::Int; raw,
         IsTitle = "isTitle": ValueType::Bool,
@@ -1186,8 +1186,8 @@ pub(super) const SETTINGS: crate::registry::Table<RootKey, SETTINGS_COUNT, 11> =
 };
 pub(crate) const SETTINGS_ALIASES: &[crate::registry::PropAlias] = &SETTINGS.prop_aliases();
 
-pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
-    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len()];
+pub(super) static ROOT_READ: &[PropSpec] = &{
+    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len() + keys::ROOT.len()];
     let mut i = 0;
     while i < ROOT_PROPS.len() {
         entries[i] = if i < SETTINGS_COUNT {
@@ -1205,8 +1205,15 @@ pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
         entries[i + j] = prop;
         j += 1;
     }
+    let mut k = 0;
+    while k < keys::ROOT.len() {
+        entries[i + j + k] = keys::ROOT[k];
+        k += 1;
+    }
     entries
 };
+pub(super) static PRESENTATION_PROPS: &[PropSpec] =
+    ROOT_READ.split_at(ROOT_READ.len() - keys::ROOT.len()).0;
 
 pub(super) fn root_theme_at(index: usize) -> Option<ThemeKey> {
     ROOT_THEME
@@ -1397,7 +1404,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Slide, SlideMaster, Theme, NotesMaster, Section],
             &[],
             &["/"],
-            PRESENTATION_PROPS,
+            ROOT_READ,
         ),
         element(
             Slide,
@@ -1443,7 +1450,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_READ_PROPS,
+            SHAPE_CAPABILITY_PROPS
+                .split_at(SHAPE_CAPABILITY_PROPS.len() - 1)
+                .0,
         ),
         element(
             Placeholder,
@@ -1457,7 +1466,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/placeholder[TYPE]",
                 "/slide[N]/placeholder[@type=TYPE][@idx=K]",
             ],
-            PLACEHOLDER_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0,
+            PLACEHOLDER_CAPABILITY_PROPS
+                .split_at(PLACEHOLDER_CAPABILITY_PROPS.len() - 1)
+                .0,
         ),
         element(
             Picture,
@@ -1574,7 +1585,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@id=ID]/paragraph[N]/run[N]",
                 "/slide[N]/shape[@id=ID]/run[N]",
             ],
-            RUN_PROPS,
+            RUN_CAPABILITY_PROPS
+                .split_at(RUN_CAPABILITY_PROPS.len() - 2)
+                .0,
         ),
         element(
             LineBreak,
@@ -2171,7 +2184,12 @@ const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
 };
 pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 3> =
     crate::registry::Table::new(run_write_entries(), RUN_WRITE_ALIASES);
-pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
+    &keys::extend::<{ RUN_WRITE_COUNT + keys::TEXT.len() - 2 }>(
+        &RUN_WRITE_TABLE.readable(),
+        RUN_PROPS.len(),
+        keys::TEXT,
+    );
 
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 7;
 const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAGRAPH_WRITE_COUNT] {
@@ -2623,7 +2641,11 @@ pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_W
 // Navigation and the registry share each completed table. Only the
 // trailing write-only text entry has no corresponding ShapeKey.
 pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
+    &keys::extend::<{ SHAPE_WRITE_COUNT + keys::TEXT.len() - 2 }>(
+        &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable()),
+        SHAPE_PROPS.len(),
+        keys::TEXT,
+    );
 pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
     SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
@@ -2691,8 +2713,13 @@ pub(super) const PLACEHOLDER_ADD_TABLE: crate::registry::Table<PlaceholderSetter
             entry: 0,
         }],
     );
-pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props());
+pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &keys::extend::<
+    { SHAPE_WRITE_COUNT + keys::TEXT.len() },
+>(
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props()),
+    SHAPE_PROPS.len(),
+    keys::TEXT,
+);
 
 #[derive(Clone, Copy)]
 pub(super) enum SlideProperty {
