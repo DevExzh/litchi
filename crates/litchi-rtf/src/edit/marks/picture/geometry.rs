@@ -1,6 +1,8 @@
 //! RTF goals and crop distances share an unscaled twip coordinate system.
 //! Each axis scales the remaining (possibly extended) span independently.
 
+mod intrinsic;
+
 use super::{Error, Picture, PicturePatch};
 
 const FULL: i32 = 100_000;
@@ -59,6 +61,14 @@ impl Axis {
         let resize = extent.is_some() && extent != drawn;
         if !resize && crop == [None, None] {
             return Ok(None);
+        }
+        if self.goal.is_none() && extent.is_none() {
+            if self.edges == [0, 0] && crop.iter().all(|e| e.unwrap_or_default() == 0) {
+                return Ok(None);
+            }
+            return Err(Error::unsupported_source(
+                "the RTF picture has no known physical size. Set width and height together with the crop",
+            ));
         }
         let [first, last] = self.percentages().ok_or(CROP)?;
         let [a, b] = crop;
@@ -129,14 +139,19 @@ impl Axis {
 
 impl Picture<'_> {
     fn axes(&self) -> [Axis; 2] {
+        let [w, h] = if self.goal_width.is_some() && self.goal_height.is_some() {
+            [None, None]
+        } else {
+            intrinsic::size(self)
+        };
         [
             Axis {
-                goal: self.goal_width.or(self.width),
+                goal: self.goal_width.or(w),
                 scale: self.scale_x.unwrap_or(100),
                 edges: [self.crop.left.unwrap_or(0), self.crop.right.unwrap_or(0)],
             },
             Axis {
-                goal: self.goal_height.or(self.height),
+                goal: self.goal_height.or(h),
                 scale: self.scale_y.unwrap_or(100),
                 edges: [self.crop.top.unwrap_or(0), self.crop.bottom.unwrap_or(0)],
             },

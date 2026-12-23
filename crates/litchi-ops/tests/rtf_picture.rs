@@ -2,6 +2,9 @@
 
 use litchi_ops::{File, open_bytes, wire_props};
 
+#[path = "rtf_picture/size.rs"]
+mod size;
+
 const FIRST: &str = "/body/p[1]/picture[1]";
 const PAIR: &str = r"{\rtf1\ansi\pard A{\*\shppict{\pict{\*\picprop\shplid9{\sp{\sn wzName}{\sv name}}{\sp{\sn wzDescription}{\sv old}}}\picscalex50\picwgoal2880\pichgoal1440\piccropl288\pngblip 89504e470d0a1a0a}}{\nonshppict{\pict\picscalex50\picwgoal2880\pichgoal1440\piccropl288\wmetafile8 01020304}}B{\pict\pngblip\picwgoal30 00}\par}";
 

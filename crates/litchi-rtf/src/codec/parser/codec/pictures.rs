@@ -181,6 +181,7 @@ impl<'a> Parser<'a> {
         self.pos += 1; // Skip \pict
 
         let mut image_type = super::super::super::picture::ImageType::Unknown;
+        let mut metafile_mode = None;
         let mut width = None;
         let mut height = None;
         let mut goal_width = None;
@@ -219,7 +220,12 @@ impl<'a> Parser<'a> {
                         ControlWord::Macpict => {
                             image_type = super::super::super::picture::ImageType::Pict;
                         },
-                        ControlWord::Wmetafile(_) | ControlWord::Pmmetafile(_) => {
+                        ControlWord::Wmetafile(mode) => {
+                            metafile_mode = Some(*mode);
+                            image_type = super::super::super::picture::ImageType::Wmf;
+                        },
+                        ControlWord::Pmmetafile(_) => {
+                            metafile_mode = None;
                             image_type = super::super::super::picture::ImageType::Wmf;
                         },
                         ControlWord::Dibitmap(_) => {
@@ -431,6 +437,7 @@ impl<'a> Parser<'a> {
             let data_alloc = self.arena.alloc_slice_copy(&data);
             let mut picture =
                 super::super::super::picture::Picture::new(image_type, Cow::Borrowed(data_alloc));
+            picture.metafile_mode = metafile_mode;
             picture.width = width;
             picture.height = height;
             picture.goal_width = goal_width;

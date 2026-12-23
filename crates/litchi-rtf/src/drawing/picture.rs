@@ -235,9 +235,11 @@ pub struct Picture<'a> {
     pub identity: Option<PictureIdentity<'a>>,
     /// Optional inline `OfficeArt` property destination (`picprop`)
     pub shape_properties: Option<PictureShapeProperties<'a>>,
-    /// Picture width (in twips, 1/1440 inch)
+    /// WMF mapping mode declared by the RTF picture, if present.
+    pub metafile_mode: Option<i32>,
+    /// Native picture width, in bitmap pixels or metafile units.
     pub width: Option<i32>,
-    /// Picture height (in twips)
+    /// Native picture height, in bitmap pixels or metafile units.
     pub height: Option<i32>,
     /// Goal width (desired width in twips)
     pub goal_width: Option<i32>,
@@ -265,6 +267,7 @@ impl<'a> Picture<'a> {
             data,
             identity: None,
             shape_properties: None,
+            metafile_mode: None,
             width: None,
             height: None,
             goal_width: None,
@@ -313,6 +316,7 @@ impl<'a> Picture<'a> {
             shape_properties: self
                 .shape_properties
                 .map(PictureShapeProperties::into_owned),
+            metafile_mode: self.metafile_mode,
             width: self.width,
             height: self.height,
             goal_width: self.goal_width,
@@ -463,6 +467,7 @@ mod tests {
             data: Cow::Borrowed(&[]),
             identity: None,
             shape_properties: None,
+            metafile_mode: None,
             width: Some(1440), // 1 inch
             height: Some(1440),
             goal_width: None,
