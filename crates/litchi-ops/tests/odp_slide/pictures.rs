@@ -195,3 +195,21 @@ fn inserting_media_preserves_manifest_extensions_and_indentation() {
         Some("image/png")
     );
 }
+
+#[test]
+fn new_frame_binds_its_geometry_in_minimal_slides() {
+    let source = FLAT.replace(
+        r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
+        "",
+    );
+    for file in presentations(&source) {
+        let added = file
+            .add(FIRST, picture(PNG).prop(Key::wire("alt"), "Logo"))
+            .unwrap()
+            .file;
+        check(&added, PATH, "alt", "Logo");
+        check(&added, PATH, "width", "5.08cm");
+        let moved = added.set(PATH, props! {Key::wire("x")=>"2cm"}).unwrap();
+        check(&moved, PATH, "x", "2cm");
+    }
+}

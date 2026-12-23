@@ -36,7 +36,7 @@ impl Planner<'_> {
             empty: None,
         };
         let paragraphs = self.story_markup(&story, &text_box.text, paragraph)?;
-        let mut markup = self.frame(text_box.name.as_deref(), &text_box.geometry)?;
+        let (mut markup, _) = self.frame(text_box.name.as_deref(), &text_box.geometry)?;
         if let Some(name) = graphic {
             markup.push_str(&format!(r#" {draw}:style-name="{name}""#));
         }
@@ -49,17 +49,22 @@ impl Planner<'_> {
         self.append_frame(index, markup)
     }
 
-    fn frame(&self, name: Option<&str>, geometry: &[String; 4]) -> Result<String> {
+    fn frame(&self, name: Option<&str>, geometry: &[String; 4]) -> Result<(String, &str)> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "SVG")?;
         let mut markup = format!("<{draw}:frame");
+        let svg = self.scene.prefixes.svg.as_deref().unwrap_or_else(|| {
+            let prefix = if draw == "svg" { "s" } else { "svg" };
+            let uri = litchi_odf_common::namespace::SVGNS;
+            markup.push_str(&format!(r#" xmlns:{prefix}="{uri}""#));
+            prefix
+        });
         if let Some(name) = name {
             markup.push_str(&format!(" {draw}:name=\"{}\"", escape_attribute(name)));
         }
         for (local, value) in ["x", "y", "width", "height"].iter().zip(geometry) {
             markup.push_str(&format!(" {svg}:{local}=\"{}\"", escape_attribute(value)));
         }
-        Ok(markup)
+        Ok((markup, svg))
     }
 
     pub(super) fn insert_picture(
@@ -71,7 +76,7 @@ impl Planner<'_> {
         source: &PictureSource,
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let mut markup = self.frame(name, geometry)?;
+        let (mut markup, svg) = self.frame(name, geometry)?;
         markup.push_str(&format!("><{draw}:image"));
         match source {
             PictureSource::Package(path) | PictureSource::Embedded { path, .. } => {
@@ -88,7 +93,6 @@ impl Planner<'_> {
             },
         }
         if let Some(title) = alt {
-            let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "SVG")?;
             markup.push_str(&format!(
                 "<{svg}:title>{}</{svg}:title>",
                 escape_attribute(title)

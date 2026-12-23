@@ -1308,7 +1308,12 @@ impl<'a> Planner<'a> {
                     _ => ("height", object.height.as_deref()),
                 };
                 (
-                    self.prefix(self.scene.prefixes.svg.as_ref(), "SVG")?,
+                    match self.scene.prefixes.svg.as_deref() {
+                        Some(svg) => svg,
+                        None => StartTag::parse(&self.xml[object.start_tag.clone()])?
+                            .prefix_of(litchi_odf_common::namespace::SVGNS)
+                            .ok_or_else(|| unsupported("the frame has no SVG namespace binding"))?,
+                    },
                     local,
                     current,
                 )
