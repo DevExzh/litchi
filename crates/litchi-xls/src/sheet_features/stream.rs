@@ -516,7 +516,29 @@ pub(super) fn splice(
             )
         })
     };
-    // Collect fixed-width field patches against the source positions first.
+    let patches = offset_patches(stream, &globals, in_globals && delta != 0, &moved, &shift)?;
+    let mut rebuilt = Vec::new();
+    rebuilt
+        .try_reserve_exact(stream.len() - (end - start) + replacement.len())
+        .map_err(|_| Error::Allocation("splicing an XLS Workbook stream"))?;
+    for (at, value) in patches {
+        stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    rebuilt.extend_from_slice(&stream[..start]);
+    rebuilt.extend_from_slice(replacement);
+    rebuilt.extend_from_slice(&stream[end..]);
+    *stream = rebuilt;
+    Ok(())
+}
+
+/// Collect relocations against the original stream before applying any edits.
+pub(super) fn offset_patches(
+    stream: &[u8],
+    globals: &Globals,
+    move_sst: bool,
+    moved: &dyn Fn(usize) -> bool,
+    shift: &dyn Fn(usize) -> Result<u32>,
+) -> Result<Vec<(usize, u32)>> {
     let mut patches: Vec<(usize, u32)> = Vec::new();
     for bound in &globals.bounds {
         if moved(bound.position) {
@@ -545,10 +567,7 @@ pub(super) fn splice(
             }
         }
     }
-    if in_globals
-        && delta != 0
-        && let Some(index) = globals.first(EXT_SST)
-    {
+    if move_sst && let Some(index) = globals.first(EXT_SST) {
         let ext = globals.records[index];
         // ExtSST is a lookup hint. Excel 97 sometimes stores just two stale
         // entries. Without a valid prefix, retain the original splice rule
@@ -568,18 +587,7 @@ pub(super) fn splice(
             }
         }
     }
-    let mut rebuilt = Vec::new();
-    rebuilt
-        .try_reserve_exact(stream.len() - (end - start) + replacement.len())
-        .map_err(|_| Error::Allocation("splicing an XLS Workbook stream"))?;
-    for (at, value) in patches {
-        stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    rebuilt.extend_from_slice(&stream[..start]);
-    rebuilt.extend_from_slice(replacement);
-    rebuilt.extend_from_slice(&stream[end..]);
-    *stream = rebuilt;
-    Ok(())
+    Ok(patches)
 }
 
 pub(super) fn u16_at(bytes: &[u8], at: usize) -> u16 {
