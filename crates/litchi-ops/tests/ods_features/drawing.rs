@@ -21,10 +21,20 @@ fn formatting_survives_reopen_and_undo() {
         .must()
         .file;
     let file = reopen(&file, false);
-    let commit=file.edit(|tx|{
-        tx.set(SHAPE,props!{Key::wire("font.size")=>"16pt",Key::wire("color")=>"#22BB44",Key::wire("underline")=>"dbl",Key::wire("italic")=>true,Key::wire("shadow")=>"#110033"})?;
-        Ok(())
-    }).must();
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                SHAPE,
+                props! {
+                    Key::wire("font.size") => "16pt",
+                    Key::wire("color") => "#22BB44",
+                    Key::wire("underline") => "dbl",
+                    Key::wire("italic") => true,
+                    Key::wire("shadow") => "#110033",
+                },
+            )
+        })
+        .must();
     let updated = reopen(commit.file(), true);
     assert_eq!(prop(&updated, SHAPE, "fill").as_deref(), Some("#123456"));
     for (key, expected) in [
@@ -117,10 +127,22 @@ fn pictures_and_shapes_share_one_style_publication() {
 
 #[test]
 fn shared_paragraph_and_span_styles_in_flat_sheets() {
-    let xml=include_str!("../../../../test-data/odf/ods/sheet-shapes.fods")
-      .replace("<office:body>",r#"<office:automatic-styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><style:style style:name="para" style:family="paragraph"><style:text-properties fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold" fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"/></style:style><style:style style:name="span" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style></office:automatic-styles><office:body>"#)
-      .replace("<text:p>Quarterly totals",r#"<text:p text:style-name="para">Quarterly <text:span text:style-name="span">totals</text:span>"#)
-      .replace("<text:p>Go",r#"<text:p text:style-name="para">Go"#);
+    let styles = r#"<office:automatic-styles
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <style:style style:name="para" style:family="paragraph">
+            <style:text-properties fo:font-weight="bold" style:font-weight-asian="bold"
+                style:font-weight-complex="bold" fo:font-style="italic"
+                style:font-style-asian="italic" style:font-style-complex="italic"/>
+        </style:style>
+        <style:style style:name="span" style:family="text">
+            <style:text-properties fo:font-weight="normal"/>
+        </style:style>
+    </office:automatic-styles><office:body>"#;
+    let xml = include_str!("../../../../test-data/odf/ods/sheet-shapes.fods")
+        .replace("<office:body>", styles)
+        .replace("<text:p>Quarterly totals", r#"<text:p text:style-name="para">Quarterly <text:span text:style-name="span">totals</text:span>"#)
+        .replace("<text:p>Go", r#"<text:p text:style-name="para">Go"#);
     let path = "/Shapes/shape[1]";
     let file = litchi_ops::open_bytes(xml.as_bytes().to_vec()).must();
     assert_eq!(prop(&file, path, "bold"), None);
@@ -427,7 +449,7 @@ fn warn_applies_supported_assignments_with_unrepresentable_fonts_or_shadows() {
         ] {
             let mut item = litchi_ops::BatchItem::new("set");
             item.path = Some(SHAPE.into());
-            item.props = Some(props);
+            item.props = Some(litchi_ops::Props::from_props(props).must());
             assert_eq!(
                 file.apply(&item).unwrap_err().code(),
                 Code::UnsupportedProperty
