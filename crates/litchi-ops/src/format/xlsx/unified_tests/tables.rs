@@ -50,6 +50,8 @@ fn rename_updates_both_identifiers_and_preserves_the_other_facets() {
         }
         for invalid in [
             "R1C1",
+            "R23C",
+            "RC1",
             "A1",
             "R",
             "C",
@@ -74,10 +76,9 @@ fn rename_updates_both_identifiers_and_preserves_the_other_facets() {
             props! {Key::wire("name") => "Orders", Key::wire("displayName") => "Other"},
             props! {Key::wire("displayName") => "Other", Key::wire("name") => "Orders"},
         ] {
-            assert_eq!(
-                file.set(TABLE, props).unwrap_err().code(),
-                Code::InvalidArgument
-            );
+            let err = file.set(TABLE, props).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("displayName"));
         }
     }
 }
@@ -136,4 +137,45 @@ fn resizing_preserves_column_ids_and_checks_the_destination() {
         assert_eq!(err.code(), Code::UnsupportedProperty);
         assert_eq!(err.property_wire(), Some("REF"));
     }
+}
+
+#[test]
+fn a_single_unchanged_name_preserves_distinct_identifiers() {
+    let mut data = data_sheet();
+    data.table = data
+        .table
+        .map(|xml| xml.replace("displayName=\"Sales\"", "displayName=\"Regions\""));
+    let bytes = workbook(&[data], "", STRINGS, &styles());
+    for owner in both(&bytes) {
+        let file = File::Xlsx(owner);
+        for (key, value) in [("name", "Sales"), ("displayName", "Regions")] {
+            let same = file.set(TABLE, props! {Key::wire(key)=>value}).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+        }
+        for name in ["RCC", "हिन्दी"] {
+            let changed = file.set(TABLE, props! {Key::wire("name")=>name}).unwrap();
+            let again = changed
+                .set(TABLE, props! {Key::wire("displayName")=>name})
+                .unwrap();
+            assert_eq!(again.to_bytes().unwrap(), changed.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn names_with_combining_marks_still_protect_structured_references() {
+    let mut data = data_sheet();
+    data.table = data.table.map(|xml| xml.replace("Sales", "हिन्दी"));
+    let other = small_sheet(
+        "Other",
+        r#"<row r="1"><c r="A1"><f>ROWS(हिन्दी[Status])</f></c></row>"#,
+    );
+    let bytes = workbook(&[data, other], "", STRINGS, &styles());
+    let file = crate::open_bytes(bytes).unwrap();
+    assert_eq!(
+        file.set(TABLE, props! {Key::wire("name")=>"Regions"})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedProperty
+    );
 }

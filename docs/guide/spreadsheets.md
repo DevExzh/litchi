@@ -63,6 +63,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## XLSX table names
+
+Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
+to rename it. If you supply both, use the same name. Litchi checks formulas
+for both the old and new names. A matching sheet name or text inside a
+formula string can also prevent a rename.
+
 ## XLSX column widths
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width

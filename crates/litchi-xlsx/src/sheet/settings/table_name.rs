@@ -4,6 +4,19 @@ use super::{Edit, Event, Result, attrs, invalid, malformed, splice};
 use crate::sheet::equivalent;
 use crate::workbook::name_use::CatalogChange;
 use litchi_opc::constants::content_type::SML_TABLE;
+use unicode_normalization::char::is_combining_mark;
+
+fn r1c1(name: &str) -> bool {
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let upper = name.to_ascii_uppercase();
+    if let Some(row) = upper.strip_prefix('R') {
+        return match row.split_once('C') {
+            Some((r, c)) => digits(r) && digits(c),
+            None => digits(row),
+        };
+    }
+    upper.strip_prefix('C').is_some_and(digits)
+}
 
 fn valid(name: &str) -> bool {
     let mut chars = name.chars();
@@ -11,18 +24,11 @@ fn valid(name: &str) -> bool {
         && chars
             .next()
             .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '\\'))
-        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
-        && !name
-            .to_ascii_uppercase()
-            .strip_prefix('C')
-            .is_some_and(|tail| tail.chars().all(|c| c.is_ascii_digit()))
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.') || is_combining_mark(c))
+        && !r1c1(name)
         && !["TRUE", "FALSE"]
             .iter()
             .any(|v| name.eq_ignore_ascii_case(v))
-        && !name
-            .to_ascii_uppercase()
-            .strip_prefix('R')
-            .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == 'C'))
         && litchi_sheet::formula::text::parse_range(name).is_none()
         && crate::raw::strings::decode_spreadsheet_text(name).is_ok_and(|text| text == name)
 }

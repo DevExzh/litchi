@@ -73,7 +73,12 @@ impl<'a> CatalogChange<'a> {
     ) -> Result<Option<String>> {
         let mut change = Self::new(names, names);
         change.table_names = table_names;
-        change.in_package(package)
+        change.in_package(package).map_err(|err| match err {
+            crate::Error::Refused(r) if r.operation() == "replace_defined_names" => {
+                crate::Error::refused(r.kind(), "rename_table", r.reason())
+            },
+            err => err,
+        })
     }
 
     // A name-typed attribute can have the spelling of a constant or a cell
@@ -188,7 +193,11 @@ impl<'a> CatalogChange<'a> {
         let changed = |from: NameScope, to: NameScope, formula: &str| {
             if !self.table_names.is_empty() {
                 return formula
-                    .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?')))
+                    .split(|c: char| {
+                        !(c.is_alphanumeric()
+                            || matches!(c, '_' | '.' | '\\' | '?')
+                            || unicode_normalization::char::is_combining_mark(c))
+                    })
                     .any(|word| !word.is_empty() && self.changed_name(from, word));
             }
             self.before

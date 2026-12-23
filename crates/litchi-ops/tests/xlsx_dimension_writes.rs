@@ -568,13 +568,17 @@ fn autofit_rejects_ambiguous_widths_and_invalid_flags() {
     for conflict in [
         props! {fit.clone() => true, width.clone() => 10.0},
         props! {width => 10.0, fit.clone() => true},
-        props! {fit => true, Key::wire("autoFit") => false},
     ] {
-        assert_eq!(
-            file.set(COL_B, conflict).unwrap_err().code(),
-            Code::InvalidArgument
-        );
+        let error = file.set(COL_B, conflict).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("autofit"));
     }
+    assert_eq!(
+        file.set(COL_B, props! {fit => true, Key::wire("autoFit") => false})
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
     let error = file
         .set(COL_B, props! {Key::wire("AutoFit") => "invalid"})
         .unwrap_err();

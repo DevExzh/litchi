@@ -344,10 +344,9 @@ fn raw_validation_dropdown_flag_hides_the_arrow() {
             props! {visible()=>true,raw()=>true},
             props! {raw()=>true,visible()=>true},
         ] {
-            assert_eq!(
-                file.set(path, props).unwrap_err().code(),
-                Code::InvalidArgument
-            );
+            let err = file.set(path, props).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("showDropDown"));
         }
         let commit = file.edit(|e| e.set(path, props! {raw()=>false})).unwrap();
         assert!(
@@ -717,6 +716,24 @@ fn read_only_fit_does_not_block_other_print_changes_in_warning_mode() {
             assert!(text(&changed.file().to_bytes().unwrap(), GRID).contains("landscape"));
             let undo = changed.patch().inverse().apply(changed.file()).unwrap();
             assert_eq!(undo.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn autofit_skips_unmeasurable_columns_even_inside_a_span() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><cols><col min="2" max="4" style="0" hidden="1"/><col min="5" max="5" width="12" customWidth="1"/></cols><sheetData><row r="1"><c r="B1"><f>1+1</f></c></row></sheetData></worksheet>"#
+    );
+    let bytes = package_with(false, &xml);
+    for eager in [false, true] {
+        let book = open_bytes_owner(bytes.clone(), eager);
+        for col in ["B", "C", "E", "H"] {
+            let at = format!("/sheet[1]/col[{col}]");
+            let same = book
+                .set(at.as_str(), props! {Key::wire("autofit")=>true})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
         }
     }
 }

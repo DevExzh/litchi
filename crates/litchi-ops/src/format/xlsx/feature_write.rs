@@ -389,8 +389,8 @@ impl Xlsx {
         let Item::Table(table) = node.item() else {
             return Ok(None);
         };
-        let (rename, change) = super::names::table_changes(props)?;
         let before = table.part.table();
+        let (rename, change) = super::names::table_changes(props, before)?;
         let mut style = before.style_info.clone().unwrap_or_default();
         let styling = change.name.as_ref().is_some_and(|v| *v != style.name)
             || change
@@ -2580,14 +2580,19 @@ fn apply_validation(
         }
         err
     })?;
-    if let Some((key, _)) = dropdown
-        && admitted
+    let flag = |key| {
+        admitted
             .iter()
-            .any(|entry| entry.0 == ValidationKey::InCellDropdown)
+            .find(|entry| entry.0 == key)
+            .map(|entry| entry.2.flag())
+    };
+    if let Some((key, _)) = dropdown
+        && let Some(visible) = flag(ValidationKey::InCellDropdown)
+        && flag(ValidationKey::ShowDropDown) == Some(visible)
     {
         return Err(error(
-            Code::InvalidArgument,
-            "assign the validation dropdown only once",
+            Code::UnsupportedProperty,
+            "showDropDown must be the inverse of inCellDropdown",
         )
         .with_property_wire(key.as_str()));
     }

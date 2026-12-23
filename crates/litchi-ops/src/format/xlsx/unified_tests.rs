@@ -14,6 +14,7 @@ use crate::path::{IntoPath, resolve};
 use crate::view::mode::{Mode, Options, SheetRange};
 
 mod decode;
+mod pairs;
 mod paths;
 mod policy;
 mod queries;
