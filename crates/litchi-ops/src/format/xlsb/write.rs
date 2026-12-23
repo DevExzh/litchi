@@ -534,6 +534,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+    if parent.element() == Kind::Sheet
+        && (node.kind_name().eq_ignore_ascii_case("table")
+            || node.kind_name().eq_ignore_ascii_case("listobject"))
+    {
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "tables are appended to a worksheet",
+            ));
+        }
+        return file.write_table(parent.sheet_position(), None, node.props(), limits);
+    }
     if node.kind_name().eq_ignore_ascii_case("cell") {
         return add_cell(&parent, &node, limits);
     }

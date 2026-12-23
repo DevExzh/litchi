@@ -932,7 +932,10 @@ impl<'f> Node<'f> {
                 };
                 (COLUMN_PROPS, Props::Column(info, format))
             },
-            Item::Table(table) => (TABLE_PROPS, Props::Table(&table.part)),
+            Item::Table(table) => (
+                super::feature_write::table::PROPS,
+                Props::Table(&table.part),
+            ),
             Item::Feature(feature) => {
                 // Only a note reads its worksheet's name (`anchoredTo`).
                 let sheet = if feature.kind == Kind::Comment {
@@ -1359,6 +1362,9 @@ impl<'a> Props<'a> {
             Self::Column(column, _) => column
                 .as_ref()
                 .and_then(|column| column_value(column, ColumnKey::at(index)?)),
+            Self::Table(table) if index >= TABLE_PROPS.len() => {
+                super::feature_write::table::totals(table, index)
+            },
             Self::Table(table) => table_value(table, TableKey::at(index)?),
             Self::Range { merged } => {
                 (index == RANGE_MERGE_INDEX && *merged).then_some(Value::Bool(true))
@@ -1525,12 +1531,7 @@ fn table_value(table: &xlsb::package::table::Table, key: TableKey) -> Option<Val
             table.totals_row_count != 0 || table.totals_row_shown,
         )),
         TableKey::Columns => Some(Value::Text(Cow::Owned(
-            table
-                .columns
-                .iter()
-                .filter_map(|column| column.name.as_deref().or(column.caption.as_deref()))
-                .collect::<Vec<_>>()
-                .join(","),
+            super::feature_write::table::columns(table),
         ))),
     }
 }
