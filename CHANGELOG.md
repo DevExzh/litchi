@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can merge and unmerge cells, set column number formats and mark text with a quote prefix.
 - XLS users can group rows and columns and mark groups as collapsed. Column autofit in XLS and XLSB now measures formatted cell text.
 - XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS users can set cell borders and diagonal lines with palette colors, rotate or stack text, and choose the reading order.
