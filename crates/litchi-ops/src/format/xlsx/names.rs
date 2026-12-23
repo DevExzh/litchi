@@ -265,7 +265,10 @@ pub(super) fn table_changes<'a>(
             .iter()
             .position(|prop| spelling.eq_ignore_ascii_case(prop.name))
         else {
-            rest.push(key.reborrow(), value.reborrow());
+            let canonical = super::tables::TABLE
+                .lookup(spelling)
+                .map_or(spelling, |(_, e)| e.spec.name);
+            rest.push(crate::Key::wire(canonical), value.reborrow());
             continue;
         };
         if names[index].is_some() {

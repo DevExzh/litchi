@@ -1,0 +1,275 @@
+//! Worksheet ListObject creation and removal.
+
+use super::feature_write::part_edit_options;
+use super::node::{Item, Node, display_text, has_content};
+use super::{Xlsx, write::Commit};
+use crate::error::{Code, Error, Result};
+use crate::node::spec::PropSpec;
+use crate::registry::{Access, Alias, Constraint, Entry, Operation, PropAlias, Table};
+use crate::value::{Scalar, ValueType};
+use crate::{NewNode, Placement, transaction::SemanticLimits};
+use litchi_core::{
+    Position,
+    selector::{Path, Predicate, Step},
+};
+use litchi_sheet::{Cell, Rect};
+use litchi_xlsx as xlsx;
+
+pub(super) fn is_table(name: &str) -> bool {
+    name.eq_ignore_ascii_case("table") || name.eq_ignore_ascii_case("listobject")
+}
+
+const fn alias(name: &'static str, entry: usize) -> Alias {
+    Alias { name, entry }
+}
+
+pub(super) static TABLE: Table<usize, 13, 18> = {
+    let mut fields = [Entry::read(PropSpec::new("", ValueType::Text)); 13];
+    let mut i = 0;
+    while i < fields.len() {
+        let mut spec = match i {
+            11 => PropSpec::new("autoExpand", ValueType::Bool),
+            12 => PropSpec::new("totalsRowFunction", ValueType::Text),
+            _ => super::names::TABLE_PROPS[i],
+        };
+        spec.access.get = i < 11;
+        fields[i] = Entry {
+            spec,
+            access: if i < 10 {
+                Access::SetAndAdd(i)
+            } else {
+                Access::Add(i)
+            },
+            clear: i == 3,
+            constraint: Constraint::None,
+        };
+        i += 1;
+    }
+    Table::new(
+        fields,
+        [
+            alias("range", 2),
+            alias("tableStyle", 3),
+            alias("tableStyleId", 3),
+            alias("showRowStripes", 4),
+            alias("showBandedRows", 4),
+            alias("bandRows", 4),
+            alias("showColumnStripes", 5),
+            alias("showBandedColumns", 5),
+            alias("bandedColumns", 5),
+            alias("showColStripes", 5),
+            alias("bandCols", 5),
+            alias("showFirstColumn", 6),
+            alias("firstColumn", 6),
+            alias("showLastColumn", 7),
+            alias("lastColumn", 7),
+            alias("showHeader", 8),
+            alias("totalsRow", 9),
+            alias("showTotals", 9),
+        ],
+    )
+};
+pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
+pub(crate) static ALIASES: &[PropAlias] = &TABLE.prop_aliases();
+
+fn invalid(key: &str, reason: &'static str) -> Error {
+    Error::new(Code::InvalidValue, reason).with_property_wire(key)
+}
+
+fn unsupported(key: &str, reason: impl Into<String>) -> Error {
+    Error::new(Code::UnsupportedProperty, reason.into()).with_property_wire(key)
+}
+
+fn style_name(text: &str) -> Option<String> {
+    if text.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    for (kind, max) in [("Light", 21), ("Medium", 28), ("Dark", 11)] {
+        let name = text.strip_prefix("TableStyle").unwrap_or(text);
+        if let Some(number) = name.get(kind.len()..)
+            && name[..kind.len()].eq_ignore_ascii_case(kind)
+            && let Ok(n @ 1..) = number.parse::<u8>()
+            && n <= max
+        {
+            return Some(format!("TableStyle{kind}{n}"));
+        }
+    }
+    Some(text.to_owned())
+}
+
+impl Xlsx {
+    pub(super) fn add_table(
+        &self,
+        parent: &Node<'_>,
+        node: NewNode<'_>,
+        base: xlsx::Package,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let Item::Sheet(sheet) = parent.item() else {
+            return Err(Error::new(
+                Code::UnsupportedType,
+                "add a table under a worksheet",
+            ));
+        };
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "tables follow worksheet relationship order",
+            ));
+        }
+        let mut keys = [None; 13];
+        let mut text = [None; 13];
+        let mut flags = [false; 13];
+        flags[4] = true;
+        flags[8] = true;
+        for (key, value) in node.props().iter() {
+            let k = key.as_str();
+            let (i, entry) = TABLE.resolve(k).map_err(|e| e.with_property_wire(k))?;
+            if keys[i].replace(k).is_some() {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "a table property was assigned twice",
+                )
+                .with_property_wire(k));
+            }
+            if entry.spec.ty == ValueType::Bool {
+                entry
+                    .prepare(Operation::Add, value, |_, v| {
+                        flags[i] = matches!(v, Some(Scalar::Bool(true)));
+                        Ok(())
+                    })
+                    .map_err(|e| e.with_property_wire(k))?;
+            } else {
+                text[i] = Some(
+                    value
+                        .as_text()
+                        .ok_or_else(|| invalid(k, "expected table property text"))?,
+                );
+            }
+        }
+        if let (Some(a), Some(b)) = (text[0], text[1])
+            && a != b
+        {
+            return Err(unsupported(
+                keys[1].unwrap_or("displayName"),
+                "displayName must agree with name",
+            ));
+        }
+        let name = text[0].or(text[1]);
+        let name_key = keys[0].or(keys[1]).unwrap_or("name");
+        if name == Some("") {
+            return Err(invalid(name_key, "expected a nonempty table name"));
+        }
+        let range_key = keys[2].unwrap_or("ref");
+        let mut area = text[2]
+            .and_then(|s| Rect::from_a1(&s.replace('$', "")).ok())
+            .ok_or_else(|| invalid(range_key, "supply a rectangular table range"))?;
+        let grid = sheet.grid()?;
+        let (mut end, right) = area.end();
+        if flags[11] && end < litchi_sheet::ROWS {
+            let below = Rect::at(end, area.start().column().get(), litchi_sheet::ROWS, right)
+                .map_err(|_| invalid(range_key, "invalid table range"))?;
+            for (at, value) in grid.cells(below)? {
+                if at.row().get() > end {
+                    break;
+                }
+                if at.row().get() == end && has_content(value) {
+                    end += 1;
+                }
+            }
+            area = Rect::new(area.start(), end, right)
+                .map_err(|_| invalid(range_key, "invalid table range"))?;
+        }
+        let mut table = xlsx::Table::new(1, name.unwrap_or(""), area.a1());
+        table.header_row_count = (!flags[8]).then_some(0);
+        table.totals_row_count = flags[9].then_some(1);
+        table.totals_row_shown = (!flags[9]).then_some(false);
+        table.style_info = Some(xlsx::TableStyleInfo {
+            name: style_name(text[3].unwrap_or("TableStyleMedium2")),
+            show_row_stripes: Some(flags[4]),
+            show_column_stripes: Some(flags[5]),
+            show_first_column: Some(flags[6]),
+            show_last_column: Some(flags[7]),
+        });
+        let func_key = keys[12].unwrap_or("totalsRowFunction");
+        if !flags[9] && text[12].is_some() {
+            return Err(unsupported(
+                func_key,
+                "totals functions require totalRow=true",
+            ));
+        }
+        let mut headings = text[10].into_iter().flat_map(|s| s.split(','));
+        let mut functions = text[12].into_iter().flat_map(|s| s.split(','));
+        for i in 0..area.columns() {
+            let at = Cell::at(area.start().row().get(), area.start().column().get() + i)
+                .map_err(|_| invalid(range_key, "invalid table range"))?;
+            let title = match headings.next() {
+                Some(s) => s,
+                None if flags[8] => grid.view(at)?.stored().map_or("", display_text),
+                None => "",
+            };
+            let mut column = xlsx::TableColumn::new(i + 1, title);
+            if let Some(f) = functions.next().map(str::trim)
+                && f != "none"
+            {
+                let function = xlsx::TotalsRowFunction::parse(f)
+                    .ok_or_else(|| invalid(func_key, "unknown table totals function"))?;
+                if function == xlsx::TotalsRowFunction::Custom {
+                    return Err(unsupported(
+                        func_key,
+                        "a custom total requires an explicit formula",
+                    ));
+                }
+                column.totals_row_function = Some(function);
+            }
+            table.columns.push(column);
+        }
+        if headings.next().is_some() {
+            return Err(invalid(
+                keys[10].unwrap_or("columns"),
+                "too many headings for the table width",
+            ));
+        }
+        if functions.next().is_some() {
+            return Err(invalid(func_key, "too many functions for the table width"));
+        }
+        let sheet = sheet.position;
+        let max = limits.max_snapshot_bytes();
+        let (index, edit) = base
+            .create_table(sheet, table, part_edit_options(&base, max))
+            .map_err(|e| match &e {
+                xlsx::Error::Refused(r) if r.operation() == "table_name" => {
+                    unsupported(name_key, r.reason())
+                },
+                xlsx::Error::Unsupported { .. } | xlsx::Error::Refused(_) => {
+                    unsupported(range_key, e.to_string())
+                },
+                xlsx::Error::Invalid(message) => {
+                    Error::new(Code::InvalidValue, message.clone()).with_property_wire(range_key)
+                },
+                _ => Error::from(e),
+            })?;
+        let charge = edit.patch().retained_bytes();
+        let commit = self.publish_with_limit(base, edit.into_package(), true, charge, max)?;
+        Ok((
+            commit,
+            Path::from_steps([
+                Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
+                Step::new("table").with(Predicate::Index(Position::new(index))),
+            ]),
+        ))
+    }
+
+    pub(super) fn remove_table(&self, node: &Node<'_>, limits: &SemanticLimits) -> Result<Commit> {
+        let Item::Table(table) = node.item() else {
+            return Err(Error::new(Code::UnsupportedType, "expected a table"));
+        };
+        let max = limits.max_snapshot_bytes();
+        let base = self.editor_for_write_with_snapshot_limit(max)?;
+        let mut edit = base.edit_worksheet_settings(part_edit_options(&base, max))?;
+        edit.remove_table(node.sheet_position(), table.index)?;
+        let commit = edit.commit()?;
+        let charge = commit.patch().retained_bytes();
+        self.publish_with_limit(base, commit.into_package(), true, charge, max)
+    }
+}

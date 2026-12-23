@@ -1826,6 +1826,7 @@ fn latex(equation: &xlsx::drawing::math::Equation) -> Option<String> {
 /// The canonical names of the feature elements: settable, addable and
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
+    "table",
     "namedrange",
     "sparkline",
     "comment",
