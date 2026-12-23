@@ -5,6 +5,7 @@ use super::{
     BlobPart, Change, Commit, Edit, ElementKind, Limits, PackURI, PictureFormat, PictureSpec,
     Placement, Result, ShapeSpec, invalid, objects, rt, unsupported_drawing,
 };
+use litchi_opc::package::BlobChange;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
@@ -31,7 +32,7 @@ pub struct Batch {
     checked: bool,
     next_rel: usize,
     rels: litchi_opc::Relationships,
-    changes: Vec<(PackURI, Option<BlobPart>)>,
+    changes: Vec<BlobChange>,
     media: HashSet<String>,
     next_media: [usize; 5],
     references: HashMap<String, usize>,
@@ -250,7 +251,7 @@ impl Batch {
             false,
         );
         let image = BlobPart::new(media.clone(), spec.content_type.clone(), spec.image.clone());
-        self.changes.push((media.clone(), Some(image)));
+        self.changes.push(BlobChange::Put(Box::new(image)));
         self.owners.insert(media.as_str().to_owned(), 1);
         self.append(ElementKind::Picture, spec.placement, fragment)
     }
@@ -398,7 +399,7 @@ impl Batch {
             } else {
                 target
             };
-            self.changes.push((stored, None));
+            self.changes.push(BlobChange::Remove(stored));
             if let Some((n, ext)) = name
                 .strip_prefix("/xl/media/image")
                 .and_then(|s| s.split_once('.'))
@@ -444,15 +445,17 @@ impl Batch {
             let part = opc.get_part_mut(&self.drawing)?;
             part.set_blob(data);
             *part.rels_mut() = self.rels;
-            for (name, change) in &mut self.changes {
-                if let Some(image) = change.take() {
-                    opc.add_part(Box::new(image));
-                } else {
-                    opc.remove_part(name);
-                }
-            }
+            let added: Vec<_> = self
+                .changes
+                .iter()
+                .filter_map(|c| match c {
+                    BlobChange::Put(part) => Some(litchi_opc::Part::partname(&**part).clone()),
+                    BlobChange::Remove(_) => None,
+                })
+                .collect();
+            opc.change_blob_parts(self.changes);
             self.edit.staged.touch(&self.drawing);
-            for (name, _) in self.changes {
+            for name in added {
                 if self.media.contains(&name.as_str().to_ascii_lowercase()) {
                     self.edit.staged.touch(&name);
                 }
