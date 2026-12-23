@@ -14,10 +14,10 @@ impl Resolved {
     fn apply(&mut self, style: Style<'_>) {
         let data = style.data();
         if let Some((tag, p)) = style.property_tag(data.text.as_ref()) {
-            self.text.overlay(tag, p);
+            self.text.overlay(tag, p, super::shared);
         }
         if let Some((tag, p)) = style.property_tag(data.paragraph.as_ref()) {
-            self.paragraph.overlay(tag, p);
+            self.paragraph.overlay(tag, p, super::shared);
         }
     }
 }
